@@ -199,6 +199,15 @@ _CLAUSE_SOC_REDUCTION_CUE_RE = re.compile(
     r")\b",
     re.I,
 )
+_CLAUSE_OPTION_CUE_RE = re.compile(
+    r"(?:"
+    r"\bopt-[0-9a-f]{8,64}\b"
+    r"|\b(?:phương\s*án|lựa\s*chọn|option|gói|mục)\s*(?:(?:số\s*|#)?\d+\b|đầu(?:\s*tiên)?|thứ\s*nhất|thứ\s*hai|sau)"
+    r"|\bcái\s*(?:đầu(?:\s*tiên)?|thứ\s*nhất|thứ\s*hai|sau)"
+    r"|\b(?:chọn|đồng\s*ý|duyệt|lấy|dùng|áp\s*dụng|chốt|select|choose|pick|approve|accept)\s*(?:cái\s*)?(?:số\s*|#)\d+\b"
+    r")",
+    re.I,
+)
 _REFUSAL_PREFIX = (
     r"(?:\b(?:không|chưa|đừng|từ\s*chối|reject|decline|refuse|don['’]?t|do\s+not|won['’]?t|will\s+not|cannot|can['’]?t|not|never)\s*"
     r"(?:(?:thể|muốn|phải|bị|được(?:\s+phép)?|cho\s*phép|đồng\s*ý|chấp\s*nhận|"
@@ -493,6 +502,12 @@ def _clause_has_rejected_soc_value(clause: str) -> bool:
     """Detect negation of a bare SOC percentage value in a single clause (e.g. 'không chấp nhận 50%')."""
     scoped = _mask_non_refusal_negatives(clause)
     return bool(_NEGATED_SOC_ACCEPT_RE.search(scoped)) or _has_scoped_negation(scoped, _ANY_SOC_RE)
+
+
+def _clause_has_option_refusal(clause: str) -> bool:
+    """Detect negation of an option reference (ID, index, or ordinal) within a single clause."""
+    scoped = _mask_non_refusal_negatives(clause)
+    return bool(_NEGATED_OPT_RE.search(scoped)) or _has_scoped_negation(scoped, _CLAUSE_OPTION_CUE_RE)
 
 
 def _option_satisfies_constraints(
@@ -891,29 +906,38 @@ def _extract_raw_evidence(
     has_soc_contradiction = explicit_soc_refusal and has_positive_lower_soc
 
     # 4. Option selection vs negated option selection vs questions (C02/C02a & C01a).
-    negated_opt_spans: list[tuple[int, int]] = [m.span() for m in _NEGATED_OPT_RE.finditer(text)]
+    raw_negated_opt_spans: list[tuple[int, int]] = [m.span() for m in _NEGATED_OPT_RE.finditer(text)]
+    negated_opt_clause_spans: list[tuple[int, int]] = [
+        (s, e) for s, e, c in clause_spans if _clause_has_option_refusal(c)
+    ]
+    negated_opt_spans = [*raw_negated_opt_spans, *negated_opt_clause_spans]
     has_negated_option = bool(negated_opt_spans)
     positive_option_ids: set[str] = set()
+    negated_option_ids: set[str] = set()
     invalid_option_ref: str | None = None
     invalid_option_ordinal = False
 
     for m in _OPT_ID_RE.finditer(text):
+        ref_id = m.group(1)
         if _overlaps(m.span(), negated_opt_spans):
+            if any(o.option_id == ref_id for o in valid_opts):
+                negated_option_ids.add(ref_id)
             continue
         if _CLAUSE_QUESTION_RE.search(_clause_at(text, m.start(), m.end())):
             continue
-        ref_id = m.group(1)
         if any(o.option_id == ref_id for o in valid_opts):
             positive_option_ids.add(ref_id)
         else:
             invalid_option_ref = ref_id
 
     for m in _OPT_INDEX_RE.finditer(text):
+        idx = int(m.group(1))
         if _overlaps(m.span(), negated_opt_spans):
+            if 1 <= idx <= len(valid_opts):
+                negated_option_ids.add(valid_opts[idx - 1].option_id)
             continue
         if _CLAUSE_QUESTION_RE.search(_clause_at(text, m.start(), m.end())):
             continue
-        idx = int(m.group(1))
         if 1 <= idx <= len(valid_opts):
             positive_option_ids.add(valid_opts[idx - 1].option_id)
         else:
@@ -921,6 +945,8 @@ def _extract_raw_evidence(
 
     for m in _OPT_FIRST_RE.finditer(text):
         if _overlaps(m.span(), negated_opt_spans):
+            if valid_opts:
+                negated_option_ids.add(valid_opts[0].option_id)
             continue
         if _CLAUSE_QUESTION_RE.search(_clause_at(text, m.start(), m.end())):
             continue
@@ -929,11 +955,16 @@ def _extract_raw_evidence(
 
     for m in _OPT_SECOND_RE.finditer(text):
         if _overlaps(m.span(), negated_opt_spans):
+            if len(valid_opts) >= 2:
+                negated_option_ids.add(valid_opts[1].option_id)
             continue
         if _CLAUSE_QUESTION_RE.search(_clause_at(text, m.start(), m.end())):
             continue
         if len(valid_opts) >= 2:
             positive_option_ids.add(valid_opts[1].option_id)
+
+    # Contradictory negation and selection of the SAME option must fail closed.
+    positive_option_ids -= negated_option_ids
 
     # 5. Power actuation, reject-all, vague-only, question flags.
     has_power_actuation_only = (

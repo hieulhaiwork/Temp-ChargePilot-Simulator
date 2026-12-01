@@ -2022,3 +2022,157 @@ async def test_hotfix_v2_real_simulator_soc_refusal_50_pct_no_rollout_no_mutatio
     assert repository.get_booking(b_sub.booking_id).request.deadline == b_sub.request.deadline  # type: ignore[union-attr]
     assert repository.list_negotiation_consents(proposal_id=prop.proposal_id) == []
     assert repository.list_vehicle_revisions(booking_id=b_sub.booking_id) == []
+
+
+@pytest.mark.parametrize(
+    ("message", "opt_idx"),
+    [
+        # Tech Lead V3 review P1 reproducers (ordinal, English, post-posed negation)
+        ("Tôi không muốn phải chọn phương án 1", 0),
+        ("I don't want to choose option 2", 1),
+        ("Chọn phương án 1 thì không được", 0),
+        # Explicit option ID, first/second ordinals, and mixed-language variants
+        ("Tôi không muốn phải chọn opt-aaaa1111bbbb2222", 0),
+        ("opt-cccc3333dddd4444 is not acceptable", 1),
+        ("Tôi không muốn lấy lựa chọn thứ nhất", 0),
+        ("Tôi không chấp nhận phương án thứ hai", 1),
+        ("I refuse to select option 1", 0),
+        ("I don't want phải chọn phương án 2", 1),
+    ],
+)
+async def test_hotfix_v2_negated_option_selection_fail_closed_offline_and_llm(message, opt_idx):
+    """Clause-scoped negation must block option selection across ID/index/first/second (offline & adversarial LLM)."""
+    now = datetime(2026, 12, 1, 21, 30, tzinfo=VN)
+    dl = datetime(2026, 12, 2, 6, 30, tzinfo=VN)
+    prop = _synthetic_proposal(station_now=now, current_soc=80.0, current_deadline=dl)
+    target_opt_id = prop.options[opt_idx].option_id
+
+    offline = deterministic_parse_counter_offer(message, prop, station_now=now, timezone="Asia/Ho_Chi_Minh")
+    assert offline.intent != CounterOfferIntent.APPROVE_EXISTING_OPTION, f"Offline selected option for {message!r}"
+    assert offline.referenced_option_id is None, f"Offline returned referenced_option_id for {message!r}"
+    assert offline.requires_clarification is True
+
+    async def adversarial_opt_llm(*_):
+        return ResidentCounterOffer(
+            intent=CounterOfferIntent.APPROVE_EXISTING_OPTION,
+            referenced_option_id=target_opt_id,
+            requires_clarification=False,
+        )
+
+    grounded = await negotiation_nl.parse_resident_counter_offer(
+        message,
+        prop,
+        station_now=now,
+        timezone="Asia/Ho_Chi_Minh",
+        llm_parser=adversarial_opt_llm,
+    )
+    assert grounded.intent != CounterOfferIntent.APPROVE_EXISTING_OPTION, f"Grounded selected option for {message!r}"
+    assert grounded.referenced_option_id is None
+    assert grounded.requires_clarification is True
+
+
+async def test_hotfix_v2_negated_option_with_independent_positive_clause():
+    """Negating one option must NOT block an independent positive option selection or counter-offer clause."""
+    now = datetime(2026, 12, 1, 21, 30, tzinfo=VN)
+    dl = datetime(2026, 12, 2, 6, 30, tzinfo=VN)
+    prop = _synthetic_proposal(station_now=now, current_soc=80.0, current_deadline=dl)
+    opt1_id, opt2_id = prop.options[0].option_id, prop.options[1].option_id
+
+    # 1. Negated option 2 + independent positive SOC counter-offer (exact Tech Lead case #4)
+    msg_co = "Tôi không muốn phải chọn phương án 2, nhưng giảm còn 75% được"
+    p_co = deterministic_parse_counter_offer(msg_co, prop, station_now=now, timezone="Asia/Ho_Chi_Minh")
+    assert p_co.intent == CounterOfferIntent.COUNTER_OFFER
+    assert p_co.referenced_option_id is None
+    assert p_co.allow_target_soc_reduction is True
+    assert p_co.desired_target_soc_pct == 75.0
+    assert p_co.requires_clarification is False
+
+    # Adversarial LLM trying to select rejected option 2 on that sentence MUST fail closed!
+    async def bad_opt2_llm(*_):
+        return ResidentCounterOffer(
+            intent=CounterOfferIntent.APPROVE_EXISTING_OPTION,
+            referenced_option_id=opt2_id,
+            requires_clarification=False,
+        )
+
+    g_bad = await negotiation_nl.parse_resident_counter_offer(
+        msg_co, prop, station_now=now, timezone="Asia/Ho_Chi_Minh", llm_parser=bad_opt2_llm
+    )
+    assert g_bad.intent != CounterOfferIntent.APPROVE_EXISTING_OPTION
+    assert g_bad.referenced_option_id is None
+    assert g_bad.requires_clarification is True
+
+    # 2. Independent positive option selection after negating another option MUST succeed!
+    for msg_switch in (
+        "không chọn phương án 1, chọn phương án 2",
+        "Tôi không muốn phải chọn phương án 1, chọn phương án 2",
+        "I don't want to choose option 1, choose option 2",
+    ):
+        p_sw = deterministic_parse_counter_offer(msg_switch, prop, station_now=now, timezone="Asia/Ho_Chi_Minh")
+        assert p_sw.intent == CounterOfferIntent.APPROVE_EXISTING_OPTION, msg_switch
+        assert p_sw.referenced_option_id == opt2_id, msg_switch
+        assert p_sw.requires_clarification is False, msg_switch
+
+    # 3. Contradictory negation + selection of the SAME option MUST fail closed!
+    p_same = deterministic_parse_counter_offer(
+        "không chọn phương án 1, chọn phương án 1", prop, station_now=now, timezone="Asia/Ho_Chi_Minh"
+    )
+    assert p_same.intent != CounterOfferIntent.APPROVE_EXISTING_OPTION
+    assert p_same.referenced_option_id is None
+    assert p_same.requires_clarification is True
+    assert opt1_id != opt2_id
+
+
+async def test_hotfix_v2_real_service_negated_option_no_selection_no_rollout_no_mutation(clean_db):
+    """Service-level integration: pure negated option NEVER returns OPTION_SELECTED, recommended_option, rollout, or mutation."""
+    rt, cfg, b_sub, _, prop = await _setup_real_conflict_proposal()
+    first_opt_id = prop.options[0].option_id
+
+    async def adversarial_select_opt1(*_):
+        return ResidentCounterOffer(
+            intent=CounterOfferIntent.APPROVE_EXISTING_OPTION,
+            referenced_option_id=first_opt_id,
+            requires_clarification=False,
+        )
+
+    for msg in (
+        "Tôi không muốn phải chọn phương án 1",
+        "Chọn phương án 1 thì không được",
+        f"Tôi không muốn phải chọn {first_opt_id}",
+    ):
+        # Offline deterministic service path
+        res_off = await submit_counter_offer(
+            prop.proposal_id,
+            NegotiationCounterOfferRequest(proposal_version=prop.version, message=msg),
+            resident_id=b_sub.resident_id,
+            rt=rt,
+            config=cfg,
+        )
+        assert res_off.status == CounterOfferStatus.CLARIFICATION_NEEDED, msg
+        assert res_off.recommended_option is None, msg
+        assert res_off.candidate_rollouts == 0, msg
+        assert res_off.applied is False, msg
+        assert res_off.proposal.version == prop.version, msg
+
+        # Adversarial mock LLM service path
+        res_llm = await submit_counter_offer(
+            prop.proposal_id,
+            NegotiationCounterOfferRequest(proposal_version=prop.version, message=msg),
+            resident_id=b_sub.resident_id,
+            rt=rt,
+            config=cfg,
+            llm_parser=adversarial_select_opt1,
+        )
+        assert res_llm.status == CounterOfferStatus.CLARIFICATION_NEEDED, msg
+        assert res_llm.recommended_option is None, msg
+        assert res_llm.candidate_rollouts == 0, msg
+        assert res_llm.applied is False, msg
+        assert res_llm.proposal.version == prop.version, msg
+
+    stored = repository.get_negotiation_proposal(prop.proposal_id)
+    assert stored is not None and stored.version == prop.version and stored.status == ProposalStatus.PROPOSED
+    booking_after = repository.get_booking(b_sub.booking_id)
+    assert booking_after is not None and booking_after.request.soc_target == 80.0
+    assert booking_after.request.deadline == b_sub.request.deadline
+    assert repository.list_negotiation_consents(proposal_id=prop.proposal_id) == []
+    assert repository.list_vehicle_revisions(booking_id=b_sub.booking_id) == []
