@@ -46,6 +46,16 @@ TOOL_ERROR_PREFIX = "TOOL_ERROR"
 QUOTE_TTL_SECONDS = 900.0
 
 
+def _booking_tool_request(args: dict) -> ChargeRequest | None:
+    raw = args.get("request")
+    if set(args) != {"request"} or not isinstance(raw, dict) or raw.keys() - ChargeRequest.model_fields.keys():
+        return None
+    try:
+        return ChargeRequest.model_validate(raw)
+    except ValidationError:
+        return None
+
+
 def _parse_proposal(output: str) -> dict | None:
     """Kết quả propose_charging_plan → ScheduleProposal đã validate (payload cho màn S3)."""
     try:
@@ -150,19 +160,16 @@ async def act_node(state: AgentState, config: RunnableConfig, runtime: Runtime[C
             resident_id = configurable.get("resident_id")
             thread_id = configurable.get("thread_id")
             quote = state.get("proposal_quote")
-            now_ts = time.time()
-            try:
-                norm_req = ChargeRequest.model_validate(tool_args.get("request")).model_dump(mode="json")
-                req_hash = canonical_sha256(norm_req)
-            except (ValidationError, TypeError, ValueError):
-                norm_req, req_hash = None, None
+            request = _booking_tool_request(tool_args)
             valid_quote = (
-                isinstance(quote, dict)
-                and quote.get("request_hash") is not None
-                and req_hash == quote.get("request_hash")
+                request is not None
+                and isinstance(quote, dict)
+                and quote.get("action") == CONFIRM_TOOL_NAME
+                and quote.get("quote_id")
                 and quote.get("resident_id") == resident_id
                 and quote.get("thread_id") == thread_id
-                and now_ts <= float(quote.get("expires_at") or 0.0)
+                and time.time() < quote["expires_at"]
+                and canonical_sha256(request.model_dump(mode="json")) == quote.get("request_hash")
             )
             if not valid_quote:
                 err = (
@@ -184,6 +191,7 @@ async def act_node(state: AgentState, config: RunnableConfig, runtime: Runtime[C
                 "resident_id": resident_id,
                 "thread_id": thread_id,
                 "expires_at": quote["expires_at"],
+                "proposal": state["proposal"],
             }
         else:
             pending_payload = {"tool": tool_name, "args": tool_args}
@@ -202,10 +210,14 @@ async def act_node(state: AgentState, config: RunnableConfig, runtime: Runtime[C
 
     tool = TOOL_REGISTRY[tool_name]
     try:
+        if tool_name == PROPOSAL_TOOL_NAME and _booking_tool_request(tool_args) is None:
+            raise ValueError("Yêu cầu báo giá không hợp lệ.")
         output = await tool.ainvoke(tool_args, config)
-    except Exception as exc:  # lỗi tool là DỮ KIỆN cho vòng reason sau
-        logger.error("FAILED act — tool %s lỗi: %s", tool_name, exc)
-        output = f"{TOOL_ERROR_PREFIX}: {exc}"
+    except DomainError as exc:
+        output = f"{TOOL_ERROR_PREFIX}: {exc.detail}"
+    except Exception as exc:  # keep expected tool failures available as a bounded observation
+        logger.error("FAILED act — tool %s lỗi: %s", tool_name, type(exc).__name__)
+        output = f"{TOOL_ERROR_PREFIX}: Không xử lý được yêu cầu của công cụ."
     trace.append({"tool": tool_name, "args": tool_args, "output": str(output)})
     logger.info("act — %s(%s) -> %s", tool_name, tool_args, str(output)[:80])
 
@@ -215,24 +227,23 @@ async def act_node(state: AgentState, config: RunnableConfig, runtime: Runtime[C
         "pending_copilot_clarification": None,
         "stage": "act",
     }
-    if tool_name == PROPOSAL_TOOL_NAME and not str(output).startswith(TOOL_ERROR_PREFIX):
-        parsed = _parse_proposal(str(output))
+    if tool_name == PROPOSAL_TOOL_NAME:
+        parsed = None if str(output).startswith(TOOL_ERROR_PREFIX) else _parse_proposal(str(output))
         update["proposal"] = parsed
-        if parsed is not None:
-            try:
-                norm_req = ChargeRequest.model_validate(tool_args.get("request")).model_dump(mode="json")
-                configurable = config.get("configurable") or {}
-                now_ts = time.time()
-                update["proposal_quote"] = {
-                    "quote_id": uuid4().hex,
-                    "request": norm_req,
-                    "request_hash": canonical_sha256(norm_req),
-                    "resident_id": configurable.get("resident_id"),
-                    "thread_id": configurable.get("thread_id"),
-                    "action": CONFIRM_TOOL_NAME,
-                    "created_at": now_ts,
-                    "expires_at": now_ts + QUOTE_TTL_SECONDS,
-                }
-            except (ValidationError, TypeError, ValueError):
-                update["proposal_quote"] = None
+        update["proposal_quote"] = None
+        request = _booking_tool_request(tool_args)
+        if parsed and parsed["feasible"] and request is not None:
+            normalized = request.model_dump(mode="json")
+            configurable = config.get("configurable") or {}
+            now_ts = time.time()
+            update["proposal_quote"] = {
+                "quote_id": uuid4().hex,
+                "request": normalized,
+                "request_hash": canonical_sha256(normalized),
+                "resident_id": configurable.get("resident_id"),
+                "thread_id": configurable.get("thread_id"),
+                "action": CONFIRM_TOOL_NAME,
+                "created_at": now_ts,
+                "expires_at": now_ts + QUOTE_TTL_SECONDS,
+            }
     return update

@@ -195,6 +195,9 @@ async def test_resident_why_and_what_if_uses_real_engines_and_preserves_live_sta
 
 async def test_operator_outage_offline_site_limit_and_deferred_how_to(demo_api, monkeypatch):
     client, rt, _, dc, resident, _, operator = demo_api
+    jobs = app.state.copilot._jobs
+    now = jobs._clock()
+    monkeypatch.setattr(jobs, "_clock", lambda: now)
     site_question = "Nếu đặt công suất đầu vào lưới lên 120 kW với giả định nâng cấp hạ tầng thì sao?"
     install_parser(
         monkeypatch,
@@ -232,17 +235,21 @@ async def test_operator_outage_offline_site_limit_and_deferred_how_to(demo_api, 
     assert result["patch"]["duration_minutes"] == 30 and result["patch"]["connector_id"] == connector
     assert dc.booking_id in {row["booking_id"] for row in result["affected_vehicles"]}
     assert result["patched"]["hard_violations"] == 0
+    limit_payload = {"patch": {"op": "site_limit", "grid_input_kw": 15}, "horizon_minutes": 8}
+    immediate = await client.post(f"{PREFIX}/what-if", headers=operator, json=limit_payload)
+    assert immediate.status_code == 429 and immediate.headers["Retry-After"] == "5"
+    now += 5
     limited = await client.post(
         f"{PREFIX}/what-if",
         headers=operator,
-        json={
-            "patch": {"op": "site_limit", "grid_input_kw": 15},
-            "horizon_minutes": 8,
-        },
+        json=limit_payload,
     )
     assert limited.status_code == 202
     site = await wait_job(client, operator, limited.json()["job"]["job_id"])
     assert site["result"]["result"]["patched"]["metrics"]["peak_grid_input_kw"] <= 15
+    immediate = await client.post(f"{PREFIX}/query", headers=operator, json={"message": site_question})
+    assert immediate.status_code == 429
+    now += 5
     nl_site = await client.post(f"{PREFIX}/query", headers=operator, json={"message": site_question})
     assert nl_site.status_code == 202 and nl_site.json()["parse_source"] == "provider"
     upgraded = await wait_job(client, operator, nl_site.json()["job"]["job_id"])
@@ -360,6 +367,8 @@ async def test_job_cancellation_expiry_and_shutdown_ownership(demo_api, monkeypa
     client, _, _, _, _, other, operator = demo_api
     jobs = WhatIfJobs(ttl_s=0.20)
     app.state.copilot._jobs = jobs
+    now = jobs._clock()
+    monkeypatch.setattr(jobs, "_clock", lambda: now)
     entered = asyncio.Event()
     original = what_if_module.run_sandbox_branch
 
@@ -382,8 +391,18 @@ async def test_job_cancellation_expiry_and_shutdown_ownership(demo_api, monkeypa
     assert (await client.delete(f"{PREFIX}/jobs/{job_id}", headers=other)).status_code == 404
     assert (await client.delete(f"{PREFIX}/jobs/{job_id}", headers=operator)).status_code == 200
     assert (await wait_job(client, operator, job_id))["status"] == "cancelled"
-    await asyncio.sleep(0.22)
+    now += 0.22
     assert (await wait_job(client, operator, job_id))["status"] == "expired"
+    immediate = await client.post(
+        f"{PREFIX}/what-if",
+        headers=operator,
+        json={
+            "patch": {"op": "site_limit", "grid_input_kw": 18},
+            "horizon_minutes": 5,
+        },
+    )
+    assert immediate.status_code == 429 and int(immediate.headers["Retry-After"]) == 5
+    now += 5
     entered.clear()
     second = await client.post(
         f"{PREFIX}/what-if",
@@ -506,11 +525,14 @@ async def test_real_timeout_is_bounded_and_uses_deterministic_rule(monkeypatch):
     assert intent.kind == "why" and source == "deterministic"
 
 
-async def test_whatif_02_per_actor_quota_and_cancelled_eviction(demo_api):
-    """whatif-02 Tier 1+2: one actor submit+cancel cannot exhaust global retention for another actor."""
-    client, rt, own, _, resident, other, _ = demo_api
+async def test_whatif_02_per_actor_quota_and_cancelled_eviction(demo_api, monkeypatch):
+    """Each actor keeps its own cooldown, including when a cancelled job is evicted."""
+    client, rt, own, _, resident, other, operator = demo_api
     jobs = WhatIfJobs(max_queued=2, max_retained=3, max_active_per_actor=1)
     app.state.copilot._jobs = jobs
+    now = jobs._clock()
+    monkeypatch.setattr(jobs, "_clock", lambda: now)
+    path = f"{PREFIX}/what-if"
     payload = {
         "patch": {
             "op": "revise_vehicle",
@@ -519,26 +541,28 @@ async def test_whatif_02_per_actor_quota_and_cancelled_eviction(demo_api):
         },
         "horizon_minutes": 4,
     }
-    for _ in range(3):
-        r1 = await client.post(f"{PREFIX}/what-if", headers=resident, json=payload)
-        assert r1.status_code == 202
-        jid = r1.json()["job"]["job_id"]
-        await client.delete(f"{PREFIX}/jobs/{jid}", headers=resident)
-    # Second actor must not be starved by actor 1's cancelled jobs
-    r2 = await client.post(
-        f"{PREFIX}/what-if",
-        headers=other,
-        json={
-            "patch": {"op": "site_limit", "grid_input_kw": 15},
-            "horizon_minutes": 4,
-        },
-    )
-    assert r2.status_code in (202, 403)
-    # Use operator as second actor to verify capacity is not exhausted
-    _, _, _, _, _, _, operator = demo_api
-    r3 = await client.post(
-        f"{PREFIX}/what-if",
-        headers=operator,
-        json={"patch": {"op": "site_limit", "grid_input_kw": 15}, "horizon_minutes": 4},
-    )
-    assert r3.status_code == 202
+    first_id = None
+    for attempt in range(3):
+        accepted = await client.post(path, headers=resident, json=payload)
+        assert accepted.status_code == 202, accepted.text
+        jid = accepted.json()["job"]["job_id"]
+        first_id = first_id or jid
+        assert (await client.delete(f"{PREFIX}/jobs/{jid}", headers=other)).status_code == 404
+        assert (await client.delete(f"{PREFIX}/jobs/{jid}", headers=resident)).status_code == 200
+        assert (await wait_job(client, resident, jid))["status"] in ("cancelled", "succeeded")
+        immediate = await client.post(path, headers=resident, json=payload)
+        assert immediate.status_code == 429 and immediate.headers["Retry-After"] == "5"
+        if attempt < 2:
+            now += 5
+
+    invalid = {
+        **payload,
+        "patch": {**payload["patch"], "deadline": (rt.simulator.now + timedelta(minutes=15, seconds=30)).isoformat()},
+    }
+    assert (await client.post(path, headers=resident, json=invalid)).status_code == 422
+    assert (await client.post(path, headers=other, json=payload)).status_code == 403
+    operator_payload = {"patch": {"op": "site_limit", "grid_input_kw": 15}, "horizon_minutes": 4}
+    second_actor = await client.post(path, headers=operator, json=operator_payload)
+    assert second_actor.status_code == 202
+    assert (await client.get(f"{PREFIX}/jobs/{first_id}", headers=resident)).status_code == 404
+    assert (await client.post(path, headers=resident, json=payload)).status_code == 429

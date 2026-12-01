@@ -19,6 +19,7 @@ Chỉ module này được import StationActuator / gọi apply_commands (tests/
 Owner: TV3. Task: T3.1, T3.2.
 """
 
+import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 
@@ -45,6 +46,8 @@ from src.models.control import (
 from src.models.events import WsMessage, WsMessageType
 from src.models.station_protocols import StationActuator
 
+logger = logging.getLogger(__name__)
+
 SAFETY_REDUCTION_NOTE = "Giảm tải an toàn"  # tiền tố ghi chú: giảm tải được ưu tiên, không chờ HITL (ADR-019 Phase 4)
 
 
@@ -66,6 +69,18 @@ def _booking_for(cmd: Command, ctx: GuardContext):
         return ctx.bookings.get(cmd.booking_id)
     conn = next((c for c in ctx.state.connectors if c.connector_id == cmd.connector_id), None)
     return ctx.bookings.get(conn.booking_id) if conn and conn.booking_id else None
+
+
+def _receipts(actuator: StationActuator, commands: list[Command]) -> list[bool] | None:
+    receipts = actuator.apply_commands(commands)
+    if not isinstance(receipts, list) or len(receipts) != len(commands) or any(type(r) is not bool for r in receipts):
+        logger.error("Actuator returned malformed receipts for command_ids=%s", [cmd.command_id for cmd in commands])
+        return None
+    return receipts
+
+
+def _receipt_note(receipts: list[bool] | None) -> str:
+    return "Actuator receipt missing or invalid" if receipts is None else "Actuator skipped command"
 
 
 async def submit(
@@ -146,19 +161,15 @@ async def submit(
         await sinks.notify(_message(WsMessageType.APPROVAL_REQUEST, pending, ctx.now), target)
         entries[i] = entry
     if to_apply:
-        applied_flags = actuator.apply_commands([cmd for _, cmd in to_apply])
+        applied_flags = _receipts(actuator, [cmd for _, cmd in to_apply])
         for idx, (i, cmd) in enumerate(to_apply):
-            executed = (
-                bool(applied_flags[idx])
-                if isinstance(applied_flags, Sequence) and len(applied_flags) == len(to_apply)
-                else True
-            )
+            executed = applied_flags is not None and applied_flags[idx]
             entry = DecisionLogEntry(
                 timestamp=ctx.now,
                 command=cmd,
                 verdict=verdicts[i],
                 executed=executed,
-                note=notes.get(i, "") if executed else (notes.get(i, "") or "Actuator skipped command"),
+                note=notes.get(i, "") if executed else _receipt_note(applied_flags),
             )
             sinks.log_decision(entry)
             entries[i] = entry
@@ -246,8 +257,8 @@ async def execute_approved(
         sinks.log_decision(entry)
         await sinks.notify(_message(WsMessageType.COMMAND_BLOCKED, entry, ctx.now), None)
         return entry
-    applied_flags = actuator.apply_commands([cmd])
-    executed = bool(applied_flags[0]) if isinstance(applied_flags, Sequence) and len(applied_flags) == 1 else True
+    applied_flags = _receipts(actuator, [cmd])
+    executed = applied_flags is not None and applied_flags[0]
     entry = DecisionLogEntry(
         timestamp=ctx.now,
         command=cmd,
@@ -255,6 +266,7 @@ async def execute_approved(
         approval_id=approval.approval_id,
         approved_by=approval.decided_by,
         executed=executed,
+        note="" if executed else _receipt_note(applied_flags),
     )
     sinks.log_decision(entry)
     return entry

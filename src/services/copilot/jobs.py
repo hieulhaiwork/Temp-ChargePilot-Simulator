@@ -4,7 +4,7 @@ import asyncio
 import logging
 from collections import deque
 from dataclasses import dataclass
-from math import isfinite
+from math import ceil, isfinite
 from typing import Literal
 from uuid import uuid4
 
@@ -22,7 +22,11 @@ logger = logging.getLogger(__name__)
 
 
 class WhatIfCapacityError(RuntimeError):
-    """The job service is at its bounded queue or retention capacity."""
+    """The job service is at its bounded queue, cooldown or retention capacity."""
+
+    def __init__(self, detail: str, retry_after: float = 1) -> None:
+        super().__init__(detail)
+        self.retry_after = max(1, ceil(retry_after))
 
 
 class SimulationJobView(BaseModel):
@@ -76,6 +80,8 @@ class WhatIfJobs:
         self._timeout_s = timeout_s
         self._live_busy_probe = live_busy_probe
         self._jobs: dict[str, _Job] = {}
+        self._cooldowns: dict[tuple[ActorContext, bool], float] = {}
+        self._max_cooldowns = 2 * max_retained
         self._queue: deque[str] = deque()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._worker: asyncio.Task[None] | None = None
@@ -117,39 +123,25 @@ class WhatIfJobs:
         if self._closed:
             raise RuntimeError("Simulation jobs service is closed")
         self._purge(now)
-        self._queue = deque(
-            jid for jid in self._queue if jid in self._jobs and self._jobs[jid].view.status == WhatIfJobStatus.QUEUED
+        self._cooldowns = {key: until for key, until in self._cooldowns.items() if until > now}
+        chat = session is not None
+        cooldown = max(
+            self._cooldowns.get((actor, True), now) if chat or self._max_active_per_actor is not None else now,
+            self._cooldowns.get((actor, False), now) if not chat else now,
         )
-        if len(self._jobs) >= self._max_retained:
-            # Fast-evict cancelled/terminal tombstones before rejecting new actors
-            for jid, job in sorted(self._jobs.items(), key=lambda kv: kv[1].submitted_at):
-                if job.expires_at is not None and job.view.status in (
-                    WhatIfJobStatus.CANCELLED,
-                    WhatIfJobStatus.EXPIRED,
-                ):
-                    del self._jobs[jid]
-                    if len(self._jobs) < self._max_retained:
-                        break
-        if len(self._queue) >= self._max_queued or len(self._jobs) >= self._max_retained:
-            raise WhatIfCapacityError("Simulation job capacity exhausted")
-        if self._max_active_per_actor is not None:
-            active_for_actor = sum(1 for job in self._jobs.values() if job.actor == actor and job.expires_at is None)
-            if active_for_actor >= self._max_active_per_actor:
-                raise WhatIfCapacityError("Actor already has an active simulation")
-        if (session is not None or self._max_active_per_actor is not None) and any(
-            job.actor == actor
-            and (
-                (session is not None and job.expires_at is None)
-                or (job.session is not None and now - job.submitted_at < 15)
-            )
-            for job in self._jobs.values()
+        if cooldown > now:
+            raise WhatIfCapacityError("Actor cooldown in progress", retry_after=cooldown - now)
+        if (actor, chat) not in self._cooldowns and len(self._cooldowns) >= self._max_cooldowns:
+            raise WhatIfCapacityError("Simulation cooldown capacity exhausted", min(self._cooldowns.values()) - now)
+        active = [job for job in self._jobs.values() if job.actor == actor and job.expires_at is None]
+        if any(chat or job.session is None for job in active) or (
+            self._max_active_per_actor is not None and len(active) >= self._max_active_per_actor
         ):
-            raise WhatIfCapacityError("Actor already has an active or recent chat simulation")
-        if session is None and any(
-            job.actor == actor and job.session is None and (job.expires_at is None or now - job.submitted_at < 5)
-            for job in self._jobs.values()
-        ):
-            raise WhatIfCapacityError("Actor already has an active or recent REST simulation")
+            raise WhatIfCapacityError("Actor already has an active simulation")
+        if len(self._queue) >= self._max_queued:
+            raise WhatIfCapacityError("Simulation queue capacity exhausted")
+        if len(self._jobs) >= self._max_retained and all(job.expires_at is None for job in self._jobs.values()):
+            raise WhatIfCapacityError("Simulation job retention capacity exhausted")
         return now
 
     def _submit(
@@ -161,9 +153,13 @@ class WhatIfJobs:
         session: str | None,
     ) -> SimulationJobView:
         now = self.check_admission(actor, session=session)
+        if len(self._jobs) >= self._max_retained:
+            terminal = (jid for jid, job in self._jobs.items() if job.expires_at is not None)
+            del self._jobs[min(terminal, key=lambda jid: self._jobs[jid].submitted_at)]
         job_id = uuid4().hex
         view = SimulationJobView(job_id=job_id, job_kind=kind, status=WhatIfJobStatus.QUEUED)
         self._jobs[job_id] = _Job(actor.model_copy(), view, now + self._timeout_s, snapshot, workload, session, now)
+        self._cooldowns[(actor, session is not None)] = now + (15 if session is not None else 5)
         self._queue.append(job_id)
         if self._worker is None or self._worker.done():
             self._worker = asyncio.create_task(self._consume())

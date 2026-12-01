@@ -69,6 +69,7 @@ class AgentState(TypedDict, total=False):
 
     # HITL: tool rủi ro chờ human phê duyệt
     pending_action: dict | None  # {"tool": ..., "args": ...}
+    booking_error: dict | None
     human_decisions: list[dict]  # [{"tool":..., "decision": "approve"|"reject"}]
 
     # Authorized advisory payloads and execution budget for this turn.

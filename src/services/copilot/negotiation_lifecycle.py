@@ -21,7 +21,7 @@ import asyncio
 import logging
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from time import perf_counter
 from typing import Literal
 from uuid import uuid4
@@ -61,7 +61,12 @@ from src.services.copilot.negotiation import (
     scan_and_propose_negotiations,
     subject_commitment_fingerprint,
 )
-from src.services.copilot.snapshot import SnapshotNotReadyError, canonical_sha256, capture_atomic_snapshot
+from src.services.copilot.snapshot import (
+    CapturedSnapshot,
+    SnapshotNotReadyError,
+    canonical_sha256,
+    capture_atomic_snapshot,
+)
 from src.services.errors import DomainError
 from src.services.runtime import StationRuntime, get_runtime, visit_of
 
@@ -820,12 +825,51 @@ def expire_overdue_proposals(rt: StationRuntime | None = None) -> list[ProposalR
     return repository.expire_overdue_negotiation_proposals(rt.simulator.now)
 
 
-def _sync_runtime_clock(rt: StationRuntime) -> None:
-    """Sync runtime clock outside rt.lock; fail closed if clock sync fails."""
-    try:
-        rt.sync_clock()
-    except Exception as exc:
-        raise DomainError(ErrorCode.COPILOT_NOT_READY, "Không thể đồng bộ đồng hồ trạm") from exc
+def _decision_now(rt: StationRuntime) -> datetime:
+    """Use the same minute boundary as advance_clock, even when read-driven stepping is paused."""
+    with rt._clock_lock:
+        station_now = rt.simulator.now
+        elapsed_minutes = (rt.clock() - station_now).total_seconds() // 60
+        return station_now + timedelta(minutes=max(0, elapsed_minutes))
+
+
+def _sync_runtime_clock(rt: StationRuntime, *, for_decision: bool = False) -> datetime:
+    """Advance outside the decision lock. Mutation callers need a current, unpaused station."""
+    with rt._clock_lock:
+        if for_decision and rt._read_clock_paused:
+            raise DomainError(ErrorCode.COPILOT_NOT_READY, "Đồng hồ trạm đang tạm dừng để xử lý sự kiện")
+        try:
+            rt.sync_clock()
+            return _decision_now(rt)
+        except Exception as exc:
+            raise DomainError(ErrorCode.COPILOT_NOT_READY, "Không thể đồng bộ đồng hồ trạm") from exc
+
+
+def _check_expiry(proposal: ProposalRecord, now: datetime) -> None:
+    if proposal.status == ProposalStatus.PROPOSED and now >= proposal.expires_at:
+        repository.expire_overdue_negotiation_proposals(now, booking_id=proposal.conflict.booking_id)
+        raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Đề xuất thương lượng đã hết hạn")
+
+
+def _snapshot_is_current(rt: StationRuntime, snapshot: CapturedSnapshot, now: datetime) -> bool:
+    """Check inside decision_lock, which prevents read-side changes while committing."""
+    envelope = snapshot.envelope
+    booking_ids = {b.booking_id for b in snapshot.known_bookings}
+    outbox = tuple(
+        event.event_id
+        for event in rt.inspect_ordinary_outbox()
+        if event.booking_id is None
+        or event.booking_id in booking_ids
+        or event.type in (EventType.CONNECTOR_FAULT, EventType.CONNECTOR_RESTORED)
+    )
+    return (
+        now == rt.simulator.now == envelope.as_of
+        and rt.booking_version == envelope.booking_version
+        and rt.simulator.kernel.state_version == envelope.state_version
+        and (rt.plan.version if rt.plan is not None else None) == envelope.plan_version
+        and outbox == tuple(event.event_id for event in snapshot.ordinary_outbox_events)
+        and tuple(sorted(rt.store.pending_approvals(), key=lambda item: item.approval_id)) == snapshot.pending_approvals
+    )
 
 
 def list_resident_proposals(
@@ -835,8 +879,8 @@ def list_resident_proposals(
     status: ProposalStatus | None = None,
 ) -> list[ResidentProposal]:
     rt = rt or get_runtime()
-    _sync_runtime_clock(rt)
-    repository.expire_overdue_negotiation_proposals(rt.simulator.now)
+    now = _sync_runtime_clock(rt)
+    repository.expire_overdue_negotiation_proposals(now)
     actor = ActorContext(actor_id=resident_id, station_id=rt.config.station_id, role=Role.RESIDENT)
     rows = repository.list_negotiation_proposals(owner_id=resident_id, station_id=rt.config.station_id, status=status)
     return [project_proposal_for_resident(row, actor) for row in rows]
@@ -849,8 +893,8 @@ def get_resident_proposal(
     rt: StationRuntime | None = None,
 ) -> ResidentProposal:
     rt = rt or get_runtime()
-    _sync_runtime_clock(rt)
-    repository.expire_overdue_negotiation_proposals(rt.simulator.now)
+    now = _sync_runtime_clock(rt)
+    repository.expire_overdue_negotiation_proposals(now)
     proposal = repository.get_negotiation_proposal(proposal_id)
     if (
         proposal is None
@@ -1199,7 +1243,7 @@ async def reject_proposal(
     rt = rt or get_runtime()
     station_id = rt.config.station_id
     await _ensure_reconciled(rt, station_id=station_id)
-    _sync_runtime_clock(rt)
+    _sync_runtime_clock(rt, for_decision=True)
 
     fingerprint = _request_fingerprint(
         station_id=station_id,
@@ -1215,7 +1259,7 @@ async def reject_proposal(
                 raise DomainError(ErrorCode.IDEMPOTENCY_MISMATCH, "Idempotency-Key đã dùng cho một yêu cầu khác")
             return _replay_decision(prior, rt, resident_id)
 
-    async with rt.booking_lock:
+    async with rt.booking_lock, rt.decision_lock():
         if idempotency_key:
             prior = repository.find_negotiation_consent_by_idempotency(resident_id, idempotency_key)
             if prior is not None:
@@ -1227,10 +1271,14 @@ async def reject_proposal(
         if proposal is None or proposal.conflict.owner_id != resident_id or proposal.conflict.station_id != station_id:
             raise _proposal_not_found()
 
-        now = rt.simulator.now
-        if proposal.status == ProposalStatus.PROPOSED and now >= proposal.expires_at:
-            repository.expire_overdue_negotiation_proposals(now, booking_id=proposal.conflict.booking_id)
-            raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Đề xuất thương lượng đã hết hạn")
+        now = _decision_now(rt)
+        _check_expiry(proposal, now)
+        if (
+            now != rt.simulator.now
+            or rt.has_pending_safety()
+            or proposal.conflict.booking_id in rt.safety_hold_booking_ids
+        ):
+            raise DomainError(ErrorCode.COPILOT_NOT_READY, "Trạm chưa sẵn sàng để ghi nhận quyết định")
         if proposal.status in (ProposalStatus.EXPIRED, ProposalStatus.SUPERSEDED):
             raise DomainError(ErrorCode.PROPOSAL_EXPIRED, f"Đề xuất đã ở trạng thái {proposal.status.value}")
         if proposal.status != ProposalStatus.PROPOSED:
@@ -1263,6 +1311,10 @@ async def reject_proposal(
             recorded_at=now,
             note=request.note,
         )
+        commit_now = _decision_now(rt)
+        _check_expiry(proposal, commit_now)
+        if commit_now != now:
+            raise DomainError(ErrorCode.COPILOT_NOT_READY, "Đồng hồ trạm đã tiến trong lúc ghi nhận quyết định")
         saved = repository.reject_negotiation_proposal(
             rejected, expected_version=request.proposal_version, consent=consent
         )
@@ -1364,11 +1416,7 @@ async def approve_proposal(
         raise _proposal_not_found()
 
     booking_id = proposal.conflict.booking_id
-    _sync_runtime_clock(rt)
-    now_check = rt.simulator.now
-    if proposal.status == ProposalStatus.PROPOSED and now_check >= proposal.expires_at:
-        repository.expire_overdue_negotiation_proposals(now_check, booking_id=booking_id)
-        raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Đề xuất thương lượng đã hết hạn")
+    _check_expiry(proposal, _sync_runtime_clock(rt, for_decision=True))
     if proposal.status in (ProposalStatus.EXPIRED, ProposalStatus.SUPERSEDED):
         raise DomainError(ErrorCode.PROPOSAL_EXPIRED, f"Đề xuất đã ở trạng thái {proposal.status.value}")
     if proposal.status != ProposalStatus.PROPOSED:
@@ -1405,9 +1453,10 @@ async def approve_proposal(
             raise DomainError(
                 ErrorCode.COPILOT_NOT_READY, "Trạm đang xử lý sự kiện an toàn — chưa thể áp dụng thay đổi"
             )
-        if rt.simulator.now >= proposal.expires_at:
-            repository.expire_overdue_negotiation_proposals(rt.simulator.now, booking_id=booking_id)
-            raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Đề xuất thương lượng đã hết hạn")
+        now = _sync_runtime_clock(rt, for_decision=True)
+        _check_expiry(proposal, now)
+        if now != rt.simulator.now or rt.has_pending_safety():
+            raise DomainError(ErrorCode.COPILOT_NOT_READY, "Chưa đồng bộ được trạng thái trạm để xác minh")
 
         bookings_now = rt.store.active_bookings()
         deadlines = tuple(b.request.deadline for b in bookings_now)
@@ -1432,9 +1481,10 @@ async def approve_proposal(
             or snap_subject.request.deadline != chosen.current.deadline
         ):
             raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Cam kết hiện tại của lịch sạc đã thay đổi")
-        if fresh_snap.envelope.as_of >= proposal.expires_at:
-            repository.expire_overdue_negotiation_proposals(fresh_snap.envelope.as_of, booking_id=booking_id)
-            raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Đề xuất thương lượng đã hết hạn")
+        now = _decision_now(rt)
+        _check_expiry(proposal, now)
+        if now != fresh_snap.envelope.as_of:
+            continue
 
         # Fresh paired baseline + chosen patch on identical T2 snapshot (never cached T1 evidence).
         def _live_busy() -> bool:
@@ -1455,6 +1505,7 @@ async def approve_proposal(
         except RuntimeError as exc:
             raise DomainError(ErrorCode.COPILOT_CAPACITY, "Hệ thống mô phỏng đang bận — vui lòng thử lại") from exc
 
+        _check_expiry(proposal, _sync_runtime_clock(rt, for_decision=True))
         if fresh_eval.option is None:
             reason = fresh_eval.rejection.value if fresh_eval.rejection else "rejected"
             raise DomainError(
@@ -1498,10 +1549,8 @@ async def approve_proposal(
                     or latest_prop.conflict.station_id != station_id
                 ):
                     raise _proposal_not_found()
-                now = rt.simulator.now
-                if latest_prop.status == ProposalStatus.PROPOSED and now >= latest_prop.expires_at:
-                    repository.expire_overdue_negotiation_proposals(now, booking_id=booking_id)
-                    raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Đề xuất đã hết hạn trước khi áp dụng")
+                now = _decision_now(rt)
+                _check_expiry(latest_prop, now)
                 if latest_prop.status in (ProposalStatus.EXPIRED, ProposalStatus.SUPERSEDED):
                     raise DomainError(ErrorCode.PROPOSAL_EXPIRED, f"Đề xuất đã ở trạng thái {latest_prop.status.value}")
                 if latest_prop.status != ProposalStatus.PROPOSED:
@@ -1540,9 +1589,7 @@ async def approve_proposal(
                 if (
                     live_booking.request != snap_subject.request
                     or live_booking.consent != snap_subject.consent
-                    or rt.booking_version != fresh_snap.envelope.booking_version
-                    or rt.simulator.kernel.state_version != fresh_snap.envelope.state_version
-                    or rt.simulator.now != fresh_snap.envelope.as_of
+                    or not _snapshot_is_current(rt, fresh_snap, now)
                 ):
                     continue  # Bounded retry on a fresh snapshot; never apply stale verification.
 
@@ -1603,6 +1650,10 @@ async def approve_proposal(
                 )
 
                 # Stage 1 (DB Tx1): PROPOSED -> APPROVED (recovery_required=True) + consent + pending revision.
+                commit_now = _decision_now(rt)
+                _check_expiry(latest_prop, commit_now)
+                if commit_now != now:
+                    continue
                 staged = repository.begin_negotiation_apply(
                     approved_proposal,
                     expected_version=request.proposal_version,

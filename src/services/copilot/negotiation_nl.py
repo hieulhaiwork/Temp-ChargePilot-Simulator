@@ -65,10 +65,14 @@ from src.services.copilot.negotiation import (
     run_negotiation_baseline,
 )
 from src.services.copilot.negotiation_lifecycle import (
+    _check_expiry,
+    _decision_now,
     _ensure_reconciled,
     _proposal_not_found,
+    _snapshot_is_current,
+    _sync_runtime_clock,
 )
-from src.services.copilot.snapshot import SnapshotNotReadyError, capture_atomic_snapshot
+from src.services.copilot.snapshot import CapturedSnapshot, SnapshotNotReadyError, capture_atomic_snapshot
 from src.services.errors import DomainError
 from src.services.llm import get_structured_llm
 from src.services.runtime import StationRuntime, get_runtime
@@ -133,6 +137,15 @@ _CLAUSE_QUESTION_RE = re.compile(
     re.I,
 )
 
+# A refusal must govern a concession verb/value in the same clause.
+# Negative bounds (e.g. "không quá", "không dưới") have their own positive bound grammar.
+_REFUSAL_PREFIX = (
+    r"(?:\b(?:không|chưa|đừng|từ\s*chối|reject|decline|don['’]?t|do\s+not|won['’]?t|will\s+not|cannot|can['’]?t|not|never)\s*"
+    r"(?:(?:thể|muốn|được(?:\s+phép)?|cho\s*phép|đồng\s*ý|chấp\s*nhận|"
+    r"agree|consent|accept|allow(?:ed)?|permit(?:ted)?|want)\s+){0,2}"
+    r"(?:(?:cho|với|việc|to|with)\s+){0,2})"
+)
+
 # Percentage expressions (C02/C02a: distinguish state observations, negated reductions, negated acceptance, min floor, and desired target).
 _STATE_OBSERVATION_SOC_RE = re.compile(
     r"(?:pin\s*(?:hiện\s*tại|hiện\s*giờ|đang(?:\s*ở|\s*còn)?|còn)|hiện\s*(?:tại|giờ)\s*(?:pin\s*)?(?:đang\s*)?(?:là|ở|còn)?|xe\s*đang\s*(?:ở|còn)?|current(?:ly)?\s*(?:at|soc)?)"
@@ -140,14 +153,14 @@ _STATE_OBSERVATION_SOC_RE = re.compile(
     re.I,
 )
 _NEGATED_SOC_REFUSE_RE = re.compile(
-    r"(?:không|chưa|đừng|từ\s*chối|reject|decline|don'?t|do\s+not)\s*"
-    r"(?:thể\s*|muốn\s*|được\s*)?(?:(?:đồng\s*ý|chấp\s*nhận)\s*)?(?:giảm|hạ|bớt)(?:\s*(?:mức\s*)?(?:pin|soc))?"
-    r"\s*(?:xuống|còn|về|tới|đến)?\s*(\d+(?:[.,]\d+)?)\s*(?:%|phần\s*trăm)",
+    _REFUSAL_PREFIX
+    + r"(?:(?:soc|target)\s+)?(?:giảm|hạ|bớt|reduce|reduction|lower|drop)(?:\s*(?:mức\s*)?(?:pin|soc|target))?"
+    r"\s*(?:xuống|còn|về|tới|đến|to)?\s*(\d+(?:[.,]\d+)?)\s*(?:%|phần\s*trăm)",
     re.I,
 )
 _NEGATED_SOC_ACCEPT_RE = re.compile(
     r"(?:(?:không|chưa|đừng|từ\s*chối|reject|decline|not|don'?t)\s*(?!dưới|thấp\s*hơn|ít\s*hơn|nhỏ\s*hơn|below|lower\s*than|less\s*than|quá|hơn)"
-    r"(?:thể\s*|muốn\s*|được\s*)?(?:chấp\s*nhận|đồng\s*ý|chọn|lấy|dùng|sạc|cần|đạt|được)(?:\s*(?:giảm|hạ|bớt))?(?:\s*(?:mức\s*)?(?:pin|soc))?"
+    r"(?:thể\s*|muốn\s*|được\s*)?(?:chấp\s*nhận|đồng\s*ý|chọn|lấy|dùng|sạc|cần|đạt|được(?:\s*phép)?|accept|agree|allow)\s*(?:(?:cho|với|to|with)\s*)?(?:\s*(?:giảm|hạ|bớt))?(?:\s*(?:mức\s*)?(?:pin|soc))?"
     r"\s*(?:xuống|còn|về|tới|đến|ở|là)?\s*(\d+(?:[.,]\d+)?)\s*(?:%|phần\s*trăm)"
     r"|(\d+(?:[.,]\d+)?)\s*(?:%|phần\s*trăm)\s*(?:là\s*)?(?:không\s*(?:được|chấp\s*nhận|đủ|ổn|ok)|thấp\s*quá|ít\s*quá|quá\s*(?:thấp|ít)))",
     re.I,
@@ -198,8 +211,9 @@ _OPT_SECOND_RE = re.compile(
 
 # Permission / refusal / time-role keywords
 _DEADLINE_REFUSE_RE = re.compile(
-    r"(?:(?:không|chưa|đừng|từ\s*chối|reject|decline|don'?t|do\s+not)\s*(?:thể\s*|muốn\s*|được\s*)?(?:(?:đồng\s*ý|chấp\s*nhận)\s*)?(?:đổi|dời|lùi|trễ|muộn|gia\s*hạn|kéo\s*dài)(?:\s*(?:nhất|giờ|hạn|thời\s*gian|lịch\s*lấy\s*xe))?"
-    r"|(?:không|chưa|đừng|từ\s*chối|reject|decline|don'?t|do\s+not)\s*(?:thể\s*|muốn\s*|được\s*)?(?:đồng\s*ý|chấp\s*nhận)\s*(?:muộn\s*nhất|trễ\s*nhất|chậm\s*nhất|tối\s*đa|chờ\s*thêm|đợi\s*thêm)"
+    r"(?:" + _REFUSAL_PREFIX + r"(?:(?:a|the)\s+)?(?:(?:deadline|time)\s+)?"
+    r"(?:đổi|dời|lùi|trễ|muộn|chậm|gia\s*hạn|kéo\s*dài|chờ\s*thêm|đợi\s*thêm|"
+    r"extend(?:ing)?|extension|delay(?:ing)?|postpone|later)\b"
     r"|giữ\s*(?:nguyên\s*)?(?:giờ|hạn)(?:\s*lấy\s*xe)?"
     r"|(?:đúng|cố\s*định)\s*\d{1,2}\s*(?::|h|giờ)"
     r"|\d{1,2}\s*(?::|h|giờ)(?:\s*\d{2})?\s*(?:không\s*đổi|cố\s*định|là\s*cứng|phải\s*lấy)"
@@ -222,7 +236,10 @@ _DEADLINE_SOFT_PREF_RE = re.compile(
     re.I,
 )
 _SOC_REFUSE_RE = re.compile(
-    r"(?:không\s*(?:thể\s*|muốn\s*)?(?:giảm|hạ|bớt)(?:\s*(?:mức\s*)?(?:pin|soc|%))?"
+    r"(?:"
+    + _REFUSAL_PREFIX
+    + r"(?:(?:a|the)\s+)?(?:(?:soc|target)\s+)?(?:giảm|hạ|bớt|reduce|reduction|lower|drop|decrease)\b"
+    r"(?!\s*(?:than|hơn|dưới|below))"
     r"|giữ\s*(?:nguyên\s*)?(?:mức\s*pin|\d+\s*%)"
     r"|phải\s*(?:đủ|đạt)\s*\d+\s*%"
     r"|không\s*(?:thay\s*)?đổi\s*(?:bất\s*cứ|mọi|gì|cam\s*kết)"
@@ -696,7 +713,7 @@ def _extract_raw_evidence(
     has_rejected_soc_value = bool(negated_accept_soc_spans)
 
     # Mask refused SOC clauses like "giữ nguyên 85%", "phải đủ 85%" so they are not treated as positive reductions.
-    refused_soc_clause_spans: list[tuple[int, int]] = [m.span() for m in _SOC_REFUSE_RE.finditer(text)]
+    refused_soc_clause_spans = [_clause_bounds(text, *m.span()) for m in _SOC_REFUSE_RE.finditer(text)]
 
     blocked_soc_spans = [
         *state_obs_soc_spans,
@@ -1480,6 +1497,43 @@ def _persist_proposal_update(
     return saved
 
 
+async def _refresh_counter_offer(
+    rt: StationRuntime,
+    proposal: ProposalRecord,
+    *,
+    snapshot: CapturedSnapshot | None = None,
+    options: tuple[ConcessionOption, ...] | None = None,
+    reason: str = "",
+) -> tuple[ProposalRecord, datetime]:
+    """Revalidate the proposal after asynchronous work and persist options under the same locks."""
+    _sync_runtime_clock(rt, for_decision=True)
+    async with rt.booking_lock, rt.decision_lock():
+        now = _decision_now(rt)
+        latest = repository.get_negotiation_proposal(proposal.proposal_id)
+        if latest is None:
+            raise _proposal_not_found()
+        _check_expiry(latest, now)
+        if latest.status != ProposalStatus.PROPOSED or latest.version != proposal.version:
+            raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Đề xuất đã thay đổi trạng thái — vui lòng tải lại")
+        if (
+            now != rt.simulator.now
+            or rt.has_pending_safety()
+            or latest.conflict.booking_id in rt.safety_hold_booking_ids
+            or rt.negotiation_recovery_blocked
+            or rt.unresolved_negotiation_applies
+        ):
+            raise DomainError(ErrorCode.COPILOT_NOT_READY, "Trạm chưa sẵn sàng để cập nhật đề xuất")
+        if snapshot is not None and not _snapshot_is_current(rt, snapshot, now):
+            raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Trạng thái trạm đã thay đổi — vui lòng kiểm chứng lại")
+        if options is not None:
+            commit_now = _decision_now(rt)
+            _check_expiry(latest, commit_now)
+            if commit_now != now:
+                raise DomainError(ErrorCode.COPILOT_NOT_READY, "Đồng hồ trạm đã tiến trước khi cập nhật đề xuất")
+            latest = _persist_proposal_update(latest, options=options, now=now, reason=reason)
+        return latest, now
+
+
 async def submit_counter_offer(
     proposal_id: str,
     request: NegotiationCounterOfferRequest,
@@ -1498,20 +1552,15 @@ async def submit_counter_offer(
     timezone_name = rt.config.timezone
     actor = ActorContext(actor_id=resident_id, station_id=station_id, role=Role.RESIDENT)
 
-    from src.services.copilot import negotiation_lifecycle
-
     await _ensure_reconciled(rt, station_id=station_id)
-    negotiation_lifecycle._sync_runtime_clock(rt)
+    now = _sync_runtime_clock(rt, for_decision=True)
 
     proposal = repository.get_negotiation_proposal(proposal_id)
     if proposal is None or proposal.conflict.owner_id != resident_id or proposal.conflict.station_id != station_id:
         raise _proposal_not_found()
 
     booking_id = proposal.conflict.booking_id
-    now = rt.simulator.now
-    if proposal.status == ProposalStatus.PROPOSED and now >= proposal.expires_at:
-        repository.expire_overdue_negotiation_proposals(now, booking_id=booking_id)
-        raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Đề xuất thương lượng đã hết hạn")
+    _check_expiry(proposal, now)
     if proposal.status in (ProposalStatus.EXPIRED, ProposalStatus.SUPERSEDED):
         raise DomainError(ErrorCode.PROPOSAL_EXPIRED, f"Đề xuất đã ở trạng thái {proposal.status.value}")
     if proposal.status != ProposalStatus.PROPOSED:
@@ -1519,7 +1568,7 @@ async def submit_counter_offer(
     if proposal.version != request.proposal_version:
         raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Phiên bản đề xuất không khớp — vui lòng tải lại")
 
-    if rt.has_pending_safety() or booking_id in rt.safety_hold_booking_ids:
+    if now != rt.simulator.now or rt.has_pending_safety() or booking_id in rt.safety_hold_booking_ids:
         raise DomainError(
             ErrorCode.COPILOT_NOT_READY, "Trạm đang xử lý sự kiện an toàn — chưa thể mô phỏng phương án mới"
         )
@@ -1552,6 +1601,7 @@ async def submit_counter_offer(
                 llm_parser=llm_parser,
             )
         except _LlmParserUnavailableError:
+            proposal, now = await _refresh_counter_offer(rt, proposal)
             card = _project_card(proposal, actor, now)
             fallback_parsed = _ungrounded_clarify(
                 "Trợ lý ngôn ngữ tạm thời không khả dụng. Vui lòng chọn phương án có sẵn hoặc nhập biểu mẫu có cấu trúc."
@@ -1570,6 +1620,8 @@ async def submit_counter_offer(
         parsed = _validate_and_harden_parsed(
             request.structured, proposal, timezone=timezone_name, raw_message=None, station_now=now
         )
+
+    proposal, now = await _refresh_counter_offer(rt, proposal)
 
     # 2. Apply preference invalidation ONLY from grounded binding preferences (C06/C01).
     invalidated_options, invalidated_ids = _apply_preference_invalidation(proposal.options, parsed)
@@ -1623,8 +1675,8 @@ async def submit_counter_offer(
     ):
         active_prop = proposal
         if invalidated_ids:
-            active_prop = _persist_proposal_update(
-                proposal, options=invalidated_options, now=now, reason="preferences_invalidated_options"
+            active_prop, now = await _refresh_counter_offer(
+                rt, proposal, options=invalidated_options, reason="preferences_invalidated_options"
             )
         card = _project_card(active_prop, actor, now)
         question = parsed.question or "Vui lòng nêu rõ mức pin (%) hoặc giờ lấy xe (HH:MM) bạn mong muốn."
@@ -1648,8 +1700,8 @@ async def submit_counter_offer(
     if required_h > cfg.horizon_limit_minutes:
         active_prop = proposal
         if invalidated_ids:
-            active_prop = _persist_proposal_update(
-                proposal, options=invalidated_options, now=now, reason="preferences_invalidated_options"
+            active_prop, now = await _refresh_counter_offer(
+                rt, proposal, options=invalidated_options, reason="preferences_invalidated_options"
             )
         card = _project_card(active_prop, actor, now)
         return ResidentCounterOfferResult(
@@ -1669,6 +1721,11 @@ async def submit_counter_offer(
         raise DomainError(
             ErrorCode.COPILOT_NOT_READY, f"Trạm chưa sẵn sàng để mô phỏng phương án đề xuất ({exc.reason.value})"
         ) from exc
+
+    now = _decision_now(rt)
+    _check_expiry(proposal, now)
+    if now != fresh_snap.envelope.as_of:
+        raise DomainError(ErrorCode.COPILOT_NOT_READY, "Đồng hồ trạm đã tiến trong lúc chụp dữ liệu")
 
     def _live_busy() -> bool:
         return rt.lock.locked() or rt.has_pending_safety()
@@ -1690,14 +1747,15 @@ async def submit_counter_offer(
         raise DomainError(ErrorCode.COPILOT_CAPACITY, "Hệ thống mô phỏng đang bận — vui lòng thử lại") from exc
 
     rollouts = 1 if evaluation.simulated else 0
-    now_after = rt.simulator.now
 
     if evaluation.option is None:
-        active_prop = proposal
-        if invalidated_ids:
-            active_prop = _persist_proposal_update(
-                proposal, options=invalidated_options, now=now_after, reason="preferences_invalidated_options"
-            )
+        active_prop, now_after = await _refresh_counter_offer(
+            rt,
+            proposal,
+            snapshot=fresh_snap,
+            options=invalidated_options if invalidated_ids else None,
+            reason="preferences_invalidated_options",
+        )
         card = _project_card(active_prop, actor, now_after)
         reason = evaluation.rejection or CandidateRejection.SUBJECT_MISS
         return ResidentCounterOfferResult(
@@ -1714,10 +1772,11 @@ async def submit_counter_offer(
     # Verified counter-offer option -> merge into proposal.options, bump version via atomic CAS!
     new_opt = evaluation.option
     merged_options = (*(opt for opt in invalidated_options if opt.option_id != new_opt.option_id), new_opt)
-    saved_prop = _persist_proposal_update(
+    saved_prop, now_after = await _refresh_counter_offer(
+        rt,
         proposal,
+        snapshot=fresh_snap,
         options=merged_options,
-        now=now_after,
         reason="counter_offer_verified",
     )
     card = _project_card(saved_prop, actor, now_after)

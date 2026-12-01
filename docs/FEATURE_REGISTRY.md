@@ -107,6 +107,12 @@ Ba hệ mã đang tồn tại song song:
 
 ## 2. Registry chức năng
 
+
+> **Hotfix V2, 01/12, candidate 4ef8370 + diff.** Xác nhận đặt lịch qua chat dùng mã của đúng thẻ. Lịch đã huỷ giữ khoá
+> chống xử lý lặp. Candidate hiện có AI-1 G0–G4 và hồ sơ demo cô lập để kiểm chứng tự tạo đề xuất. Cư dân vẫn phải xác
+> nhận tường minh. G5 và vận hành public tiếp tục hoãn. Bằng chứng của lượt này được lưu theo Gate ở
+> [báo cáo Hotfix V2](handoff/HOTFIX_V2_IMPLEMENTATION_REPORT.md). Các dòng quyết định lịch sử thuộc mốc của chúng.
+
 | ID | Chức năng (dễ hiểu) | Ưu tiên PRD | Trạng thái | Mức bằng chứng | Rủi ro / giới hạn chính |
 |---|---|---|---|---|---|
 | **F1** | Cư dân gửi yêu cầu sạc (form hoặc chat), hệ thống tính điện cần nạp | Must | MỘT PHẦN | Tested (`MOCK` LLM) | Chưa từng chạy với LLM thật; FR4a (nói mục đích chuyến đi) chưa có code |

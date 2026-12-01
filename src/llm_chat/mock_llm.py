@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from src.llm_chat.schemas import AgentDecision, FinalAnswer
 from src.llm_chat.state import AgentState
+from src.models.charging import ChargeRequest
 from src.services import catalog
 
 _PCT_RE = re.compile(r"(\d{1,3})\s*%")
@@ -462,6 +463,7 @@ async def mock_reason(state: AgentState) -> AgentDecision:
         )
 
     missing = _missing_fields(draft)
+    request_args = {key: value for key, value in draft.items() if key in ChargeRequest.model_fields}
 
     # 6. Chốt lịch (RISKY → HITL màn S3)
     if any(k in low for k in ("chốt", "xác nhận", "đặt lịch này", "confirm", "book")) and not missing:
@@ -469,7 +471,7 @@ async def mock_reason(state: AgentState) -> AgentDecision:
             thought="Cư dân yêu cầu chốt lịch → gọi confirm_booking (chờ xác nhận HITL ở màn S3).",
             action="tool",
             tool_name="confirm_booking",
-            tool_args={"request": draft},
+            tool_args={"request": request_args},
             enough_data=True,
             draft_request=draft,
         )
@@ -491,7 +493,7 @@ async def mock_reason(state: AgentState) -> AgentDecision:
             thought="Đã đủ 6 trường yêu cầu sạc → gọi propose_charging_plan.",
             action="tool",
             tool_name="propose_charging_plan",
-            tool_args={"request": draft},
+            tool_args={"request": request_args},
             enough_data=True,
             draft_request=draft,
         )
@@ -665,9 +667,9 @@ async def mock_generate(state: AgentState, partial: bool = False) -> FinalAnswer
             used_tools=used_tools,
         )
 
-    if tool_name == "explain_schedule" and isinstance(data, list):
+    if tool_name == "explain_schedule" and isinstance(data, dict):
         return FinalAnswer(
-            answer=" ".join(str(item) for item in data),
+            answer=" ".join(data.get("reasons", [])),
             confidence=0.95,
             used_tools=used_tools,
         )

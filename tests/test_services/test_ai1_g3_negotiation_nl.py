@@ -1676,3 +1676,103 @@ async def test_ai1_08_and_seam_03_exact_proposal_id_and_tool_description(clean_d
     )
     assert reply.status == "not_found"
     assert reply.proposal is None
+
+
+@pytest.mark.parametrize(
+    ("message", "axis"),
+    [
+        ("Tôi không đồng ý cho lùi tới 07:30", "deadline"),
+        ("Không được phép lùi tới 07:30", "deadline"),
+        ("Tôi không đồng ý với việc lùi tới 07:30", "deadline"),
+        ("I do not agree to extend the deadline until 07:30", "deadline"),
+        ("I won't allow dời giờ tới 07:30", "deadline"),
+        ("Không được phép giảm pin xuống 75%", "soc"),
+        ("I do not consent to reduce the target to 75%", "soc"),
+        ("Tôi không đồng ý cho reduce SOC to 75%", "soc"),
+    ],
+)
+async def test_refusal_clause_cannot_become_consent_even_with_llm(message, axis):
+    now = datetime(2026, 12, 1, 21, 30, tzinfo=VN)
+    baseline = now + timedelta(hours=9)
+    proposal = _synthetic_proposal(station_now=now, current_deadline=baseline)
+
+    async def ungrounded_model(*_):
+        return ResidentCounterOffer(
+            intent=CounterOfferIntent.COUNTER_OFFER,
+            latest_deadline=baseline + timedelta(hours=1) if axis == "deadline" else None,
+            allow_deadline_extension=True if axis == "deadline" else None,
+            desired_target_soc_pct=75 if axis == "soc" else None,
+            allow_target_soc_reduction=True if axis == "soc" else None,
+        )
+
+    offline = deterministic_parse_counter_offer(message, proposal, station_now=now, timezone=str(VN))
+    grounded = await negotiation_nl.parse_resident_counter_offer(
+        message,
+        proposal,
+        station_now=now,
+        timezone=str(VN),
+        llm_parser=ungrounded_model,
+    )
+    for parsed in (offline, grounded):
+        assert parsed.allow_deadline_extension is not True
+        assert parsed.allow_target_soc_reduction is not True
+        assert parsed.intent != CounterOfferIntent.APPROVE_EXISTING_OPTION
+
+
+@pytest.mark.parametrize("stage", ["parsing", "rollout"])
+async def test_counter_offer_expiring_during_work_cannot_persist_preferences(clean_db, monkeypatch, stage):
+    rt = _db_runtime()
+    subject = _add_db_booking(rt, "ttl-counter", hours=200 / 60, target_soc=80)
+    await _replan(rt)
+    coordinator = NegotiationCoordinator()
+    try:
+        scan = await coordinator.run_scan(rt, subject.booking_id)
+    finally:
+        await coordinator.close()
+    proposal = scan.proposal
+    assert proposal is not None and proposal.options
+    fake_now = rt.simulator.now
+    monkeypatch.setattr(rt, "clock", lambda: fake_now)
+
+    async def delayed_parser(*args, **kwargs):
+        nonlocal fake_now
+        fake_now = proposal.expires_at + timedelta(minutes=1)
+        return ResidentCounterOffer(
+            intent=CounterOfferIntent.AMBIGUOUS,
+            allow_deadline_extension=False,
+            requires_clarification=True,
+        )
+
+    if stage == "parsing":
+        monkeypatch.setattr(negotiation_nl, "parse_resident_counter_offer", delayed_parser)
+        request = NegotiationCounterOfferRequest(proposal_version=proposal.version, message="Giữ nguyên giờ")
+    else:
+        evaluate = negotiation_nl.evaluate_counter_offer
+
+        async def delayed_rollout(*args, **kwargs):
+            nonlocal fake_now
+            result = await evaluate(*args, **kwargs)
+            assert result.simulated
+            fake_now = proposal.expires_at + timedelta(minutes=1)
+            return result
+
+        monkeypatch.setattr(negotiation_nl, "evaluate_counter_offer", delayed_rollout)
+        request = NegotiationCounterOfferRequest(
+            proposal_version=proposal.version,
+            structured=ResidentCounterOffer(
+                intent=CounterOfferIntent.COUNTER_OFFER,
+                latest_deadline=subject.request.deadline + timedelta(minutes=30),
+                allow_deadline_extension=True,
+            ),
+        )
+    with pytest.raises(DomainError) as exc:
+        await submit_counter_offer(
+            proposal.proposal_id,
+            request,
+            subject.resident_id,
+            rt=rt,
+        )
+    assert exc.value.code == ErrorCode.PROPOSAL_EXPIRED
+    saved = repository.get_negotiation_proposal(proposal.proposal_id)
+    assert saved.status == ProposalStatus.EXPIRED and saved.version == proposal.version
+    assert saved.options == proposal.options

@@ -88,6 +88,8 @@ vẫn ghi nhận trạng thái của lượt 25/11.
 
 ### 1.2 Kế hoạch và phạm vi đã được duyệt
 
+**01/12 — Hotfix V2.** Project Owner giao thực thi các Gate A–D trong [chỉ thị Hotfix V2](CHARGEPILOT_CODEX_HOTFIX_V2_PROMPT.md) theo [review Tech Lead](CHARGEPILOT_HOTFIX_REACCEPTANCE.md). Phạm vi gồm xác nhận đặt lịch, idempotency, TTL và NL AI-1, lỗi và grounding chat, receipt Guard, quota, profile demo và kiểm chứng. Bảo toàn H1/H2, optimizer, vật lý, G4 và mặc định G5.
+
 **Phạm vi lượt AI-1 ngày 30/11 (Gate D / G4 — Evaluation, Benchmark & Ablation).** Sau khi Tech Lead ký **PASS** Gate C (`AI1_G3_V2_ACCEPTANCE_REVIEW.md` §6, GO G4 ngay lập tức): triển khai bộ đánh giá tái lập `eval/ai1/run_g4_eval.py`, bộ blind NL holdout 40 câu độc lập đóng băng hash trước khi chạy (`eval/datasets/negotiation_nl_blind_holdout.jsonl`), báo cáo khoa học `docs/ai1/AI1_G4_EVALUATION_REPORT.md` và bộ kiểm thử tự động `tests/test_services/test_ai1_g4_evaluation.py`. Đóng băng hoàn toàn mã production G0–G3, G2 approval, Optimizer, Unified Core, Global Guard, AI-4, Frontend, OpenAPI và `config/negotiation.yaml` (`auto_trigger_enabled: false`); lưu raw JSON trong vùng gitignored `eval/results/ai1/`; giữ hoãn G5; không tự commit/push/merge.
 
 **Phạm vi lượt AI-1 ngày 30/11 (Gate C / G3 Remediation V2 — C01a/C02a/C03a).** Theo [AI1_G3_V1_REACCEPTANCE_REVIEW.md](../ai1/AI1_G3_V1_REACCEPTANCE_REVIEW.md) (G0/G1, G2/B01b, C01–C03 gốc đã PASS; chỉ còn 3 mục hẹp C01a, C02a, C03a): chỉ sửa duy nhất `src/services/copilot/negotiation_nl.py` + regression tests (`tests/test_services/test_ai1_g3_negotiation_nl.py`) + `HANDOFF.md`. Giữ nguyên 0 thay đổi trên G2 (`negotiation_lifecycle.py`), Frontend, OpenAPI, Optimizer, Guard, Unified Core, AI-4, `auto_trigger_enabled: false`; dừng lại chờ Tech Lead nghiệm thu lại Gate C trước khi sang Gate 4 (không tự commit/push/merge).
@@ -137,6 +139,8 @@ tạo tài liệu song song thay vì sửa tài liệu cũ.
 Đề xuất đồng bộ PRD/ADR-015 chờ nhóm duyệt. Dừng trước G6B. [Master Plan](../ai4/AI-4_MASTER_IMPLEMENTATION_PLAN.md)
 
 ### 1.3 Task Phase 1
+
+**Hotfix V2 (01/12, Codex): ĐANG LÀM.** Gate A PASS cục bộ với 174 test, Gate B PASS cục bộ với 100 test. Demo API PASS 5 test. Đang đối chiếu run cuối và build frontend.
 
 **AI-1 Gate D / G4 — Evaluation, Benchmark & Ablation (30/11, Antigravity — Senior Implementation Engineer).** **HANDOFF_READY (tự kiểm chứng đầy đủ · dừng lại chờ Tech Lead nghiệm thu Gate D; giữ hoãn G5).**
 - **Paired Ablation (`B0` / `B1` / `B1+` / `B2`) trên simulator thật (`eval/ai1/run_g4_eval.py`):** 12 kịch bản cố định seed/arrivals/events/chính sách chấp nhận mô phỏng tất định (9 xung đột + 3 kiểm soát thường; phủ cả `SIM_M3a`, `SIM_B0`, `SIM_M3b`; gồm sụt nguồn `106→45 kW`, lỗi cổng `DC-01-2`, sàn bất khả thi `S07`, từ chối tất cả `S08`, và trôi trạng thái ngoại sinh `106→12 kW` trước duyệt `S09`) × 4 nhánh = **48 lượt chạy đầy đủ, 0 hàng bị bỏ qua**:
@@ -371,6 +375,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.8 Trạng thái Git
 
+**Hotfix V2 (01/12):** Base `4ef837044ddbe496a97ad02d15c11d66f8b9fb5c`, worktree riêng `review/develop-fix-bug-ai` theo dõi `origin/develop-fix-bug-ai`. Checkpoint AI-1 cũ là sai lệch RECOVERABLE của nhánh. Git diff đầu vào trống, hai tài liệu Hotfix V2 chưa theo dõi là đầu vào MINOR.
+
 **AI-1 Gate D / G4 — Evaluation, Benchmark & Ablation (30/11, Antigravity).** Sai lệch đầu vào phân loại MINOR (`docs/ai1/AI1_G3_V2_ACCEPTANCE_REVIEW.md` mới có mặt). Nhánh giữ nguyên `feature/ai-1-integration` tại HEAD `8e62f8e` (không commit/push/merge). Phạm vi bổ sung Gate D chỉ gồm 5 tệp mới + cập nhật `HANDOFF.md`:
 - **Tạo mới (G4):** `eval/datasets/negotiation_nl_blind_holdout.jsonl` (`sha256=ee252ceb0a783609a7ea9d22e8733d04896ff55a6e9bc999de3945a5184b6c47`), `eval/ai1/__init__.py`, `eval/ai1/run_g4_eval.py`, `docs/ai1/AI1_G4_EVALUATION_REPORT.md`, `tests/test_services/test_ai1_g4_evaluation.py`.
 - **Raw output (gitignored):** `eval/results/ai1/g4_latest/g4_summary.json` (không track bởi Git).
@@ -436,6 +442,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.9 Agent và khoá chỉnh sửa
 
+**Hotfix V2:** Codex nhận khoá sửa trong phạm vi Gate A–D tại 2026-12-01T20:39+07:00 trên `4ef8370`.
+
 **AI-1 Gate D / G4 — Evaluation, Benchmark & Ablation (30/11, Antigravity — Senior Implementation Engineer).** Nhận khoá lúc 22:20 +07 trên `feature/ai-1-integration` (`8e62f8e` + working tree G0/G1/G2/G3 đã PASS Gate A/B/C) theo `docs/ai1/AI1_G3_V2_ACCEPTANCE_REVIEW.md` và `docs/ai1/AI1_CODEX_IMPLEMENTATION_PLAN.md` Pha D. Đã hoàn tất harness đối chứng ghép cặp 48 lượt chạy (`B0`/`B1`/`B1+`/`B2`), bộ blind NL holdout 40 câu khóa hash trước khi chạy (`40/40` offline, Live LLM `NOT_RUN`), 2 luồng tích hợp đầu-cuối, benchmark độ trễ/overhead, báo cáo khoa học `docs/ai1/AI1_G4_EVALUATION_REPORT.md`, 7 test tự động G4, toàn bộ cổng kiểm chứng sạch (`1.139 passed, 8 skipped, 0 failed` trên clean export, 75/75 FE Vitest, FE lint/typecheck/build, ruff 267 file, OpenAPI, docs, offline eval 55/55) và **đã nhả khoá** ở trạng thái `HANDOFF_READY` (23:03 +07) để dừng lại chờ Tech Lead nghiệm thu Gate D. Không sửa `src/**`/`frontend/**`/`config/negotiation.yaml` (`auto_trigger_enabled: false`); giữ hoãn G5; không tự commit/push/merge.
 
 **AI-1 Gate C / G3 Remediation V2 — C01a/C02a/C03a (30/11, Antigravity — Senior Implementation Engineer).** Nhận khoá lúc 21:46 +07 trên `feature/ai-1-integration` (`8e62f8e` + working tree G0/G1/G2/G3 V1) để vá nốt đúng 3 mục hẹp C01a, C02a, C03a theo `docs/ai1/AI1_G3_V1_REACCEPTANCE_REVIEW.md`. Đã hoàn tất RED→GREEN (4/4 RED → 20/20 G3 PASS), toàn bộ cổng kiểm chứng sạch (`1.132 passed, 8 skipped, 0 failed` trên clean export, 75/75 FE Vitest, FE lint/typecheck/build, ruff, OpenAPI, docs, offline eval 55/55) và **đã nhả khoá** ở trạng thái `HANDOFF_READY` (21:56 +07) để chờ Tech Lead nghiệm thu lại Gate C trước khi sang Gate 4. Chỉ sửa `negotiation_nl.py` + test + `HANDOFF.md`; giữ `auto_trigger_enabled: false`, chưa bắt đầu G4/G5.
@@ -491,6 +499,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.10 Việc Agent tiếp theo cần làm
 
+**Hotfix V2:** Codex kiểm chứng đường lỗi chat, grounding, biên nhận Guard, quota và profile demo, rồi chạy toàn bộ Gate D.
+
 **AI-1 (sau Gate D / G4 — Evaluation, Benchmark & Ablation, 30/11).** Antigravity đã hoàn tất toàn bộ Pha D (G4), xuất báo cáo khoa học `docs/ai1/AI1_G4_EVALUATION_REPORT.md`, nhả khoá (`HANDOFF_READY`) và **dừng lại chờ Tech Lead nghiệm thu Gate D** (không tự commit/push/merge, không bật `auto_trigger_enabled`, giữ hoãn G5). Bước tiếp theo: (1) Tech Lead / Independent Reviewer tái chạy `.simulator/bin/python eval/ai1/run_g4_eval.py --out eval/results/ai1/g4_latest` để đối chiếu độc lập số liệu 48 lượt ablation, SHA-256 blind holdout `ee252ceb...`, Demo 1 & Demo 2, và tùy chọn chạy live LLM smoke nếu môi trường có API key thật; (2) sau khi Tech Lead ký PASS Gate D, chờ quyết định của Project Owner/Human về việc commit/PR tích hợp G0–G4, cân nhắc bật `auto_trigger_enabled` ở bước vận hành riêng, hoặc lập kế hoạch G5 (hiện vẫn hoãn).
 
 **AI-1 (sau Gate C Remediation V2 — C01a/C02a/C03a, 30/11).** Antigravity đã đóng nốt C01a/C02a/C03a, nhả khoá (`HANDOFF_READY`) và **dừng lại chờ Tech Lead nghiệm thu lại Gate C** (không bắt đầu G4, không commit/push/merge). Bước tiếp theo: (1) Tech Lead / Independent Reviewer tái kiểm chứng C01a/C02a/C03a trên SQLite & PostgreSQL 16.2 để ký PASS chính thức Gate C; (2) sau khi Gate C PASS chính thức mới triển khai Pha D (**G4** — benchmark ablation `B0`/`B1`/`B1+`/`B2`, đo latency/overhead và đánh giá blind holdout NL tách riêng offline vs live LLM); (3) **G5** tiếp tục hoãn và `auto_trigger_enabled` giữ `false`.
@@ -521,6 +531,14 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
    (chỉ kế hoạch, implementation chưa duyệt).
 
 ### 1.11 Nhật ký checkpoint
+
+- **01/12, Codex, 4ef8370.** Đã ghi [báo cáo Hotfix V2](HOTFIX_V2_IMPLEMENTATION_REPORT.md) cùng bằng chứng Gate A/B, demo API và các bước kiểm cuối.
+
+- **01/12, Codex, `4ef8370`.** Gate B: 100 test G2/G3/G4 và negotiation PASS trong 96,31 giây.
+
+- **01/12, Codex, `4ef8370`.** Gate A: base có 3 RED và 7 probe tái hiện. Candidate có 174 test backend và 2 test giao diện PASS.
+
+- **01/12, Codex, `4ef8370`.** Đối chiếu worktree riêng và hai tài liệu đầu vào, nhận khoá Hotfix V2.
 
 **30/11 (vòng 7 — Gate D / G4: Evaluation, Benchmark & Ablation), Antigravity (Senior Implementation Engineer).** Tiếp nhận `AI1_G3_V2_ACCEPTANCE_REVIEW.md` (Gate C PASS, GO G4). Tạo và đóng băng hash bộ blind NL holdout 40 câu độc lập `eval/datasets/negotiation_nl_blind_holdout.jsonl` (`sha256=ee252ceb0a783609a7ea9d22e8733d04896ff55a6e9bc999de3945a5184b6c47`, 0 trùng lặp bộ regression 25 câu) trước khi đánh giá; xây harness tái lập `eval/ai1/run_g4_eval.py` (12 kịch bản × 4 nhánh `B0`/`B1`/`B1+`/`B2` = 48 lượt chạy đầy đủ trên simulator thật, phủ `SIM_M3a`/`SIM_B0`/`SIM_M3b`, 0 hàng bỏ qua; Demo 1 power-drop `106→45 kW` + AI-4 WHY + AI-1 + G2 + Guard + Dual-SLA; Demo 2 infeasible `0` rollout + external FR8 drift fail-closed `proposal_expired`; benchmark latency & live control-loop overhead); viết báo cáo khoa học `docs/ai1/AI1_G4_EVALUATION_REPORT.md` và 7 test tự động `tests/test_services/test_ai1_g4_evaluation.py`. Kết quả thực đo: Original SLA bất biến `16/25 (64,0%)` cả 4 nhánh; Effective SLA `B0 16/25 → B1 18/25 → B1+ 22/25 == B2 22/25 (88,0%)`; Oracle `P=100%/R=100%`; `0` safety/peer/privacy violations; blind NL holdout `40/40 (100,0%)` offline / `NOT_RUN` live LLM; live loop overhead `+9,20 ms` p50 / `+17,00 ms` p95. Toàn bộ cổng kiểm chứng sạch đạt (`scipy 1.18.1` / `HiGHS 1.12.0`): **1.139 passed, 8 skipped, 0 failed** (`238,00 s`) trên clean export, 75/75 FE Vitest, FE lint/typecheck/build, ruff (267 file), OpenAPI, docs, offline eval 55/55; `0` byte sửa đổi trên mã production G0–G3/Optimizer/Guard/AI-4/FE/`config/negotiation.yaml` (`auto_trigger_enabled: false`). **HANDOFF_READY**, đã nhả khoá và dừng lại chờ Tech Lead nghiệm thu Gate D (G5 giữ hoãn).
 

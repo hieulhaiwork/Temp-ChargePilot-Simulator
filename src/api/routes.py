@@ -26,17 +26,25 @@ from fastapi import APIRouter, HTTPException, Path, Request, Response, status
 from fastapi.responses import StreamingResponse
 from langgraph.types import Command
 from openai import OpenAIError
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from starlette.types import Receive, Scope, Send
 
 from src.api.deps import CurrentUser, ResidentUser
 from src.config import get_settings
-from src.llm_chat.graph import BLOCKED_BY_HUMAN, CONFIRM_TOOL_NAME, TOOL_ERROR_PREFIX, ChatContext, agent
+from src.llm_chat.graph import (
+    BLOCKED_BY_HUMAN,
+    CONFIRM_TOOL_NAME,
+    TOOL_ERROR_PREFIX,
+    ChatContext,
+    GuardrailViolation,
+    agent,
+    check_booking_confirmation,
+)
 from src.models.api import ErrorCode, UserProfile
 from src.models.charging import ChargeRequest, ScheduleProposal
 from src.models.control import Role
 from src.models.copilot_integration import JobReply
-from src.models.schemas import ChatRequest, ChatResponse, TranscribeRequest, TranscribeResponse
+from src.models.schemas import ChatRequest, ChatResponse, PendingChatAction, TranscribeRequest, TranscribeResponse
 from src.services import catalog, charging_service, speech
 from src.services.errors import DomainError
 from src.services.llm import describe_provider
@@ -162,6 +170,8 @@ def _confirmation_text(proposal: ScheduleProposal | None, timezone: str) -> str:
 
 def _to_chat_response(result: dict, session_id: str) -> ChatResponse:
     # Cả /chat lẫn PATCH /chat/sessions/{session_id} đều có thể dừng ở interrupt (hành động rủi ro kế tiếp).
+    if error := result.get("booking_error"):
+        raise DomainError(ErrorCode(error["code"]), error["detail"])
     if "__interrupt__" in result:
         interrupts = result["__interrupt__"]
         payload = getattr(interrupts[0], "value", interrupts[0])
@@ -181,7 +191,9 @@ def _to_chat_response(result: dict, session_id: str) -> ChatResponse:
             status="needs_confirmation",
             proposal=proposal,
             request=_request_from(structured),
-            pending={"tool": structured.get("tool"), "args": structured.get("args")} if structured else None,
+            pending=PendingChatAction(tool=tool_name, args=structured["args"], quote_id=structured.get("quote_id"))
+            if tool_name
+            else None,
             draft=_public_draft(result.get("draft_request")),
         )
     trace = result.get("tool_trace", [])
@@ -231,19 +243,24 @@ async def _abort_turn_state(config: dict) -> None:
         logger.debug("chat — skip abort state cleanup", exc_info=True)
 
 
+_EXPECTED_CHAT_ERRORS = (OpenAIError, TimeoutError, ValueError, GuardrailViolation)
+
+
+def _chat_failure(exc: Exception) -> DomainError:
+    logger.warning("Chat turn failed error_type=%s", type(exc).__name__)
+    return DomainError(
+        ErrorCode.LLM_UNAVAILABLE, "Trợ lý tạm thời không xử lý được phản hồi. Bạn có thể đặt lịch bằng biểu mẫu."
+    )
+
+
 async def _invoke(payload: dict | Command, context: ChatContext) -> dict:
     config = _config(context)
     try:
         async with asyncio.timeout(CHAT_STREAM_TIMEOUT_SECONDS):
             return await agent.ainvoke(payload, config=config, context=context)
-    except (OpenAIError, TimeoutError) as exc:
+    except _EXPECTED_CHAT_ERRORS as exc:
         await _abort_turn_state(config)
-        logger.error(
-            "FAILED chat — nhà cung cấp LLM lỗi: %s (%s)", type(exc).__name__, getattr(exc, "status_code", "-")
-        )
-        raise DomainError(
-            ErrorCode.LLM_UNAVAILABLE, "Trợ lý tạm thời không dùng được. Bạn có thể đặt lịch bằng form."
-        ) from exc
+        raise _chat_failure(exc) from exc
     except BaseException:
         await _abort_turn_state(config)
         raise
@@ -257,13 +274,6 @@ async def chat(request: ChatRequest, user: CurrentUser, http_request: Request) -
     try:
         result = await _invoke({"query": request.message, "turn_context": _turn_context(context)}, context)
         return _to_chat_response(result, request.session_id)
-    except ValueError as exc:
-        logger.error("FAILED chat — lỗi xử lý đầu ra LLM: %s", exc)
-        return ChatResponse(
-            session_id=request.session_id,
-            status="completed",
-            response="Trợ lý gặp lỗi khi kiểm chứng dữ liệu trả lời. Vui lòng thử lại hoặc đặt lịch bằng form.",
-        )
     finally:
         _release_thread(context)
 
@@ -352,29 +362,16 @@ async def chat_stream(request: ChatRequest, user: CurrentUser, http_request: Req
 
                 stream_completed = True
                 yield _sse("done", {"data": chat_resp.model_dump(mode="json")})
-        except (TimeoutError, OpenAIError) as exc:
-            logger.error(
-                "FAILED chat/stream — nhà cung cấp LLM lỗi hoặc quá hạn: %s (%s)",
-                type(exc).__name__,
-                getattr(exc, "status_code", "-"),
-            )
-            yield _sse(
-                "error",
-                {
-                    "code": ErrorCode.LLM_UNAVAILABLE,
-                    "detail": "Trợ lý tạm thời không dùng được hoặc phản hồi quá thời gian. Bạn có thể đặt lịch bằng form.",
-                },
-            )
+        except _EXPECTED_CHAT_ERRORS + (DomainError,) as exc:
+            error = exc if isinstance(exc, DomainError) else _chat_failure(exc)
+            yield _sse("error", {"code": error.code, "detail": error.detail, "status": error.http_status})
             yield _sse("done", {"data": None})
-        except Exception as exc:
-            logger.error("FAILED chat/stream — lỗi xử lý lượt chat: %s: %s", type(exc).__name__, exc)
-            yield _sse(
-                "error",
-                {
-                    "code": ErrorCode.LLM_UNAVAILABLE,
-                    "detail": "Trợ lý gặp lỗi khi xử lý câu trả lời. Vui lòng thử lại hoặc đặt lịch bằng form.",
-                },
+        except Exception:
+            # Headers have already been sent. Terminate the stream and keep unexpected errors visible in server logs.
+            logger.exception(
+                "Unexpected chat stream failure request_id=%s", getattr(http_request.state, "request_id", None)
             )
+            yield _sse("error", {"code": ErrorCode.INTERNAL_ERROR, "detail": "Lỗi máy chủ.", "status": 500})
             yield _sse("done", {"data": None})
         finally:
             await _cleanup()
@@ -389,6 +386,9 @@ async def chat_stream(request: ChatRequest, user: CurrentUser, http_request: Req
 
 class ChatSessionResumeRequest(BaseModel):
     resume: Literal["approve", "reject"]  # 422 nếu giá trị khác (G1)
+    quote_id: str | None = Field(
+        default=None, pattern=r"^[a-f0-9]{32}$", description="Required for booking confirmation"
+    )
 
 
 @router.patch("/chat/sessions/{session_id}", response_model=ChatResponse)
@@ -405,13 +405,43 @@ async def chat_resume(
     context = _context(http_request, user, session_id)
     _reserve_thread(context)
     try:
-        snapshot = await agent.aget_state(_config(context))
-        if not _pending_interrupts(snapshot):
+        config = _config(context)
+        snapshot = await agent.aget_state(config)
+        interrupts = _pending_interrupts(snapshot)
+        if len(interrupts) != 1:
             raise DomainError(ErrorCode.NO_PENDING_CONFIRMATION, "Phiên chat không còn yêu cầu nào đang chờ xác nhận")
-        result = await _invoke(Command(resume=request.resume), context)
+        payload = interrupts[0].value
+        booking_request = None
+        pending = snapshot.values.get("pending_action") or {}
+        if payload.get("tool") == CONFIRM_TOOL_NAME or pending.get("tool") == CONFIRM_TOOL_NAME:
+            if (
+                not request.quote_id
+                or request.quote_id != payload.get("quote_id")
+                or request.quote_id != pending.get("quote_id")
+                or any(payload.get(key) != pending.get(key) for key in ("tool", "args", "proposal", "request_hash"))
+            ):
+                raise DomainError(ErrorCode.NO_PENDING_CONFIRMATION, "Thẻ xác nhận không còn hợp lệ. Hãy lấy thẻ mới.")
+            booking_request = check_booking_confirmation(pending, config)
+        elif request.quote_id is not None:
+            raise DomainError(ErrorCode.NO_PENDING_CONFIRMATION, "Thẻ xác nhận không còn hợp lệ. Hãy lấy thẻ mới.")
+        try:
+            result = await _invoke(Command(resume=request.resume), context)
+        except DomainError as exc:
+            if exc.code != ErrorCode.LLM_UNAVAILABLE or request.resume != "approve" or booking_request is None:
+                raise
+            receipt = charging_service.chat_booking_receipt(
+                booking_request, user.user_id, context.session, pending["quote_id"]
+            )
+            if receipt is None:
+                raise
+            return ChatResponse(
+                session_id=session_id, response=f"Đã ghi nhận lịch sạc {receipt.booking_id}.", booking=receipt
+            )
         response = _to_chat_response(result, session_id)
-        if response.status == "answer" and _confirmed_booking_succeeded(result):
-            response.booking = charging_service.current_booking(user.user_id)
+        if response.status == "answer" and booking_request is not None and _confirmed_booking_succeeded(result):
+            response.booking = charging_service.chat_booking_receipt(
+                booking_request, user.user_id, context.session, pending["quote_id"]
+            )
         return response
     finally:
         _release_thread(context)

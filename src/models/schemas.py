@@ -31,6 +31,12 @@ class ChatRequest(BaseModel):
     )
 
 
+class PendingChatAction(BaseModel):
+    tool: str
+    args: dict
+    quote_id: str | None = Field(default=None, description="Opaque booking approval ID bound to this card")
+
+
 class ChatResponse(BaseModel):
     response: str = Field(..., description="Phản hồi từ agent")
     analysis: str = Field(default="", description="Phân tích nội bộ (tool trace tóm tắt)")
@@ -43,7 +49,7 @@ class ChatResponse(BaseModel):
     proposal: ScheduleProposal | None = Field(default=None, description="Phương án hiện ở S3 — số liệu do CODE tính")
     request: ChargeRequest | None = Field(default=None, description="Yêu cầu đã chỉnh sẵn khi chờ xác nhận (G3)")
     booking: Booking | None = Field(default=None, description="Booking vừa được xác nhận (G4)")
-    pending: dict | None = Field(default=None, description="Hành động đang chờ xác nhận: {tool, args}")
+    pending: PendingChatAction | None = Field(default=None, description="Hành động đang chờ xác nhận")
     suggestions: list[str] = Field(
         default_factory=list, description="0–3 gợi ý trả lời nhanh (1 chạm) cho lượt tiếp theo của cư dân"
     )

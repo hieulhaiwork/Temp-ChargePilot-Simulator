@@ -951,15 +951,13 @@
           "pending": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/PendingChatAction"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Hành động đang chờ xác nhận: {tool, args}",
-            "title": "Pending"
+            "description": "Hành động đang chờ xác nhận"
           },
           "proposal": {
             "anyOf": [
@@ -1022,6 +1020,19 @@
       },
       "ChatSessionResumeRequest": {
         "properties": {
+          "quote_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Required for booking confirmation",
+            "title": "Quote Id"
+          },
           "resume": {
             "enum": [
               "approve",
@@ -3477,6 +3488,37 @@
           "duration_minutes"
         ],
         "title": "Outage",
+        "type": "object"
+      },
+      "PendingChatAction": {
+        "properties": {
+          "args": {
+            "additionalProperties": true,
+            "title": "Args",
+            "type": "object"
+          },
+          "quote_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opaque booking approval ID bound to this card",
+            "title": "Quote Id"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "args"
+        ],
+        "title": "PendingChatAction",
         "type": "object"
       },
       "PlanningPolicyConfig": {
@@ -9302,7 +9344,15 @@
                 }
               }
             },
-            "description": "Copilot workload is at capacity"
+            "description": "Copilot workload is at capacity",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           },
           "501": {
             "content": {
@@ -9427,7 +9477,15 @@
                 }
               }
             },
-            "description": "Copilot workload is at capacity"
+            "description": "Copilot workload is at capacity",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           },
           "501": {
             "content": {

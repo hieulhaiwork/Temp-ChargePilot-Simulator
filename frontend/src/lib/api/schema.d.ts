@@ -1541,13 +1541,8 @@ export interface components {
             draft?: {
                 [key: string]: unknown;
             } | null;
-            /**
-             * Pending
-             * @description Hành động đang chờ xác nhận: {tool, args}
-             */
-            pending?: {
-                [key: string]: unknown;
-            } | null;
+            /** @description Hành động đang chờ xác nhận */
+            pending?: components["schemas"]["PendingChatAction"] | null;
             /** @description Phương án hiện ở S3 — số liệu do CODE tính */
             proposal?: components["schemas"]["ScheduleProposal"] | null;
             /** @description Yêu cầu đã chỉnh sẵn khi chờ xác nhận (G3) */
@@ -1578,6 +1573,11 @@ export interface components {
         };
         /** ChatSessionResumeRequest */
         ChatSessionResumeRequest: {
+            /**
+             * Quote Id
+             * @description Required for booking confirmation
+             */
+            quote_id?: string | null;
             /**
              * Resume
              * @enum {string}
@@ -2487,7 +2487,7 @@ export interface components {
              */
             proposals: components["schemas"]["ResidentProposal"][];
             /** Status */
-            status: components["schemas"]["CounterOfferStatus"] | ("listed" | "none_active");
+            status: components["schemas"]["CounterOfferStatus"] | ("listed" | "none_active" | "not_found");
             /** Summary */
             summary: string;
         };
@@ -2604,6 +2604,20 @@ export interface components {
             op: "outage";
             /** Starts At */
             starts_at?: string | null;
+        };
+        /** PendingChatAction */
+        PendingChatAction: {
+            /** Args */
+            args: {
+                [key: string]: unknown;
+            };
+            /**
+             * Quote Id
+             * @description Opaque booking approval ID bound to this card
+             */
+            quote_id?: string | null;
+            /** Tool */
+            tool: string;
         };
         /**
          * PlanningPolicyConfig
@@ -5433,6 +5447,8 @@ export interface operations {
             /** @description Copilot workload is at capacity */
             429: {
                 headers: {
+                    /** @description Seconds before retrying */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5529,6 +5545,8 @@ export interface operations {
             /** @description Copilot workload is at capacity */
             429: {
                 headers: {
+                    /** @description Seconds before retrying */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

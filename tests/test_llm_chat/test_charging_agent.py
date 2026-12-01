@@ -164,7 +164,8 @@ async def test_confirm_books_once_with_server_identity_and_clears_draft(monkeypa
 
     calls = []
 
-    async def _book(request, resident_id, consent=None, idempotency_key=None) -> Booking:
+    async def _book(request, resident_id, consent=None, idempotency_key=None, *, accepted_quote) -> Booking:
+        assert accepted_quote.proposal == PROPOSAL
         calls.append({"resident_id": resident_id, "idempotency_key": idempotency_key})
         return Booking(
             booking_id="b1",
@@ -199,7 +200,8 @@ async def test_confirm_books_once_with_server_identity_and_clears_draft(monkeypa
 
     assert len(calls) == 1
     assert calls[0]["resident_id"] == "res-9"
-    assert calls[0]["idempotency_key"].startswith("chat:book:")
+    assert calls[0]["idempotency_key"].startswith("chat:")
+    assert len(calls[0]["idempotency_key"]) == 69
     assert done["draft_request"] == {} and done["proposal"] is None
     receipt = json.loads(done["tool_trace"][-1]["output"])
     assert receipt == {

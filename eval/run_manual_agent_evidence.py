@@ -137,7 +137,11 @@ async def run_all_cases(delay_s: float) -> dict:
             turns_01 = [t1, t2, t3]
             if isinstance(t3["response"], dict) and t3["response"].get("status") == "needs_confirmation":
                 await asyncio.sleep(delay_s)
-                t4 = await _patch_json(client, f"/api/v1/chat/sessions/{sid_01}", {"resume": "approve"})
+                t4 = await _patch_json(
+                    client,
+                    f"/api/v1/chat/sessions/{sid_01}",
+                    {"resume": "approve", "quote_id": t3["response"]["pending"]["quote_id"]},
+                )
                 turns_01.append(t4)
             else:
                 t4 = None

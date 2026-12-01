@@ -54,7 +54,7 @@ async def _initialize_negotiation_startup(
         return False
     if live_rt.negotiation_recovery_blocked or live_rt.unresolved_negotiation_applies:
         return False
-    if catalog_service.load_negotiation_config().auto_trigger_enabled:
+    if get_settings().negotiation_profile == "demo" and catalog_service.load_negotiation_config().auto_trigger_enabled:
         live_rt.negotiation_hook = negotiation.on_replan_completed
     return True
 
@@ -124,7 +124,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=[REQUEST_ID_HEADER, "Location"],
+    expose_headers=[REQUEST_ID_HEADER, "Location", "Retry-After"],
 )
 
 
@@ -191,7 +191,8 @@ async def not_implemented_handler(request: Request, exc: NotImplementedError) ->
 
 @app.exception_handler(DomainError)
 async def domain_error_handler(request: Request, exc: DomainError) -> JSONResponse:
-    return _error(request, exc.http_status, exc.code, exc.detail)
+    headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after is not None else None
+    return _error(request, exc.http_status, exc.code, exc.detail, headers=headers)
 
 
 @app.exception_handler(StarletteHTTPException)

@@ -430,12 +430,14 @@ async def test_jobs_owner_single_worker_capacity_and_cancellation(monkeypatch):
     active = svc.submit(owner, snap, _target(b, 21))
     try:
         await asyncio.wait_for(ran.wait(), 2)
-        queued = svc.submit(owner, snap, _target(b, 22))
         with pytest.raises(WhatIfCapacityError):
-            svc.submit(owner, snap, _target(b, 23))
+            svc.submit(owner, snap, _target(b, 22))
+        queued = svc.submit(operator, snap, _target(b, 22))
+        with pytest.raises(WhatIfCapacityError):
+            svc.submit(outsider.model_copy(update={"role": Role.OPERATOR}), snap, _target(b, 23))
         assert svc.get(outsider, active.job_id) is None
-        assert svc.cancel(operator, queued.job_id) is None
-        assert svc.cancel(owner, queued.job_id).status == WhatIfJobStatus.CANCELLED
+        assert svc.cancel(owner, queued.job_id) is None
+        assert svc.cancel(operator, queued.job_id).status == WhatIfJobStatus.CANCELLED
         svc.cancel(owner, active.job_id)
         view = await _wait_status(svc, owner, active.job_id, WhatIfJobStatus.CANCELLED)
         assert cancelled.is_set()
@@ -632,13 +634,17 @@ async def test_cancelling_native_job_never_submits_its_patched_branch(monkeypatc
     first = service.submit(actor, snapshot, {"op": "site_limit", "grid_input_kw": 8})
     try:
         assert await asyncio.to_thread(worker_started.wait, 3)
-        second = service.submit(actor, snapshot, {"op": "site_limit", "grid_input_kw": 20})
+        patch = {"op": "site_limit", "grid_input_kw": 20}
+        with pytest.raises(WhatIfCapacityError):
+            service.submit(actor, snapshot, patch)
+        second_actor = actor.model_copy(update={"actor_id": "second-operator"})
+        second = service.submit(second_actor, snapshot, patch)
         service.cancel(actor, first.job_id)
         cancelled = await _wait_status(service, actor, first.job_id, WhatIfJobStatus.CANCELLED)
         assert cancelled.result is None
         assert not release_worker.is_set()
         release_worker.set()
-        completed = await _wait_status(service, actor, second.job_id, WhatIfJobStatus.SUCCEEDED)
+        completed = await _wait_status(service, second_actor, second.job_id, WhatIfJobStatus.SUCCEEDED)
         assert not completed.result.applied
         assert 8 not in observed_grid and 20 in observed_grid
     finally:
@@ -985,3 +991,40 @@ async def test_site_patch_preserves_announced_grid_event_effective_at_snapshot(r
     _assert_site_branch(result.baseline, baseline, ac_count=2, dc_count=2)
     _assert_site_branch(result.patched, patched, ac_count=2, dc_count=2)
     assert delivered_events == {False: [(0, min(runtime_grid, 30)), (4, 100)], True: [(0, 30), (4, 80)]}
+
+
+async def test_jobs_terminal_eviction_preserves_actor_cooldown(monkeypatch):
+    rt = _rt()
+    _add(rt)
+    snap = await capture_atomic_snapshot(rt, horizon_minutes=3)
+    actors = [_actor(rt, f"operator-{i}", Role.OPERATOR) for i in range(4)]
+    svc = WhatIfJobs(max_queued=1, max_retained=2, max_active_per_actor=1)
+    now = svc._clock()
+    monkeypatch.setattr(svc, "_clock", lambda: now)
+    patch = {"op": "site_limit", "grid_input_kw": 22}
+
+    try:
+        first = svc.submit(actors[0], snap, patch)
+        await _wait_status(svc, actors[0], first.job_id, WhatIfJobStatus.SUCCEEDED)
+
+        async def timeout(*args, **kwargs):
+            raise TimeoutError
+
+        monkeypatch.setattr(jobs_module, "run_what_if", timeout)
+        second = svc.submit(actors[1], snap, patch)
+        await _wait_status(svc, actors[1], second.job_id, WhatIfJobStatus.FAILED)
+        third = svc.submit(actors[2], snap, patch)
+        assert svc.get(actors[0], first.job_id) is None
+        assert svc.cancel(actors[2], third.job_id).status == WhatIfJobStatus.CANCELLED
+        fourth = svc.submit(actors[3], snap, patch)
+        assert svc.get(actors[1], second.job_id) is None
+        assert svc.cancel(actors[3], fourth.job_id).status == WhatIfJobStatus.CANCELLED
+        for actor in actors[:2]:
+            with pytest.raises(WhatIfCapacityError) as exc:
+                svc.submit(actor, snap, patch)
+            assert exc.value.retry_after == 5
+        now += 5
+        assert svc.submit(actors[0], snap, patch).status == WhatIfJobStatus.QUEUED
+        assert len(svc._jobs) <= 2 and len(svc._cooldowns) <= 4
+    finally:
+        await svc.close()

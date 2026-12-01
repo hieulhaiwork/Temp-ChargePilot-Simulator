@@ -11,6 +11,7 @@ from pathlib import Path
 
 import yaml
 
+from src.config import get_settings
 from src.models.charging import VehicleSpec
 from src.models.negotiation import NegotiationConfig
 from src.models.simulation import Scenario
@@ -41,9 +42,14 @@ def load_station_config() -> StationConfig:
     return StationConfig.model_validate(_read_yaml(CONFIG_DIR / "station.yaml"))
 
 
-@lru_cache(maxsize=1)
 def load_negotiation_config() -> NegotiationConfig:
-    return NegotiationConfig.model_validate(_read_yaml(CONFIG_DIR / "negotiation.yaml"))
+    return _load_negotiation_profile(get_settings().negotiation_profile)
+
+
+@lru_cache(maxsize=2)
+def _load_negotiation_profile(profile: str) -> NegotiationConfig:
+    filename = {"default": "negotiation.yaml", "demo": "negotiation.demo.yaml"}[profile]
+    return NegotiationConfig.model_validate(_read_yaml(CONFIG_DIR / filename))
 
 
 @lru_cache(maxsize=1)

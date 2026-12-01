@@ -810,3 +810,22 @@ async def test_why_04_invalid_cursor_raises_422_domain_error(monkeypatch):
             WhyQuery(subject_scope=WhySubjectScope.STATION, topic=WhyTopic.POWER, at=T0, cursor="not-a-valid-cursor"),
         )
     assert exc.value.code == ErrorCode.COPILOT_INVALID_PATCH
+
+
+async def test_why_partial_projection_does_not_claim_no_station_risk():
+    ac = _make_booking("ac-no-projection", zone="AC", kwh=20, hours=3.0)
+    dc = _make_booking("dc-with-projection", zone="DC", kwh=20, hours=3.0)
+    rt = await _sim_station(StrategyName.SIM_M3A, [ac, dc])
+    await control_loop.on_event(StationEvent(type=EventType.TICK, occurred_at=T0), rt)
+    trace = copy.deepcopy(decision_trace.close_open(rt))
+    trace["planned"]["optimizers"] = {"DC": {"projected_shortfall_kwh": {dc.booking_id: 0.0}}}
+
+    answer = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.STATION, topic=WhyTopic.DEADLINE_RISK, at=T0),
+        _operator(),
+        station_id=rt.config.station_id,
+        raw_traces=[trace],
+        bookings_override={ac.booking_id: ac, dc.booking_id: dc},
+    )
+    assert "NO_DEADLINE_RISK_SIGNALED" not in {reason.code for reason in answer.reasons}
+    assert "deadline.projected_shortfall_kwh" in answer.missing_evidence

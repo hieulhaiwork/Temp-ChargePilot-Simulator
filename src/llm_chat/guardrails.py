@@ -18,8 +18,10 @@ phát hiện lúc demo.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
+from math import isfinite
 from typing import TypeVar
 
 from pydantic import BaseModel, ValidationError
@@ -86,6 +88,41 @@ BANNED_OUTPUT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
+# Only the declared output fields of these resident tools can ground a claim.
+_ENERGY_TOOL_FIELDS = {"battery_energy_kwh", "grid_energy_kwh"}
+_CONNECTOR_TOOLS = {"propose_charging_plan", "confirm_booking", "explain_schedule"}
+_KWH_CLAIM = re.compile(r"(?<![\w.,])([+-]?\d+(?:[.,]\d+)?)\s*kwh\b", re.I)
+_CONNECTOR_CLAIM = re.compile(r"\b(?:AC-\d{2}-\d+|DC-\d{2}-\d+|[AD]\d{2})\b", re.I)
+
+
+def _tool_facts(trace: list[dict]) -> tuple[set[float], set[str]]:
+    energies: set[float] = set()
+    connectors: set[str] = set()
+    for observation in trace:
+        tool = observation.get("tool")
+        if tool not in _CONNECTOR_TOOLS | {"estimate_charging_energy", "lookup_vehicle"}:
+            continue
+        try:
+            payload = json.loads(observation.get("output", ""))
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(payload, dict) or "error" in payload:
+            continue
+        if tool in _CONNECTOR_TOOLS:
+            connector = payload.get("connector_id")
+            if isinstance(connector, str):
+                connectors.add(connector.casefold())
+            payload = payload.get("energy")
+        if not isinstance(payload, dict) or "error" in payload:
+            continue
+        fields = {"usable_capacity_kwh"} if tool == "lookup_vehicle" else _ENERGY_TOOL_FIELDS
+        for field in fields:
+            value = payload.get(field)
+            if type(value) in (int, float) and 0 <= value and isfinite(value):
+                energies.add(float(value))
+    return energies, connectors
+
+
 class Guardrails:
     """Guardrails class tập trung — một chỗ duy nhất để audit an toàn.
 
@@ -121,26 +158,20 @@ class Guardrails:
 
         Vi phạm → raise GuardrailViolation("ungrounded_number", …).
         """
-        corpus = " ".join(str(t.get("output", "")) for t in tool_trace)
-        trace_numbers = {round(float(n.replace(",", ".")), 2) for n in re.findall(r"\d+(?:[.,]\d+)?", corpus)}
-
-        for raw_kwh in re.findall(r"(\d+(?:[.,]\d+)?)\s*kwh\b", answer, flags=re.I):
-            val = round(float(raw_kwh.replace(",", ".")), 2)
-            if not any(abs(val - t) <= 0.11 for t in trace_numbers):
+        kwh, connectors = _tool_facts(tool_trace)
+        for raw_kwh in _KWH_CLAIM.findall(answer):
+            val = float(raw_kwh.replace(",", "."))
+            if val < 0 or not any(abs(val - observed) <= 0.11 for observed in kwh):
                 logger.warning("FAILED check_grounded_numbers ungrounded kWh=%s", raw_kwh)
                 raise GuardrailViolation(
                     "ungrounded_number",
-                    f"Số điện năng {raw_kwh} kWh không xuất hiện trong kết quả tool (FR3: cấm tự tính kWh)",
+                    f"Số điện năng {raw_kwh} kWh không xuất hiện trong trường điện năng của kết quả tool.",
                 )
 
-        connector_matches = re.findall(r"\b((?:AC|DC)-\d{2}-\d+|[AD]\d{2})\b", answer)
-        for conn in connector_matches:
-            if conn not in corpus:
+        for conn in _CONNECTOR_CLAIM.findall(answer):
+            if conn.casefold() not in connectors:
                 logger.warning("FAILED check_grounded_numbers ungrounded connector=%s", conn)
-                raise GuardrailViolation(
-                    "ungrounded_number",
-                    f"Mã đầu nối {conn} không xuất hiện trong kết quả tool",
-                )
+                raise GuardrailViolation("ungrounded_number", f"Mã đầu nối {conn} không xuất hiện trong kết quả tool")
 
     def validate_output(self, raw: object, schema: type[SchemaT], source: str) -> SchemaT:
         """Lớp 2 — ép mọi output qua Pydantic schema (schema-first, team 012).

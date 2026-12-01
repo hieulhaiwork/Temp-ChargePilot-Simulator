@@ -15,7 +15,7 @@ from src.config import get_settings
 from src.guard import dispatcher
 from src.models.charging import ConsentScope
 from src.models.control import ApprovalStatus, Command, CommandSource, CommandType, Role
-from src.models.events import WsMessage, WsMessageType
+from src.models.events import EventType, WsMessage, WsMessageType
 from src.models.identity import UserRecord
 from src.services import auth, control_loop, realtime, repository, runtime
 
@@ -459,7 +459,11 @@ async def test_chat_booking_kwh_matches_fr3(client, station_clock, resident, moc
     assert t3["status"] == "needs_confirmation"
     assert t3["proposal"]["feasible"] is True
     kwh = t3["proposal"]["energy"]["battery_energy_kwh"]
-    t4 = (await client.patch(f"/api/v1/chat/sessions/{sid}", json={"resume": "approve"})).json()
+    t4 = (
+        await client.patch(
+            f"/api/v1/chat/sessions/{sid}", json={"resume": "approve", "quote_id": t3["pending"]["quote_id"]}
+        )
+    ).json()
     assert t4["status"] == "answer" and t4["analysis"] == "confirm_booking"
     current = (await client.get("/api/v1/resident/bookings/current")).json()
     assert current is not None
@@ -518,3 +522,274 @@ async def test_e2e_unified_core_acceptance(client, station_clock, resident, as_r
     report = bench.json()
     assert report["source"], "benchmark phải ghi nguồn + version"
     assert {run["strategy"] for run in report["runs"]} <= {"B0", "M2b", "M3a", "M3b"}
+
+
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+async def test_chat_old_card_cannot_act_on_new_quote(client, station_clock, resident, monkeypatch, decision):
+    from src.api import routes
+    from src.llm_chat.schemas import AgentDecision
+    from tests.conftest import ScriptedReasoner, make_test_graph
+
+    def tool(name, request):
+        return AgentDecision(thought=name, action="tool", tool_name=name, tool_args={"request": request})
+
+    final = AgentDecision(thought="done", action="final", enough_data=True, final_answer="done")
+    ac, dc = _ac_request(), _ac_request(zone="DC", soc_target=95)
+    graph = make_test_graph(
+        ScriptedReasoner(
+            [
+                tool("propose_charging_plan", ac),
+                tool("confirm_booking", ac),
+                final,
+                tool("propose_charging_plan", dc),
+                tool("confirm_booking", dc),
+                final,
+            ]
+        )
+    )
+    monkeypatch.setattr(routes, "agent", graph)
+    resident("res-card")
+    session = "card-session"
+    path = f"/api/v1/chat/sessions/{session}"
+
+    first = (await client.post("/api/v1/chat", json={"message": "AC 80", "session_id": session})).json()
+    assert first["status"] == "needs_confirmation"
+    old_id = first["pending"].get("quote_id", "0" * 32)
+    assert (await client.patch(path, json={"resume": "reject", "quote_id": old_id})).status_code == 200
+    assert repository.list_bookings() == []
+
+    sse = await client.post("/api/v1/chat/stream", json={"message": "DC 95", "session_id": session})
+    events = [json.loads(line[6:]) for line in sse.text.splitlines() if line.startswith("data: ")]
+    second = next(evt["data"] for evt in events if evt["type"] == "done")
+    assert second["status"] == "needs_confirmation"
+    stale = await client.patch(path, json={"resume": decision, "quote_id": old_id})
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "no_pending_confirmation"
+    assert repository.list_bookings() == []
+
+    assert (await client.patch(path, json={"resume": "approve"})).status_code == 409
+    quote_id = second["pending"]["quote_id"]
+    resident("res-other-card")
+    assert (await client.patch(path, json={"resume": "approve", "quote_id": quote_id})).status_code == 409
+    resident("res-card")
+    assert (await client.patch(path + "-other", json={"resume": "approve", "quote_id": quote_id})).status_code == 409
+    approved = await client.patch(path, json={"resume": "approve", "quote_id": quote_id})
+    assert approved.status_code == 200, approved.text
+    assert (await client.patch(path, json={"resume": "approve", "quote_id": quote_id})).status_code == 409
+    [booking] = repository.list_bookings()
+    assert booking.request.zone == "DC" and booking.request.soc_target == 95
+    assert approved.json()["booking"]["booking_id"] == booking.booking_id
+
+
+async def test_form_cancelled_booking_key_is_not_reexecuted(client, station_clock, resident):
+    resident("res-form")
+    path = "/api/v1/resident/bookings"
+    key = {"Idempotency-Key": "old-key-form"}
+    first = await client.post(path, json=_ac_request(), headers=key)
+    assert first.status_code == 201
+    assert (await client.delete(first.headers["location"])).status_code == 204
+
+    events_before_replay = {
+        event.event_id for event in repository.list_events() if event.type == EventType.BOOKING_CREATED
+    }
+    replay = await client.post(path, json=_ac_request(), headers=key)
+    assert replay.status_code == 409
+    assert replay.json()["code"] == "booking_conflict"
+    mismatch = await client.post(path, json=_ac_request(soc_target=90), headers=key)
+    assert mismatch.status_code == 409 and mismatch.json()["code"] == "idempotency_mismatch"
+    assert len(repository.list_bookings()) == 1
+    assert {
+        event.event_id for event in repository.list_events() if event.type == EventType.BOOKING_CREATED
+    } == events_before_replay
+    fresh = await client.post(path, json=_ac_request(), headers={"Idempotency-Key": "new-key-form"})
+    assert fresh.status_code == 201
+    assert fresh.json()["booking_id"] != first.json()["booking_id"]
+
+
+@pytest.mark.parametrize("case", ["ttl", "connector", "window", "cost", "minor_estimate"])
+async def test_chat_quote_rechecked_before_booking(client, station_clock, resident, monkeypatch, case):
+    from src.api import routes
+    from src.llm_chat.nodes import act_node
+    from src.llm_chat.schemas import AgentDecision
+    from src.services import charging_service
+    from tests.conftest import ScriptedReasoner, make_test_graph
+
+    resident("res-drift")
+    req = _ac_request()
+    decisions = [
+        AgentDecision(thought=name, action="tool", tool_name=name, tool_args={"request": req})
+        for name in ("propose_charging_plan", "confirm_booking")
+    ] + [AgentDecision(thought="done", action="final", enough_data=True, final_answer="done")]
+    monkeypatch.setattr(routes, "agent", make_test_graph(ScriptedReasoner(decisions)))
+    s3 = (await client.post("/api/v1/chat", json={"message": "Chốt lịch", "session_id": "drift"})).json()
+    assert s3["status"] == "needs_confirmation"
+    if case == "ttl":
+        # Move the confirmation clock, keeping the authoritative station clock fixed.
+        from types import SimpleNamespace
+
+        from src.llm_chat.nodes import human_review_node
+
+        monkeypatch.setattr(human_review_node, "time", SimpleNamespace(time=lambda: act_node.time.time() + 901))
+    else:
+        original = charging_service._what_if
+
+        async def admission_with_drift(*args, **kwargs):
+            plan = await original(*args, **kwargs)
+            changes = {
+                "connector": {"connector_id": "AC-01-99"},
+                "window": {"planned_end": plan.planned_end + timedelta(minutes=6)},
+                "cost": {"estimated_cost_vnd": plan.estimated_cost_vnd + 100_000},
+                "minor_estimate": {"planned_end": plan.planned_end + timedelta(minutes=1)},
+            }
+            return plan.model_copy(update=changes[case])
+
+        monkeypatch.setattr(charging_service, "_what_if", admission_with_drift)
+    approved = await client.patch(
+        "/api/v1/chat/sessions/drift", json={"resume": "approve", "quote_id": s3["pending"]["quote_id"]}
+    )
+    if case == "minor_estimate":
+        assert approved.status_code == 200, approved.text
+        assert len(repository.list_bookings()) == 1
+    else:
+        assert approved.status_code == 409, approved.text
+        assert approved.json()["code"] == "proposal_expired"
+        assert repository.list_bookings() == []
+
+
+async def test_chat_parallel_confirm_and_cancelled_key_replay(client, station_clock, resident, monkeypatch):
+    import asyncio
+
+    from src.api import routes
+    from src.llm_chat.schemas import AgentDecision
+    from src.models.charging import ChargeRequest
+    from src.services import charging_service
+    from tests.conftest import ScriptedReasoner, make_test_graph
+
+    user = resident("res-parallel")
+    request = _ac_request()
+    final = AgentDecision(thought="done", action="final", enough_data=True, final_answer="done")
+    decisions = [
+        AgentDecision(thought=name, action="tool", tool_name=name, tool_args={"request": request})
+        for name in ("propose_charging_plan", "confirm_booking")
+    ] + [final]
+    monkeypatch.setattr(routes, "agent", make_test_graph(ScriptedReasoner(decisions * 2)))
+    session = "parallel"
+    path = f"/api/v1/chat/sessions/{session}"
+    reply = (await client.post("/api/v1/chat", json={"message": "Chốt lịch", "session_id": session})).json()
+    quote_id = reply["pending"]["quote_id"]
+    start, release = asyncio.Event(), asyncio.Event()
+    book = charging_service.book
+    key_used = None
+
+    async def held_book(*args, **kwargs):
+        nonlocal key_used
+        key_used = kwargs["idempotency_key"]
+        start.set()
+        await release.wait()
+        return await book(*args, **kwargs)
+
+    monkeypatch.setattr(charging_service, "book", held_book)
+    body = {"resume": "approve", "quote_id": quote_id}
+    first = asyncio.create_task(client.patch(path, json=body))
+    try:
+        await asyncio.wait_for(start.wait(), timeout=5)
+        duplicate = await client.patch(path, json=body)
+        assert duplicate.status_code == 409
+        assert repository.list_bookings() == []
+    finally:
+        release.set()
+    approved = await first
+    assert approved.status_code == 200, approved.text
+    assert key_used is not None
+    [booking] = repository.list_bookings()
+    assert booking.request == ChargeRequest.model_validate(request)
+    assert (await client.delete(f"/api/v1/resident/bookings/{booking.booking_id}")).status_code == 204
+    replay = await client.post("/api/v1/resident/bookings", json=request, headers={"Idempotency-Key": key_used})
+    assert replay.status_code == 409 and len(repository.list_bookings()) == 1
+    second = (await client.post("/api/v1/chat", json={"message": "Đặt lại lịch", "session_id": session})).json()
+    assert second["pending"]["quote_id"] != quote_id
+    rebooked = await client.patch(path, json={"resume": "approve", "quote_id": second["pending"]["quote_id"]})
+    assert rebooked.status_code == 200, rebooked.text
+    assert len(repository.list_bookings(user.user_id)) == 2
+
+
+@pytest.mark.parametrize("case", ["zone", "soc_now", "vehicle", "hidden", "invalid_quote", "infeasible", "parse"])
+async def test_chat_refuses_unapproved_or_unusable_quote(client, station_clock, resident, monkeypatch, case):
+    from src.api import routes
+    from src.llm_chat.schemas import AgentDecision
+    from src.llm_chat.tools import TOOL_REGISTRY
+    from tests.conftest import ScriptedReasoner, make_test_graph
+
+    resident("res-unusable")
+    request = _ac_request()
+
+    def tool(name, req):
+        return AgentDecision(thought=name, action="tool", tool_name=name, tool_args={"request": req})
+
+    quote, confirm = "propose_charging_plan", "confirm_booking"
+    decisions = [tool(quote, request)]
+    if case == "parse":
+        original = TOOL_REGISTRY[quote]
+
+        class InvalidSecondResult:
+            called = False
+
+            async def ainvoke(self, args, config):
+                if self.called:
+                    return "not JSON"
+                self.called = True
+                return await original.ainvoke(args, config)
+
+        monkeypatch.setitem(TOOL_REGISTRY, quote, InvalidSecondResult())
+        decisions.append(tool(quote, request))
+    elif case in ("infeasible", "invalid_quote"):
+        decisions.append(tool(quote, _ac_request(hours=1) if case == "infeasible" else {**request, "mode": "invalid"}))
+    confirm_changes = {
+        "zone": {"zone": "DC", "soc_target": 95},
+        "soc_now": {"soc_now": 50},
+        "vehicle": {"vehicle_model": "DEMO-60"},
+        "hidden": {"resident_id": "somebody-else"},
+    }
+    decisions += [
+        tool(confirm, request | confirm_changes.get(case, {})),
+        AgentDecision(thought="done", action="final", enough_data=True, final_answer="done"),
+    ]
+    monkeypatch.setattr(routes, "agent", make_test_graph(ScriptedReasoner(decisions)))
+    reply = await client.post("/api/v1/chat", json={"message": "Chốt lịch", "session_id": "invalid-quote"})
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["status"] == "answer"
+    assert reply.json()["pending"] is None
+    assert repository.list_bookings() == []
+
+
+async def test_chat_returns_committed_receipt_if_finalizer_fails(client, station_clock, resident, monkeypatch):
+    from src.api import routes
+    from src.llm_chat.graph import build_graph
+    from src.llm_chat.guardrails import GuardrailViolation
+    from src.llm_chat.schemas import AgentDecision
+    from tests.conftest import ScriptedReasoner
+
+    resident("res-receipt")
+    request = _ac_request()
+    decisions = [
+        AgentDecision(thought=name, action="tool", tool_name=name, tool_args={"request": request}, enough_data=done)
+        for name, done in (("propose_charging_plan", False), ("confirm_booking", True))
+    ]
+
+    async def broken_finalizer(*args, **kwargs):
+        assert len(repository.list_bookings()) == 1
+        raise GuardrailViolation("unsafe_output", "private-finalizer-text")
+
+    monkeypatch.setattr(
+        routes, "agent", build_graph(reason_fn=ScriptedReasoner(decisions), generate_fn=broken_finalizer)
+    )
+    reply = (await client.post("/api/v1/chat", json={"message": "Chốt lịch", "session_id": "receipt"})).json()
+    assert reply["status"] == "needs_confirmation"
+    body = {"resume": "approve", "quote_id": reply["pending"]["quote_id"]}
+    confirmed = await client.patch("/api/v1/chat/sessions/receipt", json=body)
+    assert confirmed.status_code == 200, confirmed.text
+    [booking] = repository.list_bookings()
+    assert confirmed.json()["booking"]["booking_id"] == booking.booking_id
+    assert "private-finalizer-text" not in confirmed.text
+    assert (await client.patch("/api/v1/chat/sessions/receipt", json=body)).status_code == 409
+    assert len(repository.list_bookings()) == 1

@@ -94,8 +94,9 @@ def _charge_req_dict(zone: str = "AC", soc_target: float = 80.0, soc_now: float 
         "vehicle_model": "DEMO-60",
         "soc_now": soc_now,
         "soc_target": soc_target,
+        "arrival_time": "2026-12-01T13:00:00+07:00",
         "deadline": "2026-12-01T22:00:00+07:00",
-        "mode": "walk_in",
+        "mode": "reservation",
         "zone": zone,
     }
 
@@ -175,14 +176,15 @@ async def test_confirm_booking_hitl_uses_server_quote_and_reject_never_writes(mo
 
 
 @pytest.mark.asyncio
-async def test_chat_idempotency_is_proposal_scoped_and_ignores_cancelled(monkeypatch):
-    """whatif-05 Tier 3 (Regression): cancel first booking, book second different request in same thread succeeds."""
+async def test_chat_idempotency_preserves_cancelled_receipt_conflict(monkeypatch):
+    """A cancelled booking still reserves the key used to create it."""
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
 
     from src.models.charging import Booking, BookingStatus, ChargeRequest, EnergyEstimate
     from src.models.control import Role
     from src.services import repository
+    from src.services.errors import DomainError
     from src.services.repository import UserRecord
 
     tz = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -224,4 +226,5 @@ async def test_chat_idempotency_is_proposal_scoped_and_ignores_cancelled(monkeyp
     )
     repository.save_booking(b1, idempotency_key="chat:t-1:q-1", request_hash="h1")
     # Cancelled booking must never be returned as active idempotent receipt
-    assert repository.find_idempotent("chat:t-1:q-1", "res-idem", "h1") is None
+    with pytest.raises(DomainError, match="đã được xử lý"):
+        repository.find_idempotent("chat:t-1:q-1", "res-idem", "h1")

@@ -165,3 +165,117 @@ async def test_be_core_ai2_05_body_limit_and_07_08_upper_bounds(client):
         Incident(type=IncidentType.POWER_LIMIT_CHANGE, new_power_limit_kw=1_000_000.0)
     with pytest.raises(ValidationError):
         SimulationRunRequest(policy_id="B0", n_vehicles=10_000)
+
+
+@pytest.mark.parametrize("error", ["guardrail", "value", "schema", "timeout"])
+@pytest.mark.parametrize("transport", ["sync", "stream", "resume"])
+async def test_chat_transport_errors_are_typed_and_release_thread(client, resident, monkeypatch, transport, error):
+    import json
+
+    from src.api import routes
+    from src.llm_chat.guardrails import GuardrailViolation
+    from src.llm_chat.schemas import AgentDecision, FinalAnswer
+    from tests.conftest import ScriptedReasoner, make_test_graph
+
+    email = AgentDecision(
+        thought="gửi",
+        action="tool",
+        tool_name="send_email",
+        tool_args={
+            "to": "cudan@example.invalid",
+            "subject": "subject",
+            "body": "body",
+        },
+    )
+    graph = make_test_graph(ScriptedReasoner([email, email]))
+    monkeypatch.setattr(routes, "agent", graph)
+    body = {"message": "Gửi email", "session_id": "typed-error"}
+    if transport == "resume":
+        before = await client.post("/api/v1/chat", json=body)
+        assert before.json()["status"] == "needs_confirmation"
+
+    async def broken(*args, **kwargs):
+        if error == "schema":
+            FinalAnswer.model_validate({"answer": None})
+        if error == "guardrail":
+            raise GuardrailViolation("ungrounded_number", "private-test-data")
+        if error == "timeout":
+            raise TimeoutError("private-test-data")
+        raise ValueError("private-test-data")
+
+    async def broken_stream(*args, **kwargs):
+        await broken()
+        yield  # pragma: no cover
+
+    with monkeypatch.context() as errors:
+        errors.setattr(graph, "ainvoke", broken)
+        errors.setattr(graph, "astream", broken_stream)
+        if transport == "stream":
+            response = await client.post("/api/v1/chat/stream", json=body)
+            events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+            assert response.status_code == 200 and [evt["type"] for evt in events] == ["error", "done"]
+            assert events[0]["code"] == "llm_unavailable" and events[0]["status"] == 503
+        else:
+            if transport == "resume":
+                response = await client.patch("/api/v1/chat/sessions/typed-error", json={"resume": "reject"})
+            else:
+                response = await client.post("/api/v1/chat", json=body)
+            assert response.status_code == 503 and response.json()["code"] == "llm_unavailable"
+        assert "private-test-data" not in response.text
+
+    assert routes._active_global_turns == 0 and not routes._active_threads
+    if transport == "resume":
+        recovered = await client.patch("/api/v1/chat/sessions/typed-error", json={"resume": "reject"})
+        assert recovered.status_code == 200
+
+
+@pytest.mark.parametrize("bucket", ["email", "ip"])
+async def test_login_limits_reset_on_fake_clock_window(client, monkeypatch, bucket):
+    from types import SimpleNamespace
+
+    from src.api import auth
+    from src.models.api import ErrorCode
+    from src.services.errors import DomainError
+
+    now = 100.0
+    monkeypatch.setattr(auth, "time", SimpleNamespace(monotonic=lambda: now))
+
+    def bad_credentials(email, password):
+        raise DomainError(ErrorCode.UNAUTHENTICATED, "Sai thông tin đăng nhập")
+
+    monkeypatch.setattr(auth.auth_service, "authenticate", bad_credentials)
+    count = auth._MAX_LOGIN_ATTEMPTS_PER_EMAIL if bucket == "email" else auth._MAX_LOGIN_ATTEMPTS_PER_IP
+    payload = {"email": "actor@example.invalid", "password": "password123"}
+    for i in range(count):
+        if bucket == "ip":
+            payload["email"] = f"actor-{i}@example.invalid"
+        assert (await client.post("/api/v1/auth/login", json=payload)).status_code == 401
+    if bucket == "ip":
+        payload["email"] = "another@example.invalid"
+    assert (await client.post("/api/v1/auth/login", json=payload)).status_code == 429
+    now += auth._LOGIN_WINDOW_S
+    assert (await client.post("/api/v1/auth/login", json=payload)).status_code == 401
+
+
+def test_password_verification_holds_scrypt_semaphore(monkeypatch):
+    from src.services import auth
+
+    password = "verification-test"
+    hashed = auth.hash_password(password)
+    original = auth.hashlib.scrypt
+    semaphore = auth._SCRYPT_SEMAPHORE
+    for _ in range(3):
+        assert semaphore.acquire(blocking=False)
+
+    def guarded_scrypt(*args, **kwargs):
+        assert not semaphore.acquire(blocking=False)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(auth.hashlib, "scrypt", guarded_scrypt)
+    try:
+        assert auth.verify_password(password, hashed)
+        assert semaphore.acquire(blocking=False)
+        semaphore.release()
+    finally:
+        for _ in range(3):
+            semaphore.release()
