@@ -1776,3 +1776,249 @@ async def test_counter_offer_expiring_during_work_cannot_persist_preferences(cle
     saved = repository.get_negotiation_proposal(proposal.proposal_id)
     assert saved.status == ProposalStatus.EXPIRED and saved.version == proposal.version
     assert saved.options == proposal.options
+
+
+# ---- 9. Hotfix V2 Final Patch Regressions: Clause-Scoped Negation & Grounding ----
+
+
+@pytest.mark.parametrize(
+    ("message", "axis"),
+    [
+        # Four exact Tech Lead P1 reproducers
+        ("Tôi không muốn phải lùi tới 07:30", "deadline"),
+        ("Tôi không chấp nhận việc phải lùi tới 07:30", "deadline"),
+        ("Tôi không muốn nhận xe muộn tới 07:30", "deadline"),
+        ("Tôi không muốn phải giảm xuống 50%", "soc"),
+        # Additional Vietnamese, English, and mixed-language equivalents
+        ("Tôi không đồng ý cho lùi tới 07:30", "deadline"),
+        ("Không được phép lùi tới 07:30", "deadline"),
+        ("Tôi không muốn bị dời lịch sang 07:30", "deadline"),
+        ("Không thích phải chờ thêm 30 phút", "deadline"),
+        ("Lùi tới 07:30 là không được", "deadline"),
+        ("I don't want to have to push pickup to 07:30", "deadline"),
+        ("I cannot accept picking up the car late at 07:30", "deadline"),
+        ("I refuse to extend the deadline until 07:30", "deadline"),
+        ("Tôi không muốn delay tới 07:30", "deadline"),
+        ("I don't want phải lùi giờ tới 07:30", "deadline"),
+        ("Tôi không chấp nhận việc phải hạ pin xuống 50%", "soc"),
+        ("Giảm xuống 50% là không chấp nhận được", "soc"),
+        ("Tôi không muốn chỉ sạc còn 50%", "soc"),
+        ("I don't want to have to lower target SOC to 50%", "soc"),
+        ("I cannot accept dropping the battery to 50%", "soc"),
+        ("I refuse to reduce SOC to 50%", "soc"),
+        ("Tôi không muốn phải reduce xuống 50%", "soc"),
+        ("I don't want phải giảm pin xuống 50%", "soc"),
+    ],
+)
+async def test_hotfix_v2_clause_negation_scope_overrides_concession_inference_offline_and_llm(message, axis):
+    """Explicit refusal with intervening modals/phrases must NEVER infer allow=True (deterministic & LLM grounding)."""
+    now = datetime(2026, 12, 1, 21, 30, tzinfo=VN)
+    dl = datetime(2026, 12, 2, 6, 30, tzinfo=VN)
+    prop = _synthetic_proposal(station_now=now, current_soc=80.0, current_deadline=dl)
+
+    offline = deterministic_parse_counter_offer(message, prop, station_now=now, timezone="Asia/Ho_Chi_Minh")
+    assert offline.allow_deadline_extension is not True, f"Offline false deadline allow for {message!r}: {offline}"
+    assert offline.allow_target_soc_reduction is not True, f"Offline false SOC allow for {message!r}: {offline}"
+    assert offline.intent != CounterOfferIntent.APPROVE_EXISTING_OPTION
+    assert offline.requires_clarification is True
+    if axis == "deadline":
+        assert offline.latest_deadline != datetime(2026, 12, 2, 7, 30, tzinfo=VN)
+    else:
+        assert offline.desired_target_soc_pct is None
+        assert offline.minimum_target_soc_pct is None
+
+    async def adversarial_llm(*_):
+        if axis == "deadline":
+            return ResidentCounterOffer(
+                intent=CounterOfferIntent.COUNTER_OFFER,
+                latest_deadline=datetime(2026, 12, 2, 7, 30, tzinfo=VN),
+                allow_deadline_extension=True,
+                allow_target_soc_reduction=None,
+                requires_clarification=False,
+            )
+        return ResidentCounterOffer(
+            intent=CounterOfferIntent.COUNTER_OFFER,
+            desired_target_soc_pct=50.0,
+            minimum_target_soc_pct=None,
+            allow_target_soc_reduction=True,
+            allow_deadline_extension=None,
+            requires_clarification=False,
+        )
+
+    grounded = await negotiation_nl.parse_resident_counter_offer(
+        message,
+        prop,
+        station_now=now,
+        timezone="Asia/Ho_Chi_Minh",
+        llm_parser=adversarial_llm,
+    )
+    assert grounded.allow_deadline_extension is not True, f"Grounded false deadline allow for {message!r}: {grounded}"
+    assert grounded.allow_target_soc_reduction is not True, f"Grounded false SOC allow for {message!r}: {grounded}"
+    assert grounded.intent != CounterOfferIntent.APPROVE_EXISTING_OPTION
+    assert grounded.requires_clarification is True
+
+
+def test_hotfix_v2_valid_negative_bounds_and_multiclause_independence():
+    """Valid negative bounds ('không quá', 'không dưới') and independent multi-clause tradeoffs must stay accurate."""
+    now = datetime(2026, 12, 1, 21, 30, tzinfo=VN)
+    dl = datetime(2026, 12, 2, 6, 30, tzinfo=VN)
+    prop = _synthetic_proposal(station_now=now, current_soc=85.0, current_deadline=dl)
+
+    # 1. Valid bounded delay ("không quá 15 phút")
+    p_delay = deterministic_parse_counter_offer(
+        "Có thể trễ không quá 15 phút", prop, station_now=now, timezone="Asia/Ho_Chi_Minh"
+    )
+    assert p_delay.intent == CounterOfferIntent.COUNTER_OFFER
+    assert p_delay.allow_deadline_extension is True
+    assert p_delay.allow_target_soc_reduction is None
+    assert p_delay.latest_deadline == dl + timedelta(minutes=15)
+    assert p_delay.requires_clarification is False
+
+    # 2. Valid minimum SOC floor ("Không dưới 75%", "Not below 75%")
+    for floor_msg in ("Không dưới 75%", "Pin không thấp hơn 75%", "Not below 75%", "No less than 75%"):
+        p_floor = deterministic_parse_counter_offer(floor_msg, prop, station_now=now, timezone="Asia/Ho_Chi_Minh")
+        assert p_floor.intent == CounterOfferIntent.COUNTER_OFFER, floor_msg
+        assert p_floor.allow_target_soc_reduction is True, floor_msg
+        assert p_floor.allow_deadline_extension is None, floor_msg
+        assert p_floor.minimum_target_soc_pct == 75.0, floor_msg
+        assert p_floor.desired_target_soc_pct is None, floor_msg
+        assert p_floor.requires_clarification is False, floor_msg
+
+    # 3. Multi-clause: refuse deadline, allow SOC reduction
+    for msg in (
+        "Không lùi giờ, nhưng giảm còn 75% được",
+        "Tôi không muốn phải lùi tới 07:30, nhưng giảm còn 75% được",
+    ):
+        p_mix1 = deterministic_parse_counter_offer(msg, prop, station_now=now, timezone="Asia/Ho_Chi_Minh")
+        assert p_mix1.intent == CounterOfferIntent.COUNTER_OFFER, msg
+        assert p_mix1.allow_deadline_extension is False, msg
+        assert p_mix1.latest_deadline == dl, msg
+        assert p_mix1.allow_target_soc_reduction is True, msg
+        assert p_mix1.desired_target_soc_pct == 75.0, msg
+        assert p_mix1.requires_clarification is False, msg
+
+    # 4. Multi-clause: refuse SOC reduction, allow bounded deadline extension
+    p_mix2 = deterministic_parse_counter_offer(
+        "Tôi không muốn phải giảm xuống 50%, nhưng có thể trễ không quá 15 phút",
+        prop,
+        station_now=now,
+        timezone="Asia/Ho_Chi_Minh",
+    )
+    assert p_mix2.intent == CounterOfferIntent.COUNTER_OFFER
+    assert p_mix2.allow_target_soc_reduction is False
+    assert p_mix2.desired_target_soc_pct is None
+    assert p_mix2.minimum_target_soc_pct is None
+    assert p_mix2.allow_deadline_extension is True
+    assert p_mix2.latest_deadline == dl + timedelta(minutes=15)
+    assert p_mix2.requires_clarification is False
+
+    # 5. Multi-clause English: refuse deadline, allow SOC floor
+    p_mix3 = deterministic_parse_counter_offer(
+        "I don't want to push pickup to 07:30, but not below 75% is fine",
+        prop,
+        station_now=now,
+        timezone="Asia/Ho_Chi_Minh",
+    )
+    assert p_mix3.intent == CounterOfferIntent.COUNTER_OFFER
+    assert p_mix3.allow_deadline_extension is False
+    assert p_mix3.latest_deadline == dl
+    assert p_mix3.allow_target_soc_reduction is True
+    assert p_mix3.minimum_target_soc_pct == 75.0
+    assert p_mix3.requires_clarification is False
+
+
+async def test_hotfix_v2_real_simulator_soc_refusal_50_pct_no_rollout_no_mutation(clean_db):
+    """Exact Tech Lead integration reproducer: 80% booking + 'Tôi không muốn phải giảm xuống 50%' (offline & mock LLM)."""
+    rt, cfg, b_sub, _, prop = await _setup_real_conflict_proposal()
+    assert b_sub.request.soc_target == 80.0
+    initial_deadline_opt_ids = {o.option_id for o in prop.options if o.deadline_extension_minutes > 0}
+    initial_soc_opt_ids = {o.option_id for o in prop.options if o.target_reduction_pp > 0}
+
+    # Path A: Mock LLM trying to return allow_target_soc_reduction=True at 50% MUST fail closed with 0 rollouts & no version bump.
+    async def adversarial_50_llm(*_):
+        return ResidentCounterOffer(
+            intent=CounterOfferIntent.COUNTER_OFFER,
+            desired_target_soc_pct=50.0,
+            minimum_target_soc_pct=None,
+            allow_target_soc_reduction=True,
+            allow_deadline_extension=None,
+            requires_clarification=False,
+        )
+
+    res_llm = await submit_counter_offer(
+        prop.proposal_id,
+        NegotiationCounterOfferRequest(
+            proposal_version=prop.version,
+            message="Tôi không muốn phải giảm xuống 50%",
+        ),
+        resident_id=b_sub.resident_id,
+        rt=rt,
+        config=cfg,
+        llm_parser=adversarial_50_llm,
+    )
+    assert res_llm.status == CounterOfferStatus.CLARIFICATION_NEEDED
+    assert res_llm.parsed.allow_target_soc_reduction is not True
+    assert res_llm.candidate_rollouts == 0
+    assert res_llm.recommended_option is None
+    assert res_llm.applied is False
+    assert all(opt.target_soc_pct != 50.0 for opt in res_llm.proposal.options)
+    assert res_llm.proposal.version == prop.version
+    assert repository.get_booking(b_sub.booking_id).request.soc_target == 80.0  # type: ignore[union-attr]
+
+    # Path B: Deterministic offline path on the same real SQLite + simulator booking.
+    res_det = await submit_counter_offer(
+        prop.proposal_id,
+        NegotiationCounterOfferRequest(
+            proposal_version=prop.version,
+            message="Tôi không muốn phải giảm xuống 50%",
+        ),
+        resident_id=b_sub.resident_id,
+        rt=rt,
+        config=cfg,
+    )
+    assert res_det.status == CounterOfferStatus.CLARIFICATION_NEEDED
+    assert res_det.parsed.allow_target_soc_reduction is False
+    assert res_det.candidate_rollouts == 0
+    assert res_det.recommended_option is None
+    assert res_det.applied is False
+    assert all(opt.target_soc_pct != 50.0 for opt in res_det.proposal.options)
+    # Valid invalidation preserved: conflicting SOC options (if any) invalidated; deadline options remain valid.
+    assert initial_soc_opt_ids.issubset(set(res_det.invalidated_option_ids))
+    remaining_ids = {opt.option_id for opt in res_det.proposal.options}
+    assert initial_deadline_opt_ids.issubset(remaining_ids)
+
+    # Durable booking, effective commitment, consents, revisions, and proposal approval status completely untouched.
+    stored_prop = repository.get_negotiation_proposal(prop.proposal_id)
+    assert stored_prop is not None
+    assert stored_prop.status == ProposalStatus.PROPOSED
+    assert all(opt.revised.target_soc_pct != 50.0 for opt in stored_prop.options)
+    booking_after = repository.get_booking(b_sub.booking_id)
+    assert booking_after is not None
+    assert booking_after.request.soc_target == 80.0
+    assert booking_after.original_request is None
+    assert booking_after.request.deadline == b_sub.request.deadline
+    assert repository.list_negotiation_consents(proposal_id=prop.proposal_id) == []
+    assert repository.list_vehicle_revisions(booking_id=b_sub.booking_id) == []
+
+    # Path C: Real simulator deadline refusal invalidates conflicting deadline-extension options without any rollout.
+    later_hhmm = (prop.conflict.effective.deadline.astimezone(VN) + timedelta(minutes=30)).strftime("%H:%M")
+    res_dl_refuse = await submit_counter_offer(
+        prop.proposal_id,
+        NegotiationCounterOfferRequest(
+            proposal_version=stored_prop.version,
+            message=f"Tôi không muốn phải lùi tới {later_hhmm}",
+        ),
+        resident_id=b_sub.resident_id,
+        rt=rt,
+        config=cfg,
+    )
+    assert res_dl_refuse.status == CounterOfferStatus.CLARIFICATION_NEEDED
+    assert res_dl_refuse.parsed.allow_deadline_extension is False
+    assert res_dl_refuse.candidate_rollouts == 0
+    assert res_dl_refuse.recommended_option is None
+    assert res_dl_refuse.applied is False
+    assert initial_deadline_opt_ids.issubset(set(res_dl_refuse.invalidated_option_ids))
+    assert repository.get_booking(b_sub.booking_id).request.soc_target == 80.0  # type: ignore[union-attr]
+    assert repository.get_booking(b_sub.booking_id).request.deadline == b_sub.request.deadline  # type: ignore[union-attr]
+    assert repository.list_negotiation_consents(proposal_id=prop.proposal_id) == []
+    assert repository.list_vehicle_revisions(booking_id=b_sub.booking_id) == []

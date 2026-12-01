@@ -138,11 +138,71 @@ _CLAUSE_QUESTION_RE = re.compile(
 )
 
 # A refusal must govern a concession verb/value in the same clause.
-# Negative bounds (e.g. "không quá", "không dưới") have their own positive bound grammar.
+# Valid negative bounds (e.g. "không quá 15 phút", "không dưới 75%", "no later than 07:30")
+# and non-refusal idioms are masked first so clause-level negation never blanket-rejects "không".
+_VALID_NEGATIVE_BOUND_PREFIX_RE = re.compile(
+    r"\b(?:"
+    r"(?:không\s*(?:dưới|thấp\s*hơn|ít\s*hơn|nhỏ\s*hơn)|no\s+less\s+than|not\s+(?:below|under|lower\s+than|less\s+than))"
+    r"(?=\s*\d+(?:[.,]\d+)?\s*(?:%|phần\s*trăm))"
+    r"|(?:không\s*(?:quá|hơn)|no\s+more\s+than|not\s+more\s+than)"
+    r"(?=\s*\d+(?:[.,]\d+)?\s*(?:phút|p\b|min|minutes?|tiếng|giờ|h\b|hours?))"
+    r"|(?:không\s*(?:(?:muộn|trễ|chậm)\s*hơn|quá)|no\s+later\s+than|not\s+later\s+than)"
+    r"(?=\s*(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s*(?::|h|giờ)|\d{1,2}\s*rưỡi))"
+    r"|không\s+nhất\s*thiết\s*(?:đầy|đủ)"
+    r"|không\s+(?:sao|vấn\s*đề(?:\s*gì)?)"
+    r"|no\s+(?:problem|issue|worries)"
+    r"|no\.(?=\s*\d)"
+    r")\b",
+    re.I,
+)
+_INTERROGATIVE_TAIL_KHONG_RE = re.compile(
+    r"\b(được|khả\s*thi|ổn|kịp)(\s+không)(?=\s*(?:\?|$))",
+    re.I,
+)
+_CLAUSE_NEGATION_CUE_RE = re.compile(
+    r"\b(?:"
+    r"không|chưa|đừng|chớ|tránh|cấm|từ\s*chối"
+    r"|reject(?:ing|ed)?|decline(?:d|ing)?|refuse(?:d|ing)?"
+    r"|don['’]?t|do\s+not|doesn['’]?t|does\s+not"
+    r"|won['’]?t|will\s+not|wouldn['’]?t|would\s+not"
+    r"|cannot|can['’]?t|couldn['’]?t|could\s+not"
+    r"|shouldn['’]?t|should\s+not|mustn['’]?t|must\s+not"
+    r"|not|never|no"
+    r")\b",
+    re.I,
+)
+_POSTPOSED_NEGATION_RE = re.compile(
+    r"\b(?:"
+    r"(?:(?:là|thì)\s+)?(?:không|chưa)\s*(?:thể|được|ổn|ok\b|chấp\s*nhận|đồng\s*ý|đổi|muốn|đủ)"
+    r"|is\s+not\s+(?:ok|okay|acceptable|possible|allowed|fine)"
+    r"|won['’]?t\s+work|not\s+(?:ok|okay|acceptable|possible|allowed|working)"
+    r")\b",
+    re.I,
+)
+_CLAUSE_DEADLINE_CUE_RE = re.compile(
+    r"(?:"
+    r"\b(?:dời|lùi|trễ|muộn|chậm|gia\s*hạn|kéo\s*dài|chờ\s*(?:thêm|lâu)|đợi\s*(?:thêm|lâu)"
+    r"|đổi\s*(?:giờ|hạn)|(?:giờ|hạn)\s*(?:lấy|nhận)\s*xe"
+    r"|deadline|extend(?:ing|ed)?|extension|delay(?:ing|ed)?|postpon(?:e|ing|ed)"
+    r"|push(?:ing|ed)?(?:\s+(?:back|out))?|later|wait(?:ing)?\s+(?:longer|more|extra))\b"
+    r"|(?:(?<!\d)(?:[01]?\d|2[0-3])\s*(?::|h|giờ)\s*(?:[0-5]\d)?(?!\s*%)(?!\d))"
+    r"|(?:(?<!\d)(?:[01]?\d|2[0-3])\s*rưỡi(?!\d))"
+    r"|(?:\b\d+(?:[.,]\d+)?\s*(?:phút|tiếng|minutes?|hours?)\b)"
+    r")",
+    re.I,
+)
+_CLAUSE_SOC_REDUCTION_CUE_RE = re.compile(
+    r"\b(?:"
+    r"giảm|hạ|bớt|cắt\s*giảm"
+    r"|reduce(?:d|ing)?|reduction|lower(?:ing|ed)?|drop(?:ping|ped)?|decrease(?:d|ing)?|cut(?:ting)?"
+    r"|(?:mức\s*)?pin|soc|target(?:\s+soc)?"
+    r")\b",
+    re.I,
+)
 _REFUSAL_PREFIX = (
-    r"(?:\b(?:không|chưa|đừng|từ\s*chối|reject|decline|don['’]?t|do\s+not|won['’]?t|will\s+not|cannot|can['’]?t|not|never)\s*"
-    r"(?:(?:thể|muốn|được(?:\s+phép)?|cho\s*phép|đồng\s*ý|chấp\s*nhận|"
-    r"agree|consent|accept|allow(?:ed)?|permit(?:ted)?|want)\s+){0,2}"
+    r"(?:\b(?:không|chưa|đừng|từ\s*chối|reject|decline|refuse|don['’]?t|do\s+not|won['’]?t|will\s+not|cannot|can['’]?t|not|never)\s*"
+    r"(?:(?:thể|muốn|phải|bị|được(?:\s+phép)?|cho\s*phép|đồng\s*ý|chấp\s*nhận|"
+    r"agree|consent|accept|allow(?:ed)?|permit(?:ted)?|want|have)\s+){0,3}"
     r"(?:(?:cho|với|việc|to|with)\s+){0,2})"
 )
 
@@ -228,7 +288,7 @@ _DEADLINE_CONFIRMED_CUE_RE = re.compile(
     re.I,
 )
 _DEADLINE_EXPLICIT_LATEST_CUE_RE = re.compile(
-    r"(?:muộn\s*nhất|trễ\s*nhất|chậm\s*nhất|tối\s*đa|latest|at\s*most)",
+    r"(?:muộn\s*nhất|trễ\s*nhất|chậm\s*nhất|tối\s*đa|không\s*(?:(?:muộn|trễ|chậm)\s*hơn|quá)|latest|at\s*most|no\s+later\s+than|not\s+later\s+than)",
     re.I,
 )
 _DEADLINE_SOFT_PREF_RE = re.compile(
@@ -380,6 +440,59 @@ def _clause_at(text: str, start: int, end: int) -> str:
     """Return the local clause containing [start:end], split on punctuation and contrast conjunctions."""
     left, right = _clause_bounds(text, start, end)
     return text[left:right].strip()
+
+
+def _iter_clause_spans(text: str) -> list[tuple[int, int, str]]:
+    """Split text into non-empty local clauses with their [start, end) character spans."""
+    spans: list[tuple[int, int, str]] = []
+    pos = 0
+    for m in _CLAUSE_SPLIT_RE.finditer(text):
+        seg = text[pos : m.start()]
+        if seg.strip():
+            spans.append((pos, m.start(), seg.strip()))
+        pos = m.end()
+    tail = text[pos:]
+    if tail.strip():
+        spans.append((pos, len(text), tail.strip()))
+    return spans
+
+
+def _mask_non_refusal_negatives(clause: str) -> str:
+    """Mask negative-bound operators and non-refusal idioms while preserving numeric/time tokens."""
+    masked = _VALID_NEGATIVE_BOUND_PREFIX_RE.sub(lambda m: " " * len(m.group(0)), clause)
+    return _INTERROGATIVE_TAIL_KHONG_RE.sub(lambda m: m.group(1) + (" " * len(m.group(2))), masked)
+
+
+def _has_scoped_negation(scoped: str, target_re: re.Pattern[str]) -> bool:
+    """Return True when a negation cue governs a target cue within the same clause (pre- or post-posed)."""
+    targets = list(target_re.finditer(scoped))
+    if not targets:
+        return False
+    neg_match = _CLAUSE_NEGATION_CUE_RE.search(scoped)
+    if neg_match is not None and any(neg_match.start() < t.start() for t in targets):
+        return True
+    post_matches = list(_POSTPOSED_NEGATION_RE.finditer(scoped))
+    if post_matches and any(t.end() <= p.start() for t in targets for p in post_matches):
+        return True
+    return False
+
+
+def _clause_has_deadline_refusal(clause: str) -> bool:
+    """Detect deadline-extension refusal in a single clause without blanket-blocking valid negative bounds."""
+    scoped = _mask_non_refusal_negatives(clause)
+    return bool(_DEADLINE_REFUSE_RE.search(scoped)) or _has_scoped_negation(scoped, _CLAUSE_DEADLINE_CUE_RE)
+
+
+def _clause_has_soc_refusal(clause: str) -> bool:
+    """Detect SOC-reduction refusal in a single clause without blanket-blocking valid minimum floors."""
+    scoped = _mask_non_refusal_negatives(clause)
+    return bool(_SOC_REFUSE_RE.search(scoped)) or _has_scoped_negation(scoped, _CLAUSE_SOC_REDUCTION_CUE_RE)
+
+
+def _clause_has_rejected_soc_value(clause: str) -> bool:
+    """Detect negation of a bare SOC percentage value in a single clause (e.g. 'không chấp nhận 50%')."""
+    scoped = _mask_non_refusal_negatives(clause)
+    return bool(_NEGATED_SOC_ACCEPT_RE.search(scoped)) or _has_scoped_negation(scoped, _ANY_SOC_RE)
 
 
 def _option_satisfies_constraints(
@@ -547,7 +660,7 @@ def _classify_deadline_role(
     clause: str,
     relation: Literal["equal", "later", "earlier"],
 ) -> Literal["fixed_or_negated", "explicit_latest", "confirmed", "preferred", "bare"]:
-    if _DEADLINE_REFUSE_RE.search(clause):
+    if _clause_has_deadline_refusal(clause):
         return "fixed_or_negated"
     if _DEADLINE_EXPLICIT_LATEST_CUE_RE.search(clause):
         return "explicit_latest"
@@ -631,7 +744,7 @@ def _extract_raw_evidence(
             except (ValueError, OverflowError):
                 has_malformed_date = True
                 continue
-            role = "fixed_or_negated" if _DEADLINE_REFUSE_RE.search(clause) else "confirmed"
+            role = "fixed_or_negated" if _clause_has_deadline_refusal(clause) else "confirmed"
             deadline_mentions.append(_DeadlineMention(dt=dt_val, relation="later", role=role, span=m.span()))
         for m in _REL_HOUR_RE.finditer(text):
             if _overlaps(m.span(), rel_spans):
@@ -651,7 +764,7 @@ def _extract_raw_evidence(
             except (ValueError, OverflowError):
                 has_malformed_date = True
                 continue
-            role = "fixed_or_negated" if _DEADLINE_REFUSE_RE.search(clause) else "confirmed"
+            role = "fixed_or_negated" if _clause_has_deadline_refusal(clause) else "confirmed"
             deadline_mentions.append(_DeadlineMention(dt=dt_val, relation="later", role=role, span=m.span()))
 
         blocked_for_clock = [*date_spans, *rel_spans]
@@ -695,8 +808,8 @@ def _extract_raw_evidence(
             has_malformed_date = True
 
     # 2. Deadline refusal & contradiction detection (NEVER allow positive cue to silently override refusal).
-    clauses = [c.strip() for c in _CLAUSE_SPLIT_RE.split(text) if c.strip()]
-    explicit_deadline_refusal = any(_DEADLINE_REFUSE_RE.search(c) for c in clauses)
+    clause_spans = _iter_clause_spans(text)
+    explicit_deadline_refusal = any(_clause_has_deadline_refusal(c) for _, _, c in clause_spans)
     has_non_negated_later_deadline = any(
         m.relation == "later" and m.role in ("explicit_latest", "confirmed") for m in deadline_mentions
     )
@@ -710,16 +823,20 @@ def _extract_raw_evidence(
     state_obs_soc_spans: list[tuple[int, int]] = [m.span() for m in _STATE_OBSERVATION_SOC_RE.finditer(text)]
     negated_refuse_soc_spans: list[tuple[int, int]] = [m.span() for m in _NEGATED_SOC_REFUSE_RE.finditer(text)]
     negated_accept_soc_spans: list[tuple[int, int]] = [m.span() for m in _NEGATED_SOC_ACCEPT_RE.finditer(text)]
-    has_rejected_soc_value = bool(negated_accept_soc_spans)
 
-    # Mask refused SOC clauses like "giữ nguyên 85%", "phải đủ 85%" so they are not treated as positive reductions.
-    refused_soc_clause_spans = [_clause_bounds(text, *m.span()) for m in _SOC_REFUSE_RE.finditer(text)]
+    # Mask refused SOC clauses and negated bare-% clauses so they are NEVER treated as positive reductions.
+    refused_soc_clause_spans = [(s, e) for s, e, c in clause_spans if _clause_has_soc_refusal(c)]
+    rejected_soc_value_clause_spans = [
+        (s, e) for s, e, c in clause_spans if not _clause_has_soc_refusal(c) and _clause_has_rejected_soc_value(c)
+    ]
+    has_rejected_soc_value = bool(negated_accept_soc_spans) or bool(rejected_soc_value_clause_spans)
 
     blocked_soc_spans = [
         *state_obs_soc_spans,
         *negated_refuse_soc_spans,
         *negated_accept_soc_spans,
         *refused_soc_clause_spans,
+        *rejected_soc_value_clause_spans,
     ]
     positive_min_soc: float | None = None
     positive_desired_soc: float | None = None
@@ -767,7 +884,7 @@ def _extract_raw_evidence(
 
     out_of_range_soc = any(not (10.0 <= v <= 100.0) for v in (positive_desired_soc, positive_min_soc) if v is not None)
 
-    explicit_soc_refusal = bool(negated_refuse_soc_spans) or any(_SOC_REFUSE_RE.search(c) for c in clauses)
+    explicit_soc_refusal = bool(negated_refuse_soc_spans) or bool(refused_soc_clause_spans)
     has_positive_lower_soc = any(
         v < current_soc for v in (positive_desired_soc, positive_min_soc) if v is not None and 10.0 <= v <= 100.0
     )
@@ -830,8 +947,9 @@ def _extract_raw_evidence(
         )
     )
     has_reject_all = bool(_REJECT_ALL_RE.search(text)) and not (
-        # Do not treat single-option rejection ("không đồng ý phương án 1") or single-value rejection ("không chấp nhận 50%") as reject-all!
-        (has_negated_option or has_rejected_soc_value) and not has_explicit_reject_all_phrase
+        # Do not treat single-option, single-value, or single-dimension refusal as reject-all without an explicit reject-all phrase!
+        (has_negated_option or has_rejected_soc_value or (explicit_deadline_refusal ^ explicit_soc_refusal))
+        and not has_explicit_reject_all_phrase
     )
     positive_soc_union = desired_soc_values | minimum_soc_values
     is_vague_only = (
@@ -1325,6 +1443,14 @@ def _validate_and_harden_parsed(
                     return _ungrounded_clarify(
                         "Chưa xác định rõ bạn có muốn giữ nguyên mức pin hay không. Vui lòng xác nhận lại."
                     )
+            if ev.explicit_soc_refusal and parsed.allow_target_soc_reduction is None:
+                parsed = parsed.model_copy(
+                    update={
+                        "allow_target_soc_reduction": False,
+                        "desired_target_soc_pct": None,
+                        "minimum_target_soc_pct": None,
+                    }
+                )
 
         # 5b. Deadline grounding
         if parsed.allow_deadline_extension is True:
@@ -1355,6 +1481,24 @@ def _validate_and_harden_parsed(
                     return _ungrounded_clarify(
                         "Chưa xác định rõ bạn có muốn giữ nguyên giờ lấy xe hay không. Vui lòng xác nhận lại."
                     )
+            if ev.explicit_deadline_refusal and parsed.allow_deadline_extension is None:
+                parsed = parsed.model_copy(
+                    update={"allow_deadline_extension": False, "latest_deadline": current_deadline}
+                )
+
+        # Pure refusal without any positive concession must always ask for clarification (never trigger rollout).
+        if (
+            not parsed.requires_clarification
+            and parsed.allow_deadline_extension is not True
+            and parsed.allow_target_soc_reduction is not True
+        ):
+            parsed = parsed.model_copy(
+                update={
+                    "requires_clarification": True,
+                    "question": parsed.question
+                    or "Đã ghi nhận ràng buộc của bạn. Vui lòng nêu rõ mức pin (%) hoặc giờ lấy xe (HH:MM) bạn chấp nhận điều chỉnh.",
+                }
+            )
 
     return parsed
 
