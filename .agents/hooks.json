@@ -1,0 +1,11 @@
+{
+  "ai-log": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "cmd /c ..\\scripts\\_pyrun.cmd ..\\scripts\\log_antigravity.py --hook || bash ../scripts/_pyrun.sh ../scripts/log_antigravity.py --hook",
+        "timeout": 15
+      }
+    ]
+  }
+}

@@ -1,0 +1,1142 @@
+"""Cửa DUY NHẤT của tầng ứng dụng tới dữ liệu bền vững (ADR-005).
+
+Vì sao một module: mọi chỗ ghi/đọc dữ liệu đi qua đây; bên dưới là SQLAlchemy 2 (src/db/),
+SQLite ở máy local/CI và Postgres (Neon) khi deploy. Đáp ứng NFR "simulator mất trạng thái:
+giữ lịch gần nhất và cảnh báo" — lịch và booking được khôi phục từ đây.
+
+Quy ước (docs/plan/40-database.md §5):
+  - Vào và ra đều là model Pydantic của src/models/; KHÔNG lớp ORM nào lọt ra ngoài.
+  - Mỗi hàm là một giao dịch ngắn. Việc cần nguyên tử thì gộp vào một hàm.
+  - Không tìm thấy → None hoặc danh sách rỗng, không ném lỗi.
+  - Truy cập ĐỒNG BỘ. Code async gọi qua asyncio.to_thread để không chặn event loop.
+  - decision_log là CHỈ-THÊM (FR14): module này không có hàm sửa/xoá bảng đó.
+
+Chỉ module này (và src/db/**) được import sqlalchemy / src.db — tests/test_architecture.py.
+
+Owner: TV3. Task: T1.6.
+"""
+
+from datetime import UTC, datetime, timedelta
+from typing import Literal
+
+from sqlalchemy import delete, or_, select, text, update
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import IntegrityError
+
+from src.config import get_settings
+from src.db import mappers
+from src.db import session as db_session
+from src.db.tables import (
+    ACTIVE_PROPOSAL_STATUSES,
+    ApprovalRow,
+    BookingRow,
+    DecisionLogRow,
+    DecisionTraceBookingRow,
+    DecisionTraceRow,
+    IdempotencyKeyRow,
+    LoadPointRow,
+    NegotiationConsentRow,
+    NegotiationProposalRow,
+    NotificationRow,
+    SchedulePlanRow,
+    StationEventRow,
+    UserRow,
+    VehicleRevisionRow,
+)
+from src.models.api import ErrorCode, Notification
+from src.models.charging import Booking, BookingStatus, SchedulePlan
+from src.models.control import Approval, ApprovalStatus, DecisionLogEntry
+from src.models.decision_trace import DecisionTraceSummary
+from src.models.events import EventType, StationEvent
+from src.models.identity import UserRecord
+from src.models.negotiation import (
+    NegotiationConsentRecord,
+    ProposalRecord,
+    ProposalStatus,
+    VehicleRevisionRecord,
+)
+from src.models.station import LoadPoint
+from src.services.errors import DomainError
+
+PLAN_HISTORY_LIMIT = 200  # NFR: giữ 200 phiên bản lịch gần nhất
+IDEMPOTENCY_TTL = timedelta(hours=24)  # ADR-008
+ACTIVE_STATUSES = (BookingStatus.CONFIRMED, BookingStatus.QUEUED, BookingStatus.CHARGING)
+
+# ---- Vòng đời ---------------------------------------------------------------------------
+
+
+def init(database_url: str | None = None) -> None:
+    """Tạo engine (lười, an toàn khi gọi lại). database_url=None → settings.database_url.
+
+    KHÔNG tạo bảng: schema do Alembic quản lý (`alembic upgrade head`).
+    """
+    db_session.configure(database_url or get_settings().database_url)
+
+
+def dispose() -> None:
+    """Đóng pool kết nối — gọi lúc tắt app và giữa các test."""
+    db_session.dispose()
+
+
+def ping() -> bool:
+    """Kiểm DB trả lời được (GET /ready). Tự init nếu chưa. Lỗi kết nối → raise, không nuốt."""
+    _ensure()
+    with db_session.session_scope() as session:
+        session.execute(text("SELECT 1"))
+    return True
+
+
+def _ensure() -> None:
+    if not db_session.is_configured():
+        init()
+
+
+# ---- Tài khoản (FR1, F8) ----------------------------------------------------------------
+
+
+def get_user_by_email(email: str) -> UserRecord | None:
+    _ensure()
+    with db_session.session_scope() as s:
+        row = s.scalars(select(UserRow).where(UserRow.email == email.strip().lower())).first()
+        return mappers.row_to_user(row) if row else None
+
+
+def get_user(user_id: str) -> UserRecord | None:
+    _ensure()
+    with db_session.session_scope() as s:
+        row = s.get(UserRow, user_id)
+        return mappers.row_to_user(row) if row else None
+
+
+def upsert_user(record: UserRecord) -> None:
+    """Tạo mới hoặc cập nhật theo email — dùng cho seed tài khoản demo (idempotent).
+
+    Khi đã có: giữ user_id cũ (khoá ngoại của booking / notification trỏ vào nó).
+    """
+    _ensure()
+    new = mappers.user_to_row(record)
+    with db_session.session_scope() as s:
+        row = s.scalars(select(UserRow).where(UserRow.email == new.email)).first() or s.get(UserRow, new.user_id)
+        if row is None:
+            s.add(new)
+            return
+        for col in (
+            "email",
+            "password_hash",
+            "role",
+            "display_name",
+            "vehicle_model",
+            "default_soc_target",
+            "consent",
+            "deleted_at",
+        ):
+            setattr(row, col, getattr(new, col))
+
+
+def anonymize_user(user_id: str, at: datetime) -> None:
+    """NFR riêng tư: email → giá trị vô nghĩa, xoá password_hash, đặt deleted_at. Giữ user_id giả danh."""
+    _ensure()
+    with db_session.session_scope() as s:
+        row = s.get(UserRow, user_id)
+        if row is None:
+            return
+        row.email = f"deleted-{user_id}@invalid"
+        row.password_hash = None
+        row.display_name = "Tài khoản đã xoá"
+        row.vehicle_model = None
+        row.default_soc_target = None
+        row.deleted_at = at
+
+
+# ---- Booking (FR2, FR8) -----------------------------------------------------------------
+
+
+def save_booking(booking: Booking, *, idempotency_key: str | None = None, request_hash: str | None = None) -> None:
+    """Ghi (thêm hoặc cập nhật) booking. Có idempotency_key thì ghi khoá CÙNG giao dịch.
+
+    Vi phạm "một booking hiệu lực / cư dân" (index duy nhất, Q6) → DomainError BOOKING_CONFLICT.
+    """
+    _ensure()
+    try:
+        with db_session.session_scope() as s:
+            s.merge(mappers.booking_to_row(booking))
+            s.flush()
+            if idempotency_key:
+                s.merge(
+                    IdempotencyKeyRow(
+                        key=idempotency_key,
+                        resident_id=booking.resident_id,
+                        request_hash=request_hash or "",
+                        booking_id=booking.booking_id,
+                        created_at=datetime.now(UTC),
+                    )
+                )
+    except IntegrityError as exc:
+        # Chỉ vi phạm UNIQUE (Q6) mới là "đã có lịch hiệu lực"; khoá ngoại / lỗi khác ném lại nguyên trạng.
+        if not is_unique_violation(exc):
+            raise
+        raise DomainError(ErrorCode.BOOKING_CONFLICT, "Bạn đang có một lịch sạc hiệu lực khác") from exc
+
+
+UNIQUE_VIOLATION_SQLSTATE = "23505"  # Postgres: unique_violation
+
+
+def is_unique_violation(exc: IntegrityError) -> bool:
+    """Nhận diện vi phạm UNIQUE theo mã lỗi của driver, không dựa vào nội dung thông báo.
+
+    Postgres (psycopg3 `sqlstate` / psycopg2 `pgcode`) có mã SQLSTATE chuẩn. SQLite không có SQLSTATE nên
+    dùng thông báo của `sqlite3` ("UNIQUE constraint failed") — đây là chỗ duy nhất còn phụ thuộc chuỗi.
+    """
+    orig = exc.orig
+    sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    if sqlstate:
+        return sqlstate == UNIQUE_VIOLATION_SQLSTATE
+    return "unique constraint failed" in str(orig).lower()
+
+
+def get_booking(booking_id: str) -> Booking | None:
+    _ensure()
+    with db_session.session_scope() as s:
+        row = s.get(BookingRow, booking_id)
+        return mappers.row_to_booking(row) if row else None
+
+
+def list_bookings(resident_id: str | None = None, statuses: tuple[BookingStatus, ...] | None = None) -> list[Booking]:
+    """Sắp theo deadline tăng dần (thứ tự EDF tự nhiên của hàng chờ)."""
+    _ensure()
+    q = select(BookingRow)
+    if resident_id is not None:
+        q = q.where(BookingRow.resident_id == resident_id)
+    if statuses:
+        q = q.where(BookingRow.status.in_([st.value for st in statuses]))
+    q = q.order_by(BookingRow.deadline, BookingRow.created_at)
+    with db_session.session_scope() as s:
+        return [mappers.row_to_booking(r) for r in s.scalars(q)]
+
+
+def active_booking(resident_id: str) -> Booking | None:
+    """Booking đang hiệu lực (confirmed | queued | charging) của cư dân — tối đa một (mặc định Q6)."""
+    found = list_bookings(resident_id, ACTIVE_STATUSES)
+    return found[0] if found else None
+
+
+def find_idempotent(key: str, resident_id: str, request_hash: str) -> Booking | None:
+    """Booking đã tạo với khoá này. Cùng key khác request_hash → DomainError IDEMPOTENCY_MISMATCH.
+
+    Khoá cũ hơn IDEMPOTENCY_TTL bị xoá và coi như chưa dùng.
+    """
+    _ensure()
+    with db_session.session_scope() as s:
+        row = s.get(IdempotencyKeyRow, key)
+        if row is None or row.resident_id != resident_id:
+            return None
+        if row.created_at < datetime.now(UTC) - IDEMPOTENCY_TTL:
+            s.delete(row)
+            return None
+        if row.request_hash != request_hash:
+            raise DomainError(ErrorCode.IDEMPOTENCY_MISMATCH, "Idempotency-Key đã dùng cho một yêu cầu khác")
+        booking = s.get(BookingRow, row.booking_id)
+        return mappers.row_to_booking(booking) if booking else None
+
+
+# ---- Lịch (NFR khả dụng) ----------------------------------------------------------------
+
+
+def save_plan(plan: SchedulePlan) -> None:
+    """Giữ lịch gần nhất để khôi phục (NFR); cắt còn PLAN_HISTORY_LIMIT bản bằng một câu DELETE duy nhất."""
+    _ensure()
+    with db_session.session_scope() as s:
+        s.merge(mappers.plan_to_row(plan))
+        s.flush()
+        keep_versions = (
+            select(SchedulePlanRow.version).order_by(SchedulePlanRow.version.desc()).limit(PLAN_HISTORY_LIMIT)
+        )
+        s.execute(delete(SchedulePlanRow).where(SchedulePlanRow.version.not_in(keep_versions)))
+
+
+def latest_plan() -> SchedulePlan | None:
+    _ensure()
+    with db_session.session_scope() as s:
+        row = s.scalars(select(SchedulePlanRow).order_by(SchedulePlanRow.version.desc()).limit(1)).first()
+        return mappers.row_to_plan(row) if row else None
+
+
+def get_plan(version: int) -> SchedulePlan | None:
+    _ensure()
+    with db_session.session_scope() as s:
+        row = s.get(SchedulePlanRow, version)
+        return mappers.row_to_plan(row) if row else None
+
+
+# ---- Phê duyệt (FR13, AC4) --------------------------------------------------------------
+
+
+def save_approval(approval: Approval) -> None:
+    _ensure()
+    with db_session.session_scope() as s:
+        s.merge(mappers.approval_to_row(approval))
+
+
+def get_approval(approval_id: str) -> Approval | None:
+    _ensure()
+    with db_session.session_scope() as s:
+        row = s.get(ApprovalRow, approval_id)
+        return mappers.row_to_approval(row) if row else None
+
+
+def list_approvals(status: ApprovalStatus | None = None, requested_from: str | None = None) -> list[Approval]:
+    """Mới nhất trước."""
+    _ensure()
+    q = select(ApprovalRow)
+    if status is not None:
+        q = q.where(ApprovalRow.status == status.value)
+    if requested_from is not None:
+        q = q.where(ApprovalRow.requested_from == requested_from)
+    q = q.order_by(ApprovalRow.created_at.desc())
+    with db_session.session_scope() as s:
+        return [mappers.row_to_approval(r) for r in s.scalars(q)]
+
+
+def overdue_approvals(now: datetime) -> list[Approval]:
+    """PENDING có expires_at ≤ now — guard.approval.expire_overdue đánh dấu EXPIRED (KHÔNG thực thi)."""
+    _ensure()
+    q = (
+        select(ApprovalRow)
+        .where(ApprovalRow.status == ApprovalStatus.PENDING.value)
+        .where(ApprovalRow.expires_at.is_not(None))
+        .where(ApprovalRow.expires_at <= now)
+        .order_by(ApprovalRow.expires_at)
+    )
+    with db_session.session_scope() as s:
+        return [mappers.row_to_approval(r) for r in s.scalars(q)]
+
+
+# ---- Nhật ký quyết định (FR14) — CHỈ THÊM -----------------------------------------------
+
+
+def append_decision(entry: DecisionLogEntry) -> None:
+    """FR14 — append-only, không sửa/xoá bản ghi cũ."""
+    _ensure()
+    with db_session.session_scope() as s:
+        s.add(mappers.decision_to_row(entry))
+
+
+def list_decisions(
+    limit: int = 100, blocked_only: bool = False, before: int | None = None, booking_id: str | None = None
+) -> list[DecisionLogEntry]:
+    """Mới nhất trước. `before` = con trỏ seq để phân trang; `booking_id` cho charging_service.explain."""
+    _ensure()
+    q = select(DecisionLogRow)
+    if blocked_only:
+        q = q.where(DecisionLogRow.guard_passed.is_(False))
+    if before is not None:
+        q = q.where(DecisionLogRow.seq < before)
+    if booking_id is not None:
+        q = q.where(DecisionLogRow.booking_id == booking_id)
+    q = q.order_by(DecisionLogRow.seq.desc()).limit(limit)
+    with db_session.session_scope() as s:
+        return [mappers.row_to_decision(r) for r in s.scalars(q)]
+
+
+# ---- DecisionTrace backend (ADR-019 Phase 4, quyết định 6) ------------------------------
+
+
+def save_decision_trace(summary: DecisionTraceSummary, full_payload: dict | None = None) -> None:
+    """Upsert evidence and its subject index together; a closed trace stays closed on retries."""
+    _ensure()
+    values = mappers.trace_columns(summary)
+    condition = DecisionTraceRow.closed.is_(False)
+    if full_payload is None:
+        condition &= DecisionTraceRow.full_payload.is_(None)
+    else:
+        values["full_payload"] = full_payload
+    with db_session.session_scope() as s:
+        insert = postgres_insert if s.get_bind().dialect.name == "postgresql" else sqlite_insert
+        stmt = insert(DecisionTraceRow.__table__).values(**values)
+        written = s.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[DecisionTraceRow.correlation_id],
+                set_={key: stmt.excluded[key] for key in values if key != "correlation_id"},
+                where=condition,
+            ).returning(DecisionTraceRow.correlation_id)
+        ).scalar_one_or_none()
+        booking_ids = full_payload.get("booking_ids", []) if full_payload else []
+        if written and booking_ids:
+            s.execute(
+                insert(DecisionTraceBookingRow.__table__)
+                .values(
+                    [
+                        {"booking_id": booking_id, "correlation_id": written, "decided_at": summary.decided_at}
+                        for booking_id in booking_ids
+                    ]
+                )
+                .on_conflict_do_nothing()
+            )
+
+
+def get_decision_trace(correlation_id: str) -> DecisionTraceSummary | None:
+    _ensure()
+    with db_session.session_scope() as s:
+        row = s.get(DecisionTraceRow, correlation_id)
+        return mappers.row_to_trace(row) if row else None
+
+
+def get_full_decision_trace(correlation_id: str) -> dict | None:
+    """Return versioned evidence, or None for missing and historical summary-only records."""
+    _ensure()
+    with db_session.session_scope() as s:
+        return s.scalar(select(DecisionTraceRow.full_payload).where(DecisionTraceRow.correlation_id == correlation_id))
+
+
+def list_full_decision_traces(
+    start: datetime, end: datetime, *, booking_id: str | None = None, closed: bool | None = None, limit: int = 50
+) -> list[dict]:
+    """Internal lookup over a bounded, half-open interval. Caller handles authorization."""
+    if start.utcoffset() is None or end.utcoffset() is None or not timedelta(0) < end - start <= timedelta(days=31):
+        raise ValueError("Trace window must be timezone-aware, positive and at most 31 days")
+    if not 1 <= limit <= 100:
+        raise ValueError("Trace limit must be between 1 and 100")
+    _ensure()
+    time_column = DecisionTraceRow.decided_at
+    q = select(DecisionTraceRow.full_payload).where(DecisionTraceRow.full_payload.is_not(None))
+    if booking_id is not None:
+        time_column = DecisionTraceBookingRow.decided_at
+        q = q.join(DecisionTraceBookingRow, DecisionTraceBookingRow.correlation_id == DecisionTraceRow.correlation_id)
+        q = q.where(DecisionTraceBookingRow.booking_id == booking_id)
+    if closed is not None:
+        q = q.where(DecisionTraceRow.closed.is_(closed))
+    q = q.where(time_column >= start, time_column < end)
+    with db_session.session_scope() as s:
+        return list(s.scalars(q.order_by(time_column.desc(), DecisionTraceRow.correlation_id.desc()).limit(limit)))
+
+
+def list_decision_traces(limit: int = 100) -> list[DecisionTraceSummary]:
+    """Mới nhất trước."""
+    _ensure()
+    q = select(DecisionTraceRow).order_by(DecisionTraceRow.decided_at.desc()).limit(limit)
+    with db_session.session_scope() as s:
+        return [mappers.row_to_trace(r) for r in s.scalars(q)]
+
+
+def list_decision_traces_for_temporal_lookup(
+    start: datetime,
+    end: datetime,
+    *,
+    booking_id: str | None = None,
+    inclusive_end: bool = False,
+    lookback: timedelta = timedelta(days=1),
+    limit: int = 100,
+    cursor: tuple[datetime, int, str] | None = None,
+) -> dict:
+    """Indexed candidate fetch for G1-F06 / G2-F04 temporal overlap & as-of resolution (no schema migration).
+
+    Separates in-window ascending pagination from prior-boundary lookup so non-overlapping
+    historical traces never starve `limit`. Always returns station-wide superseding timeline
+    metadata so booking-filtered queries see station-level superseding decisions.
+    """
+    if start.utcoffset() is None or end.utcoffset() is None:
+        raise ValueError("Trace lookup boundaries must be timezone-aware")
+    if end < start or end - start > timedelta(days=31):
+        raise ValueError("Trace lookup window must satisfy 0 <= end - start <= 31 days")
+    if lookback < timedelta(0):
+        raise ValueError("lookback must be non-negative")
+    if not 1 <= limit <= 100:
+        raise ValueError("Trace limit must be between 1 and 100")
+
+    _ensure()
+
+    def _base_query():
+        if booking_id is not None:
+            return (
+                select(
+                    DecisionTraceRow.correlation_id,
+                    DecisionTraceRow.decided_at,
+                    DecisionTraceRow.schedule_version,
+                    DecisionTraceRow.closed,
+                    DecisionTraceRow.full_payload,
+                )
+                .join(
+                    DecisionTraceBookingRow,
+                    DecisionTraceBookingRow.correlation_id == DecisionTraceRow.correlation_id,
+                )
+                .where(DecisionTraceBookingRow.booking_id == booking_id),
+                DecisionTraceBookingRow.decided_at,
+            )
+        return (
+            select(
+                DecisionTraceRow.correlation_id,
+                DecisionTraceRow.decided_at,
+                DecisionTraceRow.schedule_version,
+                DecisionTraceRow.closed,
+                DecisionTraceRow.full_payload,
+            ),
+            DecisionTraceRow.decided_at,
+        )
+
+    with db_session.session_scope() as s:
+        # 1. In-window query ordered ASC (with optional keyset cursor) so prior traces never consume `limit`
+        q, time_col = _base_query()
+        upper = time_col <= end if inclusive_end else time_col < end
+        in_window_q = q.where(time_col >= start, upper)
+        if cursor is not None:
+            c_dt, c_ver, c_cid = cursor
+            in_window_q = in_window_q.where(
+                (time_col > c_dt)
+                | ((time_col == c_dt) & (DecisionTraceRow.schedule_version > c_ver))
+                | (
+                    (time_col == c_dt)
+                    & (DecisionTraceRow.schedule_version == c_ver)
+                    & (DecisionTraceRow.correlation_id > c_cid)
+                )
+            )
+        in_window_q = in_window_q.order_by(
+            time_col.asc(), DecisionTraceRow.schedule_version.asc(), DecisionTraceRow.correlation_id.asc()
+        ).limit(limit + 1)
+        window_rows = list(s.execute(in_window_q).all())
+        truncated = len(window_rows) > limit
+        if truncated:
+            window_rows = window_rows[:limit]
+
+        # 2. Prior-boundary query (only on first page): latest decided_at strictly before `start`
+        prior_rows = []
+        if cursor is None:
+            prior_q, prior_col = _base_query()
+            latest_prior = s.execute(
+                prior_q.where(prior_col < start)
+                .order_by(
+                    prior_col.desc(),
+                    DecisionTraceRow.schedule_version.desc(),
+                    DecisionTraceRow.correlation_id.desc(),
+                )
+                .limit(1)
+            ).first()
+            if latest_prior is not None:
+                prior_ties_q, prior_ties_col = _base_query()
+                prior_rows = list(
+                    s.execute(
+                        prior_ties_q.where(prior_ties_col == latest_prior.decided_at)
+                        .order_by(DecisionTraceRow.schedule_version.asc(), DecisionTraceRow.correlation_id.asc())
+                        .limit(20)
+                    ).all()
+                )
+
+        seen_cids: set[str] = set()
+        traces: list[dict] = []
+        legacy_summary_only_ids: list[str] = []
+        earliest_dt: datetime | None = None
+        for row in [*prior_rows, *window_rows]:
+            if row.correlation_id in seen_cids:
+                continue
+            seen_cids.add(row.correlation_id)
+            if earliest_dt is None or row.decided_at < earliest_dt:
+                earliest_dt = row.decided_at
+            if row.full_payload is None:
+                legacy_summary_only_ids.append(row.correlation_id)
+            else:
+                traces.append(row.full_payload)
+
+        # 3. Station-wide superseding timeline (uses ix_decision_traces_decided)
+        timeline_start = earliest_dt if earliest_dt is not None else start
+        timeline_upper = DecisionTraceRow.decided_at <= end if inclusive_end else DecisionTraceRow.decided_at < end
+        station_timeline_rows = list(
+            s.execute(
+                select(
+                    DecisionTraceRow.correlation_id,
+                    DecisionTraceRow.decided_at,
+                    DecisionTraceRow.schedule_version,
+                )
+                .where(DecisionTraceRow.decided_at >= timeline_start, timeline_upper)
+                .order_by(
+                    DecisionTraceRow.decided_at.asc(),
+                    DecisionTraceRow.schedule_version.asc(),
+                    DecisionTraceRow.correlation_id.asc(),
+                )
+                .limit(500)
+            ).all()
+        )
+        station_timeline = [
+            {
+                "correlation_id": r.correlation_id,
+                "decided_at": r.decided_at,
+                "schedule_version": r.schedule_version,
+            }
+            for r in station_timeline_rows
+        ]
+
+        after_cond = DecisionTraceRow.decided_at > end if inclusive_end else DecisionTraceRow.decided_at >= end
+        next_row = s.execute(
+            select(
+                DecisionTraceRow.correlation_id,
+                DecisionTraceRow.decided_at,
+                DecisionTraceRow.schedule_version,
+            )
+            .where(after_cond)
+            .order_by(
+                DecisionTraceRow.decided_at.asc(),
+                DecisionTraceRow.schedule_version.asc(),
+                DecisionTraceRow.correlation_id.asc(),
+            )
+            .limit(1)
+        ).first()
+        latest_row = s.execute(
+            select(
+                DecisionTraceRow.correlation_id,
+                DecisionTraceRow.decided_at,
+                DecisionTraceRow.schedule_version,
+            )
+            .order_by(
+                DecisionTraceRow.decided_at.desc(),
+                DecisionTraceRow.schedule_version.desc(),
+                DecisionTraceRow.correlation_id.desc(),
+            )
+            .limit(1)
+        ).first()
+
+    return {
+        "traces": traces,
+        "legacy_summary_only_ids": legacy_summary_only_ids,
+        "truncated": truncated,
+        "station_timeline": station_timeline,
+        "next_trace": (
+            {
+                "correlation_id": next_row.correlation_id,
+                "decided_at": next_row.decided_at,
+                "schedule_version": next_row.schedule_version,
+            }
+            if next_row is not None
+            else None
+        ),
+        "latest_trace": (
+            {
+                "correlation_id": latest_row.correlation_id,
+                "decided_at": latest_row.decided_at,
+                "schedule_version": latest_row.schedule_version,
+            }
+            if latest_row is not None
+            else None
+        ),
+    }
+
+
+# ---- Thông báo (FR15) -------------------------------------------------------------------
+
+
+def list_notifications(resident_id: str) -> list[Notification]:
+    """Mới nhất trước."""
+    _ensure()
+    q = (
+        select(NotificationRow)
+        .where(NotificationRow.resident_id == resident_id)
+        .order_by(NotificationRow.created_at.desc())
+    )
+    with db_session.session_scope() as s:
+        return [mappers.row_to_notification(r) for r in s.scalars(q)]
+
+
+def add_notification(resident_id: str, notification: Notification) -> None:
+    _ensure()
+    with db_session.session_scope() as s:
+        s.merge(mappers.notification_to_row(resident_id, notification))
+
+
+def mark_notification_read(notification_id: str, resident_id: str) -> Notification | None:
+    """Đánh dấu đã đọc; None nếu không có hoặc không thuộc cư dân này (không lộ thông báo người khác)."""
+    _ensure()
+    with db_session.session_scope() as s:
+        row = s.get(NotificationRow, notification_id)
+        if row is None or row.resident_id != resident_id:
+            return None
+        if row.read_at is None:
+            row.read_at = datetime.now(UTC)
+        return mappers.row_to_notification(row)
+
+
+def mark_all_notifications_read(resident_id: str) -> int:
+    """G18 — đánh dấu tất cả thông báo chưa đọc của cư dân là đã đọc; trả số lượng đã cập nhật."""
+    _ensure()
+    now = datetime.now(UTC)
+    with db_session.session_scope() as s:
+        rows = s.scalars(
+            select(NotificationRow)
+            .where(NotificationRow.resident_id == resident_id)
+            .where(NotificationRow.read_at.is_(None))
+        ).all()
+        for r in rows:
+            r.read_at = now
+        return len(rows)
+
+
+# ---- Chuỗi thời gian cho S5 (FR16) ------------------------------------------------------
+
+
+def append_event(event: StationEvent) -> None:
+    _ensure()
+    with db_session.session_scope() as s:
+        row = mappers.event_to_row(event)
+        if event.type != EventType.HARD_LIMIT_VIOLATED:
+            s.add(row)
+            return
+        insert = postgres_insert if s.get_bind().dialect.name == "postgresql" else sqlite_insert
+        values = {
+            column.key: getattr(row, column.key) for column in StationEventRow.__table__.columns if column.key != "seq"
+        }
+        s.execute(
+            insert(StationEventRow.__table__).values(**values).on_conflict_do_nothing(index_elements=["event_id"])
+        )
+
+
+def list_events(limit: int = 50, before: int | None = None) -> list[StationEvent]:
+    """Mới nhất trước; `before` = con trỏ seq."""
+    _ensure()
+    q = select(StationEventRow)
+    if before is not None:
+        q = q.where(StationEventRow.seq < before)
+    q = q.order_by(StationEventRow.seq.desc()).limit(limit)
+    with db_session.session_scope() as s:
+        return [mappers.row_to_event(r) for r in s.scalars(q)]
+
+
+def append_load_point(point: LoadPoint) -> None:
+    _ensure()
+    with db_session.session_scope() as s:
+        s.merge(mappers.load_point_to_row(point))
+
+
+def list_load_points(since: datetime) -> list[LoadPoint]:
+    """Tăng dần theo thời gian."""
+    _ensure()
+    q = select(LoadPointRow).where(LoadPointRow.ts >= since).order_by(LoadPointRow.ts)
+    with db_session.session_scope() as s:
+        return [mappers.row_to_load_point(r) for r in s.scalars(q)]
+
+
+# ---- AI-1 Gate G2: Negotiation proposals, consents, and vehicle revisions ----------------
+
+
+PersistProposalOutcome = Literal[
+    "created", "superseded", "kept_existing", "cooldown", "blocked_approved", "stale_conflict"
+]
+
+
+def _subject_commitment_changed(existing: ProposalRecord, candidate: ProposalRecord) -> bool:
+    """Compare subject-only commitment & constraints (never station-global booking_version — B02)."""
+    if existing.subject_fingerprint is not None and candidate.subject_fingerprint is not None:
+        return existing.subject_fingerprint != candidate.subject_fingerprint
+    return (
+        existing.conflict.effective.target_soc_pct != candidate.conflict.effective.target_soc_pct
+        or existing.conflict.effective.deadline != candidate.conflict.effective.deadline
+    )
+
+
+def _expire_overdue_in_session(s, now: datetime, *, booking_id: str | None = None) -> list[ProposalRecord]:
+    q = (
+        select(NegotiationProposalRow)
+        .where(NegotiationProposalRow.status == ProposalStatus.PROPOSED.value)
+        .where(NegotiationProposalRow.expires_at <= now)
+    )
+    if booking_id is not None:
+        q = q.where(NegotiationProposalRow.booking_id == booking_id)
+    expired: list[ProposalRecord] = []
+    for row in s.scalars(q).all():
+        existing = mappers.row_to_negotiation_proposal(row)
+        record = existing.model_copy(
+            update={"status": ProposalStatus.EXPIRED, "updated_at": now, "status_reason": "ttl_expired"}
+        )
+        cols = mappers.negotiation_proposal_columns(record)
+        update_values = {k: v for k, v in cols.items() if k != "proposal_id"}
+        result = s.execute(
+            update(NegotiationProposalRow)
+            .where(NegotiationProposalRow.proposal_id == existing.proposal_id)
+            .where(NegotiationProposalRow.version == existing.version)
+            .where(NegotiationProposalRow.status == ProposalStatus.PROPOSED.value)
+            .where(NegotiationProposalRow.expires_at <= now)
+            .values(**update_values)
+        )
+        if result.rowcount == 1:
+            expired.append(record)
+    if expired:
+        s.flush()
+    return expired
+
+
+def expire_overdue_negotiation_proposals(now: datetime, *, booking_id: str | None = None) -> list[ProposalRecord]:
+    """Atomically expire PROPOSED negotiation proposals whose TTL has elapsed at `now`."""
+    _ensure()
+    with db_session.session_scope() as s:
+        return _expire_overdue_in_session(s, now, booking_id=booking_id)
+
+
+def persist_negotiation_proposal(
+    proposal: ProposalRecord,
+    *,
+    now: datetime,
+    cooldown_minutes: int,
+    deterioration_kwh: float,
+) -> tuple[PersistProposalOutcome, ProposalRecord]:
+    """Persist a server-verified proposal enforcing C10 unique active, cooldown, and escalation."""
+    if proposal.status != ProposalStatus.PROPOSED:
+        raise ValueError("Only PROPOSED negotiation records may be persisted as new proposals")
+    _ensure()
+    booking_id = proposal.conflict.booking_id
+    new_shortfall = proposal.conflict.effective.shortfall_kwh or 0.0
+    try:
+        with db_session.session_scope() as s:
+            _expire_overdue_in_session(s, now, booking_id=booking_id)
+            active_row = s.scalars(
+                select(NegotiationProposalRow)
+                .where(NegotiationProposalRow.booking_id == booking_id)
+                .where(NegotiationProposalRow.status.in_(ACTIVE_PROPOSAL_STATUSES))
+                .limit(1)
+            ).first()
+            if active_row is not None:
+                existing = mappers.row_to_negotiation_proposal(active_row)
+                if existing.status == ProposalStatus.APPROVED:
+                    return "blocked_approved", existing
+                old_shortfall = existing.conflict.effective.shortfall_kwh or 0.0
+                deteriorated = (new_shortfall - old_shortfall) >= deterioration_kwh
+                commitment_changed = _subject_commitment_changed(existing, proposal)
+                if not (deteriorated or commitment_changed):
+                    return "kept_existing", existing
+                superseded = existing.model_copy(
+                    update={
+                        "status": ProposalStatus.SUPERSEDED,
+                        "updated_at": now,
+                        "superseded_by_proposal_id": proposal.proposal_id,
+                        "status_reason": "deterioration_escalated" if deteriorated else "commitment_changed",
+                    }
+                )
+                sup_values = {
+                    k: v for k, v in mappers.negotiation_proposal_columns(superseded).items() if k != "proposal_id"
+                }
+                result = s.execute(
+                    update(NegotiationProposalRow)
+                    .where(NegotiationProposalRow.proposal_id == existing.proposal_id)
+                    .where(NegotiationProposalRow.version == existing.version)
+                    .where(NegotiationProposalRow.status == ProposalStatus.PROPOSED.value)
+                    .values(**sup_values)
+                )
+                if result.rowcount != 1:
+                    latest_row = s.get(NegotiationProposalRow, existing.proposal_id)
+                    current = mappers.row_to_negotiation_proposal(latest_row) if latest_row else existing
+                    return "stale_conflict", current
+                s.flush()
+                replacement = proposal.model_copy(
+                    update={
+                        "version": existing.version + 1,
+                        "supersedes_proposal_id": existing.proposal_id,
+                        "updated_at": now,
+                    }
+                )
+                s.add(mappers.negotiation_proposal_to_row(replacement))
+                return "superseded", replacement
+
+            latest_row = s.scalars(
+                select(NegotiationProposalRow)
+                .where(NegotiationProposalRow.booking_id == booking_id)
+                .where(NegotiationProposalRow.status != ProposalStatus.SUPERSEDED.value)
+                .order_by(NegotiationProposalRow.created_at.desc(), NegotiationProposalRow.version.desc())
+                .limit(1)
+            ).first()
+            if latest_row is not None:
+                latest = mappers.row_to_negotiation_proposal(latest_row)
+                anchor = (
+                    latest.decided_at
+                    if latest.decided_at and latest.decided_at >= latest.created_at
+                    else latest.created_at
+                )
+                within_cooldown = (now - anchor) < timedelta(minutes=cooldown_minutes)
+                old_shortfall = latest.conflict.effective.shortfall_kwh or 0.0
+                deteriorated = (new_shortfall - old_shortfall) >= deterioration_kwh
+                commitment_changed = _subject_commitment_changed(latest, proposal)
+                if within_cooldown and not deteriorated and not commitment_changed:
+                    return "cooldown", latest
+
+            created = proposal.model_copy(update={"updated_at": now})
+            s.add(mappers.negotiation_proposal_to_row(created))
+            return "created", created
+    except IntegrityError as exc:
+        if not is_unique_violation(exc):
+            raise
+        active = get_active_negotiation_proposal(booking_id)
+        if active is not None:
+            return ("blocked_approved" if active.status == ProposalStatus.APPROVED else "kept_existing"), active
+        raise
+
+
+def get_negotiation_proposal(proposal_id: str) -> ProposalRecord | None:
+    _ensure()
+    with db_session.session_scope() as s:
+        row = s.get(NegotiationProposalRow, proposal_id)
+        return mappers.row_to_negotiation_proposal(row) if row else None
+
+
+def get_active_negotiation_proposal(booking_id: str) -> ProposalRecord | None:
+    _ensure()
+    with db_session.session_scope() as s:
+        row = s.scalars(
+            select(NegotiationProposalRow)
+            .where(NegotiationProposalRow.booking_id == booking_id)
+            .where(NegotiationProposalRow.status.in_(ACTIVE_PROPOSAL_STATUSES))
+            .limit(1)
+        ).first()
+        return mappers.row_to_negotiation_proposal(row) if row else None
+
+
+def list_negotiation_proposals(
+    *,
+    owner_id: str | None = None,
+    station_id: str | None = None,
+    booking_id: str | None = None,
+    status: ProposalStatus | None = None,
+    limit: int = 100,
+) -> list[ProposalRecord]:
+    """Newest first."""
+    _ensure()
+    q = select(NegotiationProposalRow)
+    if owner_id is not None:
+        q = q.where(NegotiationProposalRow.owner_id == owner_id)
+    if station_id is not None:
+        q = q.where(NegotiationProposalRow.station_id == station_id)
+    if booking_id is not None:
+        q = q.where(NegotiationProposalRow.booking_id == booking_id)
+    if status is not None:
+        q = q.where(NegotiationProposalRow.status == status.value)
+    q = q.order_by(NegotiationProposalRow.created_at.desc(), NegotiationProposalRow.version.desc()).limit(limit)
+    with db_session.session_scope() as s:
+        return [mappers.row_to_negotiation_proposal(r) for r in s.scalars(q)]
+
+
+def list_recovery_required_proposals(
+    *, station_id: str | None = None, include_all_approved: bool = False
+) -> list[ProposalRecord]:
+    _ensure()
+    if include_all_approved:
+        condition = or_(
+            NegotiationProposalRow.recovery_required.is_(True),
+            NegotiationProposalRow.status == ProposalStatus.APPROVED.value,
+        )
+    else:
+        condition = NegotiationProposalRow.recovery_required.is_(True)
+    q = select(NegotiationProposalRow).where(condition)
+    if station_id is not None:
+        q = q.where(NegotiationProposalRow.station_id == station_id)
+    q = q.order_by(NegotiationProposalRow.created_at.asc())
+    with db_session.session_scope() as s:
+        return [mappers.row_to_negotiation_proposal(r) for r in s.scalars(q)]
+
+
+def get_vehicle_revision(revision_id: str) -> VehicleRevisionRecord | None:
+    _ensure()
+    with db_session.session_scope() as s:
+        row = s.get(VehicleRevisionRow, revision_id)
+        return mappers.row_to_vehicle_revision(row) if row else None
+
+
+def find_negotiation_consent_by_idempotency(resident_id: str, idempotency_key: str) -> NegotiationConsentRecord | None:
+    _ensure()
+    q = (
+        select(NegotiationConsentRow)
+        .where(NegotiationConsentRow.resident_id == resident_id)
+        .where(NegotiationConsentRow.idempotency_key == idempotency_key)
+        .limit(1)
+    )
+    with db_session.session_scope() as s:
+        row = s.scalars(q).first()
+        return mappers.row_to_negotiation_consent(row) if row else None
+
+
+def list_negotiation_consents(
+    *, proposal_id: str | None = None, booking_id: str | None = None
+) -> list[NegotiationConsentRecord]:
+    _ensure()
+    q = select(NegotiationConsentRow)
+    if proposal_id is not None:
+        q = q.where(NegotiationConsentRow.proposal_id == proposal_id)
+    if booking_id is not None:
+        q = q.where(NegotiationConsentRow.booking_id == booking_id)
+    q = q.order_by(NegotiationConsentRow.recorded_at.desc())
+    with db_session.session_scope() as s:
+        return [mappers.row_to_negotiation_consent(r) for r in s.scalars(q)]
+
+
+def list_vehicle_revisions(
+    *, booking_id: str | None = None, proposal_id: str | None = None
+) -> list[VehicleRevisionRecord]:
+    _ensure()
+    q = select(VehicleRevisionRow)
+    if booking_id is not None:
+        q = q.where(VehicleRevisionRow.booking_id == booking_id)
+    if proposal_id is not None:
+        q = q.where(VehicleRevisionRow.proposal_id == proposal_id)
+    q = q.order_by(VehicleRevisionRow.applied_at.desc())
+    with db_session.session_scope() as s:
+        return [mappers.row_to_vehicle_revision(r) for r in s.scalars(q)]
+
+
+def update_negotiation_proposal_options(
+    proposal: ProposalRecord,
+    *,
+    expected_version: int,
+) -> ProposalRecord | None:
+    """Atomically persist counter-offer option addition / preference invalidation with version bump (G3/C06)."""
+    if proposal.status != ProposalStatus.PROPOSED or proposal.version != expected_version + 1:
+        raise ValueError("update_negotiation_proposal_options requires PROPOSED with version == expected_version + 1")
+    _ensure()
+    cols = mappers.negotiation_proposal_columns(proposal)
+    update_values = {k: v for k, v in cols.items() if k != "proposal_id"}
+    with db_session.session_scope() as s:
+        result = s.execute(
+            update(NegotiationProposalRow)
+            .where(NegotiationProposalRow.proposal_id == proposal.proposal_id)
+            .where(NegotiationProposalRow.version == expected_version)
+            .where(NegotiationProposalRow.status == ProposalStatus.PROPOSED.value)
+            .values(**update_values)
+        )
+        if result.rowcount != 1:
+            return None
+        return proposal
+
+
+def reject_negotiation_proposal(
+    proposal: ProposalRecord,
+    *,
+    expected_version: int,
+    consent: NegotiationConsentRecord,
+) -> ProposalRecord | None:
+    """Atomically transition PROPOSED -> REJECTED and record consent; returns None on CAS miss."""
+    if proposal.status != ProposalStatus.REJECTED:
+        raise ValueError("reject_negotiation_proposal requires a REJECTED target record")
+    _ensure()
+    cols = mappers.negotiation_proposal_columns(proposal)
+    update_values = {k: v for k, v in cols.items() if k != "proposal_id"}
+    try:
+        with db_session.session_scope() as s:
+            result = s.execute(
+                update(NegotiationProposalRow)
+                .where(NegotiationProposalRow.proposal_id == proposal.proposal_id)
+                .where(NegotiationProposalRow.version == expected_version)
+                .where(NegotiationProposalRow.status == ProposalStatus.PROPOSED.value)
+                .values(**update_values)
+            )
+            if result.rowcount != 1:
+                return None
+            s.add(mappers.negotiation_consent_to_row(consent))
+            return proposal
+    except IntegrityError as exc:
+        if is_unique_violation(exc):
+            raise DomainError(ErrorCode.IDEMPOTENCY_MISMATCH, "Idempotency-Key đã dùng cho một yêu cầu khác") from exc
+        raise
+
+
+def begin_negotiation_apply(
+    proposal: ProposalRecord,
+    *,
+    expected_version: int,
+    consent: NegotiationConsentRecord,
+    revision: VehicleRevisionRecord,
+) -> ProposalRecord | None:
+    """Stage 1 durable intent: PROPOSED -> APPROVED (recovery_required=True) + consent + pending revision."""
+    if proposal.status != ProposalStatus.APPROVED or not proposal.recovery_required:
+        raise ValueError("begin_negotiation_apply requires APPROVED with recovery_required=True")
+    if revision.status != "recovery_pending":
+        raise ValueError("begin_negotiation_apply requires a recovery_pending revision record")
+    _ensure()
+    cols = mappers.negotiation_proposal_columns(proposal)
+    update_values = {k: v for k, v in cols.items() if k != "proposal_id"}
+    try:
+        with db_session.session_scope() as s:
+            result = s.execute(
+                update(NegotiationProposalRow)
+                .where(NegotiationProposalRow.proposal_id == proposal.proposal_id)
+                .where(NegotiationProposalRow.version == expected_version)
+                .where(NegotiationProposalRow.status == ProposalStatus.PROPOSED.value)
+                .values(**update_values)
+            )
+            if result.rowcount != 1:
+                return None
+            s.add(mappers.negotiation_consent_to_row(consent))
+            s.flush()
+            s.add(mappers.vehicle_revision_to_row(revision))
+            return proposal
+    except IntegrityError as exc:
+        if is_unique_violation(exc):
+            raise DomainError(ErrorCode.IDEMPOTENCY_MISMATCH, "Idempotency-Key đã dùng cho một yêu cầu khác") from exc
+        raise
+
+
+def complete_negotiation_apply(
+    booking: Booking,
+    proposal: ProposalRecord,
+    revision: VehicleRevisionRecord,
+) -> ProposalRecord:
+    """Stage 2 atomic DB commit: CAS APPROVED -> APPLIED + pending revision -> applied + revised Booking."""
+    if proposal.status != ProposalStatus.APPLIED or proposal.recovery_required or not proposal.applied:
+        raise ValueError("complete_negotiation_apply requires APPLIED with recovery_required=False")
+    if revision.status != "applied":
+        raise ValueError("complete_negotiation_apply requires an applied revision record")
+    _ensure()
+    cols = mappers.negotiation_proposal_columns(proposal)
+    update_values = {k: v for k, v in cols.items() if k != "proposal_id"}
+    rev_values = {k: v for k, v in mappers.vehicle_revision_columns(revision).items() if k != "revision_id"}
+    with db_session.session_scope() as s:
+        prop_res = s.execute(
+            update(NegotiationProposalRow)
+            .where(NegotiationProposalRow.proposal_id == proposal.proposal_id)
+            .where(NegotiationProposalRow.version == proposal.version)
+            .where(NegotiationProposalRow.status == ProposalStatus.APPROVED.value)
+            .where(NegotiationProposalRow.chosen_option_id == proposal.chosen_option_id)
+            .values(**update_values)
+        )
+        if prop_res.rowcount != 1:
+            raise RuntimeError("Proposal left APPROVED state before apply completion")
+        rev_res = s.execute(
+            update(VehicleRevisionRow)
+            .where(VehicleRevisionRow.revision_id == revision.revision_id)
+            .where(VehicleRevisionRow.proposal_id == proposal.proposal_id)
+            .where(VehicleRevisionRow.status == "recovery_pending")
+            .values(**rev_values)
+        )
+        if rev_res.rowcount != 1:
+            raise RuntimeError("Revision attempt left recovery_pending state before apply completion")
+        s.merge(mappers.booking_to_row(booking))
+        return proposal
+
+
+def fail_negotiation_apply(
+    proposal: ProposalRecord,
+    revision: VehicleRevisionRecord | None = None,
+) -> tuple[bool, ProposalRecord | None]:
+    """Attempt-safe CAS compensation: APPROVED -> APPLY_FAILED and pending revision -> rolled_back (B01).
+
+    Never overwrites a terminal proposal or revision record if the CAS on APPROVED misses.
+    """
+    if proposal.status != ProposalStatus.APPLY_FAILED or proposal.applied:
+        raise ValueError("fail_negotiation_apply requires APPLY_FAILED with applied=False")
+    _ensure()
+    cols = mappers.negotiation_proposal_columns(proposal)
+    update_values = {k: v for k, v in cols.items() if k != "proposal_id"}
+    with db_session.session_scope() as s:
+        stmt = (
+            update(NegotiationProposalRow)
+            .where(NegotiationProposalRow.proposal_id == proposal.proposal_id)
+            .where(NegotiationProposalRow.version == proposal.version)
+            .where(NegotiationProposalRow.status == ProposalStatus.APPROVED.value)
+        )
+        if proposal.chosen_option_id is not None:
+            stmt = stmt.where(NegotiationProposalRow.chosen_option_id == proposal.chosen_option_id)
+        result = s.execute(stmt.values(**update_values))
+        if result.rowcount != 1:
+            current_row = s.get(NegotiationProposalRow, proposal.proposal_id)
+            current = mappers.row_to_negotiation_proposal(current_row) if current_row is not None else None
+            return False, current
+        if revision is not None:
+            rev_values = {k: v for k, v in mappers.vehicle_revision_columns(revision).items() if k != "revision_id"}
+            s.execute(
+                update(VehicleRevisionRow)
+                .where(VehicleRevisionRow.revision_id == revision.revision_id)
+                .where(VehicleRevisionRow.proposal_id == proposal.proposal_id)
+                .where(VehicleRevisionRow.status == "recovery_pending")
+                .values(**rev_values)
+            )
+        return True, proposal

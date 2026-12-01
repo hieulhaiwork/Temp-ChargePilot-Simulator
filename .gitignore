@@ -1,0 +1,97 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Environment variables
+.env
+.env.local
+.env.production
+
+# Local workspace and caches
+/.local/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.simulator
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Data (never commit large data)
+data/
+*.db
+*.sqlite3
+
+# Logs
+logs/
+*.log
+
+# Jupyter (notebooks/)
+.ipynb_checkpoints/
+
+# Test coverage
+htmlcov/
+.coverage
+coverage.xml
+
+# Docker
+docker-compose.override.yml
+
+# Node (frontend)
+node_modules/
+.next/
+out/
+.nuxt/
+
+# Build
+*.pyc
+*.pyo
+
+# AI logs — tracked structure, ignored content
+.ai-log/*.jsonl
+.ai-log/archive/
+
+# Claude Code — worktree tạm cục bộ, không commit
+.claude/worktrees/
+
+# AI-4 generated evidence and historical verification artifacts
+/eval/evidence/*-ai4-*/
+
+# Generated evaluation and simulation outputs
+/eval/results/*
+!/eval/results/.gitkeep
+!/eval/results/archive/
+/src/simulator/outputs/
+/docs/refactor/raw/
+
+# Local AI collaboration and review artifacts
+**/collaboration_chat.md
+/G6B_V3_REVIEW_CODEX_HANDOFF/
+/G6B_TECH_LEAD_REVIEW.md
+/docs/ai4/*_RECOVERY_STATE.md
+/docs/ai4/PHASE_*_REPORT.md
+/docs/ai4/BASELINE.md
+/docs/ai4/PROJECT_STATE.md
+
+
+
+# Large research reference
+/docs/research/RESEARCH-SC-16.pdf
