@@ -128,6 +128,28 @@ app.add_middleware(
 )
 
 
+MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024
+
+
+@app.middleware("http")
+async def body_size_limit_middleware(request: Request, call_next) -> Response:
+    """Reject oversized request bodies (both Content-Length and chunked) before full buffering."""
+    cl = request.headers.get("content-length")
+    if cl is not None and cl.isdigit() and int(cl) > MAX_REQUEST_BODY_BYTES:
+        return Response(status_code=413, content="Request body too large")
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_REQUEST_BODY_BYTES:
+            return Response(status_code=413, content="Request body too large")
+        chunks.append(chunk)
+
+    request._body = b"".join(chunks)
+    return await call_next(request)
+
+
 @app.middleware("http")
 async def request_id_middleware(request: Request, call_next) -> Response:
     """Mỗi request một id: nhận từ client nếu hợp lệ, không thì sinh mới; trả lại trong header."""

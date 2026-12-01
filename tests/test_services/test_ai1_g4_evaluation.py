@@ -55,7 +55,7 @@ def test_g4_scenario_registry_covers_policies_and_controls():
 
 def test_g4_frozen_blind_nl_holdout_integrity_and_accuracy(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "openai")
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "")
     get_settings.cache_clear()
     try:
         assert BLIND_HOLDOUT_PATH.is_file()

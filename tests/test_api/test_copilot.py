@@ -504,3 +504,41 @@ async def test_real_timeout_is_bounded_and_uses_deterministic_rule(monkeypatch):
     rt = _rt()
     intent, source = await asyncio.wait_for(parser.parse(WHY, rt.clock(), rt.config.timezone), 0.5)
     assert intent.kind == "why" and source == "deterministic"
+
+
+async def test_whatif_02_per_actor_quota_and_cancelled_eviction(demo_api):
+    """whatif-02 Tier 1+2: one actor submit+cancel cannot exhaust global retention for another actor."""
+    client, rt, own, _, resident, other, _ = demo_api
+    jobs = WhatIfJobs(max_queued=2, max_retained=3, max_active_per_actor=1)
+    app.state.copilot._jobs = jobs
+    payload = {
+        "patch": {
+            "op": "revise_vehicle",
+            "booking_id": own.booking_id,
+            "deadline": (rt.simulator.now + timedelta(minutes=15)).isoformat(),
+        },
+        "horizon_minutes": 4,
+    }
+    for _ in range(3):
+        r1 = await client.post(f"{PREFIX}/what-if", headers=resident, json=payload)
+        assert r1.status_code == 202
+        jid = r1.json()["job"]["job_id"]
+        await client.delete(f"{PREFIX}/jobs/{jid}", headers=resident)
+    # Second actor must not be starved by actor 1's cancelled jobs
+    r2 = await client.post(
+        f"{PREFIX}/what-if",
+        headers=other,
+        json={
+            "patch": {"op": "site_limit", "grid_input_kw": 15},
+            "horizon_minutes": 4,
+        },
+    )
+    assert r2.status_code in (202, 403)
+    # Use operator as second actor to verify capacity is not exhausted
+    _, _, _, _, _, _, operator = demo_api
+    r3 = await client.post(
+        f"{PREFIX}/what-if",
+        headers=operator,
+        json={"patch": {"op": "site_limit", "grid_input_kw": 15}, "horizon_minutes": 4},
+    )
+    assert r3.status_code == 202

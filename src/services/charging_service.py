@@ -369,6 +369,7 @@ async def cancel(booking_id: str, resident_id: str) -> Booking:
             rt.sync_clock()
             event = StationEvent(type=EventType.BOOKING_CANCELLED, occurred_at=rt.simulator.now, booking_id=booking_id)
             rt.queue_events([*rt.simulator.remove_vehicle(booking_id), event])
+        repository.invalidate_open_negotiation_proposals(booking_id, now=rt.simulator.now, reason="booking_cancelled")
     await event_bus.publish(event)
     return cancelled
 
@@ -427,6 +428,7 @@ async def change(booking_id: str, patch: BookingChangeRequest, resident_id: str)
                     type=EventType.BOOKING_CHANGED, occurred_at=rt.simulator.now, booking_id=booking_id
                 )
                 rt.queue_events([*rt.simulator.upsert_vehicle(visit_of(updated, rt.simulator.now)), event])
+            repository.invalidate_open_negotiation_proposals(booking_id, now=rt.simulator.now, reason="booking_changed")
         break
     if updated is None or event is None:
         raise DomainError(

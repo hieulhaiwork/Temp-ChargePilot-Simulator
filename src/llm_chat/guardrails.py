@@ -117,11 +117,11 @@ class Guardrails:
                 raise GuardrailViolation(violation_type, f"Output chứa nội dung cấm: {match.group(0)!r}")
 
     def check_grounded_numbers(self, answer: str, tool_trace: list[dict]) -> None:
-        """Lớp 3 (ChargePilot, FR3) — mọi con số kWh / mã đầu nối trong câu trả lời phải có trong tool trace.
+        """Lớp 3 (ChargePilot, FR3) — mọi con số kWh / mã đầu nối trong câu trả lời phải có trong tool output.
 
         Vi phạm → raise GuardrailViolation("ungrounded_number", …).
         """
-        corpus = " ".join(f"{t.get('args', '')} {t.get('output', '')}" for t in tool_trace)
+        corpus = " ".join(str(t.get("output", "")) for t in tool_trace)
         trace_numbers = {round(float(n.replace(",", ".")), 2) for n in re.findall(r"\d+(?:[.,]\d+)?", corpus)}
 
         for raw_kwh in re.findall(r"(\d+(?:[.,]\d+)?)\s*kwh\b", answer, flags=re.I):
@@ -133,7 +133,8 @@ class Guardrails:
                     f"Số điện năng {raw_kwh} kWh không xuất hiện trong kết quả tool (FR3: cấm tự tính kWh)",
                 )
 
-        for conn in re.findall(r"\b([AD]\d{2})\b", answer):
+        connector_matches = re.findall(r"\b((?:AC|DC)-\d{2}-\d+|[AD]\d{2})\b", answer)
+        for conn in connector_matches:
             if conn not in corpus:
                 logger.warning("FAILED check_grounded_numbers ungrounded connector=%s", conn)
                 raise GuardrailViolation(

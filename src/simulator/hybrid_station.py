@@ -680,24 +680,33 @@ class HybridStation:
     # ---- StationActuator — CHỈ guard/dispatcher.py gọi ----------------------------------
 
     @_locked
-    def apply_commands(self, commands: Sequence[Command]) -> None:
+    def apply_commands(self, commands: Sequence[Command]) -> list[bool]:
+        results: list[bool] = []
         for cmd in commands:
             port = self._connector_to_port.get(cmd.connector_id)
             if port is None:
                 logger.warning("Bỏ qua lệnh %s: không có đầu nối %s", cmd.command_id, cmd.connector_id)
+                results.append(False)
                 continue
             if cmd.type == CommandType.ASSIGN_CONNECTOR:
-                self._assign(port, cmd.booking_id or "")
+                applied = self._assign(port, cmd.booking_id or "")
+                results.append(applied)
+                if not applied:
+                    continue
             else:
                 vid = self.queue.occupied.get(port)
-                if vid is not None:
-                    cab, _ = self.queue.connectors[port]
-                    if cmd.type == CommandType.STOP or port in self.kernel.faults:
-                        wanted = 0.0
-                    else:
-                        wanted = cab.port_kw if cmd.power_kw is None else float(cmd.power_kw)
-                    self.kernel.hold_setpoint(vid, max(0.0, min(wanted, cab.port_kw)))
+                if vid is None or (cmd.booking_id and vid != cmd.booking_id):
+                    results.append(False)
+                    continue
+                cab, _ = self.queue.connectors[port]
+                if cmd.type == CommandType.STOP or port in self.kernel.faults:
+                    wanted = 0.0
+                else:
+                    wanted = cab.port_kw if cmd.power_kw is None else float(cmd.power_kw)
+                self.kernel.hold_setpoint(vid, max(0.0, min(wanted, cab.port_kw)))
+                results.append(True)
             self.schedule_version = max(self.schedule_version, cmd.based_on_schedule_version + 1)
+        return results
 
     # ---- bản fork cho admission (quote / booking) --------------------------------------
 
@@ -1409,9 +1418,11 @@ class HybridStation:
             # raw `queue.waiting[zone]` as the physical unplugged-present list so QueueController.advance()
             # removes it cleanly at departure; public/planning queue outputs filter `state == "QUEUED"`.
             session.state = "FINISHED"
+            self.kernel.setpoints.pop(vehicle.id, None)
             if session.connector is not None:
                 session.completed_at = self.minute
         elif not attained and session.state == "FINISHED":
+            self.kernel.setpoints.pop(vehicle.id, None)
             session.state, session.completed_at = ("CHARGING" if session.connector else "QUEUED"), None
 
     def _forget(self, vid: str) -> None:
@@ -1428,11 +1439,11 @@ class HybridStation:
         if register is not None:
             register(vehicle, self.scenario)
 
-    def _assign(self, port: str, vid: str) -> None:
+    def _assign(self, port: str, vid: str) -> bool:
         session = self.queue.sessions.get(vid)
         cab, _ = self.queue.connectors[port]
         if session is not None and session.connector == port:
-            return  # gán lại đúng cổng đang cắm: không đổi gì
+            return True  # gán lại đúng cổng đang cắm: không đổi gì
         if (
             session is None
             or session.state != "QUEUED"
@@ -1443,8 +1454,9 @@ class HybridStation:
             logger.warning(
                 "Bỏ qua ASSIGN %s → %s: xe không chờ / cổng bận, lỗi / khác vùng", vid, self._port_to_connector[port]
             )
-            return
+            return False
         self.kernel.connect({port: vid})
+        return True
 
     def _emit(self, when: int, kind: str, v: Vehicle, **metadata) -> None:
         """Dịch sự kiện simulator → StationEvent."""

@@ -54,6 +54,7 @@ class AgentState(TypedDict, total=False):
     history: list[dict]  # [{"role": "user" | "assistant", "content": str}], giữ HISTORY_LIMIT lượt gần nhất
     draft_request: dict  # các trường ChargeRequest đã thu được (FR2: thiếu thì hỏi lại, không đoán)
     proposal: dict | None  # ScheduleProposal gần nhất (model_dump) — payload cho màn S3
+    proposal_quote: dict | None  # Server-bound quote metadata (quote_id, request_hash, normalized request, TTL)
 
     # Vòng lặp ReAct
     iteration_count: int

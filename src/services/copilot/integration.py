@@ -147,13 +147,16 @@ class CopilotIntegration:
         rt = self._get_runtime()
         actor = ActorContext.from_user(user, rt.config.station_id)
         # Explain authorizes the subject before accessing DecisionTrace.
-        result = await asyncio.to_thread(
-            explain_why,
-            query,
-            actor,
-            station_id=actor.station_id,
-            live_physics_clock=rt.simulator.now,
-        )
+        try:
+            result = await asyncio.to_thread(
+                explain_why,
+                query,
+                actor,
+                station_id=actor.station_id,
+                live_physics_clock=rt.simulator.now,
+            )
+        except ValueError as exc:
+            raise DomainError(ErrorCode.COPILOT_INVALID_PATCH, f"Tham số hoặc cursor không hợp lệ: {exc}") from exc
         if result.status == WhyStatus.FORBIDDEN:
             raise _forbidden()
         try:

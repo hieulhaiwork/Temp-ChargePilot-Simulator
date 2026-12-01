@@ -117,6 +117,19 @@ class WhatIfJobs:
         if self._closed:
             raise RuntimeError("Simulation jobs service is closed")
         self._purge(now)
+        self._queue = deque(
+            jid for jid in self._queue if jid in self._jobs and self._jobs[jid].view.status == WhatIfJobStatus.QUEUED
+        )
+        if len(self._jobs) >= self._max_retained:
+            # Fast-evict cancelled/terminal tombstones before rejecting new actors
+            for jid, job in sorted(self._jobs.items(), key=lambda kv: kv[1].submitted_at):
+                if job.expires_at is not None and job.view.status in (
+                    WhatIfJobStatus.CANCELLED,
+                    WhatIfJobStatus.EXPIRED,
+                ):
+                    del self._jobs[jid]
+                    if len(self._jobs) < self._max_retained:
+                        break
         if len(self._queue) >= self._max_queued or len(self._jobs) >= self._max_retained:
             raise WhatIfCapacityError("Simulation job capacity exhausted")
         if self._max_active_per_actor is not None:
@@ -132,6 +145,11 @@ class WhatIfJobs:
             for job in self._jobs.values()
         ):
             raise WhatIfCapacityError("Actor already has an active or recent chat simulation")
+        if session is None and any(
+            job.actor == actor and job.session is None and (job.expires_at is None or now - job.submitted_at < 5)
+            for job in self._jobs.values()
+        ):
+            raise WhatIfCapacityError("Actor already has an active or recent REST simulation")
         return now
 
     def _submit(

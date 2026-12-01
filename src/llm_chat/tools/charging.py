@@ -56,8 +56,12 @@ def _current_resident_id(config: RunnableConfig) -> str:
 
 
 def _chat_idempotency_key(config: RunnableConfig) -> str | None:
-    """Khoá idempotency của luồng chat (ADR-008): resume hai lần không tạo hai booking."""
-    thread_id = (config.get("configurable") or {}).get("thread_id")
+    """Khoá idempotency của luồng chat (ADR-008): gắn theo từng proposal/quote, không khoá cả phiên 24h."""
+    configurable = config.get("configurable") or {}
+    thread_id = configurable.get("thread_id")
+    quote_id = configurable.get("quote_id")
+    if thread_id and quote_id:
+        return f"chat:{thread_id}:{quote_id}"
     return f"chat:{thread_id}" if thread_id else None
 
 

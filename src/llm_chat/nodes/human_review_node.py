@@ -15,6 +15,7 @@ cái đó nằm ở src/guard/approval.py và lưu trong DB.
 from __future__ import annotations
 
 import logging
+import time
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
@@ -36,14 +37,16 @@ async def human_review_node(state: AgentState, config: RunnableConfig) -> dict:
         # Vào node này mà không có gì chờ duyệt là bug graph — raise, không im lặng.
         raise RuntimeError("human_review được gọi nhưng pending_action trống")
 
-    answer = interrupt(
-        {
-            "question": "Phê duyệt hành động rủi ro này của agent?",
-            "tool": pending["tool"],
-            "args": pending["args"],
-            "proposal": state.get("proposal"),
-        }
-    )
+    interrupt_payload = {
+        "question": "Phê duyệt hành động rủi ro này của agent?",
+        "tool": pending["tool"],
+        "args": pending["args"],
+        "proposal": state.get("proposal"),
+    }
+    if pending.get("quote_id"):
+        interrupt_payload["quote_id"] = pending["quote_id"]
+        interrupt_payload["request_hash"] = pending.get("request_hash")
+    answer = interrupt(interrupt_payload)
 
     if answer not in ("approve", "reject"):
         raise ValueError(f"Giá trị resume không hợp lệ: {answer!r} (chờ 'approve' | 'reject')")
@@ -53,8 +56,24 @@ async def human_review_node(state: AgentState, config: RunnableConfig) -> dict:
     update: dict = {"pending_action": None, "pending_copilot_clarification": None, "stage": "assess"}
 
     if answer == "approve":
+        invoke_config = config
+        if pending["tool"] == CONFIRM_TOOL_NAME and pending.get("quote_id"):
+            configurable = dict(config.get("configurable") or {})
+            if (
+                configurable.get("resident_id") != pending.get("resident_id")
+                or configurable.get("thread_id") != pending.get("thread_id")
+                or time.time() > float(pending.get("expires_at") or 0.0)
+            ):
+                output = f"{TOOL_ERROR_PREFIX}: Phiên xác nhận không hợp lệ hoặc đã hết hạn."
+                trace.append({"tool": pending["tool"], "args": pending["args"], "output": output})
+                decisions.append({"tool": pending["tool"], "decision": "reject"})
+                update["human_decisions"] = decisions
+                update["tool_trace"] = trace
+                return update
+            configurable["quote_id"] = pending["quote_id"]
+            invoke_config = {**config, "configurable": configurable}
         try:
-            output = await TOOL_REGISTRY[pending["tool"]].ainvoke(pending["args"], config)
+            output = await TOOL_REGISTRY[pending["tool"]].ainvoke(pending["args"], invoke_config)
         except Exception as exc:  # giống act_node: lỗi tool là DỮ KIỆN, không làm sập graph
             logger.error("FAILED human_review — tool %s lỗi: %s", pending["tool"], exc)
             output = f"{TOOL_ERROR_PREFIX}: {exc}"
@@ -65,6 +84,7 @@ async def human_review_node(state: AgentState, config: RunnableConfig) -> dict:
             # Đã chốt lịch → xoá bản nháp của phiên, lượt chat sau bắt đầu yêu cầu mới.
             update["draft_request"] = {}
             update["proposal"] = None
+            update["proposal_quote"] = None
     else:
         output = BLOCKED_BY_HUMAN
         trace.append({"tool": pending["tool"], "args": pending["args"], "output": output})

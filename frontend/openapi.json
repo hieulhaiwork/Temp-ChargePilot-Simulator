@@ -2679,6 +2679,7 @@
             "anyOf": [
               {
                 "exclusiveMinimum": 0.0,
+                "maximum": 5000.0,
                 "type": "number"
               },
               {
@@ -3221,7 +3222,8 @@
               {
                 "enum": [
                   "listed",
-                  "none_active"
+                  "none_active",
+                  "not_found"
                 ],
                 "type": "string"
               }
@@ -5239,6 +5241,7 @@
             "anyOf": [
               {
                 "exclusiveMinimum": 0.0,
+                "maximum": 5000.0,
                 "type": "number"
               },
               {
@@ -5369,6 +5372,7 @@
             "anyOf": [
               {
                 "exclusiveMinimum": 0.0,
+                "maximum": 500.0,
                 "type": "integer"
               },
               {

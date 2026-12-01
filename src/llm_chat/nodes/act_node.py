@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import logging
+import time
+from uuid import uuid4
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
@@ -22,7 +24,7 @@ from pydantic import ValidationError
 
 from src.llm_chat.state import AgentState
 from src.llm_chat.tools import RISKY_TOOL_NAMES, TEMPLATE_DEMO_TOOL_NAMES, TOOL_REGISTRY
-from src.llm_chat.tools.charging import PROPOSAL_TOOL_NAME
+from src.llm_chat.tools.charging import CONFIRM_TOOL_NAME, PROPOSAL_TOOL_NAME
 from src.llm_chat.tools.copilot import (
     COPILOT_TOOLS,
     MAX_COPILOT_TOOL_CALLS,
@@ -31,15 +33,17 @@ from src.llm_chat.tools.copilot import (
     ChatContext,
     invoke_copilot_tool,
 )
-from src.models.charging import ScheduleProposal
+from src.models.charging import ChargeRequest, ScheduleProposal
 from src.models.control import Role
 from src.models.copilot_integration import CopilotNotice, JobReply, WhyReply
 from src.models.negotiation import NegotiationReply
 from src.services.errors import DomainError
+from src.services.experiment import canonical_sha256
 
 logger = logging.getLogger("ai20k.act")
 
 TOOL_ERROR_PREFIX = "TOOL_ERROR"
+QUOTE_TTL_SECONDS = 900.0
 
 
 def _parse_proposal(output: str) -> dict | None:
@@ -141,10 +145,52 @@ async def act_node(state: AgentState, config: RunnableConfig, runtime: Runtime[C
         return await _advisory(state, context, tool_name, {}, mixed=True)
 
     if tool_name in RISKY_TOOL_NAMES:
+        if tool_name == CONFIRM_TOOL_NAME:
+            configurable = config.get("configurable") or {}
+            resident_id = configurable.get("resident_id")
+            thread_id = configurable.get("thread_id")
+            quote = state.get("proposal_quote")
+            now_ts = time.time()
+            try:
+                norm_req = ChargeRequest.model_validate(tool_args.get("request")).model_dump(mode="json")
+                req_hash = canonical_sha256(norm_req)
+            except (ValidationError, TypeError, ValueError):
+                norm_req, req_hash = None, None
+            valid_quote = (
+                isinstance(quote, dict)
+                and quote.get("request_hash") is not None
+                and req_hash == quote.get("request_hash")
+                and quote.get("resident_id") == resident_id
+                and quote.get("thread_id") == thread_id
+                and now_ts <= float(quote.get("expires_at") or 0.0)
+            )
+            if not valid_quote:
+                err = (
+                    f"{TOOL_ERROR_PREFIX}: Yêu cầu xác nhận không khớp với phương án đã đề xuất "
+                    "(hoặc phương án đã hết hạn). Hãy gọi lại propose_charging_plan để báo giá mới."
+                )
+                trace.append({"tool": tool_name, "args": tool_args, "output": err})
+                return {
+                    "tool_trace": trace,
+                    "pending_action": None,
+                    "pending_copilot_clarification": None,
+                    "stage": "act",
+                }
+            pending_payload = {
+                "tool": tool_name,
+                "args": {"request": quote["request"]},
+                "quote_id": quote["quote_id"],
+                "request_hash": quote["request_hash"],
+                "resident_id": resident_id,
+                "thread_id": thread_id,
+                "expires_at": quote["expires_at"],
+            }
+        else:
+            pending_payload = {"tool": tool_name, "args": tool_args}
         # KHÔNG chạy — đẩy sang human_review chờ interrupt()/phê duyệt.
         logger.warning("act — tool rủi ro %s hoãn sang human_review", tool_name)
         return {
-            "pending_action": {"tool": tool_name, "args": tool_args},
+            "pending_action": pending_payload,
             "pending_copilot_clarification": None,
             "stage": "human_review",
         }
@@ -170,5 +216,23 @@ async def act_node(state: AgentState, config: RunnableConfig, runtime: Runtime[C
         "stage": "act",
     }
     if tool_name == PROPOSAL_TOOL_NAME and not str(output).startswith(TOOL_ERROR_PREFIX):
-        update["proposal"] = _parse_proposal(str(output))
+        parsed = _parse_proposal(str(output))
+        update["proposal"] = parsed
+        if parsed is not None:
+            try:
+                norm_req = ChargeRequest.model_validate(tool_args.get("request")).model_dump(mode="json")
+                configurable = config.get("configurable") or {}
+                now_ts = time.time()
+                update["proposal_quote"] = {
+                    "quote_id": uuid4().hex,
+                    "request": norm_req,
+                    "request_hash": canonical_sha256(norm_req),
+                    "resident_id": configurable.get("resident_id"),
+                    "thread_id": configurable.get("thread_id"),
+                    "action": CONFIRM_TOOL_NAME,
+                    "created_at": now_ts,
+                    "expires_at": now_ts + QUOTE_TTL_SECONDS,
+                }
+            except (ValidationError, TypeError, ValueError):
+                update["proposal_quote"] = None
     return update

@@ -2768,3 +2768,60 @@ async def test_b04_hash_recheck_under_lock_rejects_tampered_option(clean_db, mon
         )
     assert exc_tamper.value.code == ErrorCode.COPILOT_INVALID_PATCH
     assert repository.get_booking(subject.booking_id).request == subject.request
+
+
+async def test_ai1_02_lifecycle_ops_sync_clock_and_reject_expired_proposal(clean_db, monkeypatch):
+    """ai1-negotiation-02 Tier 1+2: approve/reject/get sync clock when rt.clock() > simulator.now."""
+    rt = _db_runtime(StrategyName.SIM_B0)
+    subject = _add_db_booking(rt, "sub-ttl", hours=200 / 60, target_soc=80.0)
+    await _replan(rt)
+    coord = NegotiationCoordinator()
+    try:
+        scan = await coord.run_scan(rt, subject.booking_id)
+    finally:
+        await coord.close()
+    prop = scan.proposal
+    assert prop is not None and prop.options
+    opt = prop.options[0]
+
+    # Simulate CONTROL_LOOP_ENABLED=false: runtime clock moves past TTL while simulator.now is still behind
+    orig_now = rt.simulator.now
+    ahead = orig_now + timedelta(minutes=load_negotiation_config().proposal_ttl_minutes + 1)
+    monkeypatch.setattr(rt, "clock", lambda: ahead)
+    assert rt.clock() > orig_now
+
+    with pytest.raises(DomainError) as exc:
+        await approve_proposal(
+            prop.proposal_id,
+            NegotiationApprovalRequest(
+                proposal_version=prop.version,
+                option_id=opt.option_id,
+                patch_sha256=opt.patch_sha256,
+                confirm=True,
+            ),
+            subject.resident_id,
+            rt=rt,
+        )
+    assert exc.value.code == ErrorCode.PROPOSAL_EXPIRED
+    assert repository.get_negotiation_proposal(prop.proposal_id).status == ProposalStatus.EXPIRED
+
+
+async def test_ai1_06_fr8_cancel_invalidates_open_negotiation_proposal(clean_db, monkeypatch):
+    """ai1-negotiation-06 Tier 3: FR8 cancel/change expires/invalidates open PROPOSED negotiation proposal."""
+    from src.services import charging_service
+
+    rt = _db_runtime(StrategyName.SIM_B0)
+    monkeypatch.setattr(charging_service, "get_runtime", lambda: rt)
+    subject = _add_db_booking(rt, "sub-fr8", hours=200 / 60, target_soc=80.0)
+    await _replan(rt)
+    coord = NegotiationCoordinator()
+    try:
+        scan = await coord.run_scan(rt, subject.booking_id)
+    finally:
+        await coord.close()
+    prop = scan.proposal
+    assert prop is not None and prop.status == ProposalStatus.PROPOSED
+
+    await charging_service.cancel(subject.booking_id, subject.resident_id)
+    updated = repository.get_negotiation_proposal(prop.proposal_id)
+    assert updated is not None and updated.status != ProposalStatus.PROPOSED

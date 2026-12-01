@@ -25,6 +25,7 @@ from datetime import datetime
 from time import perf_counter
 from typing import Literal
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from src.models.api import ErrorCode, Notification, NotificationKind
 from src.models.charging import Booking, BookingStatus
@@ -426,7 +427,7 @@ async def _emit_applied_notification(
         title="Đã áp dụng điều chỉnh lịch sạc",
         body=(
             f"Lịch sạc {booking.booking_id} đã cập nhật mục tiêu {booking.request.soc_target:g}% "
-            f"trước {booking.request.deadline.strftime('%H:%M')}."
+            f"trước {booking.request.deadline.astimezone(ZoneInfo(rt.config.timezone)).strftime('%H:%M')}."
         ),
         created_at=now,
         approval_id=None,
@@ -819,6 +820,14 @@ def expire_overdue_proposals(rt: StationRuntime | None = None) -> list[ProposalR
     return repository.expire_overdue_negotiation_proposals(rt.simulator.now)
 
 
+def _sync_runtime_clock(rt: StationRuntime) -> None:
+    """Sync runtime clock outside rt.lock; fail closed if clock sync fails."""
+    try:
+        rt.sync_clock()
+    except Exception as exc:
+        raise DomainError(ErrorCode.COPILOT_NOT_READY, "Không thể đồng bộ đồng hồ trạm") from exc
+
+
 def list_resident_proposals(
     resident_id: str,
     *,
@@ -826,6 +835,7 @@ def list_resident_proposals(
     status: ProposalStatus | None = None,
 ) -> list[ResidentProposal]:
     rt = rt or get_runtime()
+    _sync_runtime_clock(rt)
     repository.expire_overdue_negotiation_proposals(rt.simulator.now)
     actor = ActorContext(actor_id=resident_id, station_id=rt.config.station_id, role=Role.RESIDENT)
     rows = repository.list_negotiation_proposals(owner_id=resident_id, station_id=rt.config.station_id, status=status)
@@ -839,6 +849,7 @@ def get_resident_proposal(
     rt: StationRuntime | None = None,
 ) -> ResidentProposal:
     rt = rt or get_runtime()
+    _sync_runtime_clock(rt)
     repository.expire_overdue_negotiation_proposals(rt.simulator.now)
     proposal = repository.get_negotiation_proposal(proposal_id)
     if (
@@ -1188,6 +1199,7 @@ async def reject_proposal(
     rt = rt or get_runtime()
     station_id = rt.config.station_id
     await _ensure_reconciled(rt, station_id=station_id)
+    _sync_runtime_clock(rt)
 
     fingerprint = _request_fingerprint(
         station_id=station_id,
@@ -1352,6 +1364,7 @@ async def approve_proposal(
         raise _proposal_not_found()
 
     booking_id = proposal.conflict.booking_id
+    _sync_runtime_clock(rt)
     now_check = rt.simulator.now
     if proposal.status == ProposalStatus.PROPOSED and now_check >= proposal.expires_at:
         repository.expire_overdue_negotiation_proposals(now_check, booking_id=booking_id)

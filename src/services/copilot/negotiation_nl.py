@@ -113,11 +113,11 @@ _MAX_RELATIVE_EXTENSION_MINUTES = 7 * 24 * 60
 
 # Relative duration extensions: "+20 phút", "thêm 30 phút", "lùi 15 phút", "chờ thêm 30 phút", "trễ thêm 1.5 tiếng"
 _REL_MIN_RE = re.compile(
-    r"(?:(?:chờ|đợi|lùi|dời|trễ|muộn)\s+(?:thêm\s+)?|thêm\s+|\+)\s*(\d+)\s*(phút|p\b|min|minutes?)",
+    r"(?:(?:chờ|đợi|lùi|dời|trễ|muộn)\s+(?:thêm\s+|tối\s*đa\s+|không\s*quá\s+)?|thêm\s+|\+)\s*(\d+)\s*(phút|p\b|min|minutes?)",
     re.I,
 )
 _REL_HOUR_RE = re.compile(
-    r"(?:(?:chờ|đợi|lùi|dời|trễ|muộn)\s+(?:thêm\s+)?|thêm\s+|\+)\s*(\d+(?:[.,]\d+)?)\s*(tiếng|giờ|h\b|hours?)",
+    r"(?:(?:chờ|đợi|lùi|dời|trễ|muộn)\s+(?:thêm\s+|tối\s*đa\s+|không\s*quá\s+)?|thêm\s+|\+)\s*(\d+(?:[.,]\d+)?)\s*(tiếng|giờ|h\b|hours?)",
     re.I,
 )
 
@@ -140,13 +140,14 @@ _STATE_OBSERVATION_SOC_RE = re.compile(
     re.I,
 )
 _NEGATED_SOC_REFUSE_RE = re.compile(
-    r"không\s*(?:thể\s*|muốn\s*)?(?:giảm|hạ|bớt)(?:\s*(?:mức\s*)?(?:pin|soc))?"
+    r"(?:không|chưa|đừng|từ\s*chối|reject|decline|don'?t|do\s+not)\s*"
+    r"(?:thể\s*|muốn\s*|được\s*)?(?:(?:đồng\s*ý|chấp\s*nhận)\s*)?(?:giảm|hạ|bớt)(?:\s*(?:mức\s*)?(?:pin|soc))?"
     r"\s*(?:xuống|còn|về|tới|đến)?\s*(\d+(?:[.,]\d+)?)\s*(?:%|phần\s*trăm)",
     re.I,
 )
 _NEGATED_SOC_ACCEPT_RE = re.compile(
-    r"(?:(?:không|chưa|đừng|từ\s*chối|reject|decline|not|don'?t)\s*(?!dưới|thấp\s*hơn|ít\s*hơn|nhỏ\s*hơn|below|lower\s*than|less\s*than)"
-    r"(?:thể\s*|muốn\s*)?(?:chấp\s*nhận|đồng\s*ý|chọn|lấy|dùng|sạc|cần|đạt|được)(?:\s*(?:mức\s*)?(?:pin|soc))?"
+    r"(?:(?:không|chưa|đừng|từ\s*chối|reject|decline|not|don'?t)\s*(?!dưới|thấp\s*hơn|ít\s*hơn|nhỏ\s*hơn|below|lower\s*than|less\s*than|quá|hơn)"
+    r"(?:thể\s*|muốn\s*|được\s*)?(?:chấp\s*nhận|đồng\s*ý|chọn|lấy|dùng|sạc|cần|đạt|được)(?:\s*(?:giảm|hạ|bớt))?(?:\s*(?:mức\s*)?(?:pin|soc))?"
     r"\s*(?:xuống|còn|về|tới|đến|ở|là)?\s*(\d+(?:[.,]\d+)?)\s*(?:%|phần\s*trăm)"
     r"|(\d+(?:[.,]\d+)?)\s*(?:%|phần\s*trăm)\s*(?:là\s*)?(?:không\s*(?:được|chấp\s*nhận|đủ|ổn|ok)|thấp\s*quá|ít\s*quá|quá\s*(?:thấp|ít)))",
     re.I,
@@ -197,7 +198,8 @@ _OPT_SECOND_RE = re.compile(
 
 # Permission / refusal / time-role keywords
 _DEADLINE_REFUSE_RE = re.compile(
-    r"(?:không\s*(?:thể\s*|muốn\s*)?(?:đổi|dời|lùi|trễ|muộn|gia\s*hạn)(?:\s*(?:giờ|hạn|thời\s*gian|lịch\s*lấy\s*xe))?"
+    r"(?:(?:không|chưa|đừng|từ\s*chối|reject|decline|don'?t|do\s+not)\s*(?:thể\s*|muốn\s*|được\s*)?(?:(?:đồng\s*ý|chấp\s*nhận)\s*)?(?:đổi|dời|lùi|trễ|muộn|gia\s*hạn|kéo\s*dài)(?:\s*(?:nhất|giờ|hạn|thời\s*gian|lịch\s*lấy\s*xe))?"
+    r"|(?:không|chưa|đừng|từ\s*chối|reject|decline|don'?t|do\s+not)\s*(?:thể\s*|muốn\s*|được\s*)?(?:đồng\s*ý|chấp\s*nhận)\s*(?:muộn\s*nhất|trễ\s*nhất|chậm\s*nhất|tối\s*đa|chờ\s*thêm|đợi\s*thêm)"
     r"|giữ\s*(?:nguyên\s*)?(?:giờ|hạn)(?:\s*lấy\s*xe)?"
     r"|(?:đúng|cố\s*định)\s*\d{1,2}\s*(?::|h|giờ)"
     r"|\d{1,2}\s*(?::|h|giờ)(?:\s*\d{2})?\s*(?:không\s*đổi|cố\s*định|là\s*cứng|phải\s*lấy)"
@@ -1496,7 +1498,10 @@ async def submit_counter_offer(
     timezone_name = rt.config.timezone
     actor = ActorContext(actor_id=resident_id, station_id=station_id, role=Role.RESIDENT)
 
+    from src.services.copilot import negotiation_lifecycle
+
     await _ensure_reconciled(rt, station_id=station_id)
+    negotiation_lifecycle._sync_runtime_clock(rt)
 
     proposal = repository.get_negotiation_proposal(proposal_id)
     if proposal is None or proposal.conflict.owner_id != resident_id or proposal.conflict.station_id != station_id:

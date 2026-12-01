@@ -124,3 +124,44 @@ async def test_chat_stream_enforces_concurrent_limit_and_timeout(client, monkeyp
         assert too_many.status_code == 429
     finally:
         routes._active_user_streams.pop(resident.user_id, None)
+
+
+async def test_chat_stream_emits_error_and_done_on_guardrail_violation(client, monkeypatch, resident):
+    """whatif-04 Tier 3 (Regression): GuardrailViolation/ValueError in SSE stream emits error + terminal done."""
+    import json
+
+    from src.api import routes
+    from src.llm_chat.guardrails import GuardrailViolation
+
+    async def broken_astream(*args, **kwargs):
+        raise GuardrailViolation("ungrounded_number", "bad kWh")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(routes.agent, "astream", broken_astream)
+    resp = await client.post("/api/v1/chat/stream", json={"message": "Chào", "session_id": "s-err-sse"})
+    assert resp.status_code == 200
+    events = [json.loads(line.removeprefix("data: ")) for line in resp.text.splitlines() if line.startswith("data: ")]
+    types = [e["type"] for e in events]
+    assert "error" in types
+    assert types[-1] == "done"
+
+
+async def test_be_core_ai2_05_body_limit_and_07_08_upper_bounds(client):
+    """be-core-ai2-05/-07/-08 Tier 1+3: oversized body returns 413; upper bounds on power_limit_change & n_vehicles."""
+    from pydantic import ValidationError
+
+    from src.models.api import SimulationRunRequest
+    from src.models.simulation import Incident, IncidentType
+
+    big_payload = "x" * (11 * 1024 * 1024)
+    resp = await client.post(
+        "/api/v1/auth/login",
+        content=big_payload,
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code == 413
+
+    with pytest.raises(ValidationError):
+        Incident(type=IncidentType.POWER_LIMIT_CHANGE, new_power_limit_kw=1_000_000.0)
+    with pytest.raises(ValidationError):
+        SimulationRunRequest(policy_id="B0", n_vehicles=10_000)

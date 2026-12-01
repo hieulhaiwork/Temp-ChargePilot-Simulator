@@ -257,6 +257,13 @@ async def chat(request: ChatRequest, user: CurrentUser, http_request: Request) -
     try:
         result = await _invoke({"query": request.message, "turn_context": _turn_context(context)}, context)
         return _to_chat_response(result, request.session_id)
+    except ValueError as exc:
+        logger.error("FAILED chat — lỗi xử lý đầu ra LLM: %s", exc)
+        return ChatResponse(
+            session_id=request.session_id,
+            status="completed",
+            response="Trợ lý gặp lỗi khi kiểm chứng dữ liệu trả lời. Vui lòng thử lại hoặc đặt lịch bằng form.",
+        )
     finally:
         _release_thread(context)
 
@@ -358,6 +365,17 @@ async def chat_stream(request: ChatRequest, user: CurrentUser, http_request: Req
                     "detail": "Trợ lý tạm thời không dùng được hoặc phản hồi quá thời gian. Bạn có thể đặt lịch bằng form.",
                 },
             )
+            yield _sse("done", {"data": None})
+        except Exception as exc:
+            logger.error("FAILED chat/stream — lỗi xử lý lượt chat: %s: %s", type(exc).__name__, exc)
+            yield _sse(
+                "error",
+                {
+                    "code": ErrorCode.LLM_UNAVAILABLE,
+                    "detail": "Trợ lý gặp lỗi khi xử lý câu trả lời. Vui lòng thử lại hoặc đặt lịch bằng form.",
+                },
+            )
+            yield _sse("done", {"data": None})
         finally:
             await _cleanup()
 

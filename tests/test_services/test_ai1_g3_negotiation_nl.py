@@ -1600,3 +1600,79 @@ async def test_c03a_explicit_standalone_date_association_and_bounded_relative_ov
     assert res_ov.applied is False
     assert res_ov.candidate_rollouts == 0
     assert res_ov.proposal.version == real_prop.version
+
+
+@pytest.mark.asyncio
+async def test_clause_level_negation_refusal_and_positive_bounded_tolerance(clean_db):
+    """ai1-negotiation-01 Tier 1+2: explicit refusal never becomes allow=True; 'không quá 15 phút' still works."""
+    now = datetime(2026, 12, 4, 22, 0, tzinfo=VN)
+    dl = datetime(2026, 12, 5, 6, 30, tzinfo=VN)
+    prop = _synthetic_proposal(station_now=now, current_soc=85.0, current_deadline=dl)
+
+    # Tier 1 (Unit): Negated deadline phrases must NEVER yield allow_deadline_extension=True
+    for msg in ("tôi KHÔNG đồng ý muộn nhất 07:30", "đừng lùi tới 07:30"):
+        parsed = deterministic_parse_counter_offer(msg, prop, station_now=now, timezone="Asia/Ho_Chi_Minh")
+        assert parsed.allow_deadline_extension is not True, f"{msg!r} coerced to allow_deadline_extension=True"
+
+    # Tier 1 (Unit): Negated SOC phrase must NEVER yield allow_target_soc_reduction=True
+    parsed_soc = deterministic_parse_counter_offer(
+        "không chấp nhận giảm còn 70%", prop, station_now=now, timezone="Asia/Ho_Chi_Minh"
+    )
+    assert parsed_soc.allow_target_soc_reduction is not True
+
+    # Tier 1 (Unit): "không quá 15 phút" is bounded positive extension, NOT refusal
+    parsed_ok = deterministic_parse_counter_offer(
+        "có thể trễ không quá 15 phút", prop, station_now=now, timezone="Asia/Ho_Chi_Minh"
+    )
+    assert parsed_ok.allow_deadline_extension is True
+    assert parsed_ok.latest_deadline == dl + timedelta(minutes=15)
+
+    # Tier 2 (Integration): Grounding blocks LLM hallucinating allow_deadline_extension=True on refusal
+    rt, cfg, b_sub, _, real_prop = await _setup_real_conflict_proposal()
+
+    async def hallucinate_allow(*args, **kwargs):
+        return ResidentCounterOffer(
+            intent=CounterOfferIntent.COUNTER_OFFER,
+            allow_deadline_extension=True,
+            latest_deadline=real_prop.conflict.effective.deadline + timedelta(hours=1),
+            requires_clarification=False,
+        )
+
+    res = await submit_counter_offer(
+        real_prop.proposal_id,
+        NegotiationCounterOfferRequest(
+            proposal_version=real_prop.version,
+            message="tôi KHÔNG đồng ý muộn nhất 07:30",
+        ),
+        resident_id=b_sub.resident_id,
+        rt=rt,
+        config=cfg,
+        llm_parser=hallucinate_allow,
+    )
+    assert res.applied is False
+    assert res.candidate_rollouts == 0
+
+
+@pytest.mark.asyncio
+async def test_ai1_08_and_seam_03_exact_proposal_id_and_tool_description(clean_db):
+    """ai1-negotiation-08 & ai-be-seam-03: missing proposal_id returns not_found; tool description accurate."""
+    from src.llm_chat.tools.copilot import COPILOT_TOOLS, ChatContext, invoke_copilot_tool
+    from src.models.api import UserProfile
+
+    desc = COPILOT_TOOLS["copilot_negotiation"][1]
+    assert "chỉ đọc" not in desc.lower()
+
+    rt, cfg, b_sub, _, real_prop = await _setup_real_conflict_proposal()
+    ctx = ChatContext(
+        user=UserProfile(user_id=b_sub.resident_id, role=Role.RESIDENT, display_name="Res"),
+        session="s-inspect",
+        copilot=None,
+    )
+    reply = await invoke_copilot_tool(
+        "copilot_negotiation",
+        {"action": "inspect", "proposal_id": "non-existent-proposal-id"},
+        ctx,
+        message="xem đề xuất",
+    )
+    assert reply.status == "not_found"
+    assert reply.proposal is None

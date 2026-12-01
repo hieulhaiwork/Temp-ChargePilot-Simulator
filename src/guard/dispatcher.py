@@ -24,7 +24,14 @@ from dataclasses import dataclass, replace
 
 from src.guard import approval as approval_rules
 from src.guard.checker import check, check_batch
-from src.guard.rules import POWER_COMMANDS, GuardContext, check_total_power, is_load_reduction, is_safety_reduction
+from src.guard.rules import (
+    POWER_COMMANDS,
+    GuardContext,
+    check_connector_power,
+    check_total_power,
+    is_load_reduction,
+    is_safety_reduction,
+)
 from src.models.control import (
     Approval,
     ApprovalKind,
@@ -139,10 +146,19 @@ async def submit(
         await sinks.notify(_message(WsMessageType.APPROVAL_REQUEST, pending, ctx.now), target)
         entries[i] = entry
     if to_apply:
-        actuator.apply_commands([cmd for _, cmd in to_apply])
-        for i, cmd in to_apply:
+        applied_flags = actuator.apply_commands([cmd for _, cmd in to_apply])
+        for idx, (i, cmd) in enumerate(to_apply):
+            executed = (
+                bool(applied_flags[idx])
+                if isinstance(applied_flags, Sequence) and len(applied_flags) == len(to_apply)
+                else True
+            )
             entry = DecisionLogEntry(
-                timestamp=ctx.now, command=cmd, verdict=verdicts[i], executed=True, note=notes.get(i, "")
+                timestamp=ctx.now,
+                command=cmd,
+                verdict=verdicts[i],
+                executed=executed,
+                note=notes.get(i, "") if executed else (notes.get(i, "") or "Actuator skipped command"),
             )
             sinks.log_decision(entry)
             entries[i] = entry
@@ -152,14 +168,27 @@ async def submit(
 def _without_unsafe_increases(
     to_apply: list[tuple[int, Command]], ctx: GuardContext
 ) -> tuple[list[tuple[int, Command]], list[tuple[int, Command, GuardVerdict]]]:
-    """Giữ mọi lệnh không tăng tải; nhận lần lượt từng lệnh tăng nếu luật tổng công suất vẫn qua trên tập đã nhận."""
-    kept = [(i, cmd) for i, cmd in to_apply if cmd.type not in POWER_COMMANDS or is_load_reduction(cmd, ctx)]
+    """Giữ mọi lệnh không tăng tải; nhận lần lượt từng lệnh tăng nếu luật tổng công suất và đầu nối vẫn qua trên tập đã nhận."""
+    kept = []
     dropped = []
     for i, cmd in to_apply:
-        if (i, cmd) in kept:
+        if cmd.type not in POWER_COMMANDS or is_load_reduction(cmd, ctx):
+            trial = (*(c for _, c in kept), cmd)
+            conn_violation = check_connector_power(cmd, replace(ctx, batch=trial))
+            if conn_violation is None:
+                kept.append((i, cmd))
+            else:
+                verdict = GuardVerdict(
+                    command_id=cmd.command_id, passed=False, violations=[conn_violation], checked_at=ctx.now
+                )
+                dropped.append((i, cmd, verdict))
+    for i, cmd in to_apply:
+        if (i, cmd) in kept or any(d[0] == i for d in dropped):
             continue
         trial = (*(c for _, c in kept), cmd)
-        violation = check_total_power(cmd, replace(ctx, batch=trial))
+        violation = check_connector_power(cmd, replace(ctx, batch=trial)) or check_total_power(
+            cmd, replace(ctx, batch=trial)
+        )
         if violation is None:
             kept.append((i, cmd))
         else:
@@ -217,14 +246,15 @@ async def execute_approved(
         sinks.log_decision(entry)
         await sinks.notify(_message(WsMessageType.COMMAND_BLOCKED, entry, ctx.now), None)
         return entry
-    actuator.apply_commands([cmd])
+    applied_flags = actuator.apply_commands([cmd])
+    executed = bool(applied_flags[0]) if isinstance(applied_flags, Sequence) and len(applied_flags) == 1 else True
     entry = DecisionLogEntry(
         timestamp=ctx.now,
         command=cmd,
         verdict=verdict,
         approval_id=approval.approval_id,
         approved_by=approval.decided_by,
-        executed=True,
+        executed=executed,
     )
     sinks.log_decision(entry)
     return entry

@@ -52,7 +52,8 @@ COPILOT_TOOLS = {
     "copilot_job": (JobLookup, "Xem trạng thái/kết quả hoặc huỷ tác vụ trong phiên chat này."),
     "copilot_negotiation": (
         NegotiationIntent,
-        "Xem đề xuất thương lượng xung đột của cư dân hoặc kiểm chứng phản đề xuất (chỉ đọc/mô phỏng, không tự duyệt).",
+        "Xem đề xuất thương lượng xung đột của cư dân (inspect) hoặc kiểm chứng và lưu phương án phản đề xuất "
+        "(counter_offer, tăng version, không tự áp dụng/duyệt).",
     ),
 }
 SIMULATION_TOOLS = frozenset({"copilot_what_if", "copilot_how_to", "copilot_negotiation"})
@@ -133,6 +134,13 @@ async def invoke_copilot_tool(
                 else (active_proposals[0] if active_proposals else None)
             )
             if value.action == "inspect":
+                if value.proposal_id and selected is None:
+                    return NegotiationReply(
+                        action="inspect",
+                        status="not_found",
+                        summary=f"Không tìm thấy đề xuất thương lượng {value.proposal_id} đang mở.",
+                        applied=False,
+                    )
                 if not active_proposals:
                     return NegotiationReply(
                         action="inspect",

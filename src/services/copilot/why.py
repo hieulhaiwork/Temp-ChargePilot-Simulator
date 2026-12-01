@@ -839,7 +839,7 @@ def _explain_booking_queue(
                 f.evidence_ref for f in (state_fact, pos_fact, empty_fact, waiting_fact, policy_fact) if f is not None
             ]
             lax = ((planned or {}).get("dc_waiting_laxity") or {}).get(booking_id)
-            if lax is not None:
+            if isinstance(lax, dict) and lax.get("optimistic_laxity_minutes") is not None:
                 f_lax = collector.add_fact(
                     resolved,
                     name="queue.optimistic_laxity_minutes",
@@ -2411,7 +2411,10 @@ def _explain_booking_incident(
                 summary=f"Lệnh khẩn cấp đặt {row.get('power_kw'):g} kW (executed={bool(row.get('executed'))}).",
             )
 
-    faulted = ((planned or {}).get("observed") or {}).get("faulted_connectors") or []
+    observed_vehicles = ((planned or {}).get("observed") or {}).get("vehicles") or {}
+    booking_zone = (observed_vehicles.get(booking_id) or {}).get("zone")
+    all_faulted = ((planned or {}).get("observed") or {}).get("faulted_connectors") or []
+    faulted = [c for c in all_faulted if not booking_zone or str(c).startswith(f"{booking_zone}-")]
     if faulted:
         ref_flt = collector.add_ref(
             resolved, "/planned/observed/faulted_connectors", "station", time_scope=TemporalBasis.DECISION_SNAPSHOT
@@ -2849,10 +2852,13 @@ def _explain_station_deadline_risk(resolved: ResolvedTrace, station_id: str, col
     if not isinstance(planned, dict):
         return
     at_risk_projected: list[str] = []
+    has_projection_evidence = False
     for zone, opt in (planned.get("optimizers") or {}).items():
         shortfalls = opt.get("projected_shortfall_kwh") if isinstance(opt, dict) else None
         if not isinstance(shortfalls, dict):
             continue
+        if shortfalls:
+            has_projection_evidence = True
         for vid, sf in sorted(shortfalls.items()):
             sf_val = float(sf)
             if sf_val > TOL:
@@ -2882,8 +2888,11 @@ def _explain_station_deadline_risk(resolved: ResolvedTrace, station_id: str, col
                         summary=f"Xe {vid} (vùng {zone}) có dự báo thiếu {sf_val:.2f} kWh dưới giả định persistence của optimizer.",
                     )
 
-    for vid, lax in sorted((planned.get("dc_waiting_laxity") or {}).items()):
-        if lax.get("at_risk_under_optimistic_bound"):
+    dc_laxities = planned.get("dc_waiting_laxity") or {}
+    if dc_laxities:
+        has_projection_evidence = True
+    for vid, lax in sorted(dc_laxities.items()):
+        if lax.get("at_risk_under_optimistic_bound") and lax.get("optimistic_laxity_minutes") is not None:
             f_lax = collector.add_fact(
                 resolved,
                 name="deadline.optimistic_laxity_minutes",
@@ -2907,9 +2916,10 @@ def _explain_station_deadline_risk(resolved: ResolvedTrace, station_id: str, col
                     summary=f"Xe chờ DC {vid} có cận lạc quan độ dư thời gian âm ({f_lax.value} phút).",
                 )
 
-    if not at_risk_projected and not any(
-        lax.get("at_risk_under_optimistic_bound") for lax in (planned.get("dc_waiting_laxity") or {}).values()
-    ):
+    if not at_risk_projected and not any(lax.get("at_risk_under_optimistic_bound") for lax in dc_laxities.values()):
+        if not has_projection_evidence:
+            collector.add_missing("deadline.projected_shortfall_kwh")
+            return
         f_pol = collector.add_fact(
             resolved,
             name="policy.id",

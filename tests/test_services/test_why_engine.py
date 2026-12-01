@@ -754,3 +754,59 @@ async def test_planned_facts_build_failure_is_isolated_from_control_loop(monkeyp
     )
     assert ans.status == WhyStatus.PARTIAL
     assert "planned_diagnostics_unavailable" in ans.missing_evidence
+
+
+async def test_why_01_b0_missing_projections_does_not_claim_no_deadline_risk():
+    """ai4-why-01 Tier 1 (Unit): B0 without LP projection reports missing evidence, not NO_DEADLINE_RISK_SIGNALED."""
+    b_ac = _make_booking("ac-b0", zone="AC", kwh=20, hours=3.0)
+    rt = await _sim_station(StrategyName.SIM_B0, [b_ac])
+    await control_loop.on_event(StationEvent(type=EventType.TICK, occurred_at=T0), rt)
+    closed = decision_trace.close_open(rt)
+
+    ans = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.STATION, topic=WhyTopic.DEADLINE_RISK, at=T0),
+        _operator(),
+        station_id=rt.config.station_id,
+        raw_traces=[closed],
+        bookings_override={"ac-b0": b_ac},
+    )
+    assert "NO_DEADLINE_RISK_SIGNALED" not in {r.code for r in ans.reasons}
+    assert ans.missing_evidence
+
+
+async def test_why_02_other_zone_fault_not_attributed_to_resident_booking():
+    """ai4-why-02 Tier 2 (Integration): DC connector fault is not attributed to resident AC booking."""
+    b_ac = _make_booking("ac-1", zone="AC", kwh=20, hours=3.0)
+    rt = await _sim_station(StrategyName.SIM_M3A, [b_ac])
+    await control_loop.on_event(StationEvent(type=EventType.TICK, occurred_at=T0), rt)
+    rt.simulator.step(1)
+    trace = copy.deepcopy(decision_trace.close_open(rt))
+    trace["planned"]["observed"]["faulted_connectors"] = ["DC-01-1"]
+
+    ans = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.OWN_BOOKING, booking_id="ac-1", topic=WhyTopic.INCIDENT, at=T0),
+        _resident("res-ac-1"),
+        station_id=rt.config.station_id,
+        raw_traces=[trace],
+        bookings_override={"ac-1": b_ac},
+    )
+    assert not any(r.code == "CONNECTOR_FAULT_ACTIVE" and r.subject == "ac-1" for r in ans.reasons)
+    assert "NO_INCIDENT_OBSERVED" in {r.code for r in ans.reasons}
+
+
+async def test_why_04_invalid_cursor_raises_422_domain_error(monkeypatch):
+    """ai4-why-04 Tier 3 (Regression): malformed cursor maps to 422 COPILOT_INVALID_PATCH, not 500 ValueError."""
+    from src.models.api import ErrorCode, UserProfile
+    from src.models.control import Role
+    from src.services.copilot.integration import CopilotIntegration
+    from src.services.errors import DomainError
+
+    rt = await _sim_station(StrategyName.SIM_B0, [])
+    integ = CopilotIntegration(get_runtime=lambda: rt)
+    op = UserProfile(user_id="op-1", role=Role.OPERATOR, display_name="Op")
+    with pytest.raises(DomainError) as exc:
+        await integ.why(
+            op,
+            WhyQuery(subject_scope=WhySubjectScope.STATION, topic=WhyTopic.POWER, at=T0, cursor="not-a-valid-cursor"),
+        )
+    assert exc.value.code == ErrorCode.COPILOT_INVALID_PATCH
