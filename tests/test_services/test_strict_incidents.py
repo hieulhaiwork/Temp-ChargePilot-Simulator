@@ -9,17 +9,19 @@ import pytest
 
 from src.models.charging import StrategyName
 from src.models.control import Role
+from src.models.simulation import Scenario
 from src.services import catalog, simulation_service
+from tests.factories import SCENARIO_FIXTURE_DIR, load_scenario_fixture
 
 LEGACY_NOTE = " Bỏ qua sự cố không khớp topology: connector_fault@420' (A05), connector_restored@660' (A05)."
 
 
-def _short(scenario_id: str, hours: int, vehicles: int = 4):
-    return catalog.load_scenario(scenario_id).model_copy(update={"duration_hours": hours, "n_vehicles": vehicles})
+def _short(scenario: Scenario, hours: int) -> Scenario:
+    return scenario.model_copy(update={"duration_hours": hours, "n_vehicles": 4})
 
 
 def test_strict_mode_fails_fast_on_a_missing_connector(monkeypatch):
-    scenario = _short("connector_failure", 12)
+    scenario = _short(load_scenario_fixture("connector_failure"), 12)
     started = []
     monkeypatch.setattr(
         simulation_service, "build_sim_runtime", lambda *a, **k: started.append(1) or pytest.fail("không được chạy")
@@ -32,7 +34,9 @@ def test_strict_mode_fails_fast_on_a_missing_connector(monkeypatch):
 
 
 def test_default_mode_keeps_skip_and_note_and_counts_incidents():
-    result = simulation_service.run_scenario(_short("connector_failure", 12), StrategyName.SIM_B0)
+    result = simulation_service.run_scenario(
+        _short(load_scenario_fixture("connector_failure"), 12), StrategyName.SIM_B0
+    )
     assert result.notes.endswith(LEGACY_NOTE)  # đúng định dạng note cũ (baseline so notes từng ký tự)
     counts = result.incidents
     assert (counts.planned, counts.applied, counts.skipped, counts.strict) == (2, 0, 2, False)
@@ -42,7 +46,7 @@ def test_default_mode_keeps_skip_and_note_and_counts_incidents():
 @pytest.mark.parametrize("strict", [False, True])
 def test_valid_incidents_are_all_applied_in_both_modes(strict):
     result = simulation_service.run_scenario(
-        _short("hybrid_power_drop", 11), StrategyName.SIM_B0, strict_incidents=strict
+        _short(catalog.load_scenario("hybrid_power_drop"), 11), StrategyName.SIM_B0, strict_incidents=strict
     )
     counts = result.incidents
     assert (counts.planned, counts.applied, counts.skipped, counts.strict) == (4, 4, 0, strict)
@@ -57,16 +61,17 @@ def test_incident_that_fails_while_injecting_is_an_error_in_strict_mode(monkeypa
         raise ValueError("trạm từ chối")
 
     monkeypatch.setattr(HybridStation, "inject_incident", refuse)
-    scenario = _short("hybrid_power_drop", 11)
+    scenario = _short(catalog.load_scenario("hybrid_power_drop"), 11)
     with pytest.raises(simulation_service.InvalidIncidentError, match="trạm từ chối"):
         simulation_service.run_scenario(scenario, StrategyName.SIM_B0, strict_incidents=True)
     lenient = simulation_service.run_scenario(scenario, StrategyName.SIM_B0)
     assert (lenient.incidents.applied, lenient.incidents.skipped) == (0, 4)
 
 
-def test_benchmark_cli_exits_3_in_strict_mode(capsys):
+def test_benchmark_cli_exits_3_in_strict_mode(capsys, monkeypatch):
     from eval import run_benchmark
 
+    monkeypatch.setattr(catalog, "SCENARIO_DIR", SCENARIO_FIXTURE_DIR)
     code = run_benchmark.main(["--scenarios", "connector_failure", "--strategies", "B0", "--strict-incidents"])
     assert code == 3
     assert "A05" in capsys.readouterr().err
@@ -79,7 +84,8 @@ def test_benchmark_cli_rejects_unknown_policy(capsys):
     assert "khong-co" in capsys.readouterr().err
 
 
-async def test_run_endpoint_strict_incidents(client, as_role):
+async def test_run_endpoint_strict_incidents(client, as_role, monkeypatch):
+    monkeypatch.setattr(catalog, "SCENARIO_DIR", SCENARIO_FIXTURE_DIR)
     as_role(Role.OPERATOR)
     body = {"scenario_id": "connector_failure", "strategy": "B0", "n_vehicles": 2, "strict_incidents": True}
     response = await client.post("/api/v1/simulation/runs", json=body)

@@ -12,10 +12,6 @@ from pydantic import ValidationError
 from src.models.station import ChargerZone, SupplyMode, Tariff, TariffPeriod
 from src.services import catalog
 
-# Ba kịch bản 8 × 7 kW của PRD v0.2, gắn nhãn legacy_ac_only (ADR-012): mã cổng A01–A08 không còn trong
-# station.yaml hybrid. Giữ tới khi nhóm quyết bỏ; không dùng cho nghiệm thu.
-LEGACY_AC_ONLY_SCENARIOS = {"peak_evening", "connector_failure", "power_drop"}
-
 
 def test_station_config_matches_mvp1_fixture():
     cfg = catalog.load_station_config()
@@ -114,29 +110,34 @@ def test_tariff_with_gap_is_rejected():
 def test_all_scenarios_load_with_unique_ids():
     scenarios = catalog.list_scenarios()
     ids = [s.scenario_id for s in scenarios]
-    assert {"peak_evening", "connector_failure", "power_drop"} <= set(ids)
+    assert set(ids) == {"hybrid_evening", "hybrid_power_drop"}
     assert len(ids) == len(set(ids))
 
 
 def test_scenario_connectors_exist_in_station():
-    """Kịch bản không legacy phải trỏ tới cổng có trong station.yaml."""
+    """Kịch bản trong danh mục phải trỏ tới cổng có trong station.yaml."""
     known = {c.connector_id for c in catalog.load_station_config().connectors}
     for scenario in catalog.list_scenarios():
-        if scenario.scenario_id in LEGACY_AC_ONLY_SCENARIOS:
-            continue
         for incident in scenario.incidents:
             assert incident.connector_id in (None, *known), f"{scenario.scenario_id}: {incident.connector_id}"
 
 
-def test_legacy_ac_only_scenarios_are_labelled_and_still_load():
-    """Kịch bản legacy vẫn nạp được và mang nhãn trong file — không lặng lẽ trộn với topology hybrid."""
-    loaded = {s.scenario_id for s in catalog.list_scenarios()}
-    assert LEGACY_AC_ONLY_SCENARIOS <= loaded
-    for scenario_id in LEGACY_AC_ONLY_SCENARIOS:
-        text = (catalog.SCENARIO_DIR / f"{scenario_id}.yaml").read_text(encoding="utf-8")
-        assert text.startswith("# legacy_ac_only"), scenario_id
+@pytest.mark.parametrize("scenario_id", ["peak_evening", "connector_failure", "power_drop"])
+def test_retired_scenarios_are_not_loadable_from_the_catalog(scenario_id):
+    with pytest.raises(catalog.UnknownScenarioError):
+        catalog.load_scenario(scenario_id)
 
 
 def test_unknown_scenario_raises_specific_error():
     with pytest.raises(catalog.UnknownScenarioError):
         catalog.load_scenario("khong_co")
+
+
+def test_catalog_only_accepts_bare_scenario_ids(tmp_path, monkeypatch):
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    (nested / "scenario.yaml").touch()
+    monkeypatch.setattr(catalog, "SCENARIO_DIR", tmp_path)
+
+    with pytest.raises(catalog.UnknownScenarioError):
+        catalog.load_scenario("nested/scenario")

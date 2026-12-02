@@ -220,7 +220,7 @@ def test_policy_fields_are_backward_compatible():
         SchedulePlan(version=1, strategy="M3a", policy_id="B0", created_at=NOW, horizon_start=NOW, step_minutes=15)
     with pytest.raises(ValueError):
         SchedulePlan(version=1, created_at=NOW, horizon_start=NOW, step_minutes=15)
-    request = SimulationRunRequest.model_validate({"scenario_id": "peak_evening", "strategy": "M3a"})
+    request = SimulationRunRequest.model_validate({"scenario_id": "hybrid_evening", "strategy": "M3a"})
     assert (request.strategy, request.policy_id, request.strict_incidents) == (StrategyName.SIM_M3A, "M3a", None)
     assert SimulationRunRequest(scenario_id="x", policy_id=NEW_ID).strategy is None
     with pytest.raises(ValueError):

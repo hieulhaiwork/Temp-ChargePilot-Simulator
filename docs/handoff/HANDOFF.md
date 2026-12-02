@@ -142,6 +142,8 @@ tạo tài liệu song song thay vì sửa tài liệu cũ.
 
 ### 1.3 Task Phase 1
 
+**Product Finalization G0 (02/12, Codex) — READY_FOR_REVIEW · HANDOFF_READY.** Danh mục hiện hành gồm `hybrid_evening` và `hybrid_power_drop`. Hai kịch bản `peak_evening`, `connector_failure` được chuyển nguyên byte sang `tests/fixtures/scenarios/` để giữ hồi quy M3b seed 2 và xử lý cổng A05. Đã bỏ cấu hình sản phẩm `power_drop` sau khi đối chiếu các nơi sử dụng.
+
 **Hotfix V2 Final Patch (01/12, Antigravity — tiếp quản phần còn lại từ Codex + đóng finding P1 option-selection từ review V3 của Tech Lead): HANDOFF_READY.** Tech Lead đã chấp nhận V3 đóng lỗi deadline/SOC và chỉ ra 1 finding P1 hẹp ở phủ định lựa chọn option (`negotiation_nl.py` section 4). Đã tái sử dụng cùng cơ chế clause-scoped negation cho `_OPT_ID_RE`/`_OPT_INDEX_RE`/`_OPT_FIRST_RE`/`_OPT_SECOND_RE`, bổ sung tổng cộng 35 regression tests (RED `14 failed` deadline/SOC + `10 failed` option-selection → GREEN `67 passed`), hoàn thành đủ Gate 1–4 (`1.268 passed, 8 skipped`, G4 `48/48` & blind holdout `40/40` SHA-256 `ee252ceb...`, ruff/format/OpenAPI/docs PASS) và cập nhật báo cáo [HOTFIX_V2_FINAL_PATCH_REPORT.md](HOTFIX_V2_FINAL_PATCH_REPORT.md). Dừng chờ Tech Lead nghiệm thu cuối cùng & CI xanh trên nhánh tích hợp để đóng Hotfix V2.
 
 **Hotfix V2 (01/12, Codex): ĐANG LÀM → đã bàn giao phần P1 cuối cho Antigravity.** Gate A PASS cục bộ với 174 test, Gate B PASS cục bộ với 100 test. Demo API PASS 5 test. Báo cáo tại [HOTFIX_V2_IMPLEMENTATION_REPORT.md](HOTFIX_V2_IMPLEMENTATION_REPORT.md).
@@ -216,6 +218,8 @@ Ngoài task: HACP (protocol giao tiếp) đã áp dụng trước Phase 1 —
 `docs/communication/HUMAN_AGENT_COMMUNICATION.md`, `docs/communication/RESPONSE_TEST_CASES.md`.
 
 ### 1.4 Kiểm thử và bằng chứng
+
+**Product Finalization G0 (02/12)** — [Snapshot StationConfig trước/sau](g0-station-snapshots.json) lưu cấu hình canonical và S9 đã giải đầy đủ. Cả hai hash khớp Phase 0.1. Benchmark strict seed 42 trên hai kịch bản hybrid × B0/M3a khớp toàn bộ đầu ra tất định. Nhật ký và kết quả benchmark chạy tạm ở `/tmp/chargepilot-g0.f1o3Vo/`. Hai dependency profile, 78 test tập trung, 180 test simulator theo CI, 8 test baseline/dependency, Ruff, kiểm tài liệu và OpenAPI đạt. Backend đầy đủ đạt 1.102 trước và 1.108 sau, cùng 8 ca forecast bỏ qua có sẵn. Hai bản xuất có Git metadata, SQLite tạm và uvloop của Phase 0.1. Bằng chứng benchmark đóng băng khớp nguyên byte. Smoke EV2Gym toàn môi trường ngoài CI thiếu PyYAML ở cả trước và sau.
 
 **Hotfix V2 Final Patch — AI-1 G3 Clause-Scoped Negation + Option-Selection Follow-up (01/12, Antigravity, `4ef8370` + working tree Hotfix V2).** Chi tiết đầy đủ: [HOTFIX_V2_FINAL_PATCH_REPORT.md](HOTFIX_V2_FINAL_PATCH_REPORT.md).
 - **Môi trường:** Python `3.12.3` (`/home/lehieu/Projects/P-019/.simulator/bin/python`), SQLite `3.45.1`, SciPy `1.18.1` (HiGHS `1.12.0`), NumPy `2.4.6`, EV2Gym `2.0.0`, Pydantic `2.14.3`, SQLAlchemy `2.1.9`, FastAPI `0.163.2`, pytest `9.2.0`, `OPENAI_API_KEY=""`.
@@ -386,6 +390,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.8 Trạng thái Git
 
+**Product Finalization G0 (02/12)** — Repo `P-019` ở `develop` tại `16bf89c9a00e49ebbf531e67c51e29af93021bdf`. Ref `feature/demo-showcase` cùng commit. Chủ dự án chọn giữ checkout hiện tại và các thay đổi Phase 0.1 có sẵn. Thay đổi G0 gồm danh mục kịch bản, test/fixture liên quan, ví dụ CLI benchmark, checkpoint này và `docs/handoff/g0-station-snapshots.json`.
+
 **Hotfix V2 Final Patch (01/12, Antigravity):** Nhánh `review/develop-fix-bug-ai` tại base `4ef837044ddbe496a97ad02d15c11d66f8b9fb5c` (`4ef8370`) trong worktree `/home/lehieu/Projects/P-019-after-Lam-fix-bug` (không commit/push/merge/rebase, bảo toàn toàn bộ working tree Hotfix V2 trước đó của Codex). Phạm vi bổ sung của bản vá cuối chỉ gồm 4 tệp: `src/services/copilot/negotiation_nl.py`, `tests/test_services/test_ai1_g3_negotiation_nl.py`, `docs/handoff/HOTFIX_V2_FINAL_PATCH_REPORT.md` (tạo mới), và `docs/handoff/HANDOFF.md`. Raw output G4 lưu tại vùng gitignored `eval/results/ai1/g4_final_hotfix/g4_summary.json`. Frozen blind holdout giữ nguyên byte-for-byte (`ee252ceb0a783609a7ea9d22e8733d04896ff55a6e9bc999de3945a5184b6c47`, `text eol=lf`).
 
 **Hotfix V2 (01/12):** Base `4ef837044ddbe496a97ad02d15c11d66f8b9fb5c`, worktree riêng `review/develop-fix-bug-ai` theo dõi `origin/develop-fix-bug-ai`. Checkpoint AI-1 cũ là sai lệch RECOVERABLE của nhánh. Git diff đầu vào trống, hai tài liệu Hotfix V2 chưa theo dõi là đầu vào MINOR.
@@ -455,6 +461,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.9 Agent và khoá chỉnh sửa
 
+**Product Finalization G0 (02/12, Codex, `16bf89c`)** — Đã nhả khoá chỉnh sửa danh mục kịch bản, fixture hồi quy và các tham chiếu trực tiếp sau khi hoàn tất kiểm chứng.
+
 **Hotfix V2 Final Patch — Option-Negation Follow-up (01/12, Antigravity — Senior AI/Software Engineer):** Nhận lại khoá sửa lúc 2026-12-01T22:32+07:00 trên `review/develop-fix-bug-ai` (`4ef8370` + working tree Hotfix V2 V3) để đóng hẹp finding P1 duy nhất còn lại từ review độc lập V3 của Tech Lead (phủ định lựa chọn option theo phạm vi mệnh đề). Đã tái sử dụng cùng cơ chế clause-scoped negation trong `src/services/copilot/negotiation_nl.py` cho `_OPT_ID_RE`/`_OPT_INDEX_RE`/`_OPT_FIRST_RE`/`_OPT_SECOND_RE`, thêm 11 regression tests mới (RED `10 failed` → GREEN `67 passed`), chạy lại trọn bộ Gate 1–4 (`1.268 passed, 8 skipped`, G4 `48/48`, blind holdout `40/40` SHA-256 bất biến, ruff/format/OpenAPI/docs PASS), cập nhật [HOTFIX_V2_FINAL_PATCH_REPORT.md](HOTFIX_V2_FINAL_PATCH_REPORT.md), và **đã nhả khoá** ở trạng thái `HANDOFF_READY` (2026-12-01T22:45+07:00). Không tự commit/push/merge/rebase.
 
 **Hotfix V2 Final Patch (01/12, Antigravity — Senior AI/Software Engineer):** Tiếp quản phần còn lại từ Codex (lỗi P1 cuối cùng tại AI-1 G3 theo quyết định CONDITIONAL GO của Tech Lead), nhận khoá sửa lúc 2026-12-01T21:39+07:00 trên `review/develop-fix-bug-ai` (`4ef8370` + working tree Hotfix V2). Đã hoàn tất sửa code, 24 regression test mới (RED → GREEN), đủ Acceptance Gate 1–4 (`1.257 passed, 8 skipped`, G4 `48/48`, blind holdout `40/40` SHA-256 giữ nguyên, ruff/format/OpenAPI/docs PASS), lập [HOTFIX_V2_FINAL_PATCH_REPORT.md](HOTFIX_V2_FINAL_PATCH_REPORT.md), và **đã nhả khoá** ở trạng thái `HANDOFF_READY` (2026-12-01T22:04+07:00) để bàn giao Tech Lead nghiệm thu cuối cùng. Không tự commit/push/merge/rebase.
@@ -516,6 +524,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.10 Việc Agent tiếp theo cần làm
 
+**Product Finalization G0** — Chủ dự án review phạm vi và kết quả G0. Bản snapshot StationConfig ở §1.4 là đầu vào đối chiếu cho lượt G1 khi được giao riêng.
+
 **Hotfix V2 Final Patch (01/12, sau đóng nốt finding P1 option-selection):** Antigravity đã đóng cả lỗi deadline/SOC lẫn finding P1 option-selection từ review V3 của Tech Lead, hoàn tất đủ Gate 1–4 (`1.268 passed, 8 skipped`, G4 `48/48`, holdout `40/40`), cập nhật [HOTFIX_V2_FINAL_PATCH_REPORT.md](HOTFIX_V2_FINAL_PATCH_REPORT.md), nhả khoá (`HANDOFF_READY`) và dừng lại. **Bước tiếp theo:** Tech Lead kiểm chứng lại nhanh finding option-selection + chạy CI xanh trên nhánh tích hợp thật (và smoke live LLM / DB thật trước showcase nếu yêu cầu) để ký đóng Hotfix V2 và tiến hành commit/PR/merge theo chỉ thị Project Owner. Không mở thêm vòng phát triển AI mới hay bật G5/auto-trigger mặc định.
 
 **Hotfix V2 (lịch sử trước bản vá cuối):** Codex kiểm chứng đường lỗi chat, grounding, biên nhận Guard, quota và profile demo, rồi chạy toàn bộ Gate D.
@@ -550,6 +560,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
    (chỉ kế hoạch, implementation chưa duyệt).
 
 ### 1.11 Nhật ký checkpoint
+
+- **02/12, Codex, `16bf89c`, Product Finalization G0.** Đã thu hẹp danh mục về hai kịch bản hybrid, kiểm hồi quy legacy bằng fixture riêng, lưu `docs/handoff/g0-station-snapshots.json` và đối chiếu benchmark trước/sau. Kiểm backend, simulator và phạm vi diff đã chạy. Nhả khoá và bàn giao G0 để review.
 
 - **01/12, Antigravity, `4ef8370` (Hotfix V2 Final Patch — Option-Negation Follow-up).** Đồng bộ review độc lập V3 của Tech Lead (V3 được chấp nhận đóng lỗi deadline/SOC; còn 1 finding P1 hẹp ở phủ định lựa chọn option). Tái hiện RED (`10 failed, 2 passed` trên 4 câu Tech Lead + biến thể ID/ordinal + service-level `option_selected`), tái sử dụng cùng cơ chế clause-scoped negation (`_clause_has_option_refusal` + `positive_option_ids -= negated_option_ids`) trong `src/services/copilot/negotiation_nl.py` cho cả 4 bộ khớp option và bảo toàn mệnh đề chọn dương độc lập (`"không chọn phương án 1, chọn phương án 2"`, `"Tôi không muốn phải chọn phương án 2, nhưng giảm còn 75% được"`). Chạy lại đủ Gate 1–4 PASS: Gate 1 `67 passed` (`16.85s`), Gate 2 `137 passed` (`94.40s`), Gate 3 G4 `48/48` (`0` dropped, B0/B1/B1+/B2 `0/9, 2/9, 6/9, 6/9`, Original `16/25`, Effective `16/25, 18/25, 22/25, 22/25`, safety/peer/privacy `0`, blind holdout `40/40` SHA-256 `ee252ceb0a783609a7ea9d22e8733d04896ff55a6e9bc999de3945a5184b6c47`), Gate 4 `1268 passed, 8 skipped` (`224.16s`), `ruff check`/`ruff format --check`/`export_openapi.py --check`/`check_docs.py` PASS. Cập nhật [HOTFIX_V2_FINAL_PATCH_REPORT.md](HOTFIX_V2_FINAL_PATCH_REPORT.md), nhả khoá tại §1.9 và dừng ở `HANDOFF_READY`.
 

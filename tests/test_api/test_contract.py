@@ -113,22 +113,23 @@ async def test_scenarios_listed_for_operator(client, as_role):
     as_role(Role.OPERATOR)
     response = await client.get("/api/v1/simulation/scenarios")
     assert response.status_code == 200
-    assert {"peak_evening", "power_drop"} <= {s["scenario_id"] for s in response.json()}
+    assert {s["scenario_id"] for s in response.json()} == {"hybrid_evening", "hybrid_power_drop"}
 
 
 async def test_simulation_run_returns_201(client, as_role):
     as_role(Role.OPERATOR)
     response = await client.post(
         "/api/v1/simulation/runs",
-        json={"scenario_id": "peak_evening", "policy_id": "B0", "n_vehicles": 2, "seed": 1},
+        json={"scenario_id": "hybrid_evening", "policy_id": "B0", "n_vehicles": 2, "seed": 1},
     )
     assert response.status_code == 201
     assert response.json()["policy_id"] == "B0"
 
 
-async def test_simulation_run_unknown_scenario_is_404(client, as_role):
+@pytest.mark.parametrize("scenario_id", ["khong_co", "peak_evening", "connector_failure", "power_drop"])
+async def test_simulation_run_unknown_scenario_is_404(client, as_role, scenario_id):
     as_role(Role.OPERATOR)
-    response = await client.post("/api/v1/simulation/runs", json={"scenario_id": "khong_co", "strategy": "M3a"})
+    response = await client.post("/api/v1/simulation/runs", json={"scenario_id": scenario_id, "strategy": "M3a"})
     assert response.status_code == 404
 
 
@@ -136,7 +137,9 @@ async def test_simulation_run_unknown_scenario_is_404(client, as_role):
 async def test_simulation_run_rejects_removed_lp_strategies(client, as_role, strategy):
     """Phase 4 quyết định 1: A–D không còn trong hợp đồng → 422 ở lớp validate, không tới service."""
     as_role(Role.OPERATOR)
-    response = await client.post("/api/v1/simulation/runs", json={"scenario_id": "peak_evening", "strategy": strategy})
+    response = await client.post(
+        "/api/v1/simulation/runs", json={"scenario_id": "hybrid_evening", "strategy": strategy}
+    )
     assert response.status_code == 422
 
 

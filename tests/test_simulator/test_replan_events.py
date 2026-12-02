@@ -18,7 +18,7 @@ from src.models.station_protocols import VehicleVisit  # noqa: E402
 from src.services import catalog  # noqa: E402
 from src.services.hybrid_planner import SimulatorScheduler  # noqa: E402
 from src.simulator.hybrid_station import HybridStation  # noqa: E402
-from tests.factories import NOW, VN, booking, context  # noqa: E402
+from tests.factories import NOW, VN, booking, context, load_scenario_fixture  # noqa: E402
 
 
 def _cmd(ctype, connector_id, booking_id=None, power=None) -> Command:
@@ -185,7 +185,7 @@ def test_phase3_ac_budget_deviation_at_minute_560_is_gone(caplog):
 
     from src.services import simulation_service
 
-    scenario = catalog.load_scenario("peak_evening").model_copy(update={"seed": 2})
+    scenario = load_scenario_fixture("peak_evening").model_copy(update={"seed": 2})
     with caplog.at_level(logging.WARNING, logger="src.simulator.core.kernel"):
         simulation_service.run_scenario(scenario, StrategyName.SIM_M3B)
     assert not [r for r in caplog.records if "budget deviation" in r.getMessage()]

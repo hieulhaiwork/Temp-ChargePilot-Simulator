@@ -1,18 +1,28 @@
-"""Dựng nhanh Booking / StationState / PlanningContext cho test optimizer, simulator, control loop.
+"""Dựng nhanh Booking / StationState / PlanningContext và nạp fixture kịch bản cho test.
 
 Dùng chung cho nhiều file test để mọi test cùng một cách dựng dữ liệu trên topology thật của
 config/station.yaml (ADR-010): AC-01-1, AC-02-1 (11 kW), DC-01-1, DC-01-2 (60 kW).
 """
 
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import yaml
 
 from src.models.charging import Booking, BookingStatus, ChargeMode, ChargeRequest, ConsentScope, EnergyEstimate
 from src.models.planning import PlanningContext
+from src.models.simulation import Scenario
 from src.models.station import ConnectorState, ConnectorStatus, SessionProgress, StationState
 from src.services import catalog
 
 VN = timezone(timedelta(hours=7))
 NOW = datetime(2026, 11, 23, 20, 0, tzinfo=VN)
+SCENARIO_FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "scenarios"
+
+
+def load_scenario_fixture(scenario_id: str) -> Scenario:
+    with (SCENARIO_FIXTURE_DIR / f"{scenario_id}.yaml").open(encoding="utf-8") as file:
+        return Scenario.model_validate(yaml.safe_load(file))
 
 
 def booking(

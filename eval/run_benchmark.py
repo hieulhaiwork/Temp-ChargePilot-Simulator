@@ -6,7 +6,7 @@ production (control_loop → Guard → kernel). A–D (LP backend) đã bỏ: AD
 
 Chạy từ repo root:
     python eval/run_benchmark.py
-    python eval/run_benchmark.py --scenarios peak_evening,power_drop --strategies B0,M3a --seeds 1,2,3,4,5
+    python eval/run_benchmark.py --scenarios hybrid_evening,hybrid_power_drop --strategies B0,M3a --seeds 42 --strict-incidents
 
 Xuất: `RESULTS_DIR/benchmark.md` + `RESULTS_DIR/benchmark.json` (mặc định `eval/results/`), kèm `source` (kind
 `generated`: kịch bản, policy, seed, TimeConfig, thư viện, commit). `GET /simulation/benchmark` KHÔNG đọc file này mà

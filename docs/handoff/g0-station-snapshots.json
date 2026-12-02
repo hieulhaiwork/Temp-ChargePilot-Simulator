@@ -1,0 +1,551 @@
+{
+  "baseline_commit": "16bf89c9a00e49ebbf531e67c51e29af93021bdf",
+  "normalization": "StationConfig.model_dump(mode='json')",
+  "hash_function": "src.services.experiment.canonical_sha256",
+  "stations": {
+    "canonical": {
+      "source_path": "config/station.yaml",
+      "loader": "src.services.catalog.load_station_config",
+      "before": {
+        "sha256": "47a83f680ebb0dd55e030282db587501c208d7eea2fa4d185a01b7ec030a3516",
+        "station_config": {
+          "cabinets": [
+            {
+              "cabinet_id": "AC-01",
+              "output_limit_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "cabinet_id": "AC-02",
+              "output_limit_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "cabinet_id": "DC-01",
+              "output_limit_kw": 120.0,
+              "zone": "DC"
+            }
+          ],
+          "connectors": [
+            {
+              "bay_id": "B-A1",
+              "cabinet_id": "AC-01",
+              "connector_id": "AC-01-1",
+              "max_power_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "bay_id": "B-A2",
+              "cabinet_id": "AC-02",
+              "connector_id": "AC-02-1",
+              "max_power_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "bay_id": "B-D1",
+              "cabinet_id": "DC-01",
+              "connector_id": "DC-01-1",
+              "max_power_kw": 60.0,
+              "zone": "DC"
+            },
+            {
+              "bay_id": "B-D2",
+              "cabinet_id": "DC-01",
+              "connector_id": "DC-01-2",
+              "max_power_kw": 60.0,
+              "zone": "DC"
+            }
+          ],
+          "dc_unplug_delay_minutes": 5,
+          "default_charging_efficiency": 0.98,
+          "grid_input_limit_kw": 106.0,
+          "guard": {
+            "after_apply_failsafe": true,
+            "approval_ttl_minutes": 15,
+            "flap_max_toggles": 3,
+            "flap_window_minutes": 10,
+            "max_state_age_seconds": 60.0
+          },
+          "horizon_hours": 24,
+          "independent_grid_input_limit_kw": null,
+          "layout": {
+            "bays": [
+              {
+                "bay_id": "B-A1",
+                "connector_id": "AC-01-1",
+                "height": 112.0,
+                "width": 165.0,
+                "x": 48.0,
+                "y": 90.0,
+                "zone": "AC"
+              },
+              {
+                "bay_id": "B-A2",
+                "connector_id": "AC-02-1",
+                "height": 112.0,
+                "width": 165.0,
+                "x": 245.0,
+                "y": 90.0,
+                "zone": "AC"
+              },
+              {
+                "bay_id": "B-D1",
+                "connector_id": "DC-01-1",
+                "height": 120.0,
+                "width": 200.0,
+                "x": 48.0,
+                "y": 350.0,
+                "zone": "DC"
+              },
+              {
+                "bay_id": "B-D2",
+                "connector_id": "DC-01-2",
+                "height": 120.0,
+                "width": 200.0,
+                "x": 280.0,
+                "y": 350.0,
+                "zone": "DC"
+              }
+            ],
+            "height": 600,
+            "orientation": "landscape",
+            "width": 1000
+          },
+          "name": "Bãi sạc mô phỏng ChargePilot (hybrid AC/DC — fixture mvp1)",
+          "optimizer": {
+            "dc_turnover_factor": 0.05,
+            "early_charge_factor": 0.001,
+            "planning_step_minutes": 15,
+            "smoothing_factor": 0.001,
+            "unmet_penalty_factor": 100.0
+          },
+          "physical_zone_cap_kw": {
+            "AC": 22.0,
+            "DC": 120.0
+          },
+          "planning": null,
+          "power_conversion_efficiency": 0.95,
+          "power_limit_kw": 106.0,
+          "station_id": "CP-01",
+          "step_minutes": 1,
+          "supply_mode": "shared",
+          "timezone": "Asia/Ho_Chi_Minh",
+          "zone_budgets_kw": {
+            "AC": 22.0,
+            "DC": 78.0
+          }
+        }
+      },
+      "after": {
+        "sha256": "47a83f680ebb0dd55e030282db587501c208d7eea2fa4d185a01b7ec030a3516",
+        "station_config": {
+          "cabinets": [
+            {
+              "cabinet_id": "AC-01",
+              "output_limit_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "cabinet_id": "AC-02",
+              "output_limit_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "cabinet_id": "DC-01",
+              "output_limit_kw": 120.0,
+              "zone": "DC"
+            }
+          ],
+          "connectors": [
+            {
+              "bay_id": "B-A1",
+              "cabinet_id": "AC-01",
+              "connector_id": "AC-01-1",
+              "max_power_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "bay_id": "B-A2",
+              "cabinet_id": "AC-02",
+              "connector_id": "AC-02-1",
+              "max_power_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "bay_id": "B-D1",
+              "cabinet_id": "DC-01",
+              "connector_id": "DC-01-1",
+              "max_power_kw": 60.0,
+              "zone": "DC"
+            },
+            {
+              "bay_id": "B-D2",
+              "cabinet_id": "DC-01",
+              "connector_id": "DC-01-2",
+              "max_power_kw": 60.0,
+              "zone": "DC"
+            }
+          ],
+          "dc_unplug_delay_minutes": 5,
+          "default_charging_efficiency": 0.98,
+          "grid_input_limit_kw": 106.0,
+          "guard": {
+            "after_apply_failsafe": true,
+            "approval_ttl_minutes": 15,
+            "flap_max_toggles": 3,
+            "flap_window_minutes": 10,
+            "max_state_age_seconds": 60.0
+          },
+          "horizon_hours": 24,
+          "independent_grid_input_limit_kw": null,
+          "layout": {
+            "bays": [
+              {
+                "bay_id": "B-A1",
+                "connector_id": "AC-01-1",
+                "height": 112.0,
+                "width": 165.0,
+                "x": 48.0,
+                "y": 90.0,
+                "zone": "AC"
+              },
+              {
+                "bay_id": "B-A2",
+                "connector_id": "AC-02-1",
+                "height": 112.0,
+                "width": 165.0,
+                "x": 245.0,
+                "y": 90.0,
+                "zone": "AC"
+              },
+              {
+                "bay_id": "B-D1",
+                "connector_id": "DC-01-1",
+                "height": 120.0,
+                "width": 200.0,
+                "x": 48.0,
+                "y": 350.0,
+                "zone": "DC"
+              },
+              {
+                "bay_id": "B-D2",
+                "connector_id": "DC-01-2",
+                "height": 120.0,
+                "width": 200.0,
+                "x": 280.0,
+                "y": 350.0,
+                "zone": "DC"
+              }
+            ],
+            "height": 600,
+            "orientation": "landscape",
+            "width": 1000
+          },
+          "name": "Bãi sạc mô phỏng ChargePilot (hybrid AC/DC — fixture mvp1)",
+          "optimizer": {
+            "dc_turnover_factor": 0.05,
+            "early_charge_factor": 0.001,
+            "planning_step_minutes": 15,
+            "smoothing_factor": 0.001,
+            "unmet_penalty_factor": 100.0
+          },
+          "physical_zone_cap_kw": {
+            "AC": 22.0,
+            "DC": 120.0
+          },
+          "planning": null,
+          "power_conversion_efficiency": 0.95,
+          "power_limit_kw": 106.0,
+          "station_id": "CP-01",
+          "step_minutes": 1,
+          "supply_mode": "shared",
+          "timezone": "Asia/Ho_Chi_Minh",
+          "zone_budgets_kw": {
+            "AC": 22.0,
+            "DC": 78.0
+          }
+        }
+      }
+    },
+    "s9": {
+      "source_path": "src/services/demo_profiles/s9.yaml",
+      "loader": "src.services.demo_scenario.demo_station_config",
+      "before": {
+        "sha256": "c59e194be2828d3b907531c6f18755dc424fb0ce72ac1b7e7a7388279d87bd9d",
+        "station_config": {
+          "cabinets": [
+            {
+              "cabinet_id": "AC-01",
+              "output_limit_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "cabinet_id": "AC-02",
+              "output_limit_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "cabinet_id": "AC-03",
+              "output_limit_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "cabinet_id": "DC-01",
+              "output_limit_kw": 120.0,
+              "zone": "DC"
+            },
+            {
+              "cabinet_id": "DC-02",
+              "output_limit_kw": 120.0,
+              "zone": "DC"
+            },
+            {
+              "cabinet_id": "DC-03",
+              "output_limit_kw": 120.0,
+              "zone": "DC"
+            }
+          ],
+          "connectors": [
+            {
+              "bay_id": "AC-01",
+              "cabinet_id": "AC-01",
+              "connector_id": "AC-01-1",
+              "max_power_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "bay_id": "AC-02",
+              "cabinet_id": "AC-02",
+              "connector_id": "AC-02-1",
+              "max_power_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "bay_id": "AC-03",
+              "cabinet_id": "AC-03",
+              "connector_id": "AC-03-1",
+              "max_power_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "bay_id": "DC-01-A",
+              "cabinet_id": "DC-01",
+              "connector_id": "DC-01-1",
+              "max_power_kw": 60.0,
+              "zone": "DC"
+            },
+            {
+              "bay_id": "DC-01-B",
+              "cabinet_id": "DC-01",
+              "connector_id": "DC-01-2",
+              "max_power_kw": 60.0,
+              "zone": "DC"
+            },
+            {
+              "bay_id": "DC-02-A",
+              "cabinet_id": "DC-02",
+              "connector_id": "DC-02-1",
+              "max_power_kw": 60.0,
+              "zone": "DC"
+            },
+            {
+              "bay_id": "DC-02-B",
+              "cabinet_id": "DC-02",
+              "connector_id": "DC-02-2",
+              "max_power_kw": 60.0,
+              "zone": "DC"
+            },
+            {
+              "bay_id": "DC-03-A",
+              "cabinet_id": "DC-03",
+              "connector_id": "DC-03-1",
+              "max_power_kw": 60.0,
+              "zone": "DC"
+            },
+            {
+              "bay_id": "DC-03-B",
+              "cabinet_id": "DC-03",
+              "connector_id": "DC-03-2",
+              "max_power_kw": 60.0,
+              "zone": "DC"
+            }
+          ],
+          "dc_unplug_delay_minutes": 5,
+          "default_charging_efficiency": 0.98,
+          "grid_input_limit_kw": 260.0,
+          "guard": {
+            "after_apply_failsafe": true,
+            "approval_ttl_minutes": 15,
+            "flap_max_toggles": 3,
+            "flap_window_minutes": 10,
+            "max_state_age_seconds": 60.0
+          },
+          "horizon_hours": 24,
+          "independent_grid_input_limit_kw": null,
+          "layout": null,
+          "name": "Bãi sạc ChargePilot Demo 3D",
+          "optimizer": {
+            "dc_turnover_factor": 0.05,
+            "early_charge_factor": 0.001,
+            "planning_step_minutes": 15,
+            "smoothing_factor": 0.001,
+            "unmet_penalty_factor": 100.0
+          },
+          "physical_zone_cap_kw": {
+            "AC": 33.0,
+            "DC": 360.0
+          },
+          "planning": null,
+          "power_conversion_efficiency": 0.95,
+          "power_limit_kw": 260.0,
+          "station_id": "CP-S9-DEMO",
+          "step_minutes": 1,
+          "supply_mode": "shared",
+          "timezone": "Asia/Ho_Chi_Minh",
+          "zone_budgets_kw": {
+            "AC": 33.0,
+            "DC": 214.0
+          }
+        }
+      },
+      "after": {
+        "sha256": "c59e194be2828d3b907531c6f18755dc424fb0ce72ac1b7e7a7388279d87bd9d",
+        "station_config": {
+          "cabinets": [
+            {
+              "cabinet_id": "AC-01",
+              "output_limit_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "cabinet_id": "AC-02",
+              "output_limit_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "cabinet_id": "AC-03",
+              "output_limit_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "cabinet_id": "DC-01",
+              "output_limit_kw": 120.0,
+              "zone": "DC"
+            },
+            {
+              "cabinet_id": "DC-02",
+              "output_limit_kw": 120.0,
+              "zone": "DC"
+            },
+            {
+              "cabinet_id": "DC-03",
+              "output_limit_kw": 120.0,
+              "zone": "DC"
+            }
+          ],
+          "connectors": [
+            {
+              "bay_id": "AC-01",
+              "cabinet_id": "AC-01",
+              "connector_id": "AC-01-1",
+              "max_power_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "bay_id": "AC-02",
+              "cabinet_id": "AC-02",
+              "connector_id": "AC-02-1",
+              "max_power_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "bay_id": "AC-03",
+              "cabinet_id": "AC-03",
+              "connector_id": "AC-03-1",
+              "max_power_kw": 11.0,
+              "zone": "AC"
+            },
+            {
+              "bay_id": "DC-01-A",
+              "cabinet_id": "DC-01",
+              "connector_id": "DC-01-1",
+              "max_power_kw": 60.0,
+              "zone": "DC"
+            },
+            {
+              "bay_id": "DC-01-B",
+              "cabinet_id": "DC-01",
+              "connector_id": "DC-01-2",
+              "max_power_kw": 60.0,
+              "zone": "DC"
+            },
+            {
+              "bay_id": "DC-02-A",
+              "cabinet_id": "DC-02",
+              "connector_id": "DC-02-1",
+              "max_power_kw": 60.0,
+              "zone": "DC"
+            },
+            {
+              "bay_id": "DC-02-B",
+              "cabinet_id": "DC-02",
+              "connector_id": "DC-02-2",
+              "max_power_kw": 60.0,
+              "zone": "DC"
+            },
+            {
+              "bay_id": "DC-03-A",
+              "cabinet_id": "DC-03",
+              "connector_id": "DC-03-1",
+              "max_power_kw": 60.0,
+              "zone": "DC"
+            },
+            {
+              "bay_id": "DC-03-B",
+              "cabinet_id": "DC-03",
+              "connector_id": "DC-03-2",
+              "max_power_kw": 60.0,
+              "zone": "DC"
+            }
+          ],
+          "dc_unplug_delay_minutes": 5,
+          "default_charging_efficiency": 0.98,
+          "grid_input_limit_kw": 260.0,
+          "guard": {
+            "after_apply_failsafe": true,
+            "approval_ttl_minutes": 15,
+            "flap_max_toggles": 3,
+            "flap_window_minutes": 10,
+            "max_state_age_seconds": 60.0
+          },
+          "horizon_hours": 24,
+          "independent_grid_input_limit_kw": null,
+          "layout": null,
+          "name": "Bãi sạc ChargePilot Demo 3D",
+          "optimizer": {
+            "dc_turnover_factor": 0.05,
+            "early_charge_factor": 0.001,
+            "planning_step_minutes": 15,
+            "smoothing_factor": 0.001,
+            "unmet_penalty_factor": 100.0
+          },
+          "physical_zone_cap_kw": {
+            "AC": 33.0,
+            "DC": 360.0
+          },
+          "planning": null,
+          "power_conversion_efficiency": 0.95,
+          "power_limit_kw": 260.0,
+          "station_id": "CP-S9-DEMO",
+          "step_minutes": 1,
+          "supply_mode": "shared",
+          "timezone": "Asia/Ho_Chi_Minh",
+          "zone_budgets_kw": {
+            "AC": 33.0,
+            "DC": 214.0
+          }
+        }
+      }
+    }
+  }
+}

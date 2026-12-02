@@ -77,6 +77,8 @@ def load_tariff() -> Tariff:
 
 def load_scenario(scenario_id: str) -> Scenario:
     """Nạp một kịch bản. Tên file phải trùng scenario_id."""
+    if Path(scenario_id).name != scenario_id:
+        raise UnknownScenarioError(scenario_id)
     path = SCENARIO_DIR / f"{scenario_id}.yaml"
     if not path.is_file():
         raise UnknownScenarioError(scenario_id)
