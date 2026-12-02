@@ -22,6 +22,7 @@ import { newIdempotencyKey, unwrap } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
 import { formatCountdown, formatDate, formatKwh, formatTime } from "@/lib/format";
 import { resolveStructuredDeadline } from "@/lib/negotiationTime";
+import { useStationClock } from "@/lib/stationClock";
 
 type Schema = components["schemas"];
 type ResidentProposal = Schema["ResidentProposal"];
@@ -65,10 +66,16 @@ function formatCommitment(commitment: Schema["Commitment"]): string {
 function ExpiryCountdown({
   expiresAt,
   serverNow,
+  stationNowIso,
+  paused = false,
+  timeScale = 1,
   onElapsed,
 }: {
   expiresAt: string;
   serverNow: string | null | undefined;
+  stationNowIso?: string | null;
+  paused?: boolean;
+  timeScale?: number;
   onElapsed: () => void;
 }) {
   const [mountNow] = useState(() => Date.now());
@@ -76,17 +83,20 @@ function ExpiryCountdown({
   const notifiedRef = useRef(false);
 
   useEffect(() => {
+    if (paused) return;
     const startedAt = Date.now();
     const timer = setInterval(() => {
       setElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [paused]);
 
   const expiresMs = new Date(expiresAt).getTime();
-  const baseNowMs = serverNow ? new Date(serverNow).getTime() : mountNow;
+  const authoritativeNow = stationNowIso ?? serverNow;
+  const baseNowMs = authoritativeNow ? new Date(authoritativeNow).getTime() : mountNow;
   const valid = !Number.isNaN(expiresMs) && !Number.isNaN(baseNowMs);
-  const leftSeconds = valid ? (expiresMs - baseNowMs) / 1000 - elapsedSec : 0;
+  const effectiveElapsed = paused ? 0 : elapsedSec * Math.max(0, timeScale);
+  const leftSeconds = valid ? (expiresMs - baseNowMs) / 1000 - effectiveElapsed : 0;
 
   useEffect(() => {
     if (valid && leftSeconds <= 0 && !notifiedRef.current) {
@@ -172,6 +182,7 @@ export function NegotiationCard({
 }) {
   const queryClient = useQueryClient();
   const api = useApiClient();
+  const stationClock = useStationClock();
   const idPrefix = useId();
   const idempotencyKeys = useRef<Map<string, string>>(new Map());
 
@@ -424,9 +435,12 @@ export function NegotiationCard({
             <Tag tone={statusTone}>{statusLabel}</Tag>
             {actionable ? (
               <ExpiryCountdown
-                key={`${proposal.proposal_id}:${proposal.version}:${proposal.expires_at}:${proposal.server_now ?? ""}`}
+                key={`${proposal.proposal_id}:${proposal.version}:${proposal.expires_at}:${stationClock?.stationNowIso ?? proposal.server_now ?? ""}:${stationClock?.paused ? "paused" : "run"}`}
                 expiresAt={proposal.expires_at}
                 serverNow={proposal.server_now}
+                stationNowIso={stationClock?.stationNowIso}
+                paused={stationClock?.paused ?? false}
+                timeScale={stationClock?.timeScale ?? 1}
                 onElapsed={refreshProposal}
               />
             ) : null}

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { BattleKpiModal } from "@/components/demo/BattleKpiModal";
 import { DemoAssistantDrawer } from "@/components/demo/DemoAssistantDrawer";
+import type { DemoClockStatus } from "@/lib/demo/clockClient";
 import { DemoSceneViewport } from "@/components/demo/DemoSceneViewport";
 import { DemoSpotlightTour, type TourStep } from "@/components/demo/DemoSpotlightTour";
 import type {
@@ -161,6 +162,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
   const [triggerBusy, setTriggerBusy] = useState(false);
   const [triggerStatus, setTriggerStatus] = useState<string | null>(null);
   const [triggerError, setTriggerError] = useState<string | null>(null);
+  const [liveClockStatus, setLiveClockStatus] = useState<DemoClockStatus | null>(null);
 
   const [minuteIndex, setMinuteIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -1192,6 +1194,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
             onClearHeroClone={handleClearHeroClone}
             onClose={() => setDrawerOpen(false)}
             onSwitchRole={switchPart}
+            onClockStatusChange={setLiveClockStatus}
           />
         </div>
       )}
@@ -1342,6 +1345,17 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
               <span className="font-bold text-white">
                 {activeSnap ? formatStationClock(activeSnap.stationNowIso, activeSnap.timezone) : "--:--"}
               </span>
+              {effectiveSourceMode === "live" && activeSnap && (
+                <span
+                  className={`rounded px-1.5 py-0.5 font-sans text-[10.5px] font-semibold ${
+                    liveClockStatus?.paused
+                      ? "bg-amber-500/25 text-amber-200"
+                      : "bg-emerald-500/20 text-emerald-200"
+                  }`}
+                >
+                  {liveClockStatus?.paused ? "⏸ Đã tạm dừng" : "▶ Đang chạy"}
+                </span>
+              )}
               {activeSnap && tariffBand && (
                 <span
                   className={`rounded px-1.5 py-0.5 font-sans text-[10.5px] font-semibold ${

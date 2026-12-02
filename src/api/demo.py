@@ -1,22 +1,24 @@
 """Operator-only replay endpoint for the opt-in local demo backend."""
 
+from datetime import datetime
 from os import getenv
 from subprocess import SubprocessError
 from threading import Lock
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from src.api.auth import login as login_with_rate_limit
-from src.api.deps import OperatorUser
+from src.api.deps import CurrentUser, OperatorUser
 from src.config import get_settings
 from src.models.api import ErrorResponse, LoginRequest, TokenResponse
 from src.models.simulation import Incident, ScheduledIncident
 from src.services import simulation_service
 from src.services.demo_scenario import DemoReplaySpec, DemoVehicleSpec, run_demo_battle, trace_revision
-from src.services.runtime import primary_station_config, primary_station_profile_id
+from src.services.runtime import get_runtime, primary_station_config, primary_station_profile_id
+from src.services.simulation_clock import MAX_HOLD_TTL_SECONDS, MIN_HOLD_TTL_SECONDS, ClockStatus
 from src.services.simulation_service import InvalidIncidentError
 
 router = APIRouter(prefix="/demo", tags=["demo"])
@@ -180,11 +182,134 @@ class DemoCapability(BaseModel):
     live_profile: str
 
 
+class DemoClockStatusResponse(BaseModel):
+    station_now: datetime
+    time_scale: float
+    state: Literal["running", "paused"]
+    paused: bool
+    pause_reason: Literal["interaction_freeze", "safety_hold"] | None = None
+    active_hold_count: int
+    safety_hold: bool
+    hold_ttl_seconds: float
+    heartbeat_interval_seconds: float
+
+
+class DemoClockHoldRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    hold_id: str | None = Field(default=None, min_length=1, max_length=128)
+    reason: Literal["resident_interaction", "operator_copilot", "interaction"] = "interaction"
+    ttl_seconds: float | None = Field(default=None, ge=MIN_HOLD_TTL_SECONDS, le=MAX_HOLD_TTL_SECONDS)
+
+
+class DemoClockRenewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ttl_seconds: float | None = Field(default=None, ge=MIN_HOLD_TTL_SECONDS, le=MAX_HOLD_TTL_SECONDS)
+
+
+class DemoClockHoldResponse(BaseModel):
+    hold_id: str
+    ttl_seconds: float
+    clock: DemoClockStatusResponse
+
+
+class DemoClockReleaseResponse(BaseModel):
+    hold_id: str
+    released: bool
+    clock: DemoClockStatusResponse
+
+
+def _clock_status_response(status: ClockStatus) -> DemoClockStatusResponse:
+    return DemoClockStatusResponse(
+        station_now=status.station_now,
+        time_scale=status.time_scale,
+        state=status.state,
+        paused=status.paused,
+        pause_reason=status.pause_reason,
+        active_hold_count=status.active_hold_count,
+        safety_hold=status.safety_hold,
+        hold_ttl_seconds=status.hold_ttl_seconds,
+        heartbeat_interval_seconds=status.heartbeat_interval_seconds,
+    )
+
+
 @router.get("/capability", response_model=DemoCapability)
 def capability(response: Response) -> DemoCapability:
     require_demo_backend()
     response.headers["Cache-Control"] = "no-store"
     return DemoCapability(live_profile=primary_station_profile_id())
+
+
+@router.get("/clock", response_model=DemoClockStatusResponse)
+def demo_clock_status(user: CurrentUser, response: Response) -> DemoClockStatusResponse:
+    require_demo_backend()
+    response.headers["Cache-Control"] = "no-store"
+    return _clock_status_response(get_runtime().clock_status())
+
+
+@router.post("/clock/holds", response_model=DemoClockHoldResponse, responses={409: {"model": ErrorResponse}})
+def demo_clock_acquire_hold(
+    body: DemoClockHoldRequest,
+    user: CurrentUser,
+    response: Response,
+) -> DemoClockHoldResponse:
+    require_demo_backend()
+    response.headers["Cache-Control"] = "no-store"
+    hold, status = get_runtime().acquire_clock_hold(
+        owner_user_id=user.user_id,
+        owner_role=user.role.value,
+        reason=body.reason,
+        hold_id=body.hold_id,
+        ttl_seconds=body.ttl_seconds,
+    )
+    return DemoClockHoldResponse(
+        hold_id=hold.hold_id,
+        ttl_seconds=hold.ttl_seconds,
+        clock=_clock_status_response(status),
+    )
+
+
+@router.patch("/clock/holds/{hold_id}", response_model=DemoClockHoldResponse, responses={404: {"model": ErrorResponse}})
+def demo_clock_renew_hold(
+    hold_id: str,
+    user: CurrentUser,
+    response: Response,
+    body: DemoClockRenewRequest | None = None,
+) -> DemoClockHoldResponse:
+    require_demo_backend()
+    response.headers["Cache-Control"] = "no-store"
+    hold, status = get_runtime().renew_clock_hold(
+        hold_id,
+        owner_user_id=user.user_id,
+        owner_role=user.role.value,
+        ttl_seconds=body.ttl_seconds if body is not None else None,
+    )
+    return DemoClockHoldResponse(
+        hold_id=hold.hold_id,
+        ttl_seconds=hold.ttl_seconds,
+        clock=_clock_status_response(status),
+    )
+
+
+@router.delete("/clock/holds/{hold_id}", response_model=DemoClockReleaseResponse)
+def demo_clock_release_hold(
+    hold_id: str,
+    user: CurrentUser,
+    response: Response,
+) -> DemoClockReleaseResponse:
+    require_demo_backend()
+    response.headers["Cache-Control"] = "no-store"
+    released, status = get_runtime().release_clock_hold(
+        hold_id,
+        owner_user_id=user.user_id,
+        owner_role=user.role.value,
+    )
+    return DemoClockReleaseResponse(
+        hold_id=hold_id,
+        released=released,
+        clock=_clock_status_response(status),
+    )
 
 
 @router.post("/login", response_model=TokenResponse)

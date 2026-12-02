@@ -38,6 +38,7 @@ from src.models.simulation import Scenario
 from src.models.station import ConnectorStatus, LoadPoint, StationConfig, Tariff
 from src.models.station_protocols import StationSimulator, VehicleVisit
 from src.services.errors import DomainError
+from src.services.simulation_clock import ClockHold, ClockStatus, SimulationClock
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +129,8 @@ class StationRuntime:
     # AI-1 Gate B (B01) — fail-closed negotiation recovery state (never blocks safety core).
     negotiation_recovery_blocked: bool = False
     unresolved_negotiation_applies: dict[str, object] = field(default_factory=dict, repr=False)
+    # Product Finalization G2 — pausable monotonic simulation clock owned exclusively by Primary Live Runtime.
+    simulation_clock: SimulationClock | None = field(default=None, repr=False)
 
     def admission_fingerprint(self) -> tuple:
         """Final Acceptance §2.3 — dấu vân tay của những gì admission dựa vào ngoài diễn biến vật lý bình thường: tập
@@ -154,10 +157,117 @@ class StationRuntime:
             pending_safety,
         )
 
+    def is_interaction_frozen(self) -> bool:
+        """True iff Primary Live Runtime has at least one active, non-expired interaction freeze hold."""
+        return bool(self.live and self.simulation_clock is not None and self.simulation_clock.is_paused())
+
+    def clock_status(self) -> ClockStatus:
+        """Return public-safe clock status snapshot for this runtime."""
+        with self._clock_lock:
+            safety_hold = bool(self._pending_safety)
+            if self.simulation_clock is not None:
+                return self.simulation_clock.status(safety_hold=safety_hold)
+            return ClockStatus(
+                station_now=self.clock(),
+                time_scale=1.0,
+                state="paused" if safety_hold else "running",
+                paused=safety_hold,
+                pause_reason="safety_hold" if safety_hold else None,
+                active_hold_count=0,
+                safety_hold=safety_hold,
+                hold_ttl_seconds=0.0,
+                heartbeat_interval_seconds=0.0,
+            )
+
+    def acquire_clock_hold(
+        self,
+        *,
+        owner_user_id: str,
+        owner_role: str,
+        reason: str = "interaction",
+        hold_id: str | None = None,
+        ttl_seconds: float | None = None,
+    ) -> tuple[ClockHold, ClockStatus]:
+        """Sync simulator to current valid boundary and establish/renew an interaction freeze hold."""
+        if not self.live or self.simulation_clock is None:
+            raise DomainError(ErrorCode.COPILOT_NOT_READY, "Chỉ Primary Runtime mới hỗ trợ đóng băng tương tác")
+        pending_delivery = False
+        try:
+            with self._clock_lock:
+                if self._pending_safety:
+                    pending_delivery = True
+                    raise DomainError(
+                        ErrorCode.COPILOT_NOT_READY,
+                        "Trạm đang có sự cố an toàn chờ xử lý — chưa thể đóng băng đồng hồ",
+                    )
+                if not self.simulation_clock.is_paused():
+                    minutes = int((self.clock() - self.simulator.now).total_seconds() // 60)
+                    events = self.simulator.step(minutes) if minutes > 0 else []
+                    self.queue_events(events)
+                    if self._pending_safety:
+                        pending_delivery = True
+                        raise DomainError(
+                            ErrorCode.COPILOT_NOT_READY,
+                            "Phát sinh sự cố an toàn khi đồng bộ — cần xử lý an toàn trước khi tạm dừng",
+                        )
+                hold = self.simulation_clock.acquire_hold(
+                    owner_user_id=owner_user_id,
+                    owner_role=owner_role,
+                    reason=reason,
+                    hold_id=hold_id,
+                    ttl_seconds=ttl_seconds,
+                )
+                pending_delivery = bool(self.outbox)
+                status = self.clock_status()
+        finally:
+            if pending_delivery:
+                self.request_delivery()
+        return hold, status
+
+    def renew_clock_hold(
+        self,
+        hold_id: str,
+        *,
+        owner_user_id: str,
+        owner_role: str,
+        ttl_seconds: float | None = None,
+    ) -> tuple[ClockHold, ClockStatus]:
+        """Renew an active interaction freeze lease owned by the caller."""
+        if not self.live or self.simulation_clock is None:
+            raise DomainError(ErrorCode.COPILOT_NOT_READY, "Chỉ Primary Runtime mới hỗ trợ gia hạn đóng băng")
+        with self._clock_lock:
+            hold = self.simulation_clock.renew_hold(
+                hold_id,
+                owner_user_id=owner_user_id,
+                owner_role=owner_role,
+                ttl_seconds=ttl_seconds,
+            )
+            return hold, self.clock_status()
+
+    def release_clock_hold(
+        self,
+        hold_id: str,
+        *,
+        owner_user_id: str,
+        owner_role: str,
+    ) -> tuple[bool, ClockStatus]:
+        """Idempotently release an interaction freeze lease owned by the caller."""
+        if not self.live or self.simulation_clock is None:
+            raise DomainError(ErrorCode.COPILOT_NOT_READY, "Chỉ Primary Runtime mới hỗ trợ giải phóng đóng băng")
+        with self._clock_lock:
+            released = self.simulation_clock.release_hold(
+                hold_id,
+                owner_user_id=owner_user_id,
+                owner_role=owner_role,
+            )
+            return released, self.clock_status()
+
     def advance_clock(self, *, minutes: int | None = None) -> list[StationEvent]:
         """Tiến simulator tới đồng hồ runtime; sự kiện vào `outbox` (và được trả). Chỉ control_loop gọi trực tiếp."""
         with self._clock_lock:
             if self._pending_safety:
+                return []
+            if self.is_interaction_frozen():
                 return []
             if minutes is None:
                 minutes = int((self.clock() - self.simulator.now).total_seconds() // 60)
@@ -385,16 +495,11 @@ def _remember_executed(rt_ref: list[StationRuntime], entry: DecisionLogEntry) ->
 _live: StationRuntime | None = None
 
 
-def _live_clock(config: StationConfig) -> Callable[[], datetime]:
+def _live_clock(config: StationConfig) -> SimulationClock:
     tz = ZoneInfo(config.timezone)
     scale = get_settings().sim_time_scale
-    origin = datetime.now(UTC)
-
-    def clock() -> datetime:
-        real = datetime.now(UTC)
-        return (origin + (real - origin) * scale).astimezone(tz)
-
-    return clock
+    origin = datetime.now(UTC).astimezone(tz)
+    return SimulationClock(origin_station_time=origin, time_scale=scale)
 
 
 def primary_station_profile_id() -> str:
@@ -433,8 +538,10 @@ def get_runtime() -> StationRuntime:
 
     profile = catalog.station_profile_id()
     config = catalog.load_station_config(profile)
-    clock = _live_clock(config)
-    station = make_station(config, clock())
+    clock_obj = _live_clock(config)
+    sim_clock = clock_obj if isinstance(clock_obj, SimulationClock) else None
+    clock_fn = sim_clock.now if sim_clock is not None else clock_obj
+    station = make_station(config, clock_fn())
     rt_ref: list[StationRuntime] = []
 
     def log_decision(entry: DecisionLogEntry) -> None:
@@ -485,11 +592,12 @@ def get_runtime() -> StationRuntime:
         simulator=station,
         scheduler=live_scheduler(config, station),
         forecaster=None,
-        clock=clock,
+        clock=clock_fn,
         sinks=DispatchSinks(log_decision=log_decision, save_approval=repository.save_approval, notify=notify),
         store=store,
         plan=repository.latest_plan(),
         station_profile_id=profile,
+        simulation_clock=sim_clock,
     )
     rt_ref.append(rt)
     rt.deliver = control_loop.deliver_pending  # Final Acceptance §1.2: sự kiện của sync_clock → control_loop

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { ChatPanel } from "@/components/resident/ChatPanel";
 import { unwrap } from "@/lib/api/client";
@@ -8,7 +8,9 @@ import type { components } from "@/lib/api/schema";
 import type { Role } from "@/lib/auth/session";
 import { DemoRoleSessionProvider } from "@/lib/demo/DemoRoleSessionProvider";
 import { mapBookingToDemoHeroSpec } from "@/lib/demo/bookingMapper";
+import { useDemoClockFreeze, type DemoClockStatus } from "@/lib/demo/clockClient";
 import { verifyDemoBackend } from "@/lib/demo/demoConnection";
+import { StationClockContext, type StationClockSnapshot } from "@/lib/stationClock";
 import type {
   BattleComparisonBundle,
   DemoVehicleSpecDto,
@@ -41,6 +43,7 @@ export interface DemoAssistantDrawerProps {
   onClearHeroClone: () => Promise<void>;
   onClose: () => void;
   onSwitchRole: (nextRole: Role) => void;
+  onClockStatusChange?: (status: DemoClockStatus | null) => void;
 }
 
 function RoleLoginForm({ role }: { role: Role }) {
@@ -143,6 +146,7 @@ function ScopedDrawer({
   onClearHeroClone,
   onClose,
   onSwitchRole,
+  onClockStatusChange,
 }: DemoAssistantDrawerProps) {
   const residentSession = useDemoRoleSession("resident");
   const operatorSession = useDemoRoleSession("operator");
@@ -157,6 +161,48 @@ function ScopedDrawer({
 
   const isResident = role === "resident";
   const activeSession = isResident ? residentSession : operatorSession;
+  const needsLiveFreeze =
+    sourceMode === "live" && activeSession !== null && (!isResident || residentTab === "real");
+  const freeze = useDemoClockFreeze({
+    active: needsLiveFreeze,
+    role,
+    sessionGeneration: activeSession?.generation,
+    reason: isResident ? "resident_interaction" : "operator_copilot",
+  });
+
+  useEffect(() => {
+    onClockStatusChange?.(needsLiveFreeze ? freeze.clock : null);
+    return () => {
+      onClockStatusChange?.(null);
+    };
+  }, [needsLiveFreeze, freeze.clock, onClockStatusChange]);
+
+  const stationClock = useMemo<StationClockSnapshot | null>(() => {
+    if (freeze.clock) {
+      return {
+        stationNowIso: freeze.clock.station_now,
+        timezone: snapshot?.timezone ?? "Asia/Ho_Chi_Minh",
+        paused: freeze.clock.paused,
+        timeScale: freeze.clock.time_scale,
+        state: freeze.clock.state,
+        pauseReason: freeze.clock.pause_reason ?? null,
+        activeHoldCount: freeze.clock.active_hold_count,
+        safetyHold: freeze.clock.safety_hold,
+      };
+    }
+    if (sourceMode === "live" && snapshot) {
+      return {
+        stationNowIso: snapshot.stationNowIso,
+        timezone: snapshot.timezone,
+        paused: false,
+        timeScale: 1,
+        state: "running",
+      };
+    }
+    return null;
+  }, [freeze.clock, sourceMode, snapshot]);
+
+  const interactionReady = !needsLiveFreeze || freeze.phase === "frozen";
   const heroSpec = bundle?.hero ?? null;
   const heroVehicle = snapshot?.vehicles.find((v) => v.isHero) ?? null;
   const tariff = snapshot?.tariffBand ? formatTariffBand(snapshot.tariffBand) : null;
@@ -292,6 +338,45 @@ function ScopedDrawer({
           >
             Đặt lịch thật (AI-1 V4)
           </button>
+        </div>
+      )}
+
+      {/* Live Interaction Freeze status banner */}
+      {needsLiveFreeze && (
+        <div
+          role={freeze.phase === "error" ? "alert" : "status"}
+          className={`flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2 text-[11px] ${
+            freeze.phase === "frozen"
+              ? "bg-amber-500/15 text-amber-100"
+              : freeze.phase === "error"
+                ? "bg-rose-950/80 text-rose-200"
+                : "bg-sky-500/15 text-sky-100"
+          }`}
+        >
+          <div>
+            {freeze.phase === "frozen" && freeze.clock ? (
+              <span>
+                ⏸ <b>Đã tạm dừng</b> đồng hồ trạm tại{" "}
+                <span className="font-mono font-bold">
+                  {formatStationClock(freeze.clock.station_now, snapshot?.timezone ?? "Asia/Ho_Chi_Minh")}
+                </span>{" "}
+                trong lúc tương tác
+              </span>
+            ) : freeze.phase === "error" ? (
+              <span>⚠️ Không thể xác nhận tạm dừng: {freeze.error ?? "Lỗi kết nối"}</span>
+            ) : (
+              <span>⏳ Đang xác nhận đóng băng đồng hồ trạm…</span>
+            )}
+          </div>
+          {freeze.phase === "error" && (
+            <button
+              type="button"
+              onClick={freeze.retry}
+              className="shrink-0 rounded bg-rose-400/25 px-2 py-0.5 font-semibold text-rose-100 hover:bg-rose-400/40"
+            >
+              Thử lại
+            </button>
+          )}
         </div>
       )}
 
@@ -440,16 +525,26 @@ function ScopedDrawer({
               </div>
 
               <div className="p-3">
-                <DemoRoleSessionProvider role="resident">
-                  <ChatPanel
-                    role="resident"
-                    onBookingConfirmed={(booking) => {
-                      if (booking.resident_id !== getDemoRoleSession("resident")?.userId) return;
-                      setConfirmedBooking(booking);
-                      setCloneMessage(null);
-                    }}
-                  />
-                </DemoRoleSessionProvider>
+                {interactionReady ? (
+                  <StationClockContext.Provider value={stationClock}>
+                    <DemoRoleSessionProvider role="resident">
+                      <ChatPanel
+                        role="resident"
+                        onBookingConfirmed={(booking) => {
+                          if (booking.resident_id !== getDemoRoleSession("resident")?.userId) return;
+                          setConfirmedBooking(booking);
+                          setCloneMessage(null);
+                        }}
+                      />
+                    </DemoRoleSessionProvider>
+                  </StationClockContext.Provider>
+                ) : (
+                  <div className="rounded-lg border border-slate-300 bg-white p-3 text-xs text-slate-700">
+                    {freeze.phase === "error"
+                      ? "Không thể mở tương tác khi máy chủ chưa xác nhận đóng băng đồng hồ trạm."
+                      : "Đang đồng bộ và tạm dừng đồng hồ trạm trước khi mở khung chat…"}
+                  </div>
+                )}
               </div>
             </div>
           ) : (
@@ -507,9 +602,19 @@ function ScopedDrawer({
 
             {operatorSession ? (
               <div className="bg-[#f6f8f9] p-3 text-[#11191f] select-text">
-                <DemoRoleSessionProvider role="operator">
-                  <ChatPanel role="operator" />
-                </DemoRoleSessionProvider>
+                {interactionReady ? (
+                  <StationClockContext.Provider value={stationClock}>
+                    <DemoRoleSessionProvider role="operator">
+                      <ChatPanel role="operator" />
+                    </DemoRoleSessionProvider>
+                  </StationClockContext.Provider>
+                ) : (
+                  <div className="rounded-lg border border-slate-300 bg-white p-3 text-xs text-slate-700">
+                    {freeze.phase === "error"
+                      ? "Không thể mở Copilot khi máy chủ chưa xác nhận đóng băng đồng hồ trạm."
+                      : "Đang đồng bộ và tạm dừng đồng hồ trạm trước khi mở Copilot…"}
+                  </div>
+                )}
               </div>
             ) : (
               <RoleLoginForm role="operator" />

@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { formatVnd } from "@/lib/format";
+import { getStationLocalParts } from "@/lib/stationClock";
 
 export type ClockSlot = {
   hour: number;
@@ -19,7 +20,11 @@ const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const MINUTES = Array.from({ length: 12 }, (_, i) => i * 5); // 00, 05, ..., 55
 const MAX_TOTAL_MINUTES = 47 * 60 + 55; // 23:55 ngày mai
 
-export function nowRoundedMinutes(): number {
+export function nowRoundedMinutes(stationNowIso?: string | null): number {
+  if (stationNowIso) {
+    const { totalMinutesInDay } = getStationLocalParts(stationNowIso);
+    return Math.ceil(totalMinutesInDay / 5) * 5;
+  }
   const now = new Date();
   const raw = now.getHours() * 60 + now.getMinutes();
   return Math.ceil(raw / 5) * 5;
@@ -40,13 +45,12 @@ export function slotFromTotal(total: number): ClockSlot {
   };
 }
 
-/** Chuyển ClockSlot (giờ trạm +07:00) sang chuỗi ISO 8601 có offset `+07:00` gửi backend. */
-export function slotToIso(slot: ClockSlot): string {
-  const d = new Date(Date.now() + 7 * 3600_000 + slot.dayOffset * 86400_000);
-  const ymd = d.toISOString().slice(0, 10);
+/** Chuyển ClockSlot (giờ trạm, mặc định +07:00) sang chuỗi ISO 8601 gửi backend. */
+export function slotToIso(slot: ClockSlot, stationNowIso?: string | null): string {
+  const { ymd, offset } = getStationLocalParts(stationNowIso, slot.dayOffset);
   const hh = String(slot.hour).padStart(2, "0");
   const mm = String(slot.minute).padStart(2, "0");
-  return `${ymd}T${hh}:${mm}:00+07:00`;
+  return `${ymd}T${hh}:${mm}:00${offset}`;
 }
 
 function parseHm(hm: string): number {

@@ -27,6 +27,7 @@ import type { Role } from "@/lib/auth/session";
 import { useSessionScope } from "@/lib/auth/sessionScope";
 import { API_URL } from "@/lib/env";
 import { formatDate, formatKwh, formatTime, formatVnd } from "@/lib/format";
+import { getStationLocalParts, useStationClock } from "@/lib/stationClock";
 
 type ChatResponse = components["schemas"]["ChatResponse"];
 type DraftSlots = {
@@ -770,7 +771,17 @@ function DraftSlotBar({ draft }: { draft: DraftSlots }) {
   );
 }
 
-function addMinutesHHMM(addMin: number): { hhmm: string; dayLabel: "hôm nay" | "ngày mai" } {
+function addMinutesHHMM(
+  addMin: number,
+  stationNowIso?: string | null,
+): { hhmm: string; dayLabel: "hôm nay" | "ngày mai" } {
+  if (stationNowIso) {
+    const base = getStationLocalParts(stationNowIso);
+    const target = getStationLocalParts(stationNowIso, 0, addMin);
+    const hh = String(target.hour).padStart(2, "0");
+    const mm = String(target.minute).padStart(2, "0");
+    return { hhmm: `${hh}:${mm}`, dayLabel: target.ymd !== base.ymd ? "ngày mai" : "hôm nay" };
+  }
   const now = new Date();
   const target = new Date(now.getTime() + addMin * 60_000);
   const hh = String(target.getHours()).padStart(2, "0");
@@ -783,9 +794,14 @@ function shiftSelectedTime(
   currentHHMM: string,
   currentDay: "hôm nay" | "ngày mai",
   deltaMin: number,
+  stationNowIso?: string | null,
 ): { hhmm: string; dayLabel: "hôm nay" | "ngày mai" } {
-  const now = new Date();
-  const nowTotal = now.getHours() * 60 + now.getMinutes();
+  const nowTotal = stationNowIso
+    ? getStationLocalParts(stationNowIso).totalMinutesInDay
+    : (() => {
+        const now = new Date();
+        return now.getHours() * 60 + now.getMinutes();
+      })();
   const [hStr, mStr] = currentHHMM.split(":");
   const curH = Number.parseInt(hStr ?? "0", 10) || 0;
   const curM = Number.parseInt(mStr ?? "0", 10) || 0;
@@ -817,11 +833,12 @@ function MissingSlotsQuickFill({
   const needArrival = draft.mode === "reservation" && !draft.arrival_time;
   const needDeadline = !draft.deadline;
 
+  const stationClock = useStationClock();
   const [pickedSocNow, setPickedSocNow] = useState(false);
   const [socTarget, setSocTarget] = useState<number>(80);
   const [zone, setZone] = useState<"AC" | "DC" | null>(null);
   const [mode, setMode] = useState<"walk_in" | "reservation" | null>(null);
-  const [arrivalHHMM, setArrivalHHMM] = useState(() => addMinutesHHMM(30).hhmm);
+  const [arrivalHHMM, setArrivalHHMM] = useState(() => addMinutesHHMM(30, stationClock?.stationNowIso).hhmm);
   const [deadlineHHMM, setDeadlineHHMM] = useState("07:00");
   const [deadlineDay, setDeadlineDay] = useState<"hôm nay" | "ngày mai">("ngày mai");
 
@@ -981,7 +998,7 @@ function MissingSlotsQuickFill({
               type="button"
               className="btn btn-secondary small"
               onClick={() => {
-                const next = shiftSelectedTime(deadlineHHMM, deadlineDay, delta);
+                const next = shiftSelectedTime(deadlineHHMM, deadlineDay, delta, stationClock?.stationNowIso);
                 setDeadlineHHMM(next.hhmm);
                 setDeadlineDay(next.dayLabel);
               }}

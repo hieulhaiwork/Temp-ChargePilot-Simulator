@@ -16,7 +16,6 @@ import json
 import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
-from datetime import datetime
 from hashlib import sha256
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
@@ -48,7 +47,7 @@ from src.models.schemas import ChatRequest, ChatResponse, PendingChatAction, Tra
 from src.services import charging_service, speech
 from src.services.errors import DomainError
 from src.services.llm import describe_provider
-from src.services.runtime import get_runtime, primary_station_config
+from src.services.runtime import get_runtime
 
 logger = logging.getLogger("chargepilot.api.chat")
 
@@ -77,10 +76,12 @@ def _config(context: ChatContext) -> dict:
 
 def _turn_context(context: ChatContext) -> dict:
     user = context.user
-    tz_name = primary_station_config().timezone
+    rt = get_runtime()
+    tz_name = rt.config.timezone
+    station_now = rt.clock().astimezone(ZoneInfo(tz_name))
     return {
-        "now": datetime.now(ZoneInfo(tz_name)).isoformat(),
-        "station_now": get_runtime().simulator.now.isoformat() if context.copilot else None,
+        "now": station_now.isoformat(),
+        "station_now": rt.simulator.now.isoformat() if context.copilot else station_now.isoformat(),
         "timezone": tz_name,
         "vehicle_model": user.vehicle_model,
         "role": user.role.value,

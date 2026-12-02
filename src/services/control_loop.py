@@ -221,12 +221,13 @@ async def run_forever(stop: asyncio.Event, rt: StationRuntime) -> None:
                 _remember_loop(rt)
                 rt.advance_clock()
             plan = await deliver_pending(rt)
-            now = rt.clock()
-            if plan is not None:
-                last_tick = now
-            elif now - last_tick >= tick_every or decision_due(rt.simulator, now):
-                await event_bus.publish(StationEvent(type=EventType.TICK, occurred_at=now))
-                last_tick = now
+            if not rt.is_interaction_frozen():
+                now = rt.clock()
+                if plan is not None:
+                    last_tick = now
+                elif now - last_tick >= tick_every or decision_due(rt.simulator, now):
+                    await event_bus.publish(StationEvent(type=EventType.TICK, occurred_at=now))
+                    last_tick = now
             expire_overdue_approvals(rt)
             from src.services.copilot import negotiation_lifecycle
 
