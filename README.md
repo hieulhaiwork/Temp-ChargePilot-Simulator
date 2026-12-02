@@ -117,7 +117,7 @@ cd P-019
 # 2. Môi trường Python 3.12
 python3.12 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+make install
 
 # 3. Biến môi trường
 cp .env.example .env
@@ -132,7 +132,7 @@ bash scripts/setup_hooks.sh                                       # Linux / macO
 make migrate && make run           # = alembic upgrade head + uvicorn → http://localhost:8000/docs
 
 # 6. Chạy web
-cd frontend && npm install && npm run dev   # → http://localhost:3000
+cd frontend && npm ci && npm run dev   # → http://localhost:3000
 ```
 
 Tài khoản demo được seed từ `SEED_USERS_JSON` trong `.env` (xem `.env.example`). Docker: `docker compose up`.

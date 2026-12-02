@@ -1,5 +1,5 @@
-# Cấu hình bãi sạc mô phỏng — topology hybrid AC + DC, fixture nền `mvp1`
-# (scenario_id `evening_9cars_hybrid_v1`). Nguồn: ADR-010; số đã chạy lại ở eval/evidence/2026-11-21/.
+# Cấu hình bãi sạc mô phỏng — topology hybrid AC + DC
+# (scenario_id `evening_9cars_hybrid_v1`).
 #
 # MỌI SỐ trong khối topology dưới đây là [GIẢ ĐỊNH] của fixture, KHÔNG phải số đo tại trạm thật.
 # Topology này là fixture nền cho regression / demo đầu, không phải cấu hình chốt cuối (ADR-010).

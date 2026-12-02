@@ -172,8 +172,7 @@ P-019/
 │   ├── adr/                        📄 ADR-001 … ADR-015
 │   ├── handoff/                    📄 HANDOFF.md (trạng thái mới nhất) + CHANGELOG.md
 │   └── architecture_diagram.md     📄 sơ đồ Mermaid (deliverable #3)
-├── requirements-runtime.txt        📄 dependency lúc chạy (image Docker cài file này)
-├── requirements.txt                📄 `-r requirements-runtime.txt` + công cụ dev/test
+├── requirements.txt                📄 manifest dependency chung                
 ├── Dockerfile, docker-compose.yml, render.yaml, render.test.yaml
 └── data/                              (gitignore) raw/ dữ liệu tải về, app.db
 ```

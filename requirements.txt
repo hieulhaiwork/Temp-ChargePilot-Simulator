@@ -1,21 +1,91 @@
-# Môi trường PHÁT TRIỂN + CI: `pip install -r requirements.txt` (lệnh không đổi so với trước).
-# = dependency lúc chạy (requirements-runtime.txt — file image Docker cài) + công cụ dev/test.
-# Thêm dependency lúc chạy thì sửa requirements-runtime.txt, không sửa ở đây.
--r requirements-runtime.txt
-# Sau file này còn một bước: `pip install --no-deps ev2gym==2.0.0` (hoặc `make install` làm cả hai) — lý do ở
-# requirements-runtime.txt, khối "Duyệt 2026-11-23".
+# ChargePilot — manifest dependency duy nhất cho sản phẩm (Python 3.12).
+# Đây là file constraints: KHÔNG chạy pip install -r requirements.txt.
+# Cài đặt: python scripts/dependencies.py install backend|runtime|simulator
+#
+# Các root dependencies theo nhóm; versions trực tiếp và gián tiếp khóa phía dưới.
+# profile core: numpy scipy gymnasium
+# profile runtime: fastapi uvicorn[standard] pydantic pydantic-settings python-dotenv langchain langgraph langchain-openai langchain-anthropic pyyaml sqlalchemy alembic psycopg[binary] pyjwt
+# profile test: pytest pytest-asyncio
+# profile dev: ruff httpx[socks]
+# profile no-deps: ev2gym
 
-# Dev tools
-ruff>=0.8.0
-pytest>=8.0.0
-pytest-asyncio>=0.24.0
-httpx>=0.28.0
-
-# Database (đã chuyển sang requirements-runtime.txt: sqlalchemy, alembic, psycopg)
-
-# Vector Store (uncomment as needed)
-# chromadb>=0.5.0
-
-# ---- ChargePilot — chỉ cần lúc TRAIN / phân tích, không vào image deploy ----
-# pandas>=2.2       # T1.3 — đọc dữ liệu Na Uy / ACN, EDA
-# jupyter           # T1.3 — notebooks/
+alembic==1.20.1
+annotated-doc==0.0.5
+annotated-types==0.8.0
+anthropic==2.16.0
+anyio==4.14.2
+certifi==2026.10.19
+charset-normalizer==3.5.3
+click==8.4.2
+cloudpickle==3.1.3
+colorama==0.4.6
+distro==1.9.0
+docstring-parser==0.18.0
+ev2gym==2.0.0
+farama-notifications==0.0.6
+fastapi==0.141.1
+gymnasium==1.4.0
+h11==0.16.0
+httpcore==1.0.9
+httpcore2==2.17.0
+httptools==0.9.0
+httpx==0.28.1
+httpx2==2.17.0
+idna==3.18
+iniconfig==2.3.1
+jiter==0.19.0
+jsonpatch==1.48
+jsonpointer==3.12
+langchain==1.5.2
+langchain-anthropic==1.7.13
+langchain-core==1.8.5
+langchain-openai==1.8.5
+langchain-protocol==0.0.22
+langgraph==1.2.25
+langgraph-checkpoint==4.3.2
+langgraph-prebuilt==1.1.3
+langgraph-sdk==0.4.14
+langsmith==0.16.4
+mako==1.4.3
+markupsafe==3.0.4
+numpy==2.5.5
+openai==3.62.2
+opentelemetry-api==1.45.3
+orjson==3.13.0
+ormsgpack==1.13.1
+packaging==26.4
+pluggy==1.7.0
+psycopg==3.3.9
+psycopg-binary==3.3.9
+pydantic==2.13.4
+pydantic-core==2.46.4
+pydantic-settings==2.15.0
+pygments==2.21.0
+pyjwt==2.13.0
+pytest==9.2.0
+pytest-asyncio==1.5.0
+python-dotenv==1.2.2
+pyyaml==6.0.3
+regex==2026.11.30
+requests==2.34.2
+requests-toolbelt==1.0.0
+ruff==0.17.6
+scipy==1.18.1
+sniffio==1.3.1
+socksio==1.0.0
+sqlalchemy==2.1.9
+starlette==1.6.0
+tenacity==9.2.1
+tiktoken==0.14.0
+truststore==0.10.5
+typing-extensions==4.16.0
+typing-inspection==0.4.3
+tzdata==2026.6
+urllib3==2.8.0
+uuid-utils==0.20.0
+uvicorn==0.52.1
+uvloop==0.23.0
+watchfiles==1.3.0
+websockets==16.0
+xxhash==4.1.0
+zstandard==0.25.0

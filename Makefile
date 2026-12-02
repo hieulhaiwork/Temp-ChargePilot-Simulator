@@ -10,8 +10,7 @@ export PYTHONIOENCODING := utf-8
 EV2GYM_VERSION := 2.0.0
 
 install:
-	$(PYTHON) -m pip install -r requirements.txt
-	$(PYTHON) -m pip install --no-deps ev2gym==$(EV2GYM_VERSION)
+	$(PYTHON) scripts/dependencies.py install backend
 
 run:
 	uvicorn src.main:app --reload --host 0.0.0.0 --port 8000

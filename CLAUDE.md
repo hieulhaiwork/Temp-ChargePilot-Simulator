@@ -1,4 +1,4 @@
-# CLAUDE.md — Project context cho Claude Code (C4/C5)
+# CLAUDE.md — Project context cho Claude Code 
 
 > Inspire team 001 (PROJECT_CONTEXT Quick Rehydrate) + team 008 (CLAUDE.md structure).
 

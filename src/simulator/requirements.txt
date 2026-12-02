@@ -1,3 +1,5 @@
+# EV2Gym upstream research profile only.
+# For ChargePilot runtime, benchmark and CI, use root requirements.txt.
 # --- EV2Gym components used by the hybrid runtime ---
 # Adapter and upstream capability probes verified against this release.
 ev2gym==2.0.0

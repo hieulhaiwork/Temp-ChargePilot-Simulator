@@ -1,28 +1,28 @@
-#!/bin/bash
-# Setup script cho AI20K project
+#!/usr/bin/env bash
+# Setup ChargePilot backend development environment.
 
-set -e
+set -euo pipefail
 
-echo "=== AI20K Project Setup ==="
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-# Check Python version
-python3 -c "import sys; assert sys.version_info >= (3, 11), 'Python 3.11+ required'"
-echo "Python version OK"
+echo "=== ChargePilot Project Setup ==="
 
-# Create virtual environment
-python3 -m venv .venv
+python3.12 -c \
+    "import sys; assert sys.version_info[:2] == (3, 12)"
+
+python3.12 -m venv .venv
+
 source .venv/bin/activate
 
-# Install dependencies
-pip install -r requirements.txt
+python scripts/dependencies.py install backend
 
-# Create .env if not exists
 if [ ! -f .env ]; then
     cp .env.example .env
-    echo "Created .env — please edit with your API keys"
+    echo "Created .env — please configure your environment."
 fi
 
-# Create data directories
-mkdir -p data/chroma
+mkdir -p data
 
-echo "Setup complete! Run: uvicorn src.main:app --reload"
+echo "Setup complete."
+echo "Activate environment: source .venv/bin/activate"
+echo "Start backend: make migrate && make run"

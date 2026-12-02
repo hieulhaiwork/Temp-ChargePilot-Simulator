@@ -23,7 +23,8 @@ docker-compose.yml
 frontend/
 node_modules/
 tests/
-scripts/
+scripts/*
+!scripts/dependencies.py
 .github/
 .ai-log/
 .agents/

@@ -13,7 +13,8 @@ upstream và công cụ test/lint.
 
 ```bash
 python3.12 -m venv .simulator
-.simulator/bin/python -m pip install -r src/simulator/requirements.txt
+
+.simulator/bin/python scripts/dependencies.py install simulator
 ```
 
 ```bash
