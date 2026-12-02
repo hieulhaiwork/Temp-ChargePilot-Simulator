@@ -1,4 +1,4 @@
-.PHONY: install run test lint format format-check docs-check openapi openapi-check migrate eval eval-strict eval-agent \
+.PHONY: install run test eval-test lint format format-check docs-check openapi openapi-check migrate eval eval-strict eval-agent \
 	benchmark check check-all web-check typecheck clean
 
 # Windows không có `python3`; trong venv / CI lệnh `python` luôn có. Ghi đè: make test PYTHON=python3
@@ -17,6 +17,15 @@ run:
 
 test:
 	pytest tests/ -v
+
+# Bộ kiểm thử research/eval/tooling tách khỏi product regression (chạy biệt lập, không dùng LLM/DB thật).
+eval-test:
+	@tmp_dir=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp_dir"' EXIT; \
+	APP_ENV=test OPENAI_API_KEY="" OPENAI_BASE_URL="" LLM_PROVIDER=openai \
+	LANGCHAIN_TRACING_V2=false AGENT_DEMO_SERVICES=false \
+	TEST_DATABASE_URL="" DATABASE_URL="sqlite:///$$tmp_dir/eval-test.db" \
+	$(PYTHON) -m pytest eval/tests/ -q --tb=short -p no:cacheprovider
 
 lint:
 	ruff check src/ tests/

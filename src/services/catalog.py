@@ -138,7 +138,7 @@ def _validate_station_planning(config: StationConfig, profile_id: str) -> None:
             config.planning.dc_charging_model if config.planning is not None else None,
             profile_id=profile_id,
             version=config.planning.version if config.planning is not None else None,
-            default_zone_budget_kw={z.value: v for z, v in (config.zone_budgets_kw or {}).items()},
+            station_config=config,
         )
     except ValueError as exc:
         if f"Station profile {profile_id!r}" in str(exc):

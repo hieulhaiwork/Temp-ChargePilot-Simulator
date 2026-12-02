@@ -48,19 +48,21 @@ def test_guard_enforces_s9_product_limits():
     from tests.test_guard.test_rules import NOW, _booking
 
     s9 = catalog.load_station_config("hybrid_9port")
+    active_dc = ("DC-01-1", "DC-01-2", "DC-02-1", "DC-02-2", "DC-03-1")
     conns = [
         ConnectorState(
             connector_id=spec.connector_id,
             status=ConnectorStatus.CHARGING if spec.connector_id.startswith("DC-") else ConnectorStatus.IDLE,
-            power_kw=50.0 if spec.connector_id in ("DC-01-1", "DC-01-2", "DC-02-1", "DC-02-2", "DC-03-1") else 0.0,
+            power_kw=40.0 if spec.connector_id in active_dc else 0.0,
             max_power_kw=spec.max_power_kw,
-            booking_id=f"b-{spec.connector_id}",
+            booking_id=f"b-{spec.connector_id}" if spec.connector_id.startswith("DC-") else None,
         )
         for spec in s9.connectors
     ]
+    dc_conns = [c for c in conns if c.booking_id is not None]
     sessions = [
         SessionProgress(booking_id=c.booking_id, connector_id=c.connector_id, arrived_at=NOW, plugged_in_at=NOW)
-        for c in conns
+        for c in dc_conns
     ]
     state = StationState(
         timestamp=NOW,
@@ -69,7 +71,16 @@ def test_guard_enforces_s9_product_limits():
         sessions=sessions,
         schedule_version=3,
     )
-    ctx = replace(_ctx(state), config=s9, bookings={f"b-{spec.connector_id}": _booking() for spec in s9.connectors})
-    verdict = check(_cmd("DC-03-2", 20.0, booking_id="b-DC-03-2"), ctx)
-    assert not verdict.passed
-    assert GuardRule.TOTAL_POWER in {v.rule for v in verdict.violations}
+    # Valid pre-state: 5 * 40 kW = 200 kW output (200 / 0.95 = 210.53 kW <= 260 kW grid input limit).
+    base_ctx = replace(_ctx(state), config=s9, bookings={c.booking_id: _booking() for c in dc_conns})
+
+    # Positive control: +10 kW on DC-03-2 -> 210 kW output (221.05 kW grid input <= 260 kW), cabinet 50 <= 120 kW.
+    ok_cmd = _cmd("DC-03-2", 10.0, booking_id="b-DC-03-2")
+    verdict_ok = check(ok_cmd, replace(base_ctx, batch=(ok_cmd,)))
+    assert verdict_ok.passed and not verdict_ok.violations
+
+    # Negative control: +55 kW on DC-03-2 -> 255 kW output (268.42 kW grid input > 260 kW), port 55 <= 60, cab 95 <= 120.
+    bad_cmd = _cmd("DC-03-2", 55.0, booking_id="b-DC-03-2")
+    verdict_bad = check(bad_cmd, replace(base_ctx, batch=(bad_cmd,)))
+    assert not verdict_bad.passed
+    assert {v.rule for v in verdict_bad.violations} == {GuardRule.TOTAL_POWER}

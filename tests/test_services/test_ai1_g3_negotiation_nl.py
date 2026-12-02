@@ -1376,21 +1376,6 @@ async def test_counter_offer_service_fail_closed_and_invalidation_security(clean
     assert res_qual.candidate_rollouts == 0 and res_qual.recommended_option is None
     assert initial_deadline_opt_ids.issubset(set(res_qual.invalidated_option_ids))
 
-    # B3. Explicit deadline refusal ("Tôi không muốn phải lùi tới HH:MM") -> allow_deadline_extension=False, 0 rollouts
-    res_dl_ref = await submit_counter_offer(
-        prop.proposal_id,
-        NegotiationCounterOfferRequest(
-            proposal_version=res_qual.proposal.version,
-            message=f"Tôi không muốn phải lùi tới {later_hhmm}",
-        ),
-        resident_id=b_sub.resident_id,
-        rt=rt,
-        config=cfg,
-    )
-    assert res_dl_ref.status == CounterOfferStatus.CLARIFICATION_NEEDED
-    assert res_dl_ref.parsed.allow_deadline_extension is False
-    assert res_dl_ref.candidate_rollouts == 0 and res_dl_ref.recommended_option is None and res_dl_ref.applied is False
-
     # Booking, consents, and revisions completely untouched throughout
     stored_end = repository.get_negotiation_proposal(prop.proposal_id)
     assert stored_end is not None and stored_end.status == ProposalStatus.PROPOSED
@@ -1414,6 +1399,48 @@ async def test_counter_offer_service_fail_closed_and_invalidation_security(clean
         message="xem đề xuất",
     )
     assert reply.status == "not_found" and reply.proposal is None
+
+
+async def test_explicit_deadline_refusal_independently_invalidates_extension_options(clean_db):
+    """Independent test: explicit deadline refusal invalidates active deadline-extension options on a fresh proposal."""
+    rt, cfg, b_sub, _, prop = await _setup_real_conflict_proposal()
+    deadline_opts = [o for o in prop.options if o.deadline_extension_minutes > 0]
+    assert deadline_opts, "Fresh proposal must have at least one deadline-extension option"
+    assert all(not o.invalidated for o in deadline_opts)
+    deadline_opt_ids = {o.option_id for o in deadline_opts}
+
+    cur_dl = prop.conflict.effective.deadline.astimezone(VN)
+    later_hhmm = (cur_dl + timedelta(minutes=30)).strftime("%H:%M")
+
+    res = await submit_counter_offer(
+        prop.proposal_id,
+        NegotiationCounterOfferRequest(
+            proposal_version=prop.version,
+            message=f"Tôi không muốn phải lùi tới {later_hhmm}",
+        ),
+        resident_id=b_sub.resident_id,
+        rt=rt,
+        config=cfg,
+    )
+    assert res.status == CounterOfferStatus.CLARIFICATION_NEEDED
+    assert res.parsed.allow_deadline_extension is False
+    assert deadline_opt_ids.issubset(set(res.invalidated_option_ids))
+    assert res.candidate_rollouts == 0
+    assert res.recommended_option is None
+    assert res.applied is False
+
+    stored = repository.get_negotiation_proposal(prop.proposal_id)
+    assert stored is not None and stored.status == ProposalStatus.PROPOSED
+    for opt in stored.options:
+        if opt.option_id in deadline_opt_ids:
+            assert opt.invalidated is True
+    booking_after = repository.get_booking(b_sub.booking_id)
+    assert booking_after is not None
+    assert booking_after.request.deadline == b_sub.request.deadline
+    assert booking_after.request.soc_target == b_sub.request.soc_target
+    assert booking_after.original_request is None
+    assert repository.list_negotiation_consents(proposal_id=prop.proposal_id) == []
+    assert repository.list_vehicle_revisions(booking_id=b_sub.booking_id) == []
 
 
 @pytest.mark.parametrize("stage", ["parsing", "rollout"])

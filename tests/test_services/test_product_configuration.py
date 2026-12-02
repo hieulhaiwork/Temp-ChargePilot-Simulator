@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 import yaml
 
-from src.config import get_settings
+from src.config import Settings, get_settings
 from src.models.control import Role
 from src.models.simulation import ScenarioPurpose
 from src.optimizer import registry
@@ -63,10 +63,15 @@ def test_shipped_station_matches_g0_normalized_snapshots(monkeypatch):
     snapshots = json.loads(snapshot_file.read_text(encoding="utf-8"))["stations"]
     expected_s9 = snapshots["s9"]["after"]["sha256"]
     expected_4port = snapshots["canonical"]["after"]["sha256"]
-    monkeypatch.setattr(get_settings(), "station_profile", S9)
-    assert catalog.list_station_profiles() == [S9]
+    monkeypatch.delenv("STATION_PROFILE", raising=False)
+    default_profile = Settings(_env_file=None).station_profile
+    assert Settings.model_fields["station_profile"].default == S9
+    assert default_profile == S9
+    profiles = catalog.list_station_profiles()
+    assert S9 in profiles
+    assert "hybrid_4port" not in profiles
     assert not (catalog.CONFIG_DIR / "station.yaml").exists()
-    s9 = catalog.load_station_config()
+    s9 = catalog.load_station_config(default_profile)
     assert s9.station_id == STATION and len(s9.connectors) == 9
     assert canonical_sha256(s9.model_dump(mode="json")) == expected_s9
     assert canonical_sha256(load_4port_fixture().model_dump(mode="json")) == expected_4port
@@ -150,7 +155,9 @@ def test_invalid_yaml_is_identified_by_profile(product_config):
 
 async def test_new_profile_discovers_and_starts_with_own_api_and_runtime(product_config, monkeypatch, clean_db, client):
     extra = _additional_station(product_config, default_charging_efficiency=0.8)
-    assert catalog.list_station_profiles() == [EXTRA, S9]
+    discovered = catalog.list_station_profiles()
+    assert {EXTRA, S9}.issubset(discovered)
+    assert "hybrid_4port" not in discovered
     monkeypatch.setattr(get_settings(), "station_profile", EXTRA)
     monkeypatch.setattr(get_settings(), "live_strategy", "B0")
     primary = runtime.get_runtime()
@@ -295,3 +302,105 @@ def test_explicit_simulation_context_isolates_provenance_and_rejects_mismatch(pr
     bad_scenario = s9_scenario.model_copy(update={"power_limit_kw": extra_cfg.grid_input_limit_kw + 10})
     with pytest.raises(ValueError, match="giới hạn nguồn"):
         simulation_service.run_scenario(bad_scenario, "B0", station_profile_id=EXTRA)
+
+
+@pytest.mark.parametrize(
+    "output_kw",
+    [
+        {"AC": -5, "DC": 30},
+        {"AC": 500, "DC": 30},
+        {"AC": 20},
+        {"AC": float("nan"), "DC": 30},
+        {"AC": 20, "DC": float("inf")},
+        {"AC": 20, "DC": 30, "UNKNOWN": 10},
+        {"AC": "invalid", "DC": 30},
+        {"AC": True, "DC": 30},
+    ],
+)
+def test_invalid_coordinator_output_kw_rejected_at_load(product_config, output_kw):
+    raw = _raw_station()
+    raw["planning"] = {
+        "policy_id": "M3a",
+        "version": "1",
+        "parameters": {"coordinator": {"output_kw": output_kw}},
+    }
+    _write_yaml(product_config / "stations" / "invalid_output_kw.yaml", raw)
+    with pytest.raises(ValueError, match=r"Station profile 'invalid_output_kw'.*policy 'M3a'.*coordinator.*output_kw"):
+        catalog.load_station_config("invalid_output_kw")
+
+
+@pytest.mark.parametrize(
+    "output_kw",
+    [
+        {"AC": 20, "DC": 180},
+        # Valid physical zone shares whose sum (33 + 240 = 273 kW) exceeds shared site output (260 * 0.95 = 247 kW)
+        # and must be allowed so FixedShareCoordinator can derate proportionally at runtime.
+        {"AC": 33, "DC": 240},
+    ],
+)
+def test_valid_coordinator_output_kw_accepted_at_load(product_config, output_kw):
+    _additional_station(
+        product_config,
+        planning={"policy_id": "M3a", "version": "1", "parameters": {"coordinator": {"output_kw": output_kw}}},
+    )
+    loaded = catalog.load_station_config(EXTRA)
+    assert loaded.planning is not None
+    assert loaded.planning.parameters["coordinator"]["output_kw"] == output_kw
+
+
+def test_custom_coordinator_receives_full_scenario_context(product_config, monkeypatch):
+    original = registry.COORDINATORS["fixed_share"]
+    seen_grid_kw: list[float] = []
+
+    def configure(params, scenario):
+        assert scenario.grid_kw > 0
+        seen_grid_kw.append(scenario.grid_kw)
+        return original.configure(params, scenario)
+
+    custom_coord_name = "test_grid_aware_fixed_share"
+    custom_policy = replace(
+        registry.policy_spec("M3a"),
+        id="test-custom-scenario-policy",
+        version="test-v1",
+        coordinator=custom_coord_name,
+    )
+    frozen_before = {key: registry.policy_spec(key) for key in registry.FROZEN_POLICY_IDS}
+    monkeypatch.setitem(
+        registry.COORDINATORS,
+        custom_coord_name,
+        replace(original, configure=configure),
+    )
+    registry.register_policy(custom_policy)
+    try:
+        _additional_station(
+            product_config,
+            planning={
+                "policy_id": custom_policy.id,
+                "version": custom_policy.version,
+                "parameters": {"coordinator": {"output_kw": {"AC": 22.0, "DC": 180.0}}},
+            },
+        )
+        loaded = catalog.load_station_config(EXTRA)
+        assert loaded.planning is not None
+        assert seen_grid_kw and seen_grid_kw[0] == loaded.grid_input_limit_kw
+
+        scenario = catalog.load_scenario("hybrid_evening", S9, ScenarioPurpose.BATTLE).model_copy(
+            update={"station_profile": EXTRA, "duration_hours": 1, "n_vehicles": 2}
+        )
+        start = datetime.combine(simulation_service.SIM_DATE, scenario.start_time, ZoneInfo(loaded.timezone))
+        sim_rt = runtime.build_sim_runtime(scenario, custom_policy.id, loaded, catalog.load_tariff(), start)
+        assert sim_rt.scheduler.policy_id == custom_policy.id
+        assert sim_rt.scheduler.policy_version == custom_policy.version
+        result = simulation_service.run_scenario(
+            scenario,
+            custom_policy.id,
+            station_config=loaded,
+            station_profile_id=EXTRA,
+            scenario_purpose=ScenarioPurpose.BATTLE,
+        )
+        assert result.policy_id == custom_policy.id
+        assert result.policy_version == custom_policy.version
+        assert len(seen_grid_kw) >= 2
+        assert {key: registry.policy_spec(key) for key in frozen_before} == frozen_before
+    finally:
+        registry.unregister_policy(custom_policy.id)

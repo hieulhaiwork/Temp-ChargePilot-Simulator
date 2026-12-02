@@ -198,7 +198,7 @@ Quy trình chi tiết được tài liệu hoá tại [config/README.md](file://
 2. Tạo thư mục kịch bản tương ứng:
    - `config/scenarios/<station_profile_id>/battle/<scenario_id>.yaml`
    - `config/scenarios/<station_profile_id>/interactive/<scenario_id>.yaml`
-3. Catalog sẽ tự động khám phá station profile mới qua API `/api/v1/catalog/stations` và validate cấu trúc thuần dữ liệu qua `hybrid_planner.validate_planning_config(...)`.
+3. Catalog sẽ tự động khám phá station profile mới qua `catalog.list_station_profiles()`, kiểm tra cấu trúc thuần dữ liệu qua `hybrid_planner.validate_planning_config(...)`, và API `/api/v1/station/config` trả cấu hình trạm đang sử dụng.
 4. Chọn policy hoặc bổ sung policy/version mới tại `src/optimizer/registry.py` (`policy_id`, `version`, `primary`) mà không cần sửa UI/catalog.
 
 ---
@@ -277,3 +277,48 @@ Cả hai lần đo đều dùng cùng môi trường `.local/phase01-backend` (P
   - Replay demo tests (`test_demo_replay_api.py`, `test_demo_trace_service.py`, `test_demo_e2e_isolated.py`, `test_demo_capability.py`) — giữ tương thích cho đến **G6**.
   - Frozen benchmark baseline contract (`tests/test_eval_baseline.py`, `/api/v1/simulation/benchmark` test trong `test_contract.py`) — giữ đến **G7**.
   - Simulator standalone `180` tests và Frontend `103` tests — giữ nguyên toàn bộ.
+
+---
+
+## 12. G1 v3 Targeted Final Remediation (sau nghiệm thu độc lập mirror `61b029f`)
+
+### 12.1. Bảng kết quả remediation (T1–T6)
+
+| Finding | Root cause | Fix | RED | GREEN | Status |
+|---|---|---|---|---|---|
+| **T1 (P1) — `coordinator.output_kw` validation & full `Scenario` context** | `validate_planning_config()` không kiểm tra miền giá trị vật lý `coordinator.output_kw` và gọi `entry.configure()` bằng `SimpleNamespace` chỉ có `default_zone_budget_kw` (thiếu `grid_kw` và các trường `Scenario` thật). | Trích pure helpers `build_station_cabinets` / `build_station_scenario` trong `src/simulator/hybrid_station.py`; truyền `station_config` từ `src/services/catalog.py` vào `validate_planning_config()` trong `src/services/hybrid_planner.py`, dùng `Scenario` thật cho `entry.configure()` và kiểm tra `FixedBudgetCoordinator.output_kw` qua `effective_limits()` + `valid_kw()`. | `9 failed, 2 passed` (`8` invalid `output_kw` `DID NOT RAISE ValueError`, `1` custom coordinator `AttributeError: SimpleNamespace has no attribute grid_kw`) | `90 passed` (`test_product_configuration.py` + `test_architecture.py`), full backend `1102 passed`, simulator `180 passed` | **PASS** |
+| **T2 (P2) — Station discovery test invariant** | `test_shipped_station_matches_g0_normalized_snapshots` assert cứng `list_station_profiles() == [S9]` và monkeypatch `get_settings().station_profile = S9`. | Xoá `STATION_PROFILE` khỏi env, kiểm tra default thật qua `Settings.model_fields["station_profile"].default == S9` và `Settings(_env_file=None).station_profile == S9`; kiểm `S9 in profiles`, `"hybrid_4port" not in profiles`, giữ nguyên hash G0 S9 & 4-port và cho phép thêm profile sản phẩm mới. | N/A (test invariant tightening) | `47 passed` (`test_product_configuration.py`) | **PASS** |
+| **T3 (P2) — Independent AI-1 deadline refusal coverage** | Trong `test_counter_offer_service_fail_closed_and_invalidation_security`, Phase B3 chạy trên proposal đã bị Phase B2 invalidate sẵn các deadline-extension options. | Tách Phase B3 thành `test_explicit_deadline_refusal_independently_invalidates_extension_options` trên fresh proposal từ `_setup_real_conflict_proposal()`, xác nhận pre-state có option chưa invalidate và post-state `CLARIFICATION_NEEDED`, `allow_deadline_extension=False`, invalidate đúng option, `0` rollout, booking/consent/revision bất biến. | N/A (restored independent coverage) | `2 passed` (focused `-k "fail_closed_and_invalidation or deadline_refusal"`) | **PASS** |
+| **T4 (P2) — S9 Guard test precondition** | `test_guard_enforces_s9_product_limits` đặt 5 cổng DC ở `50 kW` (`250 / 0.95 = 263.16 > 260 kW`), vi phạm giới hạn lưới ngay trước khi áp lệnh. | Đặt pre-state hợp lệ: 5 cổng DC ở `40 kW` (`200 kW` output, `210.53 kW <= 260 kW`), cổng `DC-03-2` ở `0 kW`, AC `IDLE`; positive control `+10 kW` (`210 kW` output) PASS không vi phạm, negative control `+55 kW` (`255 / 0.95 > 260 kW`) bị từ chối duy nhất với `GuardRule.TOTAL_POWER`. | N/A (fixed invalid pre-state) | `4 passed` (`test_physical.py`) | **PASS** |
+| **T5 (P2) — Explicit eval test entrypoint** | `eval/tests/` (`26` tests) không có entrypoint tường minh trong `Makefile` và cần môi trường biệt lập hoàn toàn khi không đi qua `tests/__init__.py`. | Thêm `.PHONY` & target `eval-test` trong `Makefile` dùng `$(PYTHON)`, `mktemp -d` + `trap` cleanup, `APP_ENV=test`, `OPENAI_API_KEY=""`, `TEST_DATABASE_URL=""`, `DATABASE_URL=sqlite:///$tmp_dir/eval-test.db`; cập nhật ngắn hướng dẫn test trong `README.md`. | N/A (new target) | `make eval-test PYTHON=.local/phase01-backend/bin/python` → `26 passed in 50.42s` | **PASS** |
+| **T6.1 — Doc endpoint correction** | Báo cáo G1 §8 nhắc endpoint chưa tồn tại `/api/v1/catalog/stations`. | Sửa về đúng code hiện hành: `catalog.list_station_profiles()` và `/api/v1/station/config`. | N/A (doc fix) | `check_docs.py` PASS (`50` md files, `131` links) | **PASS** |
+
+### 12.2. Danh sách file thay đổi trong G1 v3
+
+- **Production:**
+  - `src/simulator/hybrid_station.py` (trích pure helpers `build_station_cabinets`, `build_station_scenario`; `HybridStation` giữ nguyên hành vi)
+  - `src/services/hybrid_planner.py` (dùng `Scenario` thật từ `build_station_scenario` và validate `FixedBudgetCoordinator.output_kw` bằng `effective_limits` + `valid_kw`)
+  - `src/services/catalog.py` (truyền `station_config=config` vào `validate_planning_config`)
+- **Tests:**
+  - `tests/test_services/test_product_configuration.py` (T1 RED/GREEN + T2 discovery invariant)
+  - `tests/test_services/test_ai1_g3_negotiation_nl.py` (T3 independent deadline refusal test)
+  - `tests/test_guard/test_physical.py` (T4 S9 valid pre-state + positive/negative controls)
+- **Tooling & Docs:**
+  - `Makefile`, `README.md`, `docs/handoff/PRODUCT_FINALIZATION_G1_REPORT.md`, `docs/handoff/HANDOFF.md`
+- **Không đổi (`0` byte diff):** `src/optimizer/`, `src/guard/`, `src/simulator/core/`, `eval/evidence/`, `docs/handoff/g0-station-snapshots.json`, `frontend/`.
+
+### 12.3. Kết quả kiểm chứng cuối G1 v3
+
+| Kiểm tra | Kết quả |
+|---|---|
+| Backend full regression (`APP_ENV=test OPENAI_API_KEY=test-key LANGCHAIN_TRACING_V2=false .local/phase01-backend/bin/python -m pytest tests/ -q --tb=short -p no:cacheprovider`) | **`1102 passed, 1 warning in 204.43s`** (`0` failed, `0` skipped; tăng +12 test regression có mục tiêu từ `1090` ở G1 v2) |
+| Simulator standalone (`.local/phase01-simulator/bin/python -m pytest src/simulator/tests -q --tb=short -p no:cacheprovider`) | **`180 passed in 8.31s`** |
+| Eval & tooling suite (`make eval-test PYTHON=.local/phase01-backend/bin/python`) | **`26 passed, 1 warning in 50.42s`** (kết quả T5; không sửa code liên quan sau T5) |
+| Ruff lint & format (`src/ tests/ eval/tests/`) | **`All checks passed!`** · **`270 files already formatted`** |
+| Docs & OpenAPI (`check_docs.py`, `export_openapi.py --check`, `git diff --check`) | **PASS** (`50` md files, `131` internal links; `frontend/openapi.json` khớp code; `0` whitespace errors) |
+| Parity S9 & 4-port | **PASS** (đã xác nhận qua `test_product_configuration.py`, `test_config_parity.py`, `test_hybrid_station.py`, `test_differential.py` trong full backend suite) |
+| Frontend | **Reused G1 v2 verified result; no relevant source/contract changes** (`export_openapi.py --check` PASS, không chạm `frontend/` hay API contract) |
+| PostgreSQL / Docker CI & Live LLM | **NOT RUN** (host không có PostgreSQL/Docker và không có `OPENAI_API_KEY`; kiểm PostgreSQL trên GitHub CI khi mở PR) |
+
+- **Phạm vi tuân thủ:** Không thực hiện kitchen-sink audit hay refactor ngoài danh sách T1–T6; dừng tại G1 (`HANDOFF_READY`), không bắt đầu G2–G9, không tự commit/push/merge.
+- **Đề xuất Verdict G1 v3:** **PASS (READY_FOR_REVIEW — đề nghị Tech Lead đóng nghiệm thu G1).**

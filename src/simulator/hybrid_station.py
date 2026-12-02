@@ -218,6 +218,58 @@ def _violation_signature(result: AppliedResult) -> tuple:
     return tuple(result.violations)
 
 
+def build_station_cabinets(config: StationConfig) -> tuple[tuple[Cabinet, ...], dict[str, str], dict[str, str]]:
+    """Chuyển đổi thuần dữ liệu từ StationConfig sang danh sách Cabinet và ánh xạ connector ↔ port."""
+    cabinets = []
+    connector_to_port: dict[str, str] = {}
+    port_to_connector: dict[str, str] = {}
+    specs = config.cabinets or []
+    if not specs:
+        raise ValueError("HybridStation cần StationConfig.cabinets (topology ADR-010)")
+    for cab in specs:
+        conns = [c for c in config.connectors if c.cabinet_id == cab.cabinet_id]
+        if not conns:
+            raise ValueError(f"Tủ {cab.cabinet_id} không có đầu nối")
+        port_kw = {c.max_power_kw for c in conns}
+        if len(port_kw) != 1:
+            raise ValueError(f"Các đầu nối của tủ {cab.cabinet_id} phải cùng max_power_kw: {sorted(port_kw)}")
+        for index, conn in enumerate(conns):
+            port = f"{cab.cabinet_id}/P{index + 1}"
+            connector_to_port[conn.connector_id] = port
+            port_to_connector[port] = conn.connector_id
+        cabinets.append(Cabinet(cab.cabinet_id, str(cab.zone), len(conns), port_kw.pop(), cab.output_limit_kw))
+    orphans = [c.connector_id for c in config.connectors if c.connector_id not in connector_to_port]
+    if orphans:
+        raise ValueError(f"Đầu nối không thuộc tủ nào: {orphans}")
+    return tuple(cabinets), connector_to_port, port_to_connector
+
+
+def build_station_scenario(config: StationConfig, cabinets: tuple[Cabinet, ...] | None = None) -> Scenario:
+    """Chuyển đổi thuần dữ liệu từ StationConfig sang Scenario của simulator (không dựng adapter/kernel)."""
+    resolved_cabinets = build_station_cabinets(config)[0] if cabinets is None else cabinets
+    zones = ("AC", "DC")
+    by_zone = {z: sum(c.output_kw for c in resolved_cabinets if c.zone == z) for z in zones}
+    budgets = {str(k): v for k, v in (config.zone_budgets_kw or {}).items()}
+    physical = {str(k): v for k, v in config.physical_zone_cap_kw.items()} if config.physical_zone_cap_kw else None
+    zone_kw = {z: budgets.get(z, (physical or by_zone).get(z, by_zone[z])) for z in zones}
+    independent = config.independent_grid_input_limit_kw
+    return Scenario(
+        id=f"live-{config.station_id}",
+        start=0,
+        end=END_MINUTE,
+        timestep=1,
+        delay=config.dc_unplug_delay_minutes,
+        conversion=config.power_conversion_efficiency,
+        efficiency=config.default_charging_efficiency,
+        grid_kw=config.grid_input_limit_kw or config.power_limit_kw,
+        zone_kw=zone_kw,
+        cabinets=resolved_cabinets,
+        vehicles=(),
+        physical_zone_cap_kw=physical,
+        independent_grid_input_limit_kw={str(k): v for k, v in independent.items()} if independent else None,
+    )
+
+
 class HybridStation:
     """StationReader + StationActuator (src/models/station_protocols.py) trên `StationKernel`."""
 
@@ -266,50 +318,13 @@ class HybridStation:
     # ---- dựng Scenario simulator từ StationConfig ----------------------------------------
 
     def _build_cabinets(self, config: StationConfig) -> tuple[Cabinet, ...]:
-        cabinets = []
-        specs = config.cabinets or []
-        if not specs:
-            raise ValueError("HybridStation cần StationConfig.cabinets (topology ADR-010)")
-        for cab in specs:
-            conns = [c for c in config.connectors if c.cabinet_id == cab.cabinet_id]
-            if not conns:
-                raise ValueError(f"Tủ {cab.cabinet_id} không có đầu nối")
-            port_kw = {c.max_power_kw for c in conns}
-            if len(port_kw) != 1:
-                raise ValueError(f"Các đầu nối của tủ {cab.cabinet_id} phải cùng max_power_kw: {sorted(port_kw)}")
-            for index, conn in enumerate(conns):
-                port = f"{cab.cabinet_id}/P{index + 1}"
-                self._connector_to_port[conn.connector_id] = port
-                self._port_to_connector[port] = conn.connector_id
-            cabinets.append(Cabinet(cab.cabinet_id, str(cab.zone), len(conns), port_kw.pop(), cab.output_limit_kw))
-        orphans = [c.connector_id for c in config.connectors if c.connector_id not in self._connector_to_port]
-        if orphans:
-            raise ValueError(f"Đầu nối không thuộc tủ nào: {orphans}")
-        return tuple(cabinets)
+        cabinets, connector_to_port, port_to_connector = build_station_cabinets(config)
+        self._connector_to_port.update(connector_to_port)
+        self._port_to_connector.update(port_to_connector)
+        return cabinets
 
     def _build_scenario(self) -> Scenario:
-        cfg = self.config
-        zones = ("AC", "DC")
-        by_zone = {z: sum(c.output_kw for c in self._cabinets if c.zone == z) for z in zones}
-        budgets = {str(k): v for k, v in (cfg.zone_budgets_kw or {}).items()}
-        physical = {str(k): v for k, v in cfg.physical_zone_cap_kw.items()} if cfg.physical_zone_cap_kw else None
-        zone_kw = {z: budgets.get(z, (physical or by_zone).get(z, by_zone[z])) for z in zones}
-        independent = cfg.independent_grid_input_limit_kw
-        return Scenario(
-            id=f"live-{cfg.station_id}",
-            start=0,
-            end=END_MINUTE,
-            timestep=1,
-            delay=cfg.dc_unplug_delay_minutes,
-            conversion=cfg.power_conversion_efficiency,
-            efficiency=cfg.default_charging_efficiency,
-            grid_kw=cfg.grid_input_limit_kw or cfg.power_limit_kw,
-            zone_kw=zone_kw,
-            cabinets=self._cabinets,
-            vehicles=(),
-            physical_zone_cap_kw=physical,
-            independent_grid_input_limit_kw={str(k): v for k, v in independent.items()} if independent else None,
-        )
+        return build_station_scenario(self.config, self._cabinets)
 
     def _init(self, start: datetime, available_kw: float) -> None:
         self._start = start

@@ -21,19 +21,22 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 from src.models.charging import PowerSlot, SchedulePlan, SessionPlan, StrategyName
 from src.models.control import quantize_kw
 from src.models.decisions import ApprovedDecision, ReasonCode
-from src.models.physical_constraints import TOL, ConstraintViolationError
+from src.models.physical_constraints import TOL, ConstraintViolationError, valid_kw
+from src.models.physical_limits import effective_limits
 from src.models.planning import PlanningContext
 from src.models.scheduling.observations import Candidate
+from src.models.simulation_core import Scenario as SimScenario
 from src.models.simulation_core import Tariff as SimTariff
-from src.models.station import Tariff
+from src.models.station import StationConfig, Tariff
 from src.optimizer import registry
+from src.optimizer.coordination.fixed_budget import FixedBudgetCoordinator
 from src.optimizer.registry import POLICIES as REGISTRY_POLICIES
 from src.simulator.core.algorithms import DC_MODELS, Algorithms, resolve_algorithms
+from src.simulator.hybrid_station import build_station_scenario
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +95,35 @@ def selection(
     return result
 
 
+def _validate_fixed_output_kw(
+    output_kw: Mapping[str, float],
+    scenario: SimScenario,
+    *,
+    ctx: str,
+    component: str,
+    algo_name: str,
+) -> None:
+    """Kiểm tra coordinator.output_kw theo đúng giới hạn vật lý của FixedBudget/FixedShareCoordinator."""
+    limits = effective_limits(scenario, scenario.start)
+    expected_zones = limits.zone_output_kw
+    missing = sorted(set(expected_zones) - set(output_kw))
+    extra = sorted(set(output_kw) - set(expected_zones))
+    if missing or extra:
+        details = []
+        if missing:
+            details.append(f"thiếu zone {', '.join(missing)}")
+        if extra:
+            details.append(f"dư zone {', '.join(extra)}")
+        raise ValueError(f"{ctx}: Tham số không hợp lệ cho {component} ({algo_name}): output_kw ({'; '.join(details)})")
+    for zone, kw in output_kw.items():
+        upper = expected_zones[zone]
+        if not valid_kw(kw, upper):
+            raise ValueError(
+                f"{ctx}: Tham số không hợp lệ cho {component} ({algo_name}): "
+                f"output_kw[{zone!r}]={kw!r} phải là số thực hữu hạn trong [0, {upper}]"
+            )
+
+
 def validate_planning_config(
     policy_id: PolicyRef,
     parameters: Mapping[str, Mapping] | None = None,
@@ -99,7 +131,7 @@ def validate_planning_config(
     *,
     profile_id: str | None = None,
     version: str | None = None,
-    default_zone_budget_kw: Mapping[str, float] | None = None,
+    station_config: StationConfig | None = None,
 ) -> None:
     """Kiểm tra policy, version, DC charging model và tham số lập lịch thuần dữ liệu/registry."""
     key = policy_key(policy_id)
@@ -118,24 +150,31 @@ def validate_planning_config(
         "optimizer_dc": (registry.OPTIMIZERS, spec.optimizer_dc),
         "coordinator": (registry.COORDINATORS, spec.coordinator),
     }
-    stub_scenario = SimpleNamespace(default_zone_budget_kw=dict(default_zone_budget_kw or {}))
-    for component, params in (parameters or {}).items():
+    supplied = parameters or {}
+    for component in supplied:
         if component not in component_tables:
             raise ValueError(f"{ctx}: Thành phần policy không hợp lệ: {component!r}")
-        table, algo_name = component_tables[component]
+    scenario = build_station_scenario(station_config) if station_config is not None else None
+    for component, (table, algo_name) in component_tables.items():
         if algo_name not in table:
             raise ValueError(f"{ctx}: Thuật toán {algo_name!r} của {component} chưa đăng ký")
-        if not isinstance(params, Mapping):
+        raw_params = supplied.get(component)
+        if raw_params is not None and not isinstance(raw_params, Mapping):
             raise ValueError(f"{ctx}: Tham số của {component} ({algo_name}) phải là mapping")
+        params = dict(raw_params or {})
         entry = table[algo_name]
         unknown = sorted(set(params) - set(entry.parameters))
         if unknown:
             raise ValueError(f"{ctx}: Tham số không hợp lệ cho {component} ({algo_name}): {', '.join(unknown)}")
-        if params and entry.configure is not None:
+        if entry.configure is not None and (params or scenario is not None):
+            if scenario is None:
+                raise ValueError(f"{ctx}: Thiếu station_config để kiểm tra tham số cho {component} ({algo_name})")
             try:
-                entry.configure(dict(params), stub_scenario)
+                built, _ = entry.configure(params, scenario)
             except (ValueError, TypeError) as exc:
                 raise ValueError(f"{ctx}: Tham số không hợp lệ cho {component} ({algo_name}): {exc}") from exc
+            if component == "coordinator" and isinstance(built, FixedBudgetCoordinator) and built.output_kw is not None:
+                _validate_fixed_output_kw(built.output_kw, scenario, ctx=ctx, component=component, algo_name=algo_name)
 
 
 class SimulatorScheduler:

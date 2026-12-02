@@ -137,8 +137,9 @@ cd frontend && npm ci && npm run dev   # → http://localhost:3000
 
 Tài khoản demo được seed từ `SEED_USERS_JSON` trong `.env` (xem `.env.example`). Docker: `docker compose up`.
 
-Kiểm tra: `make check` (ruff + format + pytest + docs) · `make check-all` (+ OpenAPI, eval Agent offline) ·
-`make web-check` (lint, typecheck, test, build của web) · `make benchmark`.
+Kiểm tra: `make test` (product regression `tests/`) · `make eval-test` (research/tool verification `eval/tests/` khi cần) ·
+`make check` (ruff + format + pytest + docs) · `make check-all` (+ OpenAPI, eval Agent offline) ·
+`make web-check` (lint, typecheck, test, build của web) · `make benchmark`. Simulator standalone chạy trên môi trường minimal riêng (`pytest src/simulator/tests`).
 
 ## Cấu hình trạm, kịch bản và policy
 
