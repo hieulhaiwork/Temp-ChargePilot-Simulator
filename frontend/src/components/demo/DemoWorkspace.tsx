@@ -138,10 +138,15 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
   type AppliedReplay = { spec: DemoReplaySpecDto; bundle: BattleComparisonBundle; layout: SceneLayout; owner?: number };
   const [replays, setReplays] = useState<{ active: AppliedReplay | null; anonymous: AppliedReplay | null }>({ active: null, anonymous: null });
   const [pendingHero, setPendingHero] = useState<{ hero: DemoVehicleSpecDto; owner: number } | null>(null);
-  const [liveSnapshot, setLiveSnapshot] = useState<DemoWorldSnapshot | null>(null);
-  const [liveGeneration, setLiveGeneration] = useState<number>();
-  const [liveLayout, setLiveLayout] = useState<SceneLayout>(EMPTY_LAYOUT);
-  const [liveSocketStatus, setLiveSocketStatus] = useState<SocketStatus>("idle");
+  const [liveAttemptId, setLiveAttemptId] = useState(0);
+  const [liveState, setLiveState] = useState<{
+    attemptId: number;
+    generation: number;
+    snapshot: DemoWorldSnapshot | null;
+    layout: SceneLayout;
+    socketStatus: SocketStatus;
+    actionReady: boolean;
+  } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadingInitial, setLoadingInitial] = useState(true);
 
@@ -182,30 +187,76 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
 
   const operatorGeneration = operatorSession?.generation;
   const effectiveSourceMode = sourceMode === "live" && part === "operator" && operatorGeneration !== undefined ? "live" : "replay";
-  const readyLiveSnapshot = effectiveSourceMode === "live" && liveGeneration === operatorGeneration ? liveSnapshot : null;
+  const currentLive =
+    effectiveSourceMode === "live" &&
+    operatorGeneration !== undefined &&
+    liveState !== null &&
+    liveState.attemptId === liveAttemptId &&
+    liveState.generation === operatorGeneration
+      ? liveState
+      : null;
+  const displayLiveSnapshot = currentLive?.snapshot ?? null;
+  const liveActionReady = Boolean(
+    currentLive &&
+      currentLive.actionReady &&
+      currentLive.socketStatus === "open" &&
+      currentLive.snapshot !== null,
+  );
   const sampleStory = effectiveSourceMode === "replay" && bundle?.left.frames[0].sourceKind === "replay";
   const viewMode = effectiveSourceMode === "live" ? "single" : part === "operator" && battleSplit ? "battle" : "single";
-  const activeLayout = effectiveSourceMode === "live" ? (readyLiveSnapshot ? liveLayout : EMPTY_LAYOUT) : bundleLayout;
+  const activeLayout = effectiveSourceMode === "live" ? (displayLiveSnapshot ? currentLive!.layout : EMPTY_LAYOUT) : bundleLayout;
 
   // Vòng đời LiveAdapter khi bật chế độ LIVE (Operator RAM JWT trên backend local biệt lập)
   useEffect(() => {
-    if (effectiveSourceMode !== "live") return;
+    if (effectiveSourceMode !== "live" || operatorGeneration === undefined) return;
     let active = true;
+    const attempt = liveAttemptId;
+    const generation = operatorGeneration;
     const adapter = new DemoLiveAdapter({
       onSnapshot: (snap, nextLayout) => {
         if (!active) return;
-        setLiveSnapshot(snap);
-        setLiveGeneration(operatorGeneration);
-        setLiveLayout((prev) => (layoutSignature(prev) === layoutSignature(nextLayout) ? prev : nextLayout));
+        setLiveState((prev) => {
+          const sameAttempt = prev && prev.attemptId === attempt && prev.generation === generation;
+          const layout = sameAttempt && layoutSignature(prev.layout) === layoutSignature(nextLayout) ? prev.layout : nextLayout;
+          return {
+            attemptId: attempt,
+            generation,
+            snapshot: snap,
+            layout,
+            socketStatus: sameAttempt ? prev.socketStatus : "connecting",
+            actionReady: sameAttempt ? prev.actionReady && prev.socketStatus === "open" : false,
+          };
+        });
         setTriggerError(null);
+      },
+      onReady: (ready) => {
+        if (!active) return;
+        if (!ready) liveIncidentAbortRef.current?.abort();
+        setLiveState((prev) => {
+          if (!prev || prev.attemptId !== attempt || prev.generation !== generation) return prev;
+          return { ...prev, actionReady: ready && prev.snapshot !== null };
+        });
       },
       onStatus: (status) => {
         if (!active) return;
-        setLiveSocketStatus(status);
+        if (status !== "open") liveIncidentAbortRef.current?.abort();
         if (status === "unauthorized" || status === "forbidden") {
           setSourceMode("replay");
-          setLiveSnapshot(null);
+          setLiveState(null);
+          return;
         }
+        setLiveState((prev) => {
+          const sameAttempt = prev && prev.attemptId === attempt && prev.generation === generation;
+          return {
+            attemptId: attempt,
+            generation,
+            snapshot: sameAttempt ? prev.snapshot : null,
+            layout: sameAttempt ? prev.layout : EMPTY_LAYOUT,
+            socketStatus: status,
+            actionReady:
+              sameAttempt && status === "open" && prev.snapshot !== null ? prev.actionReady : false,
+          };
+        });
       },
       onError: (msg) => {
         if (active) setTriggerError(msg);
@@ -215,14 +266,14 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
       if (!active) return;
       setTriggerError(error instanceof Error ? error.message : "Không mở được trạm LIVE.");
       setSourceMode("replay");
-      setLiveSnapshot(null);
+      setLiveState(null);
     });
     return () => {
       active = false;
       adapter.stop();
       liveIncidentAbortRef.current?.abort();
     };
-  }, [effectiveSourceMode, operatorGeneration]);
+  }, [effectiveSourceMode, operatorGeneration, liveAttemptId]);
 
   const applyValidatedResult = useCallback(
     (next: { bundle: BattleComparisonBundle; layout: SceneLayout }, spec: DemoReplaySpecDto, resetPlayback: boolean, owner?: number) => {
@@ -455,7 +506,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
   }, [bundle, minuteIndex]);
 
   const activeSnap: DemoWorldSnapshot | null =
-    effectiveSourceMode === "live" ? readyLiveSnapshot : (currentFrames?.right ?? null);
+    effectiveSourceMode === "live" ? displayLiveSnapshot : (currentFrames?.right ?? null);
   const effectiveNight =
     nightOverride ?? (activeSnap ? isStationNightHour(activeSnap.stationNowIso, activeSnap.timezone) : false);
 
@@ -548,8 +599,8 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
 
   const toasts = useMemo<DemoToast[]>(() => {
     if (effectiveSourceMode === "live") {
-      return (readyLiveSnapshot?.events ?? []).flatMap((event) => {
-        const toast = eventToToast(event, "LIVE", readyLiveSnapshot?.timezone);
+      return (displayLiveSnapshot?.events ?? []).flatMap((event) => {
+        const toast = eventToToast(event, "LIVE", displayLiveSnapshot?.timezone);
         return toast ? [toast] : [];
       }).slice(0, 2);
     }
@@ -567,13 +618,13 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
       }
     }
     return out;
-  }, [bundle, currentFrames, effectiveSourceMode, readyLiveSnapshot]);
+  }, [bundle, currentFrames, effectiveSourceMode, displayLiveSnapshot]);
 
   const livePickedInfo = useMemo(() => {
     if (!pickedTarget) return null;
     const snap =
       effectiveSourceMode === "live"
-        ? readyLiveSnapshot
+        ? displayLiveSnapshot
         : currentFrames
           ? viewMode === "single" || pickedTarget.side === "right"
             ? currentFrames.right
@@ -609,7 +660,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
         (b) => `${b.connectorId}: ${b.status} (${b.powerKw}/${b.maxPowerKw} kW) · Xe: ${b.occupiedBookingId ?? "Trống"}`,
       ),
     };
-  }, [pickedTarget, currentFrames, viewMode, effectiveSourceMode, readyLiveSnapshot]);
+  }, [pickedTarget, currentFrames, viewMode, effectiveSourceMode, displayLiveSnapshot]);
 
   const maxMinute = bundle ? bundle.left.frames.length - 1 : 1440;
   const atEnd = bundle !== null && minuteIndex >= maxMinute;
@@ -635,6 +686,14 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
   const heroSpec: DemoVehicleSpecDto | null = bundle?.hero ?? null;
   const heroVehicleRight = currentFrames?.right.vehicles.find((v) => v.isHero) ?? null;
 
+  const handleExitLive = () => {
+    liveIncidentAbortRef.current?.abort();
+    setSourceMode("replay");
+    setLiveState(null);
+    setTriggerStatus(null);
+    setTriggerBusy(false);
+  };
+
   const handleSwitchToLive = () => {
     setPlaying(false);
     setStoryChapterIdx(null);
@@ -649,19 +708,14 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
       return;
     }
     setPart("operator");
-    setLiveGeneration(undefined);
-    setLiveSnapshot(null);
+    setLiveAttemptId((id) => id + 1);
+    setLiveState(null);
     setSourceMode("live");
   };
 
   const switchPart = (next: DemoPart) => {
     if (next === "resident") {
-      liveIncidentAbortRef.current?.abort();
-      setSourceMode("replay");
-      setLiveGeneration(undefined);
-      setLiveSnapshot(null);
-      setTriggerStatus(null);
-      setTriggerBusy(false);
+      handleExitLive();
     }
     setPart(next);
     setBattleSplit(next === "operator");
@@ -671,7 +725,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
     incident: { type: "power_limit_change" | "connector_fault" | "connector_restored"; connector_id?: string | null; new_power_limit_kw?: number | null },
     label: string,
   ) => {
-    if (!readyLiveSnapshot || part !== "operator") return;
+    if (!liveActionReady || part !== "operator" || effectiveSourceMode !== "live") return;
     const controller = new AbortController();
     liveIncidentAbortRef.current?.abort();
     liveIncidentAbortRef.current = controller;
@@ -700,7 +754,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
         layout={activeLayout}
         left={
           effectiveSourceMode === "live"
-            ? readyLiveSnapshot
+            ? displayLiveSnapshot
             : viewMode === "battle"
               ? (currentFrames?.left ?? null)
               : (currentFrames?.right ?? null)
@@ -737,7 +791,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
                 <span>ChargePilot Demo 3D</span>
                 <span
                   className={`rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
-                    effectiveSourceMode === "live" && liveSocketStatus === "open"
+                    effectiveSourceMode === "live" && liveActionReady
                       ? "bg-rose-500/25 text-rose-200"
                       : "bg-emerald-500/20 text-emerald-300"
                   }`}
@@ -804,7 +858,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
             )}
             {part === "operator" && (<button
               type="button"
-              onClick={() => (effectiveSourceMode === "live" ? setSourceMode("replay") : handleSwitchToLive())}
+              onClick={() => (effectiveSourceMode === "live" ? handleExitLive() : handleSwitchToLive())}
               className={`rounded-lg px-2.5 py-1.5 font-semibold ${
                 effectiveSourceMode === "live"
                   ? "bg-rose-500 text-white"
@@ -1167,43 +1221,48 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
             {effectiveSourceMode === "live" ? (
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-semibold text-rose-200">Sự cố trạm LIVE:</span>
+                {!liveActionReady && (
+                  <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[11px] text-amber-200">
+                    Đang chờ snapshot WS đã xác thực…
+                  </span>
+                )}
                 <button
                   type="button"
-                  disabled={triggerBusy || !readyLiveSnapshot}
+                  disabled={triggerBusy || !liveActionReady}
                   onClick={() =>
                     void handleLiveIncident({ type: "power_limit_change", new_power_limit_kw: 40 }, "giảm lưới 40 kW")
                   }
-                  className="rounded-lg bg-amber-500/25 px-2.5 py-1 font-semibold text-amber-200 hover:bg-amber-500/40"
+                  className="rounded-lg bg-amber-500/25 px-2.5 py-1 font-semibold text-amber-200 hover:bg-amber-500/40 disabled:opacity-45"
                 >
                   ⚡ Giảm lưới 40 kW
                 </button>
                 <button
                   type="button"
-                  disabled={triggerBusy || !readyLiveSnapshot}
+                  disabled={triggerBusy || !liveActionReady}
                   onClick={() =>
                     void handleLiveIncident({ type: "power_limit_change", new_power_limit_kw: 106 }, "khôi phục 106 kW")
                   }
-                  className="rounded-lg bg-emerald-500/25 px-2.5 py-1 font-semibold text-emerald-200 hover:bg-emerald-500/40"
+                  className="rounded-lg bg-emerald-500/25 px-2.5 py-1 font-semibold text-emerald-200 hover:bg-emerald-500/40 disabled:opacity-45"
                 >
                   ✅ Khôi phục 106 kW
                 </button>
                 <button
                   type="button"
-                  disabled={triggerBusy || !readyLiveSnapshot}
+                  disabled={triggerBusy || !liveActionReady}
                   onClick={() =>
                     void handleLiveIncident({ type: "connector_fault", connector_id: "DC-01-2" }, "lỗi DC-01-2")
                   }
-                  className="rounded-lg bg-rose-500/25 px-2.5 py-1 font-semibold text-rose-200 hover:bg-rose-500/40"
+                  className="rounded-lg bg-rose-500/25 px-2.5 py-1 font-semibold text-rose-200 hover:bg-rose-500/40 disabled:opacity-45"
                 >
                   🚨 Lỗi DC-01-2
                 </button>
                 <button
                   type="button"
-                  disabled={triggerBusy || !readyLiveSnapshot}
+                  disabled={triggerBusy || !liveActionReady}
                   onClick={() =>
                     void handleLiveIncident({ type: "connector_restored", connector_id: "DC-01-2" }, "khôi phục DC-01-2")
                   }
-                  className="rounded-lg bg-sky-500/25 px-2.5 py-1 font-semibold text-sky-200 hover:bg-sky-500/40"
+                  className="rounded-lg bg-sky-500/25 px-2.5 py-1 font-semibold text-sky-200 hover:bg-sky-500/40 disabled:opacity-45"
                 >
                   🔧 Khôi phục DC-01-2
                 </button>

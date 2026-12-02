@@ -55,7 +55,7 @@ NEXT_PUBLIC_WS_URL=ws://127.0.0.1:8001 \
 npm run dev -- --hostname 127.0.0.1 --port 3001
 ```
 
-`GET http://127.0.0.1:8001/api/v1/demo/capability` trả protocol `chargepilot-demo-v1` và `live_profile=CANONICAL`. Mở `accounts.json` trong thư mục tạm để lấy thông tin đăng nhập vừa tạo. Phiên mỗi vai trò nằm trong RAM. `LLM_PROVIDER=mock` dùng để xác minh tích hợp local. Cần provider thật đã cấu hình phía backend để nghiệm thu suy luận LLM thực.
+`GET http://127.0.0.1:8001/api/v1/demo/capability` trả protocol `chargepilot-demo-v1` và `live_profile=CANONICAL`. Mở `accounts.json` trong thư mục tạm để lấy thông tin đăng nhập vừa tạo. Phiên mỗi vai trò nằm trong RAM. Với `CONTROL_LOOP_ENABLED=false`, trạm live xử lý sự kiện theo từng request (`request-driven`, không tự trôi đồng hồ nền liên tục); chỉ đặt `CONTROL_LOOP_ENABLED=true` khi cần vòng lặp nền trên DB SQLite tạm biệt lập này. `LLM_PROVIDER=mock` dùng để xác minh tích hợp local; cần provider thật đã cấu hình phía backend để nghiệm thu suy luận LLM thực.
 
 ## Trình diễn
 
@@ -76,4 +76,4 @@ make openapi-check
 
 Khi đổi hợp đồng demo, sinh lại schema từ mã target bằng `make openapi` và `npm --prefix frontend run gen:api`. Khi đổi nguồn dữ liệu replay, chạy `python scripts/export_demo_traces.py` từ repo gốc. Nếu `test_nobody_imports_removed_compatibility_paths` bắt tệp trong `src/simulator/claude_rd/` local được Git ignore, dùng bản xuất HEAD vào `/tmp` và chép đúng các thay đổi của candidate để chạy nguyên bộ suite.
 
-Kết quả test và trạng thái đo WebGL, FPS, Presentation Mode và LLM được ghi trong [checkpoint finalization](DEMO_PORT_PROGRESS.md#finalization--codex-02122026).
+Kết quả kiểm thử đầy đủ (G0–G5, F1–F3), hash/provenance của 2 bundle S9 và các hạng mục còn `NOT_RUN` (đo WebGL/FPS trực tiếp trên Chrome/Intel UHD 620 và gọi provider LLM thật ngoài môi trường CI/sandbox) được ghi chi tiết trong [DEMO_PORT_PROGRESS.md](DEMO_PORT_PROGRESS.md).

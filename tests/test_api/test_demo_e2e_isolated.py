@@ -72,17 +72,24 @@ async def test_e2e_dual_role_ai1_booking_clone_replay_and_ai4_why(client, clean_
             _seed_user("res-e2e-1", "resident-e2e@chargepilot.local", Role.RESIDENT, ConsentScope())
             _seed_user("op-e2e-1", "operator-e2e@chargepilot.local", Role.OPERATOR)
 
-            # 1. Simultaneous Resident + Operator login via /api/v1/auth/login
+            # 1. Demo capability check + Simultaneous Resident/Operator demo login
+            cap = await client.get("/api/v1/demo/capability")
+            assert cap.status_code == 200, cap.text
+            assert cap.json() == {"protocol": "chargepilot-demo-v1", "live_profile": "CANONICAL"}
+            assert cap.headers.get("cache-control") == "no-store"
+
             res_login = await client.post(
-                "/api/v1/auth/login",
+                "/api/v1/demo/login",
                 json={"email": "resident-e2e@chargepilot.local", "password": DEMO_PASSWORD},
             )
             op_login = await client.post(
-                "/api/v1/auth/login",
+                "/api/v1/demo/login",
                 json={"email": "operator-e2e@chargepilot.local", "password": DEMO_PASSWORD},
             )
             assert res_login.status_code == 200, res_login.text
             assert op_login.status_code == 200, op_login.text
+            assert res_login.headers.get("cache-control") == "no-store"
+            assert op_login.headers.get("cache-control") == "no-store"
             res_data = res_login.json()
             op_data = op_login.json()
             assert res_data["role"] == "resident"
@@ -158,6 +165,7 @@ async def test_e2e_dual_role_ai1_booking_clone_replay_and_ai4_why(client, clean_
                         "display_name": "Resident E2E Clone",
                         "vehicle_model": "VF8_NEW_2026",
                         "zone": "AC",
+                        "mode": "walk_in",
                         "soc_now": 52,
                         "soc_target": 85,
                         "arrival_minute": 480,
@@ -172,15 +180,21 @@ async def test_e2e_dual_role_ai1_booking_clone_replay_and_ai4_why(client, clean_
             assert replay_resp.status_code == 200, replay_resp.text
             assert replay_resp.headers.get("cache-control") == "no-store"
             bundle = replay_resp.json()
+            assert bundle["urgentMinutes"] == [450]
+            assert bundle["hero"]["mode"] == "walk_in"
             assert bundle["hero"]["source_booking_id"] == booking_id
             for side in ("left", "right"):
                 prov = bundle[side]["provenance"]
                 assert prov["profileId"] == "S9"
                 assert prov["incidents"] == {"planned": 2, "applied": 2, "skipped": 0}
+                max_out = max(f["gridOutputKw"] for f in bundle[side]["frames"][:-1])
+                assert bundle[side]["finalKpis"]["peakLoadKw"] == pytest.approx(max_out, abs=0.000501)
                 frame_500 = bundle[side]["frames"][500]
+                assert frame_500["sourceLabel"] == "Replay tính lại"
                 hero_matches = [v for v in frame_500["vehicles"] if v["isHero"]]
                 assert len(hero_matches) == 1
                 assert hero_matches[0]["sourceBookingId"] == booking_id
+                assert hero_matches[0]["deadlineIso"].endswith("06:30:00+07:00")
                 assert any(v["bookingId"] == "demo-urgent-450" for v in frame_500["vehicles"])
 
             # Zero mutation on live station or DB
@@ -229,46 +243,78 @@ async def test_e2e_dual_role_ai1_booking_clone_replay_and_ai4_why(client, clean_
         get_settings.cache_clear()
 
 
-def test_e2e_operator_live_ws_and_incident_broadcast(clean_db):
-    """Real Operator WS /api/v1/ws/operator: 4403 for Resident, station_snapshot + live incident event."""
+def test_e2e_operator_live_ws_and_incident_broadcast(clean_db, monkeypatch):
+    """Real Operator WS /api/v1/ws/operator: 4403 for Resident, /demo/login & /demo/incidents -> WS event."""
     from src.main import app
 
-    _seed_user("res-ws-e2e", "res-ws-e2e@chargepilot.local", Role.RESIDENT)
-    _seed_user("op-ws-e2e", "op-ws-e2e@chargepilot.local", Role.OPERATOR)
-    res_token = auth.authenticate("res-ws-e2e@chargepilot.local", DEMO_PASSWORD).access_token
-    op_token = auth.authenticate("op-ws-e2e@chargepilot.local", DEMO_PASSWORD).access_token
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("CHARGEPILOT_DEMO_ENABLED", "1")
+    monkeypatch.setenv("LLM_PROVIDER", "local")
+    get_settings.cache_clear()
 
-    with TestClient(app) as tc:
-        # Resident token rejected with 4403 on Operator WS
-        with pytest.raises(WebSocketDisconnect) as closed:
-            with tc.websocket_connect("/api/v1/ws/operator") as ws:
-                ws.send_text(json.dumps({"type": "auth", "token": res_token}))
-                ws.receive_text()
-        assert closed.value.code == 4403
+    try:
+        _seed_user("res-ws-e2e", "res-ws-e2e@chargepilot.local", Role.RESIDENT)
+        _seed_user("op-ws-e2e", "op-ws-e2e@chargepilot.local", Role.OPERATOR)
+        with TestClient(app) as tc:
+            res_token = tc.post(
+                "/api/v1/demo/login",
+                json={"email": "res-ws-e2e@chargepilot.local", "password": DEMO_PASSWORD},
+            ).json()["access_token"]
+            op_token = tc.post(
+                "/api/v1/demo/login",
+                json={"email": "op-ws-e2e@chargepilot.local", "password": DEMO_PASSWORD},
+            ).json()["access_token"]
 
-        # Operator connects, receives station_snapshot, triggers incident via HTTP, receives WS event
-        with tc.websocket_connect("/api/v1/ws/operator") as ws:
-            ws.send_text(json.dumps({"type": "auth", "token": op_token}))
-            snapshot_msg = json.loads(ws.receive_text())
-            assert snapshot_msg["type"] == "station_snapshot"
-            assert len(snapshot_msg["payload"]["state"]["connectors"]) == 4
+            # Resident token rejected with 4403 on Operator WS
+            with pytest.raises(WebSocketDisconnect) as closed:
+                with tc.websocket_connect("/api/v1/ws/operator") as ws:
+                    ws.send_text(json.dumps({"type": "auth", "token": res_token}))
+                    ws.receive_text()
+            assert closed.value.code == 4403
 
-            inc_resp = tc.post(
-                "/api/v1/simulation/incidents",
-                headers={"Authorization": f"Bearer {op_token}"},
-                json={"type": "power_limit_change", "new_power_limit_kw": 70.0},
+            # Resident forbidden & >106 kW capped on /api/v1/demo/incidents
+            assert (
+                tc.post(
+                    "/api/v1/demo/incidents",
+                    headers={"Authorization": f"Bearer {res_token}"},
+                    json={"type": "power_limit_change", "new_power_limit_kw": 40.0},
+                ).status_code
+                == 403
             )
-            assert inc_resp.status_code == 202, inc_resp.text
+            assert (
+                tc.post(
+                    "/api/v1/demo/incidents",
+                    headers={"Authorization": f"Bearer {op_token}"},
+                    json={"type": "power_limit_change", "new_power_limit_kw": 260.0},
+                ).status_code
+                == 422
+            )
 
-            received = []
-            for _ in range(5):
-                msg = json.loads(ws.receive_text())
-                received.append(msg)
-                if msg["type"] == "event" and msg["payload"]["type"] == "power_limit_changed":
-                    break
-            assert any(
-                m["type"] == "event"
-                and m["payload"]["type"] == "power_limit_changed"
-                and m["payload"]["new_power_limit_kw"] == 70.0
-                for m in received
-            ), received
+            # Operator connects, receives station_snapshot, triggers incident via /demo/incidents, receives WS event
+            with tc.websocket_connect("/api/v1/ws/operator") as ws:
+                ws.send_text(json.dumps({"type": "auth", "token": op_token}))
+                snapshot_msg = json.loads(ws.receive_text())
+                assert snapshot_msg["type"] == "station_snapshot"
+                assert len(snapshot_msg["payload"]["state"]["connectors"]) == 4
+
+                inc_resp = tc.post(
+                    "/api/v1/demo/incidents",
+                    headers={"Authorization": f"Bearer {op_token}"},
+                    json={"type": "power_limit_change", "new_power_limit_kw": 40.0},
+                )
+                assert inc_resp.status_code == 202, inc_resp.text
+
+                received = []
+                for _ in range(5):
+                    msg = json.loads(ws.receive_text())
+                    received.append(msg)
+                    if msg["type"] == "event" and msg["payload"]["type"] == "power_limit_changed":
+                        break
+                assert any(
+                    m["type"] == "event"
+                    and m["payload"]["type"] == "power_limit_changed"
+                    and m["payload"]["new_power_limit_kw"] == 40.0
+                    for m in received
+                ), received
+    finally:
+        get_settings.cache_clear()

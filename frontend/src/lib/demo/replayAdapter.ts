@@ -165,6 +165,25 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const HORIZON = 1440;
 const STATION_TIMEZONE = "Asia/Ho_Chi_Minh";
 const SHA256 = /^[0-9a-f]{64}$/;
+const EXPECTED_SOURCE_LABEL: Record<"replay" | "recomputed_replay", string> = {
+  replay: "Replay đóng gói",
+  recomputed_replay: "Replay tính lại",
+};
+const HARD_VIOLATION_KINDS = new Set(["aggregate_power", "charging_model", "acceptance"]);
+export const DEFAULT_DEMO_HERO: BattleComparisonBundle["hero"] = {
+  display_name: "Nguyễn Minh Anh",
+  vehicle_model: "VF8_NEW_2026",
+  zone: "AC",
+  mode: null,
+  soc_now: 52,
+  soc_target: 85,
+  arrival_minute: 480,
+  deadline_minute: 1110,
+  source_booking_id: null,
+  consent_max_delay_minutes: null,
+  allow_power_reduction: true,
+  emergency_curtailment: true,
+};
 const S9 = new Map<string, { cabinet: string; bay: string; zone: string; power: number }>();
 for (const i of [1, 2, 3]) {
   const ac = `AC-0${i}`;
@@ -307,8 +326,9 @@ function validateFrame(
   requireTrace(frame && frame.minuteIndex === minute && frame.stationNowIso === expectedTime,
     `Dấu thời gian hoặc minuteIndex sai tại phút ${minute}.`);
   requireTrace(frame.sourceKind === source && frame.profileId === "S9" && frame.scenarioId === prov.scenarioId &&
-    frame.policyId === prov.policyId && frame.timezone === STATION_TIMEZONE && typeof frame.sourceLabel === "string",
-    `Nguồn, profile hoặc policy của frame ${minute} không khớp.`);
+    frame.policyId === prov.policyId && frame.timezone === STATION_TIMEZONE &&
+    frame.sourceLabel === EXPECTED_SOURCE_LABEL[source],
+    `Nguồn, nhãn nguồn, profile hoặc policy của frame ${minute} không khớp.`);
   requireTrace(Array.isArray(frame.bays) && frame.bays.length === S9.size &&
     Array.isArray(frame.vehicles) && Array.isArray(frame.queueBookingIds) && Array.isArray(frame.events),
     `Frame ${minute} thiếu dữ liệu trạng thái.`);
@@ -371,15 +391,16 @@ export function validateBattleBundle(raw: unknown, expectation?: TraceExpectatio
   const source = expectation?.source ?? left.frames[0]?.sourceKind;
   requireTrace(source === "replay" || source === "recomputed_replay", "Nguồn trace không hợp lệ.");
   if (source === "replay") {
-    requireTrace(raw.seed === 42 && raw.revision === 0 && urgent.length === 0 && !hero.source_booking_id &&
+    requireTrace(raw.seed === 42 && raw.revision === 0 && urgent.length === 0 && compareHero(hero, DEFAULT_DEMO_HERO) &&
       sameIncidents(incidents, defaultIncidents(scenario)) &&
       (expectation?.source !== "replay" || expectation.scenarioId === scenario), "Trace đóng gói sai danh tính kịch bản.");
   } else if (expectation?.source === "recomputed_replay") {
     const spec = expectation.spec;
+    const expectedHero = spec.hero_override ?? DEFAULT_DEMO_HERO;
     requireTrace(spec.scenario_id === scenario && spec.seed === raw.seed && spec.revision === raw.revision &&
       sameIncidents(incidents, spec.incidents ?? defaultIncidents(scenario)) &&
       JSON.stringify(urgent) === JSON.stringify([...spec.urgent_minutes].sort((a,b) => a-b)) &&
-      (spec.hero_override ? compareHero(hero, spec.hero_override) : !hero.source_booking_id),
+      compareHero(hero, expectedHero),
       "Kết quả replay không khớp kịch bản, revision, Hero, xe gấp hoặc sự cố đã yêu cầu.");
   }
 
@@ -392,15 +413,21 @@ export function validateBattleBundle(raw: unknown, expectation?: TraceExpectatio
   const byMinute = new Map<number, Incident[]>();
   for (const event of incidents) byMinute.set(event.at_minute, [...(byMinute.get(event.at_minute) ?? []), event]);
   let gridLimit = 260;
+  const faultedConnectors = new Set<string>();
+  const expectedHeroDeadlineIso = stationIso(start + hero.deadline_minute * 60_000);
   const money = [0, 0];
   const previousCost = [0, 0];
+  const peakOutput = [0, 0];
   const overLimit = [0, 0];
-  const physicalViolation = [false, false];
+  const hardViolationEvents = [0, 0];
   const eventIds = [new Set<string>(), new Set<string>()];
   for (let minute = 0; minute <= HORIZON; minute++) {
     const expected = byMinute.get(minute) ?? [];
-    const change = expected.find((event) => event.type === "power_limit_change");
-    if (change) gridLimit = change.new_power_limit_kw!;
+    for (const incident of expected) {
+      if (incident.type === "power_limit_change") gridLimit = incident.new_power_limit_kw!;
+      else if (incident.type === "connector_fault") faultedConnectors.add(incident.connector_id!);
+      else if (incident.type === "connector_restored") faultedConnectors.delete(incident.connector_id!);
+    }
     const l = left.frames[minute];
     const r = right.frames[minute];
     const time = stationIso(start + minute * 60_000);
@@ -409,14 +436,34 @@ export function validateBattleBundle(raw: unknown, expectation?: TraceExpectatio
       requireTrace(frame.gridInputLimitKw === gridLimit && frame.cumulativeCostVnd! >= previousCost[index] &&
         Math.abs(frame.cumulativeCostVnd! - money[index]) <= 0.500001,
         `Trần lưới hoặc chi phí tích lũy lệch dữ kiện tại phút ${minute}.`);
+      for (const bay of frame.bays) {
+        requireTrace((bay.status === "fault") === faultedConnectors.has(bay.connectorId),
+          `Trạng thái lỗi của cổng ${bay.connectorId} tại phút ${minute} không khớp lịch sự cố.`);
+      }
       previousCost[index] = frame.cumulativeCostVnd!;
       const observed: Incident[] = [];
+      let frameHardViolations = 0;
       for (const event of frame.events) {
         requireTrace(event && typeof event.eventId === "string" && event.eventId && !eventIds[index].has(event.eventId) &&
           eventTypes.has(event.type) && event.occurredAtIso === time &&
           (event.connectorId == null || S9.has(event.connectorId)), "Sự kiện trạm không hợp lệ.");
         eventIds[index].add(event.eventId);
-        if (event.type === "hard_limit_violated") physicalViolation[index] = true;
+        if (event.type === "hard_limit_violated") {
+          requireTrace(
+            minute >= 1 &&
+              typeof event.detail === "string" &&
+              event.detail.trim().length > 0 &&
+              Array.isArray(event.violationKinds) &&
+              event.violationKinds.length > 0 &&
+              event.violationKinds.every((k) => HARD_VIOLATION_KINDS.has(k)) &&
+              Array.isArray(event.violationBookingIds) &&
+              event.violationBookingIds.every((id) => typeof id === "string"),
+            `Sự kiện hard_limit_violated tại phút ${minute} thiếu bằng chứng hợp lệ.`,
+          );
+          frameHardViolations++;
+          requireTrace(frameHardViolations <= 1, `Quá một sự kiện hard_limit_violated tại phút ${minute}.`);
+          hardViolationEvents[index]++;
+        }
         if (event.type === "power_limit_changed" || event.type === "connector_fault" || event.type === "connector_restored") {
           observed.push({
             at_minute: minute, type: event.type === "power_limit_changed" ? "power_limit_change" : event.type,
@@ -425,16 +472,23 @@ export function validateBattleBundle(raw: unknown, expectation?: TraceExpectatio
         }
       }
       requireTrace(sameIncidents(observed, expected), `Sự cố tại phút ${minute} không khớp sự kiện runner.`);
-      const heroVehicle = frame.vehicles.find((vehicle) => vehicle.isHero);
-      if (heroVehicle) requireTrace(heroVehicle.bookingId === "demo-hero" &&
+      const heroMatches = frame.vehicles.filter((vehicle) => vehicle.isHero || vehicle.bookingId === "demo-hero");
+      requireTrace(heroMatches.length <= 1, `Trùng xe Hero tại phút ${minute}.`);
+      const heroVehicle = heroMatches[0];
+      if (heroVehicle) requireTrace(
+        heroVehicle.isHero === true &&
+        heroVehicle.bookingId === "demo-hero" &&
+        minute >= hero.arrival_minute &&
         (heroVehicle.sourceBookingId ?? null) === (hero.source_booking_id ?? null) && heroVehicle.vehicleModel === hero.vehicle_model &&
-        heroVehicle.displayName === hero.display_name && heroVehicle.zone === hero.zone && heroVehicle.socTargetPct === hero.soc_target,
+        heroVehicle.displayName === hero.display_name && heroVehicle.zone === hero.zone && heroVehicle.socTargetPct === hero.soc_target &&
+        heroVehicle.deadlineIso === expectedHeroDeadlineIso,
         "Dữ liệu xe Hero lệch cam kết.");
       if (minute === hero.arrival_minute) requireTrace(heroVehicle?.socNowPct === hero.soc_now, "Trace thiếu xe Hero tại giờ đến.");
       for (const arrival of urgent) if (minute === arrival) requireTrace(frame.vehicles.some((vehicle) =>
         vehicle.bookingId === `demo-urgent-${arrival}` && !vehicle.isHero), "Trace thiếu xe gấp đã yêu cầu.");
       if (minute < HORIZON) {
         money[index] += frame.gridInputKw / 60 * frame.tariffPriceVndPerKwh!;
+        peakOutput[index] = Math.max(peakOutput[index], frame.gridOutputKw!);
         if (frame.gridInputKw > gridLimit + 1e-6) overLimit[index]++;
       }
     }
@@ -442,8 +496,14 @@ export function validateBattleBundle(raw: unknown, expectation?: TraceExpectatio
   }
   for (const [index, side] of [left, right].entries()) {
     const kpi = side.finalKpis;
-    requireTrace(kpi.energyCostVnd === side.frames[HORIZON].cumulativeCostVnd && kpi.powerLimitViolations === overLimit[index] &&
-      (kpi.appliedConstraintViolations === 0 || physicalViolation[index]), "KPI cuối ngày lệch bằng chứng trace.");
+    requireTrace(
+      kpi.energyCostVnd === side.frames[HORIZON].cumulativeCostVnd &&
+      kpi.powerLimitViolations === overLimit[index] &&
+      Math.abs(kpi.peakLoadKw - peakOutput[index]) <= 0.000501 &&
+      (kpi.appliedConstraintViolations === 0
+        ? hardViolationEvents[index] === 0
+        : hardViolationEvents[index] >= 1 && hardViolationEvents[index] <= kpi.appliedConstraintViolations),
+      "KPI cuối ngày lệch bằng chứng trace.");
   }
   return { bundle: raw as unknown as BattleComparisonBundle, layout };
 }

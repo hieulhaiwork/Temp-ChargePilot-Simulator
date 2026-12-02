@@ -167,6 +167,7 @@ export function mapLiveOverviewToSnapshot(
 export interface LiveAdapterCallbacks {
   onSnapshot: (snapshot: DemoWorldSnapshot, layout: SceneLayout, overview: StationOverview) => void;
   onStatus: (status: SocketStatus, detail?: string) => void;
+  onReady?: (ready: boolean) => void;
   onError: (message: string) => void;
 }
 
@@ -177,6 +178,7 @@ export class DemoLiveAdapter {
   private events: StationEvent[] = [];
   private prevSnapshot: DemoWorldSnapshot | null = null;
   private socketStatus: SocketStatus = "idle";
+  private actionReady = false;
   private disposed = false;
   private generation?: number;
   private readonly abort = new AbortController();
@@ -187,6 +189,16 @@ export class DemoLiveAdapter {
     private readonly createSocket?: (url: string) => SocketLike,
   ) {}
 
+  public get isActionReady(): boolean {
+    return this.actionReady;
+  }
+
+  private setActionReady(next: boolean): void {
+    if (this.actionReady === next) return;
+    this.actionReady = next;
+    if (this.isCurrent()) this.callbacks.onReady?.(next);
+  }
+
   public async start(): Promise<void> {
     const opSession = getDemoRoleSession("operator");
     if (!opSession) {
@@ -196,6 +208,8 @@ export class DemoLiveAdapter {
     }
 
     this.generation = opSession.generation;
+    this.actionReady = false;
+    this.callbacks.onReady?.(false);
     const connection = await verifyDemoBackend(this.abort.signal);
     if (!this.isCurrent()) return;
     await this.refreshRest(true);
@@ -209,12 +223,13 @@ export class DemoLiveAdapter {
         if (!this.isCurrent()) return;
         if (status === "open") return; // Wait for the server's authenticated station snapshot.
         this.socketStatus = status;
+        this.setActionReady(false);
         if (status === "unauthorized" || status === "forbidden") {
           clearDemoRoleIfCurrent("operator", opSession.generation);
           this.callbacks.onError("Phiên Operator đã hết hạn hoặc không hợp lệ — đã ngắt trạng thái LIVE.");
         }
         this.callbacks.onStatus(status, detail);
-        if (this.isCurrent()) this.emitCurrent();
+        if (this.isCurrent() && this.overview) this.emitCurrent();
       },
       onReconnect: () => {
         void this.refreshRest();
@@ -222,14 +237,27 @@ export class DemoLiveAdapter {
       onMessage: (msg: WsMessage) => {
         if (!this.isCurrent()) return;
         if (msg.type === "station_snapshot") {
-          this.updateOverview(msg.payload);
-          const previous = this.socketStatus;
-          this.socketStatus = "open";
-          if (this.emitCurrent()) this.callbacks.onStatus("open");
-          else this.socketStatus = previous;
+          const ts = msg.payload?.state ? Date.parse(msg.payload.state.timestamp) : NaN;
+          if (!Number.isFinite(ts)) {
+            this.handleInvalidWsSnapshot("Snapshot LIVE từ WebSocket không hợp lệ.");
+            return;
+          }
+          if (this.isStaleOverview(msg.payload)) return;
+          const result = this.validateAndEmit(msg.payload, this.bookings, this.events, "open");
+          if (result.ok) {
+            this.callbacks.onStatus("open");
+            this.setActionReady(true);
+          } else {
+            this.handleInvalidWsSnapshot(result.error);
+          }
         } else if (msg.type === "event") {
-          this.events = [msg.payload, ...this.events].slice(0, 20);
-          this.emitCurrent();
+          const nextEvents = [msg.payload, ...this.events].slice(0, 20);
+          if (this.overview) {
+            const res = this.validateAndEmit(this.overview, this.bookings, nextEvents, this.socketStatus);
+            if (!res.ok) this.callbacks.onError(res.error);
+          } else {
+            this.events = nextEvents;
+          }
           void this.refreshRest();
         } else if (msg.type === "schedule_changed") {
           void this.refreshRest();
@@ -239,16 +267,28 @@ export class DemoLiveAdapter {
     this.socket.start();
   }
 
+  private handleInvalidWsSnapshot(message: string): void {
+    this.setActionReady(false);
+    if (this.socketStatus === "open") {
+      this.socketStatus = "reconnecting";
+      this.callbacks.onStatus("reconnecting", message);
+    }
+    if (this.isCurrent() && this.overview) {
+      this.emitCurrent();
+    }
+    if (this.isCurrent()) this.callbacks.onError(message);
+  }
+
   private isCurrent(): boolean {
     return !this.disposed && this.generation !== undefined && getDemoRoleSession("operator")?.generation === this.generation;
   }
 
-  private updateOverview(next: StationOverview): void {
+  private isStaleOverview(next: StationOverview): boolean {
     const previous = this.overview?.state;
     const current = next.state;
-    if (previous && (Date.parse(current.timestamp) < Date.parse(previous.timestamp) ||
-      (Date.parse(current.timestamp) === Date.parse(previous.timestamp) && current.schedule_version < previous.schedule_version))) return;
-    this.overview = next;
+    if (!previous) return false;
+    return Date.parse(current.timestamp) < Date.parse(previous.timestamp) ||
+      (Date.parse(current.timestamp) === Date.parse(previous.timestamp) && current.schedule_version < previous.schedule_version);
   }
 
   public async refreshRest(initial = false): Promise<void> {
@@ -264,13 +304,15 @@ export class DemoLiveAdapter {
         unwrap(client.GET("/api/v1/operator/events", { params: { query: { limit: 20 } }, signal })),
       ]);
       if (!this.isCurrent() || sequence !== this.restSequence) return;
-      if (this.overview === previous || Date.parse(station.state.timestamp) > Date.parse(this.overview?.state.timestamp ?? "")) {
-        this.updateOverview(station);
-      }
-      this.bookings = bookingList;
       const events = new Map([...eventList, ...this.events].map((event) => [event.event_id, event]));
-      this.events = [...events.values()].sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at)).slice(0, 20);
-      if (!this.emitCurrent() && initial) throw new Error("Snapshot LIVE ban đầu không hợp lệ.");
+      const mergedEvents = [...events.values()].sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at)).slice(0, 20);
+      const keepExisting = this.overview !== previous && this.isStaleOverview(station);
+      const candidate = keepExisting && this.overview ? this.overview : station;
+      const result = this.validateAndEmit(candidate, bookingList, mergedEvents, this.socketStatus);
+      if (!result.ok) {
+        if (initial) throw new Error(result.error);
+        this.callbacks.onError(result.error);
+      }
     } catch (err) {
       if (initial) throw err;
       if (!this.isCurrent() || sequence !== this.restSequence) return;
@@ -278,23 +320,42 @@ export class DemoLiveAdapter {
     }
   }
 
-  private emitCurrent(): boolean {
-    if (!this.overview || !this.isCurrent()) return false;
+  private validateAndEmit(
+    candidate: StationOverview,
+    bookings: readonly Booking[],
+    events: readonly StationEvent[],
+    status: SocketStatus,
+  ): { ok: true } | { ok: false; error: string } {
+    if (!this.isCurrent()) return { ok: false, error: "Phiên LIVE đã thay đổi." };
     try {
-      const { snapshot, layout } = mapLiveOverviewToSnapshot(this.overview, this.bookings, this.events, {
-        socketStatus: this.socketStatus,
+      const { snapshot, layout } = mapLiveOverviewToSnapshot(candidate, bookings, events, {
+        socketStatus: status,
       });
       const enriched = enrichFrameWithFacts(this.prevSnapshot, snapshot);
+      this.overview = candidate;
+      this.bookings = [...bookings];
+      this.events = [...events];
+      this.socketStatus = status;
       this.prevSnapshot = enriched;
-      this.callbacks.onSnapshot(enriched, layout, this.overview);
-      return true;
+      this.callbacks.onSnapshot(enriched, layout, candidate);
+      return { ok: true };
     } catch (err) {
-      this.callbacks.onError(err instanceof Error ? err.message : "Dữ liệu LIVE không khớp ánh xạ 3D.");
-      return false;
+      return { ok: false, error: err instanceof Error ? err.message : "Dữ liệu LIVE không khớp ánh xạ 3D." };
     }
   }
 
+  private emitCurrent(): boolean {
+    if (!this.overview || !this.isCurrent()) return false;
+    const res = this.validateAndEmit(this.overview, this.bookings, this.events, this.socketStatus);
+    if (!res.ok) {
+      this.callbacks.onError(res.error);
+      return false;
+    }
+    return true;
+  }
+
   public stop(): void {
+    this.actionReady = false;
     this.disposed = true;
     this.abort.abort();
     this.socket?.stop();

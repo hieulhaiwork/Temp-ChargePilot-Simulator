@@ -208,4 +208,154 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
     },
     15000,
   );
+
+  it(
+    "F1: blocks LIVE incident actions until validated WS station_snapshot, drops readiness on invalid/reconnect, and exits on Resident switch",
+    async () => {
+      setDemoRoleSession({
+        token: "op-f1-jwt",
+        role: "operator",
+        userId: "op-f1",
+        displayName: "Operator F1",
+      });
+
+      const canonicalStation = {
+        power_limit_kw: 106,
+        grid_input_kw: 10.5,
+        grid_input_limit_kw: 106,
+        at_risk_booking_ids: [],
+        state: {
+          timestamp: "2026-11-23T20:00:00+07:00",
+          schedule_version: 1,
+          queue: [],
+          connectors: [
+            { connector_id: "AC-01-1", zone: "AC", status: "charging", max_power_kw: 11, booking_id: "BK-1", power_kw: 10.5 },
+            { connector_id: "AC-02-1", zone: "AC", status: "idle", max_power_kw: 11, booking_id: null, power_kw: 0 },
+            { connector_id: "DC-01-1", zone: "DC", status: "idle", max_power_kw: 60, booking_id: null, power_kw: 0 },
+            { connector_id: "DC-01-2", zone: "DC", status: "idle", max_power_kw: 60, booking_id: null, power_kw: 0 },
+          ],
+          sessions: [{ booking_id: "BK-1", connector_id: "AC-01-1", delivered_grid_kwh: 1, target_energy_kwh: 10, status: "charging" }],
+        },
+      };
+
+      const sockets: {
+        sent: string[];
+        onopen: (() => void) | null;
+        onmessage: ((ev: { data: string }) => void) | null;
+        onclose: ((ev: { code: number; reason: string }) => void) | null;
+        onerror: (() => void) | null;
+        send: (data: string) => void;
+        close: ReturnType<typeof vi.fn>;
+      }[] = [];
+
+      class FakeWebSocket {
+        public sent: string[] = [];
+        public onopen: (() => void) | null = null;
+        public onmessage: ((ev: { data: string }) => void) | null = null;
+        public onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+        public onerror: (() => void) | null = null;
+        public close = vi.fn();
+        public send = (data: string) => {
+          this.sent.push(data);
+        };
+        constructor() {
+          sockets.push(this);
+        }
+      }
+      vi.stubGlobal("WebSocket", FakeWebSocket);
+
+      let incidentPosts = 0;
+      vi.stubGlobal(
+        "fetch",
+        stubStaticTraceFetch((url) => {
+          if (url.includes("/api/v1/operator/station")) return Response.json(canonicalStation);
+          if (url.includes("/api/v1/operator/bookings")) return Response.json([]);
+          if (url.includes("/api/v1/operator/events")) return Response.json([]);
+          if (url.includes("/api/v1/demo/incidents")) {
+            incidentPosts += 1;
+            return Response.json({ status: "accepted" }, { status: 202 });
+          }
+          return Response.json({ detail: "not found" }, { status: 404 });
+        }),
+      );
+
+      render(<DemoWorkspace />);
+      await screen.findByText("Biểu giá giả định", {}, { timeout: 5000 });
+
+      // Enter LIVE mode: REST succeeds immediately while WS handshake has not finished
+      fireEvent.click(screen.getByRole("button", { name: /📡 Kết nối Live/i }));
+      await screen.findByText("Sự cố trạm LIVE:", {}, { timeout: 5000 });
+      await screen.findByText(/Đang chờ snapshot WS đã xác thực/);
+      expect(sockets).toHaveLength(1);
+
+      const btnDrop40 = () => screen.getByRole("button", { name: /Giảm lưới 40 kW/i }) as HTMLButtonElement;
+      const btnRestore106 = () => screen.getByRole("button", { name: /Khôi phục 106 kW/i }) as HTMLButtonElement;
+      const btnFaultDc = () => screen.getByRole("button", { name: /Lỗi DC-01-2/i }) as HTMLButtonElement;
+      const btnRestoreDc = () => screen.getByRole("button", { name: /Khôi phục DC-01-2/i }) as HTMLButtonElement;
+
+      // All 4 buttons disabled while REST-only (delayed WS auth), clicking triggers 0 POSTs
+      for (const btn of [btnDrop40(), btnRestore106(), btnFaultDc(), btnRestoreDc()]) {
+        expect(btn.disabled).toBe(true);
+        fireEvent.click(btn);
+      }
+      expect(incidentPosts).toBe(0);
+
+      // Invalid WS snapshot leaves buttons disabled and emits error without POST
+      sockets[0].onopen?.();
+      sockets[0].onmessage?.({
+        data: JSON.stringify({
+          type: "station_snapshot",
+          payload: {
+            ...canonicalStation,
+            state: { ...canonicalStation.state, timestamp: "not-a-timestamp", schedule_version: 2 },
+          },
+        }),
+      });
+      await screen.findByRole("alert");
+      expect(btnDrop40().disabled).toBe(true);
+      expect(incidentPosts).toBe(0);
+
+      // Authenticated valid WS snapshot enables buttons; clicking sends POST /api/v1/demo/incidents
+      sockets[0].onmessage?.({
+        data: JSON.stringify({
+          type: "station_snapshot",
+          payload: {
+            ...canonicalStation,
+            state: { ...canonicalStation.state, timestamp: "2026-11-23T20:01:00+07:00", schedule_version: 2 },
+          },
+        }),
+      });
+      await waitFor(() => expect(btnDrop40().disabled).toBe(false));
+      expect(screen.queryByText(/Đang chờ snapshot WS đã xác thực/)).toBeNull();
+      fireEvent.click(btnDrop40());
+      await waitFor(() => expect(incidentPosts).toBe(1));
+
+      // Unexpected WS close disables actions again while keeping last valid display visible
+      sockets[0].onclose?.({ code: 1006, reason: "dropped" });
+      await waitFor(() => expect(btnDrop40().disabled).toBe(true));
+      expect(screen.getByText(/LIVE · Đang kết nối lại WS/)).toBeTruthy();
+      fireEvent.click(btnDrop40());
+      expect(incidentPosts).toBe(1);
+
+      // Reconnect timer creates sockets[1]; fresh valid WS snapshot re-enables actions
+      await waitFor(() => expect(sockets).toHaveLength(2), { timeout: 2500 });
+      sockets[1].onopen?.();
+      sockets[1].onmessage?.({
+        data: JSON.stringify({
+          type: "station_snapshot",
+          payload: {
+            ...canonicalStation,
+            state: { ...canonicalStation.state, timestamp: "2026-11-23T20:02:00+07:00", schedule_version: 3 },
+          },
+        }),
+      });
+      await waitFor(() => expect(btnDrop40().disabled).toBe(false));
+
+      // Switching to Resident exits LIVE immediately, closes active socket, and hides LIVE incident bar
+      fireEvent.click(screen.getByRole("button", { name: /1\. Cư dân/i }));
+      await waitFor(() => expect(screen.queryByText("Sự cố trạm LIVE:")).toBeNull());
+      expect(sockets[1].close).toHaveBeenCalled();
+    },
+    15000,
+  );
 });

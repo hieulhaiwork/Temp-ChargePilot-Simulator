@@ -55,6 +55,126 @@ describe("Demo ReplayAdapter (G2/G3)", () => {
     }
   });
 
+  it("rejects all six F2 review trace/source/KPI/fault/violation/default-hero invariants while allowing valid hard violation", async () => {
+    const evening = (await decodeTraceResponse(
+      new Response(new Uint8Array(readTraceFile("hybrid_evening.battle.json.gz"))),
+    )) as BattleComparisonBundle;
+    const powerDrop = (await decodeTraceResponse(
+      new Response(new Uint8Array(readTraceFile("hybrid_power_drop.battle.json.gz"))),
+    )) as BattleComparisonBundle;
+
+    // 1. Fake LIVE sourceLabel while sourceKind=replay
+    const badLabel = structuredClone(evening) as Mutable<BattleComparisonBundle>;
+    badLabel.right.frames[0].sourceLabel = "LIVE · Trạm thật";
+    expect(() => validateBattleBundle(badLabel, { source: "replay", scenarioId: "hybrid_evening" })).toThrow(
+      TraceValidationError,
+    );
+
+    // 2. Hero deadlineIso mutated away from top-level hero deadline_minute
+    const badDeadline = structuredClone(evening) as Mutable<BattleComparisonBundle>;
+    const heroAt480 = badDeadline.right.frames[480].vehicles.find((v) => v.isHero);
+    expect(heroAt480).toBeTruthy();
+    heroAt480!.deadlineIso = "2026-11-24T09:00:00+07:00";
+    expect(() => validateBattleBundle(badDeadline)).toThrow(/Hero/);
+
+    // 3. peakLoadKw tampered far above non-final frame gridOutputKw max
+    const badPeak = structuredClone(evening) as Mutable<BattleComparisonBundle>;
+    badPeak.right.finalKpis.peakLoadKw = 123456;
+    expect(() => validateBattleBundle(badPeak)).toThrow(/KPI/);
+
+    // 4. Faulted bay DC-01-2 switched to idle inside fault window 480..599
+    const badFaultWindow = structuredClone(powerDrop) as Mutable<BattleComparisonBundle>;
+    const bay500 = badFaultWindow.right.frames[500].bays.find((b) => b.connectorId === "DC-01-2");
+    expect(bay500?.status).toBe("fault");
+    bay500!.status = "idle";
+    expect(() => validateBattleBundle(badFaultWindow)).toThrow(/lỗi của cổng DC-01-2/);
+
+    // 5. Fabricated or contradictory hard_limit_violated vs legitimate non-zero hard violation
+    const badViolationAtZero = structuredClone(evening) as Mutable<BattleComparisonBundle>;
+    badViolationAtZero.right.frames[0].events.push({
+      eventId: "hard-0",
+      type: "hard_limit_violated",
+      occurredAtIso: badViolationAtZero.right.frames[0].stationNowIso,
+      connectorId: null,
+      bookingId: null,
+      newPowerLimitKw: null,
+      detail: "Fake frame 0 hard violation",
+      violationKinds: ["aggregate_power"],
+      violationBookingIds: [],
+    });
+    expect(() => validateBattleBundle(badViolationAtZero)).toThrow(TraceValidationError);
+
+    const badZeroCounterWithEvent = structuredClone(evening) as Mutable<BattleComparisonBundle>;
+    badZeroCounterWithEvent.right.frames[10].events.push({
+      eventId: "hard-10",
+      type: "hard_limit_violated",
+      occurredAtIso: badZeroCounterWithEvent.right.frames[10].stationNowIso,
+      connectorId: null,
+      bookingId: null,
+      newPowerLimitKw: null,
+      detail: "Contradictory KPI 0",
+      violationKinds: ["aggregate_power"],
+      violationBookingIds: [],
+    });
+    expect(() => validateBattleBundle(badZeroCounterWithEvent)).toThrow(TraceValidationError);
+
+    const badEmptyKinds = structuredClone(evening) as Mutable<BattleComparisonBundle>;
+    badEmptyKinds.right.finalKpis.appliedConstraintViolations = 1;
+    badEmptyKinds.right.frames[10].events.push({
+      eventId: "hard-empty-kinds",
+      type: "hard_limit_violated",
+      occurredAtIso: badEmptyKinds.right.frames[10].stationNowIso,
+      connectorId: null,
+      bookingId: null,
+      newPowerLimitKw: null,
+      detail: "Missing kinds",
+      violationKinds: [],
+      violationBookingIds: [],
+    });
+    expect(() => validateBattleBundle(badEmptyKinds)).toThrow(TraceValidationError);
+
+    // Valid synthetic hard violation with authentic counter + evidence PASSES (does not force zero)
+    const validNonZeroViolation = structuredClone(evening) as Mutable<BattleComparisonBundle>;
+    validNonZeroViolation.right.finalKpis.appliedConstraintViolations = 1;
+    validNonZeroViolation.right.frames[10].events.push({
+      eventId: "hard-valid-10",
+      type: "hard_limit_violated",
+      occurredAtIso: validNonZeroViolation.right.frames[10].stationNowIso,
+      connectorId: null,
+      bookingId: null,
+      newPowerLimitKw: null,
+      detail: "Vi phạm trần cứng sau khi áp (aggregate_power)",
+      violationKinds: ["aggregate_power"],
+      violationBookingIds: [],
+    });
+    expect(() => validateBattleBundle(validNonZeroViolation)).not.toThrow();
+
+    // 6. Recomputed bundle without hero_override silently replacing default Hero name/metadata
+    const tamperedDefaultHero = structuredClone(evening) as Mutable<BattleComparisonBundle>;
+    const specNoOverride: DemoReplaySpecDto = {
+      scenario_id: "hybrid_evening",
+      seed: 42,
+      revision: 1,
+      incidents: null,
+      urgent_minutes: [],
+      hero_override: null,
+    };
+    tamperedDefaultHero.revision = 1;
+    tamperedDefaultHero.hero = { ...tamperedDefaultHero.hero, display_name: "Fake Hero Override" };
+    for (const side of [tamperedDefaultHero.left, tamperedDefaultHero.right]) {
+      for (const frame of side.frames) {
+        frame.sourceKind = "recomputed_replay";
+        frame.sourceLabel = "Replay tính lại";
+        for (const v of frame.vehicles) {
+          if (v.isHero) v.displayName = "Fake Hero Override";
+        }
+      }
+    }
+    expect(() =>
+      validateBattleBundle(tamperedDefaultHero, { source: "recomputed_replay", spec: specNoOverride }),
+    ).toThrow(TraceValidationError);
+  });
+
   it("rejects a mismatched replay identity and preserves a newer Operator login on stale 401", async () => {
     const raw = await decodeTraceResponse(new Response(new Uint8Array(readTraceFile("hybrid_evening.battle.json.gz")))) as Mutable<BattleComparisonBundle>;
     const spec: DemoReplaySpecDto = { scenario_id: "hybrid_evening", revision: 4, seed: 42, urgent_minutes: [], incidents: null };

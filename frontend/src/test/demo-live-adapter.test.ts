@@ -358,4 +358,104 @@ describe("Demo LiveAdapter (G5)", () => {
 
     adapter.stop();
   });
+
+  it("gates actionReady strictly on validated fresh WS station_snapshot and clears readiness on stale, invalid, or reconnect", async () => {
+    setDemoRoleSession({
+      token: "op-live-ready-jwt",
+      role: "operator",
+      userId: "op-ready",
+      displayName: "Operator Ready",
+    });
+    const initial = makeCanonicalOverview();
+    const stale = makeCanonicalOverview({
+      grid_input_limit_kw: 55,
+      state: { ...initial.state, timestamp: "2026-11-23T19:59:00+07:00" },
+    });
+    const freshValid = makeCanonicalOverview({
+      grid_input_limit_kw: 88,
+      state: { ...initial.state, timestamp: "2026-11-23T20:01:00+07:00", schedule_version: 8 },
+    });
+    const invalidNewer = makeCanonicalOverview({
+      grid_input_limit_kw: 44,
+      state: {
+        ...freshValid.state,
+        timestamp: "2026-11-23T20:02:00+07:00",
+        connectors: [
+          { ...freshValid.state.connectors[0], connector_id: "BAD-PORT" },
+          ...freshValid.state.connectors.slice(1),
+        ],
+      },
+    });
+    const reconnectFresh = makeCanonicalOverview({
+      grid_input_limit_kw: 106,
+      state: { ...initial.state, timestamp: "2026-11-23T20:03:00+07:00", schedule_version: 9 },
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : input.toString();
+        if (url.endsWith("/api/v1/demo/capability")) {
+          return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "CANONICAL" });
+        }
+        if (url.includes("/api/v1/operator/station")) return Response.json(initial);
+        return Response.json([]);
+      }),
+    );
+
+    const { created, createSocket } = fakeSocketFactory();
+    const readyEvents: boolean[] = [];
+    const statuses: string[] = [];
+    const errors: string[] = [];
+    const snapshots: ReturnType<typeof mapLiveOverviewToSnapshot>["snapshot"][] = [];
+
+    const adapter = new DemoLiveAdapter(
+      {
+        onSnapshot: (snap) => snapshots.push(snap),
+        onStatus: (status) => statuses.push(status),
+        onReady: (ready) => readyEvents.push(ready),
+        onError: (msg) => errors.push(msg),
+      },
+      createSocket,
+    );
+
+    await adapter.start();
+    // Initial REST emits display snapshot, but actionReady MUST stay false before authenticated WS snapshot
+    expect(snapshots).toHaveLength(2);
+    expect(adapter.isActionReady).toBe(false);
+    expect(readyEvents).toEqual([false]);
+    expect(statuses).not.toContain("open");
+
+    created[0].onopen?.();
+    expect(adapter.isActionReady).toBe(false);
+
+    // Stale WS snapshot (timestamp earlier than REST) is ignored and must not open readiness
+    created[0].onmessage?.({ data: JSON.stringify({ type: "station_snapshot", payload: stale }) });
+    expect(adapter.isActionReady).toBe(false);
+    expect(statuses).not.toContain("open");
+
+    // Valid fresh WS snapshot enables actionReady
+    created[0].onmessage?.({ data: JSON.stringify({ type: "station_snapshot", payload: freshValid }) });
+    expect(adapter.isActionReady).toBe(true);
+    expect(readyEvents.at(-1)).toBe(true);
+    expect(snapshots.at(-1)?.gridInputLimitKw).toBe(88);
+
+    // Invalid newer WS snapshot must NOT overwrite internal valid overview and MUST drop actionReady
+    created[0].onmessage?.({ data: JSON.stringify({ type: "station_snapshot", payload: invalidNewer }) });
+    expect(adapter.isActionReady).toBe(false);
+    expect(readyEvents.at(-1)).toBe(false);
+    expect(errors.at(-1)).toContain("BAD-PORT");
+    // Display falls back to last valid overview (88 kW) with non-open label
+    expect(snapshots.at(-1)?.gridInputLimitKw).toBe(88);
+    expect(snapshots.at(-1)?.sourceLabel).toContain("Đang kết nối lại WS");
+
+    // Re-authenticating with a fresh valid snapshot restores readiness; subsequent WS drop clears it
+    created[0].onmessage?.({ data: JSON.stringify({ type: "station_snapshot", payload: reconnectFresh }) });
+    expect(adapter.isActionReady).toBe(true);
+    created[0].onclose?.({ code: 1006, reason: "network drop" });
+    expect(adapter.isActionReady).toBe(false);
+    expect(snapshots.at(-1)?.sourceLabel).toContain("Đang kết nối lại WS");
+
+    adapter.stop();
+  });
 });

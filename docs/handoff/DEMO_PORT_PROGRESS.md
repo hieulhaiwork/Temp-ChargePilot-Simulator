@@ -129,3 +129,65 @@ G2 thêm observer tùy chọn ở runner và collector replay. Khi có observer,
 - **P0-C** Áp dụng spec và bundle trong cùng state sau thành công, giữ riêng clone đang chọn và ràng buộc dữ liệu cá nhân theo generation Cư dân. Mapping giữ mode, SOC, hạn, vùng và consent. Cửa sổ clone hoặc lịch xe gấp không biểu diễn được trả lỗi rõ.
 - **P1** Live adapter bỏ dữ liệu SOC/model giả định khi chưa có metadata, phân biệt SOC ước tính, ràng buộc REST/WS theo generation, chờ snapshot sau xác thực WS và chặn kết quả REST cũ. UI giữ story mẫu và timeline trong chế độ replay.
 - Đang chạy test hội tụ, tái xuất trace và schema. Chưa kết luận PASS hoặc nghiệm thu.
+
+
+### F1 + F2 Closure — Gemini (2026-12-02)
+
+- **Trạng thái:** **PASS** (F1 Live action readiness + F2 6 bất biến Trace Validator + kiểm thử đỏ/xanh)
+- **Thay đổi:**
+  - `frontend/src/lib/demo/liveAdapter.ts`: thêm `onReady` & `isActionReady`, tách snapshot hiển thị REST khỏi trạng thái sẵn sàng điều khiển LIVE; xác thực `mapLiveOverviewToSnapshot` trước khi commit `this.overview`/`this.socketStatus` (`validateAndEmit`, `isStaleOverview`), đặt lại `actionReady=false` khi khởi tạo/stale/invalid snapshot/reconnect/dispose/4401.
+  - `frontend/src/components/demo/DemoWorkspace.tsx`: thay `liveSnapshot`/`liveGeneration` bằng state nguyên tử theo `{ attemptId, generation, snapshot, layout, socketStatus, actionReady }`; tách `displayLiveSnapshot` và `liveActionReady` (chỉ bật khi cùng `attemptId`+`generation`, `actionReady && socketStatus === "open" && snapshot !== null`), khóa cả 4 nút sự cố & `handleLiveIncident` cho tới khi nhận WS `station_snapshot` hợp lệ đã xác thực, `handleExitLive` ngắt/dọn sạch khi rời LIVE hoặc đổi sang Resident.
+  - `frontend/src/lib/demo/replayAdapter.ts`: bổ sung 6 bất biến §4 F2: (1) `sourceLabel` khớp chính xác `EXPECTED_SOURCE_LABEL[sourceKind]`; (2) Hero `deadlineIso`, `minute >= arrival_minute` và tính duy nhất `demo-hero` trên mọi frame; (3) `finalKpis.peakLoadKw` khớp max `gridOutputKw` các frame `< 1440` trong dung sai làm tròn `3` chữ số (`0.000501`); (4) trạng thái `fault` của từng cổng khớp đúng cửa sổ `connector_fault` → `connector_restored`; (5) `hard_limit_violated` phải kèm `minute >= 1`, `detail` không rỗng, `violationKinds` hợp lệ và nhất quán với `appliedConstraintViolations` (không ép về `0` khi có sự cố thật); (6) kiểm tra default Hero theo spec S9 chuẩn (`DEFAULT_DEMO_HERO`) khi không truyền `hero_override`.
+  - `frontend/src/test/demo-live-adapter.test.ts`, `frontend/src/test/demo-page-ui.test.tsx`, `frontend/src/test/demo-replay-adapter.test.ts`: thêm ca test delayed WS, stale/invalid WS snapshot, reconnect drop & recover, Resident exit, cả 6 biến thể lỗi F2 và ca `hard_limit_violated` hợp lệ.
+- **Kiểm chứng:** `cd frontend && npm run lint && npm run typecheck && npx vitest run src/test/demo-live-adapter.test.ts src/test/demo-replay-adapter.test.ts src/test/demo-page-ui.test.tsx src/test/demo-role-auth-isolation.test.tsx src/test/chat-resume.test.tsx src/test/negotiation-card.test.tsx src/test/copilot.test.tsx` → **PASS** (`7` file test, **39 passed**, 0 failed; ESLint `0` warning).
+- **Bước tiếp theo:** F3 — mở rộng `tests/test_api/test_demo_e2e_isolated.py` phủ `/demo/{capability,login,incidents}` và các bất biến replay thật, đối chiếu Python `run_demo_battle` → TypeScript `validateBattleBundle`, chạy full regression suite (gồm `src/simulator/tests`, `tests/test_architecture.py` trên bản sao sạch, `make check-all`, `make web-check`), smoke browser `/demo`, cập nhật runbook và diff audit cuối.
+
+
+### F3 Checkpoint — Focused Backend, Cross-Stack & AI Regressions — Gemini (2026-12-02)
+
+- **Trạng thái:** **PASS** (đang chuẩn bị chạy full regression `make web-check` + clean-copy `tests` & `src/simulator/tests`).
+- **Mở rộng E2E (`tests/test_api/test_demo_e2e_isolated.py`):**
+  - Phủ `GET /api/v1/demo/capability` (`Cache-Control: no-store`), `POST /api/v1/demo/login` cho cả Resident & Operator, `POST /api/v1/demo/incidents` (chặn Resident `403`, chặn `260 kW` `422`, Operator `202` phát `power_limit_changed=40 kW` qua `/api/v1/ws/operator`), và các trường `urgentMinutes`, `hero.mode`, `sourceLabel="Replay tính lại"`, `hero.deadlineIso`, `peakLoadKw` trên phản hồi `/api/v1/demo/replay` thật.
+- **Kiểm chứng:**
+  - `.simulator/bin/python -m ruff check src/ tests/ scripts/export_demo_traces.py` & `ruff format --check` (`275` files) → **PASS**.
+  - `.simulator/bin/python -m pytest tests/test_api/test_demo_capability.py tests/test_api/test_demo_replay_api.py tests/test_api/test_demo_e2e_isolated.py tests/test_services/test_trace_observer.py tests/test_services/test_demo_trace_service.py tests/test_api/test_openapi_snapshot.py -q` → **PASS** (**18 passed in 34.59s**).
+  - `.simulator/bin/python -m pytest tests/test_services/test_ai1_g3_negotiation_nl.py tests/test_services/test_ai1_g2_lifecycle.py tests/test_services/test_ai1_negotiation.py tests/test_services/test_what_if.py tests/test_api/test_copilot.py tests/test_api/test_unified_copilot.py tests/test_api/test_flows.py -q` → **PASS** (**245 passed in 121.42s**).
+  - `.simulator/bin/python -m pytest src/simulator/tests -q` → **PASS** (**180 passed in 8.18s**).
+  - `make openapi-check PYTHON=.simulator/bin/python` → **PASS**; `make docs-check PYTHON=.simulator/bin/python` → **PASS** (`50` md, `131` internal links); `make eval-agent PYTHON=.simulator/bin/python` → **PASS** (`55` samples).
+  - Cross-stack Python `run_demo_battle` (cả `hybrid_power_drop` seed 43 default Hero lẫn `hybrid_evening` seed 42 clone `BK-CROSS-1` `walk_in` + `urgent_minutes=[450]` + 4 sự cố) → TypeScript `validateBattleBundle` qua Vite SSR module → **PASS** (`CROSS_STACK_PASS`, 9 cổng, `139.038 kW` / `141.644 kW`, `1.051.422 ₫`).
+- **Bước tiếp theo:** Chạy full `make web-check` (lint, typecheck, Vitest full, `next build`), full `pytest tests src/simulator/tests -q` trên clean `/tmp` copy (gồm `tests/test_architecture.py`), smoke trình duyệt + kiểm tra stack isolated runbook, audit diff và tổng kết cuối.
+
+
+### F3 Final Convergence & Audit — Gemini (2026-12-02)
+
+- **Trạng thái tổng thể:** **PASS (mọi check tự động Backend / Frontend / Cross-stack / Full Regression); Browser WebGL & Intel UHD 620 FPS & Live LLM key `NOT_RUN` theo giới hạn môi trường.**
+- **Verdict:** **`PARTIAL / READY_FOR_LOCAL_DEMO_ONLY`**
+  - Candidate đã hoàn chỉnh F1 (Live action readiness tách hiển thị vs quyền bấm/gửi sự cố theo WS snapshot đã xác thực + generation), F2 (đủ 6 bất biến Trace Validator + ca `hard_limit_violated` hợp lệ), và F3 (full regression Python + Simulator + Architecture, full `make web-check`, runbook HTTP smoke trên SQLite cô lập).
+  - Chưa đủ điều kiện gắn nhãn `READY_FOR_INDEPENDENT_REVIEW` toàn phần chỉ vì máy chạy phiên này thiếu phiên Chrome remote debugging (`ENOENT /home/lehieu/.config/google-chrome/DevToolsActivePort`), GPU Intel UHD 620 vật lý và API key LLM thật — xem danh sách check còn lại cho Tech Lead / Independent Reviewer bên dưới.
+
+#### Bảng trạng thái Gate (G0–G5 + F1–F3)
+
+| Hạng mục | Trạng thái | Bằng chứng thực tế sau Fix2 (F1–F3) |
+|---|---|---|
+| G0 Baseline & Protected Audit | PASS | Branch `demo-3d-integration`, `HEAD == BASE = 4d57836933626d812ace5598215519022751f953`; `git diff --exit-code` trên `.github`, `config`, `src/{optimizer,guard,simulator,services/copilot,llm_chat}`, `prompts`, `migrations` rỗng (`0` diff); `git ls-files -- demo-integration/` rỗng; không xóa file nào (`git diff --diff-filter=D` rỗng). |
+| G1 Engine 3D | PARTIAL | `StationScene3D`, `DualCanvasRenderer`, `demo-scene.test.ts` PASS và build Next.js 16.4.6 PASS (`18/18` routes); browser WebGL thật & FPS Intel UHD 620 (`≥30` Battle / `≥45` Single) **NOT_RUN**. |
+| G2 Trace Python & OpenAPI | PASS | `workingTreeFingerprint=194b1111c9e6e9c841a27feda3d60fdc3fc4e2753b78fab22e159ed77321df99`; `hybrid_evening.battle.json.gz` (`sha256=f0a7848043404b70d4f2220de069d4e780e439727b66e3fd5687e99f4e22cbdd`, `B0: 1.018.933 đ / 62,5%`, `M3a: 955.040 đ (-6,27%) / 62,5%`, Hero phút 1109 đạt `57,9759%` vs `85%`); `hybrid_power_drop.battle.json.gz` (`sha256=1472ed629f169e9df96afa5fad60b34404120377b5b80d5150c8aa5a434bc607`, `B0: 993.037 đ / 62,5%`, `M3a: 953.803 đ (-3,95%) / 56,25%`, `4/4` sự cố, `skipped=0`). `make openapi-check` PASS. |
+| G3 + F2 Replay & Validator | PASS | `replayAdapter.ts` khóa đủ 6 bất biến F2 (`sourceLabel`, Hero `deadlineIso`/uniqueness/`arrival_minute`, `peakLoadKw`, `fault` window, `hard_limit_violated` evidence vs non-zero counter, `DEFAULT_DEMO_HERO`); cross-stack Python `run_demo_battle` → TypeScript `validateBattleBundle` PASS (`CROSS_STACK_PASS`). |
+| G4 Resident & Dual Auth | PASS | Dual-role RAM store theo `generation`, boundary DI giữ nguyên mặc định sản phẩm; `demo-role-auth-isolation`, `chat-resume`, `negotiation-card`, `copilot`, E2E AI-1 HITL → clone vào S9 giữ `source_booking_id` & `mode="walk_in"` PASS. |
+| G5 + F1 Live & E2E | PASS (code + HTTP/WS/mock-LLM) / PARTIAL (browser/live-LLM) | `liveAdapter.ts` + `DemoWorkspace.tsx` khóa 4 nút & handler LIVE theo `liveActionReady` (WS auth snapshot hợp lệ mới mở; stale/invalid/reconnect/exit khóa lại); runbook HTTP smoke SQLite tạm + `uvicorn` (`capability`, `login`, `incidents 403/202`, `replay 200 no-store`) PASS; live LLM key & Chrome WebGL **NOT_RUN**. |
+
+#### Bằng chứng lệnh kiểm thử cuối
+
+- `make web-check` (`eslint && next typegen && tsc --noEmit && vitest run && next build`): **PASS** (**25/25** file test, **101 passed**, 0 failed; Turbopack build `18/18` routes).
+- Clean clone full Python suite (`/tmp/p019-demo-verify`, gồm `tests/test_architecture.py` và toàn bộ `tests` + `src/simulator/tests`, không có thư mục ignored `src/simulator/claude_rd/`): **PASS** (**1.281 passed, 8 skipped** in `278.49s`, `0` failed; `8 skipped` khớp baseline G0).
+- Focused Demo/Backend/API suite (`test_demo_capability.py`, `test_demo_replay_api.py`, `test_demo_e2e_isolated.py`, `test_trace_observer.py`, `test_demo_trace_service.py`, `test_openapi_snapshot.py`): **PASS** (**18 passed in 34.59s**).
+- Focused AI-1 V4 / AI-4 / WHAT-IF / API Flows (`test_ai1_g3_negotiation_nl.py`, `test_ai1_g2_lifecycle.py`, `test_ai1_negotiation.py`, `test_what_if.py`, `test_copilot.py`, `test_unified_copilot.py`, `test_flows.py`): **PASS** (**245 passed in 121.42s**).
+- Simulator suite (`pytest src/simulator/tests -q`): **PASS** (**180 passed in 8.18s**).
+- `.simulator/bin/python -m ruff check src/ tests/ scripts/export_demo_traces.py` & `ruff format --check`: **PASS** (`275` files).
+- `make openapi-check`, `make docs-check` (`50` md, `131` links), `make eval-agent` (`55` samples): **PASS**.
+- Runbook isolated backend smoke (`/tmp/chargepilot-demo-smoke.*`, SQLite tạm + `alembic upgrade head` + `uvicorn` `127.0.0.1:8011`): **PASS** (`capability`, `demo/login`, `demo/incidents 403/202`, `demo/replay 200 no-store`), đã tắt server & xóa thư mục tạm.
+- Browser smoke (`http://127.0.0.1:3001/demo` qua `browser` subagent trên `next start`): **BLOCKED / NOT_RUN** (`ENOENT /home/lehieu/.config/google-chrome/DevToolsActivePort`); đã tắt server cổng 3001.
+
+#### Hạng mục còn lại cho Tech Lead / Independent Reviewer
+1. Mở Chrome có WebGL / thiết bị Intel UHD 620 chạy `docs/handoff/DEMO_INTEGRATION_TEST_RUNBOOK.md` để đo FPS thật (`≥30` Battle / `≥45` Single), 10 vòng `Đặt lại phát`, `pick`/`resize` và Presentation Mode trên trình duyệt thật.
+2. Cấu hình biến môi trường LLM provider hợp lệ cục bộ (ngoài Git) để chạy live LLM smoke cho AI-1 V4 booking/HITL và AI-4 WHY/WHAT-IF/HOW-TO trên backend demo cô lập.
