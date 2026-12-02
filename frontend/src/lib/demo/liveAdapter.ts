@@ -242,7 +242,10 @@ export class DemoLiveAdapter {
             this.handleInvalidWsSnapshot("Snapshot LIVE từ WebSocket không hợp lệ.");
             return;
           }
-          if (this.isStaleOverview(msg.payload)) return;
+          if (this.isStaleOverview(msg.payload)) {
+            this.handleInvalidWsSnapshot("Snapshot LIVE từ WebSocket cũ hơn trạng thái hiện tại.");
+            return;
+          }
           const result = this.validateAndEmit(msg.payload, this.bookings, this.events, "open");
           if (result.ok) {
             this.callbacks.onStatus("open");
@@ -294,7 +297,6 @@ export class DemoLiveAdapter {
   public async refreshRest(initial = false): Promise<void> {
     if (!this.isCurrent()) return;
     const sequence = ++this.restSequence;
-    const previous = this.overview;
     const signal = this.abort.signal;
     const client = getDemoApiClient("operator");
     try {
@@ -306,8 +308,7 @@ export class DemoLiveAdapter {
       if (!this.isCurrent() || sequence !== this.restSequence) return;
       const events = new Map([...eventList, ...this.events].map((event) => [event.event_id, event]));
       const mergedEvents = [...events.values()].sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at)).slice(0, 20);
-      const keepExisting = this.overview !== previous && this.isStaleOverview(station);
-      const candidate = keepExisting && this.overview ? this.overview : station;
+      const candidate = this.overview && this.isStaleOverview(station) ? this.overview : station;
       const result = this.validateAndEmit(candidate, bookingList, mergedEvents, this.socketStatus);
       if (!result.ok) {
         if (initial) throw new Error(result.error);

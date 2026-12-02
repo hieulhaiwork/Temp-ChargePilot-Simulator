@@ -330,6 +330,46 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
       fireEvent.click(btnDrop40());
       await waitFor(() => expect(incidentPosts).toBe(1));
 
+      // R1: Stale WS snapshot (same timestamp, lower schedule_version) after ready disables ALL 4 buttons and blocks POST
+      sockets[0].onmessage?.({
+        data: JSON.stringify({
+          type: "station_snapshot",
+          payload: {
+            ...canonicalStation,
+            grid_input_limit_kw: 50,
+            state: { ...canonicalStation.state, timestamp: "2026-11-23T20:01:00+07:00", schedule_version: 1 },
+          },
+        }),
+      });
+      await waitFor(() => {
+        for (const btn of [btnDrop40(), btnRestore106(), btnFaultDc(), btnRestoreDc()]) {
+          expect(btn.disabled).toBe(true);
+        }
+      });
+      expect(screen.getByText(/LIVE · Đang kết nối lại WS/)).toBeTruthy();
+      expect(screen.getByText(/\/ 106 kW/)).toBeTruthy();
+      expect(screen.queryByText(/\/ 50 kW/)).toBeNull();
+      for (const btn of [btnDrop40(), btnRestore106(), btnFaultDc(), btnRestoreDc()]) {
+        fireEvent.click(btn);
+      }
+      expect(incidentPosts).toBe(1);
+
+      // Fresh valid WS snapshot restores all 4 incident buttons
+      sockets[0].onmessage?.({
+        data: JSON.stringify({
+          type: "station_snapshot",
+          payload: {
+            ...canonicalStation,
+            state: { ...canonicalStation.state, timestamp: "2026-11-23T20:01:30+07:00", schedule_version: 3 },
+          },
+        }),
+      });
+      await waitFor(() => {
+        for (const btn of [btnDrop40(), btnRestore106(), btnFaultDc(), btnRestoreDc()]) {
+          expect(btn.disabled).toBe(false);
+        }
+      });
+
       // Unexpected WS close disables actions again while keeping last valid display visible
       sockets[0].onclose?.({ code: 1006, reason: "dropped" });
       await waitFor(() => expect(btnDrop40().disabled).toBe(true));

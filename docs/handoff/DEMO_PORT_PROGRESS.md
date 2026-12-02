@@ -191,3 +191,18 @@ G2 thêm observer tùy chọn ở runner và collector replay. Khi có observer,
 #### Hạng mục còn lại cho Tech Lead / Independent Reviewer
 1. Mở Chrome có WebGL / thiết bị Intel UHD 620 chạy `docs/handoff/DEMO_INTEGRATION_TEST_RUNBOOK.md` để đo FPS thật (`≥30` Battle / `≥45` Single), 10 vòng `Đặt lại phát`, `pick`/`resize` và Presentation Mode trên trình duyệt thật.
 2. Cấu hình biến môi trường LLM provider hợp lệ cục bộ (ngoài Git) để chạy live LLM smoke cho AI-1 V4 booking/HITL và AI-4 WHY/WHAT-IF/HOW-TO trên backend demo cô lập.
+
+
+### Fix4 (R1 + R2) — Stale WS Readiness & Stale REST Rollback Guard — Gemini (2026-12-02)
+
+- **Phạm vi:** Chỉ sửa `frontend/src/lib/demo/liveAdapter.ts` và bổ sung regression tests trong `frontend/src/test/demo-live-adapter.test.ts` & `frontend/src/test/demo-page-ui.test.tsx` (không chạm AI-1, AI-4, Optimizer, Guard, Simulator, shared auth/WS client, schema, gzip artifacts hay `.github/`).
+- **Thay đổi:**
+  - **R1 (`frontend/src/lib/demo/liveAdapter.ts`):** Trong nhánh `station_snapshot`, khi `this.isStaleOverview(msg.payload)` đúng, gọi `this.handleInvalidWsSnapshot("Snapshot LIVE từ WebSocket cũ hơn trạng thái hiện tại.")` trước khi `return` — hạ `actionReady=false`, chuyển trạng thái khỏi `"open"`, giữ nguyên last valid `this.overview` để hiển thị và báo lỗi.
+  - **R2 (`frontend/src/lib/demo/liveAdapter.ts`):** Trong `refreshRest`, bỏ biến `previous` và luôn kiểm `const candidate = this.overview && this.isStaleOverview(station) ? this.overview : station;` để REST cũ không thể ghi lùi snapshot WS mới kể cả khi `this.overview` không đổi trong lúc request đang chạy.
+  - **Regression tests:**
+    - `frontend/src/test/demo-live-adapter.test.ts`: thêm ca test WS fresh → WS stale (timestamp cũ hơn và cùng timestamp nhưng `schedule_version` thấp hơn) khi `actionReady=true` → hạ readiness, giữ snapshot hiển thị hợp lệ gần nhất → WS fresh tiếp theo khôi phục readiness → `refreshRest()` trả REST cũ (timestamp cũ hoặc cùng timestamp version thấp hơn) không ghi lùi snapshot mới.
+    - `frontend/src/test/demo-page-ui.test.tsx`: mở rộng ca F1 kiểm tra WS stale sau khi ready khóa cả 4 nút sự cố LIVE, chặn mọi POST `/api/v1/demo/incidents`, giữ HUD `106 kW` không lùi về `50 kW`, và WS fresh tiếp theo mở khóa lại cả 4 nút.
+- **Kiểm chứng:**
+  - `cd frontend && npx vitest run src/test/demo-live-adapter.test.ts src/test/demo-page-ui.test.tsx` → **PASS** (**2/2** files, **11 passed** in `3.99s`).
+  - `make web-check` (`eslint`, `next typegen && tsc --noEmit`, `vitest run`, `next build`) → **PASS** (**25/25** files, **102 passed** in `7.08s`, `next build` `18/18` routes).
+  - `git diff --check` và protected diff vs `BASE=4d57836933626d812ace5598215519022751f953` sạch (`0` diff); hai bundle `.battle.json.gz` không đổi SHA-256.

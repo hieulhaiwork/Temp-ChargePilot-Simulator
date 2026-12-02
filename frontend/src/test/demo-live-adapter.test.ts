@@ -458,4 +458,109 @@ describe("Demo LiveAdapter (G5)", () => {
 
     adapter.stop();
   });
+
+  it("R1/R2: clears readiness on stale WS after ready (older timestamp or lower version), preserves display, recovers on fresh WS, and blocks stale REST rollback", async () => {
+    setDemoRoleSession({
+      token: "op-r1r2-jwt",
+      role: "operator",
+      userId: "op-r1r2",
+      displayName: "Operator R1R2",
+    });
+    const base = makeCanonicalOverview();
+    const wsFresh1 = makeCanonicalOverview({
+      grid_input_limit_kw: 88,
+      state: { ...base.state, timestamp: "2026-11-23T20:01:00+07:00", schedule_version: 8 },
+    });
+    const wsStaleOlderTs = makeCanonicalOverview({
+      grid_input_limit_kw: 55,
+      state: { ...base.state, timestamp: "2026-11-23T20:00:00+07:00", schedule_version: 7 },
+    });
+    const wsFresh2 = makeCanonicalOverview({
+      grid_input_limit_kw: 92,
+      state: { ...base.state, timestamp: "2026-11-23T20:02:00+07:00", schedule_version: 9 },
+    });
+    const wsStaleLowerVersion = makeCanonicalOverview({
+      grid_input_limit_kw: 60,
+      state: { ...base.state, timestamp: "2026-11-23T20:02:00+07:00", schedule_version: 8 },
+    });
+    const wsFresh3 = makeCanonicalOverview({
+      grid_input_limit_kw: 96,
+      state: { ...base.state, timestamp: "2026-11-23T20:02:00+07:00", schedule_version: 10 },
+    });
+
+    let restStationPayload: StationOverview = base;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : input.toString();
+        if (url.endsWith("/api/v1/demo/capability")) {
+          return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "CANONICAL" });
+        }
+        if (url.includes("/api/v1/operator/station")) return Response.json(restStationPayload);
+        return Response.json([]);
+      }),
+    );
+
+    const { created, createSocket } = fakeSocketFactory();
+    const statuses: string[] = [];
+    const errors: string[] = [];
+    const snapshots: ReturnType<typeof mapLiveOverviewToSnapshot>["snapshot"][] = [];
+
+    const adapter = new DemoLiveAdapter(
+      {
+        onSnapshot: (snap) => snapshots.push(snap),
+        onStatus: (status) => statuses.push(status),
+        onError: (msg) => errors.push(msg),
+      },
+      createSocket,
+    );
+
+    await adapter.start();
+    created[0].onopen?.();
+
+    // 1. Fresh WS enables readiness
+    created[0].onmessage?.({ data: JSON.stringify({ type: "station_snapshot", payload: wsFresh1 }) });
+    expect(adapter.isActionReady).toBe(true);
+    expect(statuses.at(-1)).toBe("open");
+    expect(snapshots.at(-1)?.gridInputLimitKw).toBe(88);
+
+    // 2. Stale WS (older timestamp) while ready MUST clear readiness, preserve last valid display (88 kW), and report error
+    created[0].onmessage?.({ data: JSON.stringify({ type: "station_snapshot", payload: wsStaleOlderTs }) });
+    expect(adapter.isActionReady).toBe(false);
+    expect(statuses.at(-1)).toBe("reconnecting");
+    expect(snapshots.at(-1)?.gridInputLimitKw).toBe(88);
+    expect(snapshots.at(-1)?.sourceLabel).toContain("Đang kết nối lại WS");
+    expect(errors.at(-1)).toContain("cũ hơn");
+
+    // 3. Subsequent valid WS restores readiness
+    created[0].onmessage?.({ data: JSON.stringify({ type: "station_snapshot", payload: wsFresh2 }) });
+    expect(adapter.isActionReady).toBe(true);
+    expect(statuses.at(-1)).toBe("open");
+    expect(snapshots.at(-1)?.gridInputLimitKw).toBe(92);
+
+    // 4. Same timestamp but lower schedule_version MUST also clear readiness and preserve 92 kW
+    created[0].onmessage?.({ data: JSON.stringify({ type: "station_snapshot", payload: wsStaleLowerVersion }) });
+    expect(adapter.isActionReady).toBe(false);
+    expect(statuses.at(-1)).toBe("reconnecting");
+    expect(snapshots.at(-1)?.gridInputLimitKw).toBe(92);
+
+    // 5. Higher schedule_version at same timestamp restores readiness
+    created[0].onmessage?.({ data: JSON.stringify({ type: "station_snapshot", payload: wsFresh3 }) });
+    expect(adapter.isActionReady).toBe(true);
+    expect(snapshots.at(-1)?.gridInputLimitKw).toBe(96);
+
+    // 6. R2: Stale REST (older timestamp OR same timestamp with lower version) after WS MUST NOT roll back 96 kW
+    // even when this.overview did NOT change while refreshRest was in flight
+    restStationPayload = wsStaleOlderTs;
+    await adapter.refreshRest();
+    expect(snapshots.at(-1)?.gridInputLimitKw).toBe(96);
+    expect(adapter.isActionReady).toBe(true);
+
+    restStationPayload = wsStaleLowerVersion;
+    await adapter.refreshRest();
+    expect(snapshots.at(-1)?.gridInputLimitKw).toBe(96);
+    expect(adapter.isActionReady).toBe(true);
+
+    adapter.stop();
+  });
 });
