@@ -17,7 +17,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ErrorPanel } from "@/components/system/ErrorPanel";
 import { KeyValues, Notice, Panel, SectionHead, Tag, type Tone } from "@/components/ui/blocks";
 import { Icon } from "@/components/ui/Icon";
-import { api, newIdempotencyKey, unwrap } from "@/lib/api/client";
+import { useApiClient } from "@/lib/api/apiScope";
+import { newIdempotencyKey, unwrap } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
 import { formatCountdown, formatDate, formatKwh, formatTime } from "@/lib/format";
 import { resolveStructuredDeadline } from "@/lib/negotiationTime";
@@ -170,6 +171,7 @@ export function NegotiationCard({
   onUpdated?: (updated: ResidentProposal) => void;
 }) {
   const queryClient = useQueryClient();
+  const api = useApiClient();
   const idPrefix = useId();
   const idempotencyKeys = useRef<Map<string, string>>(new Map());
 

@@ -245,6 +245,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/demo/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replay */
+        post: operations["replay_api_v1_demo_replay_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/energy-estimates": {
         parameters: {
             query?: never;
@@ -1968,6 +1985,355 @@ export interface components {
              * @enum {string}
              */
             code: "missing_data" | "non_comparable_sample";
+        };
+        /** DemoBattleResponse */
+        DemoBattleResponse: {
+            hero: components["schemas"]["DemoVehicleSpec"];
+            /** Incidents */
+            incidents: components["schemas"]["ScheduledIncident"][];
+            left: components["schemas"]["DemoTraceResponse"];
+            /** Revision */
+            revision: number;
+            right: components["schemas"]["DemoTraceResponse"];
+            /**
+             * Scenarioid
+             * @enum {string}
+             */
+            scenarioId: "hybrid_evening" | "hybrid_power_drop";
+            /** Scenarioname */
+            scenarioName: string;
+            /** Scenariostartiso */
+            scenarioStartIso: string;
+            /** Seed */
+            seed: number;
+        };
+        /** DemoBayResponse */
+        DemoBayResponse: {
+            /** Cabinetid */
+            cabinetId: string;
+            /** Connectorid */
+            connectorId: string;
+            /** Maxpowerkw */
+            maxPowerKw: number;
+            /** Occupiedbookingid */
+            occupiedBookingId?: string | null;
+            /** Powerkw */
+            powerKw: number;
+            /** Scenebayid */
+            sceneBayId: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "idle" | "charging" | "throttled" | "paused" | "finished" | "fault";
+            /**
+             * Zone
+             * @enum {string}
+             */
+            zone: "AC" | "DC";
+        };
+        /** DemoEventResponse */
+        DemoEventResponse: {
+            /** Bookingid */
+            bookingId?: string | null;
+            /** Connectorid */
+            connectorId?: string | null;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Eventid */
+            eventId: string;
+            /** Newpowerlimitkw */
+            newPowerLimitKw?: number | null;
+            /** Occurredatiso */
+            occurredAtIso: string;
+            /** Type */
+            type: string;
+            /**
+             * Violationbookingids
+             * @default []
+             */
+            violationBookingIds: string[];
+            /**
+             * Violationkinds
+             * @default []
+             */
+            violationKinds: string[];
+        };
+        /** DemoFinalKpisResponse */
+        DemoFinalKpisResponse: {
+            /** Appliedconstraintviolations */
+            appliedConstraintViolations: number;
+            /** Blockedcommands */
+            blockedCommands: number;
+            /** Deliveredenergykwh */
+            deliveredEnergyKwh: number;
+            /** Energycostvnd */
+            energyCostVnd: number;
+            /** Ontimecount */
+            onTimeCount: number;
+            /** Ontimerate */
+            onTimeRate: number;
+            /** Peakloadkw */
+            peakLoadKw: number;
+            /** Powerlimitviolations */
+            powerLimitViolations: number;
+            /** Replanp95Seconds */
+            replanP95Seconds?: number | null;
+            /** Servedcount */
+            servedCount: number;
+            /** Servicerate */
+            serviceRate: number;
+            /** Totalfeasiblecount */
+            totalFeasibleCount: number;
+            /** Unmetenergykwh */
+            unmetEnergyKwh: number;
+            /** Waitmeanminutes */
+            waitMeanMinutes: number;
+            /** Waitp90Minutes */
+            waitP90Minutes: number;
+        };
+        /** DemoFrameResponse */
+        DemoFrameResponse: {
+            /** Bays */
+            bays: components["schemas"]["DemoBayResponse"][];
+            /** Cumulativecostvnd */
+            cumulativeCostVnd: number;
+            /** Events */
+            events: components["schemas"]["DemoEventResponse"][];
+            /** Gridinputkw */
+            gridInputKw: number;
+            /** Gridinputlimitkw */
+            gridInputLimitKw: number;
+            /** Gridoutputkw */
+            gridOutputKw: number;
+            /** Minuteindex */
+            minuteIndex: number;
+            /** Policyid */
+            policyId: string;
+            /** Profileid */
+            profileId: string;
+            /** Queuebookingids */
+            queueBookingIds: string[];
+            /**
+             * Scenarioid
+             * @enum {string}
+             */
+            scenarioId: "hybrid_evening" | "hybrid_power_drop";
+            /**
+             * Sourcekind
+             * @enum {string}
+             */
+            sourceKind: "replay" | "recomputed_replay";
+            /** Sourcelabel */
+            sourceLabel: string;
+            /** Stationnowiso */
+            stationNowIso: string;
+            /** Tariffband */
+            tariffBand: string;
+            /** Tariffpricevndperkwh */
+            tariffPriceVndPerKwh: number;
+            /** Timezone */
+            timezone: string;
+            /** Vehicles */
+            vehicles: components["schemas"]["DemoVehicleResponse"][];
+        };
+        /** DemoIncidentCounts */
+        DemoIncidentCounts: {
+            /** Applied */
+            applied: number;
+            /** Planned */
+            planned: number;
+            /** Skipped */
+            skipped: number;
+        };
+        /** DemoKeyEventResponse */
+        DemoKeyEventResponse: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "tariff" | "incident" | "hero" | "urgent";
+            /** Label */
+            label: string;
+            /** Minuteindex */
+            minuteIndex: number;
+        };
+        /** DemoReplaySpec */
+        DemoReplaySpec: {
+            hero_override?: components["schemas"]["DemoVehicleSpec"] | null;
+            /** Incidents */
+            incidents?: components["schemas"]["ScheduledIncident"][] | null;
+            /**
+             * Revision
+             * @default 0
+             */
+            revision: number;
+            /**
+             * Scenario Id
+             * @enum {string}
+             */
+            scenario_id: "hybrid_evening" | "hybrid_power_drop";
+            /**
+             * Seed
+             * @default 42
+             */
+            seed: number;
+            /**
+             * Urgent Minutes
+             * @default []
+             */
+            urgent_minutes: number[];
+        };
+        /** DemoTariffInfo */
+        DemoTariffInfo: {
+            /** Source */
+            source: string;
+            /** Verified */
+            verified: boolean;
+        };
+        /** DemoTraceProvenance */
+        DemoTraceProvenance: {
+            /** Basecommit */
+            baseCommit: string;
+            /** Experimentfingerprint */
+            experimentFingerprint: string;
+            /** Horizonminutes */
+            horizonMinutes: number;
+            incidents: components["schemas"]["DemoIncidentCounts"];
+            /** Policydescription */
+            policyDescription: string;
+            /** Policyid */
+            policyId: string;
+            /** Policyversion */
+            policyVersion: string;
+            /** Profileid */
+            profileId: string;
+            /** Runid */
+            runId: string;
+            /** Scenariohash */
+            scenarioHash: string;
+            /**
+             * Scenarioid
+             * @enum {string}
+             */
+            scenarioId: "hybrid_evening" | "hybrid_power_drop";
+            /** Seed */
+            seed: number;
+            /** Stationconfighash */
+            stationConfigHash: string;
+            /** Stepminutes */
+            stepMinutes: number;
+            /** Tariffhash */
+            tariffHash: string;
+            /** Workingtreedirty */
+            workingTreeDirty: boolean;
+            /** Workingtreefingerprint */
+            workingTreeFingerprint?: string | null;
+            /** Workloadhash */
+            workloadHash: string;
+        };
+        /** DemoTraceResponse */
+        DemoTraceResponse: {
+            finalKpis: components["schemas"]["DemoFinalKpisResponse"];
+            /** Frames */
+            frames: components["schemas"]["DemoFrameResponse"][];
+            /** Herobookingid */
+            heroBookingId?: string | null;
+            /** Keyeventminutes */
+            keyEventMinutes: number[];
+            /** Keyevents */
+            keyEvents: components["schemas"]["DemoKeyEventResponse"][];
+            provenance: components["schemas"]["DemoTraceProvenance"];
+            /** Scenariodescription */
+            scenarioDescription: string;
+            /** Scenarioname */
+            scenarioName: string;
+            /**
+             * Schemaversion
+             * @constant
+             */
+            schemaVersion: "2";
+            tariff: components["schemas"]["DemoTariffInfo"];
+        };
+        /** DemoVehicleResponse */
+        DemoVehicleResponse: {
+            /** Atrisk */
+            atRisk: boolean;
+            /** Bookingid */
+            bookingId: string;
+            /** Connectorid */
+            connectorId?: string | null;
+            /** Deadlineiso */
+            deadlineIso: string;
+            /** Displayname */
+            displayName: string;
+            /** Ishero */
+            isHero: boolean;
+            /** Painthex */
+            paintHex: number;
+            /**
+             * Physicalstate
+             * @enum {string}
+             */
+            physicalState: "queued" | "plugged_charging" | "plugged_throttled" | "plugged_paused" | "plugged_finished";
+            /** Powerkw */
+            powerKw: number;
+            /** Socnowpct */
+            socNowPct: number;
+            /** Soctargetpct */
+            socTargetPct: number;
+            /** Sourcebookingid */
+            sourceBookingId?: string | null;
+            /**
+             * Vehiclemodel
+             * @enum {string}
+             */
+            vehicleModel: "VF3" | "VF8_NEW_2026" | "VF9_123";
+            /**
+             * Zone
+             * @enum {string}
+             */
+            zone: "AC" | "DC";
+        };
+        /** DemoVehicleSpec */
+        DemoVehicleSpec: {
+            /**
+             * Allow Power Reduction
+             * @default true
+             */
+            allow_power_reduction: boolean;
+            /** Arrival Minute */
+            arrival_minute: number;
+            /** Consent Max Delay Minutes */
+            consent_max_delay_minutes?: number | null;
+            /** Deadline Minute */
+            deadline_minute: number;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Emergency Curtailment
+             * @default true
+             */
+            emergency_curtailment: boolean;
+            /** Soc Now */
+            soc_now: number;
+            /** Soc Target */
+            soc_target: number;
+            /** Source Booking Id */
+            source_booking_id?: string | null;
+            /**
+             * Vehicle Model
+             * @enum {string}
+             */
+            vehicle_model: "VF3" | "VF8_NEW_2026" | "VF9_123";
+            /**
+             * Zone
+             * @enum {string}
+             */
+            zone: "AC" | "DC";
         };
         /**
          * DerivationOp
@@ -5638,6 +6004,102 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    replay_api_v1_demo_replay_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DemoReplaySpec"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemoBattleResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Not Implemented */

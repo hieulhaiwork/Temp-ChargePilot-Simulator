@@ -126,6 +126,7 @@ interface VehicleVisual {
   shadowGeo: THREE.PlaneGeometry;
   plumbobMesh: THREE.Mesh | null;
   plumbobMat: THREE.MeshStandardMaterial | null;
+  guideMesh: THREE.Mesh | null;
   tagEl: HTMLDivElement;
   tagObj: CSS2DObject;
   state: DemoVehicleState;
@@ -210,6 +211,7 @@ export class StationScene3D {
   private readonly chargerRoot = new THREE.Group();
   private readonly vehicleRoot = new THREE.Group();
   private readonly cableRoot = new THREE.Group();
+  private readonly guideRoot = new THREE.Group();
   private readonly ownedMats: THREE.Material[] = [];
   private readonly ownedGeos: THREE.BufferGeometry[] = [];
   private readonly ownedTextures: THREE.Texture[] = [];
@@ -223,6 +225,7 @@ export class StationScene3D {
   private readonly pulseGeo: THREE.SphereGeometry;
   private readonly pulseMatNormal: THREE.MeshStandardMaterial;
   private readonly pulseMatThrottled: THREE.MeshStandardMaterial;
+  private readonly guideMat: THREE.MeshStandardMaterial;
 
   private lastSnapshot: DemoWorldSnapshot | null = null;
   private config: GraphicsConfig = { ...GRAPHICS_PRESETS.medium };
@@ -261,7 +264,15 @@ export class StationScene3D {
       emissiveIntensity: 2.6,
       roughness: 0.2,
     });
-    this.ownedMats.push(this.pulseMatNormal, this.pulseMatThrottled);
+    this.guideMat = new THREE.MeshStandardMaterial({
+      color: 0x34d399,
+      emissive: 0x10b981,
+      emissiveIntensity: 1.8,
+      transparent: true,
+      opacity: 0.78,
+      roughness: 0.3,
+    });
+    this.ownedMats.push(this.pulseMatNormal, this.pulseMatThrottled, this.guideMat);
 
     // Sky (bật ở Medium / High ban ngày)
     this.sky = new Sky();
@@ -320,6 +331,7 @@ export class StationScene3D {
 
     this.scene.add(this.nightLights);
     this.scene.add(this.chargerRoot);
+    this.scene.add(this.guideRoot);
     this.scene.add(this.cableRoot);
     this.scene.add(this.vehicleRoot);
 
@@ -789,6 +801,7 @@ export class StationScene3D {
       shadowGeo,
       plumbobMesh,
       plumbobMat,
+      guideMesh: null,
       tagEl,
       tagObj,
       state: v,
@@ -798,7 +811,33 @@ export class StationScene3D {
     };
   }
 
+  private clearVehicleGuidePath(vis: VehicleVisual): void {
+    if (vis.guideMesh) {
+      this.guideRoot.remove(vis.guideMesh);
+      vis.guideMesh.geometry.dispose();
+      vis.guideMesh = null;
+    }
+  }
+
+  private updateVehicleGuidePath(vis: VehicleVisual): void {
+    this.clearVehicleGuidePath(vis);
+    if (!vis.anim || vis.anim.targetConnectorId === null) return;
+    const pts: THREE.Vector3[] = [];
+    for (const raw of vis.anim.points) {
+      const p = new THREE.Vector3(raw.x, Y.line + 0.025, raw.z);
+      if (pts.length === 0 || pts[pts.length - 1].distanceTo(p) > 0.05) {
+        pts.push(p);
+      }
+    }
+    if (pts.length < 2) return;
+    const curve = new THREE.CatmullRomCurve3(pts, false, "catmullrom", 0.2);
+    const geo = new THREE.TubeGeometry(curve, Math.max(16, pts.length * 8), 0.045, 5, false);
+    vis.guideMesh = new THREE.Mesh(geo, this.guideMat);
+    this.guideRoot.add(vis.guideMesh);
+  }
+
   private disposeVehicleVisual(vis: VehicleVisual): void {
+    this.clearVehicleGuidePath(vis);
     this.vehicleRoot.remove(vis.root);
     vis.bodyMat.dispose();
     vis.shadowGeo.dispose();
@@ -1039,10 +1078,11 @@ export class StationScene3D {
 
       vis.targetPos.copy(targetPos);
       vis.targetHeading = targetHeading;
+      this.updateVehicleGuidePath(vis);
 
       // Bug fix #3: Gộp thông tin cổng + xe thành 1 nhãn duy nhất gọn gàng (không chồng nhãn trụ & nhãn xe)
       const prefix = v.connectorId ? `[${v.connectorId}] ` : "";
-      const badge =
+      const fallbackBadge =
         v.physicalState === "plugged_finished"
           ? "✅ Đầy · Chưa rút"
           : v.physicalState === "plugged_throttled"
@@ -1054,6 +1094,7 @@ export class StationScene3D {
                 : v.atRisk
                   ? "⚠️ Chờ · Nguy cơ trễ"
                   : "⏳ Đang chờ";
+      const badge = v.thoughtBubble ? `${v.thoughtBubble.icon} ${v.thoughtBubble.label}` : fallbackBadge;
       vis.tagEl.textContent = `${prefix}${v.displayName} · ${Math.round(v.socNowPct)}% · ${badge}`;
       vis.tagEl.style.borderColor = v.atRisk
         ? "#ef4444"
@@ -1187,6 +1228,7 @@ export class StationScene3D {
             vis.root.position.copy(vis.targetPos);
             vis.root.rotation.y = vis.targetHeading;
             vis.anim = null;
+            this.clearVehicleGuidePath(vis);
             if (vis.state.connectorId) {
               const con = this.connectors.get(vis.state.connectorId);
               if (con) this.plugCableToCar(con, vis);

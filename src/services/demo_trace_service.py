@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -9,9 +10,11 @@ from src.models.simulation import Scenario, SessionOutcome, SimulationRunResult
 from src.models.station import ConnectorStatus, StationConfig, Tariff
 from src.services.experiment import canonical_sha256
 from src.services.simulation_service import ON_TIME_TOL_KWH, ScenarioTraceFrame, list_policies
+from src.services.station_service import AT_RISK_KWH, AT_RISK_SLACK_MINUTES
 
 SCHEMA_VERSION = "2"
 _PAINTS = (0x526B83, 0xBC694C, 0x739C66, 0xE4D5AF, 0x4D7180, 0xD4D9DE)
+_TARIFF_LABELS = {"off_peak": "Thấp điểm", "normal": "Bình thường", "peak": "Cao điểm"}
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,8 @@ class DemoTraceCollector:
         self._frames: list[dict] = []
         self._workload_hash: str | None = None
         self._vehicle_ordinals: dict[str, int] = {}
+        self._running_cost_vnd: float = 0.0
+        self._horizon_minutes: int = scenario.duration_hours * 60
         self.bundle: dict | None = None
 
     def on_frame(self, frame: ScenarioTraceFrame) -> None:
@@ -71,6 +76,7 @@ class DemoTraceCollector:
             )
 
         station = frame.station
+        now = station.timestamp.astimezone(self._timezone)
         bays = []
         for row in station.connectors:
             spec = self._connectors[row.connector_id]
@@ -97,6 +103,13 @@ class DemoTraceCollector:
             # Khi cổng báo lỗi nhưng xe vẫn cắm, dữ kiện quan sát được là xe giữ cổng ở 0 kW.
             if physical_state == "plugged_fault":
                 physical_state = "plugged_paused"
+            remaining_kwh = booking.energy.grid_energy_kwh - progress.delivered_grid_kwh
+            if remaining_kwh <= AT_RISK_KWH:
+                at_risk = False
+            else:
+                hours_needed = remaining_kwh / max(booking.max_charge_power_kw, 1e-9)
+                slack = booking.request.deadline - now - timedelta(hours=hours_needed)
+                at_risk = slack < timedelta(minutes=AT_RISK_SLACK_MINUTES)
             ordinal = self._vehicle_ordinals[booking_id]
             is_hero = booking_id == self._hero_booking_id
             vehicles.append(
@@ -114,10 +127,10 @@ class DemoTraceCollector:
                     "socTargetPct": booking.request.soc_target,
                     "powerKw": bay["powerKw"] if bay else 0,
                     "deadlineIso": booking.request.deadline.astimezone(self._timezone).isoformat(),
+                    "atRisk": at_risk,
                 }
             )
 
-        now = station.timestamp.astimezone(self._timezone)
         tariff_period = next(period for period in self._tariff.periods if period.contains(now.time()))
         self._frames.append(
             {
@@ -134,6 +147,7 @@ class DemoTraceCollector:
                 "gridInputLimitKw": station.available_power_kw,
                 "tariffBand": tariff_period.name,
                 "tariffPriceVndPerKwh": tariff_period.price_per_kwh,
+                "cumulativeCostVnd": round(self._running_cost_vnd),
                 "bays": bays,
                 "queueBookingIds": list(station.queue),
                 "vehicles": vehicles,
@@ -153,12 +167,68 @@ class DemoTraceCollector:
                 ],
             }
         )
+        if frame.minute < self._horizon_minutes:
+            self._running_cost_vnd += (
+                station.total_power_kw / self._config.power_conversion_efficiency / 60 * tariff_period.price_per_kwh
+            )
+
+    def _build_key_events(self) -> list[dict[str, object]]:
+        items: list[tuple[int, str, str]] = []
+        hero_seen = False
+        hero_plugged = False
+        hero_label = self._hero_name or "Xe Hero"
+
+        for idx, frame in enumerate(self._frames):
+            if idx > 0 and frame["tariffBand"] != self._frames[idx - 1]["tariffBand"]:
+                band = _TARIFF_LABELS.get(frame["tariffBand"], frame["tariffBand"])
+                items.append((idx, "tariff", f"Đổi khung giá: {band} ({frame['tariffPriceVndPerKwh']:,} đ/kWh)"))
+
+            for event in frame["events"]:
+                etype = event["type"]
+                if etype == "power_limit_changed":
+                    limit = event.get("newPowerLimitKw")
+                    limit_text = f"{limit:g} kW" if limit is not None else "?"
+                    items.append((idx, "incident", f"Đổi trần nguồn: {limit_text}"))
+                elif etype == "connector_fault":
+                    items.append((idx, "incident", f"Lỗi trụ {event.get('connectorId') or ''}"))
+                elif etype == "connector_restored":
+                    items.append((idx, "incident", f"Khôi phục trụ {event.get('connectorId') or ''}"))
+                elif etype == "hard_limit_violated":
+                    items.append((idx, "incident", "Physical Guard: chạm trần cứng"))
+
+                bid = event.get("bookingId")
+                if self._hero_booking_id and bid == self._hero_booking_id:
+                    if etype == "charge_completed":
+                        items.append((idx, "hero", f"{hero_label} đạt pin mục tiêu"))
+                    elif etype == "vehicle_departed":
+                        items.append((idx, "hero", f"{hero_label} rời bãi"))
+
+                if (
+                    isinstance(bid, str)
+                    and bid.startswith("demo-urgent-")
+                    and etype in ("vehicle_arrived", "booking_created")
+                ):
+                    items.append((idx, "urgent", f"Xe sạc gấp đến bãi ({bid})"))
+
+            if self._hero_booking_id:
+                hero = next((v for v in frame["vehicles"] if v["bookingId"] == self._hero_booking_id), None)
+                if hero is not None:
+                    if not hero_seen:
+                        hero_seen = True
+                        items.append((idx, "hero", f"{hero_label} đến bãi"))
+                    if not hero_plugged and hero["connectorId"] is not None:
+                        hero_plugged = True
+                        items.append((idx, "hero", f"{hero_label} cắm cổng {hero['connectorId']}"))
+
+        unique = sorted(set(items))
+        return [{"minuteIndex": minute, "kind": kind, "label": label} for minute, kind, label in unique]
 
     def on_complete(self, result: SimulationRunResult, outcomes: tuple[SessionOutcome, ...]) -> None:
         experiment = result.experiment
         incidents = result.incidents
         violations = result.violations
         horizon_minutes = self._scenario.duration_hours * 60
+        kpi = result.kpis
         if (
             experiment is None
             or incidents is None
@@ -172,14 +242,17 @@ class DemoTraceCollector:
             or result.policy_version != self._policy.version
             or experiment.station_config_sha256 != canonical_sha256(self._config.model_dump(mode="json"))
             or experiment.tariff_sha256 != canonical_sha256(self._tariff.model_dump(mode="json"))
+            or round(self._running_cost_vnd) != kpi.energy_cost_vnd
         ):
             raise ValueError("Kết quả replay thiếu dữ liệu hoặc lệch cấu hình chạy")
 
-        kpi = result.kpis
         feasible = [outcome for outcome in outcomes if outcome.feasible]
+        key_events = self._build_key_events()
         self.bundle = {
             "schemaVersion": SCHEMA_VERSION,
             "scenarioName": self._scenario.name,
+            "scenarioDescription": self._scenario.description,
+            "heroBookingId": self._hero_booking_id,
             "tariff": {"verified": self._tariff.verified, "source": self._tariff.source},
             "provenance": {
                 "runId": result.run_id,
@@ -201,6 +274,8 @@ class DemoTraceCollector:
                 "horizonMinutes": horizon_minutes,
                 "stepMinutes": 1,
             },
+            "keyEvents": key_events,
+            "keyEventMinutes": sorted({item["minuteIndex"] for item in key_events}),
             "frames": self._frames,
             "finalKpis": {
                 "onTimeRate": kpi.on_time_rate,

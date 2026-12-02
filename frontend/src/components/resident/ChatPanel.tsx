@@ -19,10 +19,12 @@ import { ErrorPanel } from "@/components/system/ErrorPanel";
 import { NotImplementedPanel } from "@/components/system/NotImplementedPanel";
 import { Notice, SectionHead } from "@/components/ui/blocks";
 import { Icon } from "@/components/ui/Icon";
-import { api, unwrap } from "@/lib/api/client";
+import { unwrap } from "@/lib/api/client";
+import { useApiClient } from "@/lib/api/apiScope";
 import { ApiError, toApiError, type ApiErrorCode } from "@/lib/api/errors";
 import type { components } from "@/lib/api/schema";
-import { clearSessionIfCurrent, getSession, useSession, type Role } from "@/lib/auth/session";
+import type { Role } from "@/lib/auth/session";
+import { useSessionScope } from "@/lib/auth/sessionScope";
 import { API_URL } from "@/lib/env";
 import { formatDate, formatKwh, formatTime, formatVnd } from "@/lib/format";
 
@@ -80,14 +82,17 @@ function blobToBase64(blob: Blob, onReader?: (reader: FileReader | null) => void
 
 interface ChatPanelProps {
   role?: Role;
+  onBookingConfirmed?: (booking: components["schemas"]["Booking"]) => void;
 }
 
 export function ChatPanel(props: ChatPanelProps = {}) {
-  const session = useSession();
+  const { session } = useSessionScope();
   return <ChatConversation key={session?.generation ?? "anonymous"} {...props} />;
 }
 
-function ChatConversation({ role = "resident" }: ChatPanelProps) {
+function ChatConversation({ role = "resident", onBookingConfirmed }: ChatPanelProps) {
+  const { getSession, clearSessionIfCurrent } = useSessionScope();
+  const api = useApiClient();
   const resident = role === "resident";
   const mountedRef = useRef(true);
   const streamAbort = useRef<AbortController | null>(null);
@@ -259,6 +264,7 @@ function ChatConversation({ role = "resident" }: ChatPanelProps) {
             setLines((prev) =>
               prev.map((l) => (l.id === botLineId ? { ...l, text: reply.response, reply } : l)),
             );
+            if (reply.booking) onBookingConfirmed?.(reply.booking);
           } else if (evt.type === "error") {
             setLines((prev) => prev.filter((l) => l.id !== botLineId || l.text !== ""));
             throw new ApiError({
@@ -298,6 +304,7 @@ function ChatConversation({ role = "resident" }: ChatPanelProps) {
     onSuccess: ({ reply, requestGeneration }) => {
       if (!mountedRef.current || getSession()?.generation !== requestGeneration) return;
       setLines((prev) => [...prev, { id: crypto.randomUUID(), who: "bot", text: reply.response, reply }]);
+      if (reply.booking) onBookingConfirmed?.(reply.booking);
     },
     onError: (err, { card }) => {
       if (!(err instanceof ApiError) || err.status !== 409) return;

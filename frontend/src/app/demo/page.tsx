@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 
-import { DemoPreview } from "@/components/demo/DemoPreview";
+import { DemoWorkspace } from "@/components/demo/DemoWorkspace";
 
 export const metadata: Metadata = { title: "Bãi sạc 3D | ChargePilot" };
 
 export default function DemoPage() {
-  return <DemoPreview />;
+  return <DemoWorkspace />;
 }

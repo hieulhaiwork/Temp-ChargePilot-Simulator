@@ -5,9 +5,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { NegotiationCard } from "@/components/resident/NegotiationCard";
 import { ErrorPanel } from "@/components/system/ErrorPanel";
 import { Tag } from "@/components/ui/blocks";
-import { api, unwrap } from "@/lib/api/client";
+import { useApiClient } from "@/lib/api/apiScope";
+import { unwrap } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
-import { useSession } from "@/lib/auth/session";
+import { useSessionScope } from "@/lib/auth/sessionScope";
 
 import { active, Commitment, stamp, statusText, WhatIfResult, WhyResult } from "./CopilotPanel";
 
@@ -87,7 +88,8 @@ function HowToResult({ reply }: { reply: Schema["HowToReply"] }) {
 
 function ChatJob({ initial, sessionId }: { initial: Schema["JobReply"]; sessionId: string }) {
   const jobId = initial.job.job_id;
-  const generation = useSession()?.generation;
+  const generation = useSessionScope().session?.generation;
+  const api = useApiClient();
   const cache = useQueryClient();
   const key = ["chat-job", generation, sessionId, jobId] as const;
   const params = { path: { session_id: sessionId, job_id: jobId } };

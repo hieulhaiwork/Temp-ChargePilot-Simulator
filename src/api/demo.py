@@ -3,36 +3,164 @@
 from os import getenv
 from subprocess import SubprocessError
 from threading import Lock
-from typing import Any, Literal
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
+from pydantic.alias_generators import to_camel
 
 from src.api.deps import OperatorUser
 from src.config import get_settings
 from src.models.api import ErrorResponse
 from src.models.simulation import ScheduledIncident
-from src.services.demo_scenario import DemoReplaySpec, run_demo_battle, trace_revision
+from src.services.demo_scenario import DemoReplaySpec, DemoVehicleSpec, run_demo_battle, trace_revision
 from src.services.simulation_service import InvalidIncidentError
 
 router = APIRouter(prefix="/demo", tags=["demo"])
 _run_slot = Lock()
 
 
-class DemoTraceResponse(BaseModel):
-    schemaVersion: Literal["2"]
-    scenarioName: str
-    tariff: dict[str, str | bool]
-    provenance: dict[str, Any]
-    frames: list[dict[str, Any]]
-    finalKpis: dict[str, int | float | None]
+class _CamelModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
 
-class DemoBattleResponse(BaseModel):
-    scenarioId: Literal["hybrid_evening", "hybrid_power_drop"]
-    scenarioName: str
+class DemoTariffInfo(BaseModel):
+    verified: bool
+    source: str
+
+
+class DemoIncidentCounts(BaseModel):
+    planned: int
+    applied: int
+    skipped: int
+
+
+class DemoKeyEventResponse(_CamelModel):
+    minute_index: int
+    kind: Literal["tariff", "incident", "hero", "urgent"]
+    label: str
+
+
+class DemoTraceProvenance(_CamelModel):
+    run_id: str
+    base_commit: str
+    working_tree_dirty: bool
+    working_tree_fingerprint: str | None = None
+    policy_id: str
+    policy_version: str
+    policy_description: str
+    profile_id: str
+    scenario_id: Literal["hybrid_evening", "hybrid_power_drop"]
+    seed: int
+    scenario_hash: str
+    workload_hash: str
+    station_config_hash: str
+    tariff_hash: str
+    experiment_fingerprint: str
+    incidents: DemoIncidentCounts
+    horizon_minutes: int
+    step_minutes: int
+
+
+class DemoBayResponse(_CamelModel):
+    connector_id: str
+    cabinet_id: str
+    scene_bay_id: str
+    zone: Literal["AC", "DC"]
+    status: Literal["idle", "charging", "throttled", "paused", "finished", "fault"]
+    occupied_booking_id: str | None = None
+    power_kw: float
+    max_power_kw: float
+
+
+class DemoVehicleResponse(_CamelModel):
+    booking_id: str
+    is_hero: bool
+    display_name: str
+    source_booking_id: str | None = None
+    vehicle_model: Literal["VF3", "VF8_NEW_2026", "VF9_123"]
+    paint_hex: int
+    zone: Literal["AC", "DC"]
+    connector_id: str | None = None
+    physical_state: Literal["queued", "plugged_charging", "plugged_throttled", "plugged_paused", "plugged_finished"]
+    soc_now_pct: float
+    soc_target_pct: float
+    power_kw: float
+    deadline_iso: str
+    at_risk: bool
+
+
+class DemoEventResponse(_CamelModel):
+    event_id: str
+    type: str
+    occurred_at_iso: str
+    connector_id: str | None = None
+    booking_id: str | None = None
+    new_power_limit_kw: float | None = None
+    detail: str = ""
+    violation_kinds: list[str] = []
+    violation_booking_ids: list[str] = []
+
+
+class DemoFrameResponse(_CamelModel):
+    source_kind: Literal["replay", "recomputed_replay"]
+    source_label: str
+    profile_id: str
+    scenario_id: Literal["hybrid_evening", "hybrid_power_drop"]
+    policy_id: str
+    timezone: str
+    minute_index: int
+    station_now_iso: str
+    grid_input_kw: float
+    grid_output_kw: float
+    grid_input_limit_kw: float
+    tariff_band: str
+    tariff_price_vnd_per_kwh: float
+    cumulative_cost_vnd: int
+    bays: list[DemoBayResponse]
+    queue_booking_ids: list[str]
+    vehicles: list[DemoVehicleResponse]
+    events: list[DemoEventResponse]
+
+
+class DemoFinalKpisResponse(_CamelModel):
+    on_time_rate: float
+    wait_mean_minutes: float
+    wait_p90_minutes: float
+    energy_cost_vnd: float
+    delivered_energy_kwh: float
+    power_limit_violations: int
+    applied_constraint_violations: int
+    replan_p95_seconds: float | None = None
+    blocked_commands: int
+    service_rate: float
+    unmet_energy_kwh: float
+    peak_load_kw: float
+    served_count: int
+    on_time_count: int
+    total_feasible_count: int
+
+
+class DemoTraceResponse(_CamelModel):
+    schema_version: Literal["2"]
+    scenario_name: str
+    scenario_description: str
+    hero_booking_id: str | None = None
+    tariff: DemoTariffInfo
+    provenance: DemoTraceProvenance
+    key_events: list[DemoKeyEventResponse]
+    key_event_minutes: list[int]
+    frames: list[DemoFrameResponse]
+    final_kpis: DemoFinalKpisResponse
+
+
+class DemoBattleResponse(_CamelModel):
+    scenario_id: Literal["hybrid_evening", "hybrid_power_drop"]
+    scenario_name: str
+    scenario_start_iso: str
     revision: int
     seed: int
+    hero: DemoVehicleSpec
     incidents: list[ScheduledIncident]
     left: DemoTraceResponse
     right: DemoTraceResponse
@@ -51,7 +179,7 @@ def replay(body: DemoReplaySpec, user: OperatorUser, response: Response) -> dict
     try:
         result = run_demo_battle(body, trace_revision(), source_kind="recomputed_replay")
     except (ValueError, InvalidIncidentError) as exc:
-        raise HTTPException(422, "Thông số kịch bản demo không hợp lệ") from exc
+        raise HTTPException(422, f"Thông số kịch bản demo không hợp lệ: {exc}") from exc
     except (OSError, SubprocessError) as exc:
         raise HTTPException(503, "Máy chủ demo thiếu thông tin phiên bản mã") from exc
     finally:

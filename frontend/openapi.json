@@ -2005,6 +2005,932 @@
         "title": "DeltaUnavailableReason",
         "type": "object"
       },
+      "DemoBattleResponse": {
+        "properties": {
+          "hero": {
+            "$ref": "#/components/schemas/DemoVehicleSpec"
+          },
+          "incidents": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduledIncident"
+            },
+            "title": "Incidents",
+            "type": "array"
+          },
+          "left": {
+            "$ref": "#/components/schemas/DemoTraceResponse"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "right": {
+            "$ref": "#/components/schemas/DemoTraceResponse"
+          },
+          "scenarioId": {
+            "enum": [
+              "hybrid_evening",
+              "hybrid_power_drop"
+            ],
+            "title": "Scenarioid",
+            "type": "string"
+          },
+          "scenarioName": {
+            "title": "Scenarioname",
+            "type": "string"
+          },
+          "scenarioStartIso": {
+            "title": "Scenariostartiso",
+            "type": "string"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scenarioId",
+          "scenarioName",
+          "scenarioStartIso",
+          "revision",
+          "seed",
+          "hero",
+          "incidents",
+          "left",
+          "right"
+        ],
+        "title": "DemoBattleResponse",
+        "type": "object"
+      },
+      "DemoBayResponse": {
+        "properties": {
+          "cabinetId": {
+            "title": "Cabinetid",
+            "type": "string"
+          },
+          "connectorId": {
+            "title": "Connectorid",
+            "type": "string"
+          },
+          "maxPowerKw": {
+            "title": "Maxpowerkw",
+            "type": "number"
+          },
+          "occupiedBookingId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occupiedbookingid"
+          },
+          "powerKw": {
+            "title": "Powerkw",
+            "type": "number"
+          },
+          "sceneBayId": {
+            "title": "Scenebayid",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "idle",
+              "charging",
+              "throttled",
+              "paused",
+              "finished",
+              "fault"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "zone": {
+            "enum": [
+              "AC",
+              "DC"
+            ],
+            "title": "Zone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connectorId",
+          "cabinetId",
+          "sceneBayId",
+          "zone",
+          "status",
+          "powerKw",
+          "maxPowerKw"
+        ],
+        "title": "DemoBayResponse",
+        "type": "object"
+      },
+      "DemoEventResponse": {
+        "properties": {
+          "bookingId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bookingid"
+          },
+          "connectorId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connectorid"
+          },
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "eventId": {
+            "title": "Eventid",
+            "type": "string"
+          },
+          "newPowerLimitKw": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newpowerlimitkw"
+          },
+          "occurredAtIso": {
+            "title": "Occurredatiso",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "violationBookingIds": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Violationbookingids",
+            "type": "array"
+          },
+          "violationKinds": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Violationkinds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "eventId",
+          "type",
+          "occurredAtIso"
+        ],
+        "title": "DemoEventResponse",
+        "type": "object"
+      },
+      "DemoFinalKpisResponse": {
+        "properties": {
+          "appliedConstraintViolations": {
+            "title": "Appliedconstraintviolations",
+            "type": "integer"
+          },
+          "blockedCommands": {
+            "title": "Blockedcommands",
+            "type": "integer"
+          },
+          "deliveredEnergyKwh": {
+            "title": "Deliveredenergykwh",
+            "type": "number"
+          },
+          "energyCostVnd": {
+            "title": "Energycostvnd",
+            "type": "number"
+          },
+          "onTimeCount": {
+            "title": "Ontimecount",
+            "type": "integer"
+          },
+          "onTimeRate": {
+            "title": "Ontimerate",
+            "type": "number"
+          },
+          "peakLoadKw": {
+            "title": "Peakloadkw",
+            "type": "number"
+          },
+          "powerLimitViolations": {
+            "title": "Powerlimitviolations",
+            "type": "integer"
+          },
+          "replanP95Seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replanp95Seconds"
+          },
+          "servedCount": {
+            "title": "Servedcount",
+            "type": "integer"
+          },
+          "serviceRate": {
+            "title": "Servicerate",
+            "type": "number"
+          },
+          "totalFeasibleCount": {
+            "title": "Totalfeasiblecount",
+            "type": "integer"
+          },
+          "unmetEnergyKwh": {
+            "title": "Unmetenergykwh",
+            "type": "number"
+          },
+          "waitMeanMinutes": {
+            "title": "Waitmeanminutes",
+            "type": "number"
+          },
+          "waitP90Minutes": {
+            "title": "Waitp90Minutes",
+            "type": "number"
+          }
+        },
+        "required": [
+          "onTimeRate",
+          "waitMeanMinutes",
+          "waitP90Minutes",
+          "energyCostVnd",
+          "deliveredEnergyKwh",
+          "powerLimitViolations",
+          "appliedConstraintViolations",
+          "blockedCommands",
+          "serviceRate",
+          "unmetEnergyKwh",
+          "peakLoadKw",
+          "servedCount",
+          "onTimeCount",
+          "totalFeasibleCount"
+        ],
+        "title": "DemoFinalKpisResponse",
+        "type": "object"
+      },
+      "DemoFrameResponse": {
+        "properties": {
+          "bays": {
+            "items": {
+              "$ref": "#/components/schemas/DemoBayResponse"
+            },
+            "title": "Bays",
+            "type": "array"
+          },
+          "cumulativeCostVnd": {
+            "title": "Cumulativecostvnd",
+            "type": "integer"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/DemoEventResponse"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "gridInputKw": {
+            "title": "Gridinputkw",
+            "type": "number"
+          },
+          "gridInputLimitKw": {
+            "title": "Gridinputlimitkw",
+            "type": "number"
+          },
+          "gridOutputKw": {
+            "title": "Gridoutputkw",
+            "type": "number"
+          },
+          "minuteIndex": {
+            "title": "Minuteindex",
+            "type": "integer"
+          },
+          "policyId": {
+            "title": "Policyid",
+            "type": "string"
+          },
+          "profileId": {
+            "title": "Profileid",
+            "type": "string"
+          },
+          "queueBookingIds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Queuebookingids",
+            "type": "array"
+          },
+          "scenarioId": {
+            "enum": [
+              "hybrid_evening",
+              "hybrid_power_drop"
+            ],
+            "title": "Scenarioid",
+            "type": "string"
+          },
+          "sourceKind": {
+            "enum": [
+              "replay",
+              "recomputed_replay"
+            ],
+            "title": "Sourcekind",
+            "type": "string"
+          },
+          "sourceLabel": {
+            "title": "Sourcelabel",
+            "type": "string"
+          },
+          "stationNowIso": {
+            "title": "Stationnowiso",
+            "type": "string"
+          },
+          "tariffBand": {
+            "title": "Tariffband",
+            "type": "string"
+          },
+          "tariffPriceVndPerKwh": {
+            "title": "Tariffpricevndperkwh",
+            "type": "number"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "vehicles": {
+            "items": {
+              "$ref": "#/components/schemas/DemoVehicleResponse"
+            },
+            "title": "Vehicles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sourceKind",
+          "sourceLabel",
+          "profileId",
+          "scenarioId",
+          "policyId",
+          "timezone",
+          "minuteIndex",
+          "stationNowIso",
+          "gridInputKw",
+          "gridOutputKw",
+          "gridInputLimitKw",
+          "tariffBand",
+          "tariffPriceVndPerKwh",
+          "cumulativeCostVnd",
+          "bays",
+          "queueBookingIds",
+          "vehicles",
+          "events"
+        ],
+        "title": "DemoFrameResponse",
+        "type": "object"
+      },
+      "DemoIncidentCounts": {
+        "properties": {
+          "applied": {
+            "title": "Applied",
+            "type": "integer"
+          },
+          "planned": {
+            "title": "Planned",
+            "type": "integer"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "planned",
+          "applied",
+          "skipped"
+        ],
+        "title": "DemoIncidentCounts",
+        "type": "object"
+      },
+      "DemoKeyEventResponse": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "tariff",
+              "incident",
+              "hero",
+              "urgent"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "minuteIndex": {
+            "title": "Minuteindex",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "minuteIndex",
+          "kind",
+          "label"
+        ],
+        "title": "DemoKeyEventResponse",
+        "type": "object"
+      },
+      "DemoReplaySpec": {
+        "additionalProperties": false,
+        "properties": {
+          "hero_override": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DemoVehicleSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "incidents": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ScheduledIncident"
+                },
+                "maxItems": 12,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incidents"
+          },
+          "revision": {
+            "default": 0,
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "scenario_id": {
+            "enum": [
+              "hybrid_evening",
+              "hybrid_power_drop"
+            ],
+            "title": "Scenario Id",
+            "type": "string"
+          },
+          "seed": {
+            "default": 42,
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Seed",
+            "type": "integer"
+          },
+          "urgent_minutes": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "title": "Urgent Minutes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "scenario_id"
+        ],
+        "title": "DemoReplaySpec",
+        "type": "object"
+      },
+      "DemoTariffInfo": {
+        "properties": {
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "verified": {
+            "title": "Verified",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "verified",
+          "source"
+        ],
+        "title": "DemoTariffInfo",
+        "type": "object"
+      },
+      "DemoTraceProvenance": {
+        "properties": {
+          "baseCommit": {
+            "title": "Basecommit",
+            "type": "string"
+          },
+          "experimentFingerprint": {
+            "title": "Experimentfingerprint",
+            "type": "string"
+          },
+          "horizonMinutes": {
+            "title": "Horizonminutes",
+            "type": "integer"
+          },
+          "incidents": {
+            "$ref": "#/components/schemas/DemoIncidentCounts"
+          },
+          "policyDescription": {
+            "title": "Policydescription",
+            "type": "string"
+          },
+          "policyId": {
+            "title": "Policyid",
+            "type": "string"
+          },
+          "policyVersion": {
+            "title": "Policyversion",
+            "type": "string"
+          },
+          "profileId": {
+            "title": "Profileid",
+            "type": "string"
+          },
+          "runId": {
+            "title": "Runid",
+            "type": "string"
+          },
+          "scenarioHash": {
+            "title": "Scenariohash",
+            "type": "string"
+          },
+          "scenarioId": {
+            "enum": [
+              "hybrid_evening",
+              "hybrid_power_drop"
+            ],
+            "title": "Scenarioid",
+            "type": "string"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
+          },
+          "stationConfigHash": {
+            "title": "Stationconfighash",
+            "type": "string"
+          },
+          "stepMinutes": {
+            "title": "Stepminutes",
+            "type": "integer"
+          },
+          "tariffHash": {
+            "title": "Tariffhash",
+            "type": "string"
+          },
+          "workingTreeDirty": {
+            "title": "Workingtreedirty",
+            "type": "boolean"
+          },
+          "workingTreeFingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workingtreefingerprint"
+          },
+          "workloadHash": {
+            "title": "Workloadhash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "runId",
+          "baseCommit",
+          "workingTreeDirty",
+          "policyId",
+          "policyVersion",
+          "policyDescription",
+          "profileId",
+          "scenarioId",
+          "seed",
+          "scenarioHash",
+          "workloadHash",
+          "stationConfigHash",
+          "tariffHash",
+          "experimentFingerprint",
+          "incidents",
+          "horizonMinutes",
+          "stepMinutes"
+        ],
+        "title": "DemoTraceProvenance",
+        "type": "object"
+      },
+      "DemoTraceResponse": {
+        "properties": {
+          "finalKpis": {
+            "$ref": "#/components/schemas/DemoFinalKpisResponse"
+          },
+          "frames": {
+            "items": {
+              "$ref": "#/components/schemas/DemoFrameResponse"
+            },
+            "title": "Frames",
+            "type": "array"
+          },
+          "heroBookingId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Herobookingid"
+          },
+          "keyEventMinutes": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Keyeventminutes",
+            "type": "array"
+          },
+          "keyEvents": {
+            "items": {
+              "$ref": "#/components/schemas/DemoKeyEventResponse"
+            },
+            "title": "Keyevents",
+            "type": "array"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/DemoTraceProvenance"
+          },
+          "scenarioDescription": {
+            "title": "Scenariodescription",
+            "type": "string"
+          },
+          "scenarioName": {
+            "title": "Scenarioname",
+            "type": "string"
+          },
+          "schemaVersion": {
+            "const": "2",
+            "title": "Schemaversion",
+            "type": "string"
+          },
+          "tariff": {
+            "$ref": "#/components/schemas/DemoTariffInfo"
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "scenarioName",
+          "scenarioDescription",
+          "tariff",
+          "provenance",
+          "keyEvents",
+          "keyEventMinutes",
+          "frames",
+          "finalKpis"
+        ],
+        "title": "DemoTraceResponse",
+        "type": "object"
+      },
+      "DemoVehicleResponse": {
+        "properties": {
+          "atRisk": {
+            "title": "Atrisk",
+            "type": "boolean"
+          },
+          "bookingId": {
+            "title": "Bookingid",
+            "type": "string"
+          },
+          "connectorId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connectorid"
+          },
+          "deadlineIso": {
+            "title": "Deadlineiso",
+            "type": "string"
+          },
+          "displayName": {
+            "title": "Displayname",
+            "type": "string"
+          },
+          "isHero": {
+            "title": "Ishero",
+            "type": "boolean"
+          },
+          "paintHex": {
+            "title": "Painthex",
+            "type": "integer"
+          },
+          "physicalState": {
+            "enum": [
+              "queued",
+              "plugged_charging",
+              "plugged_throttled",
+              "plugged_paused",
+              "plugged_finished"
+            ],
+            "title": "Physicalstate",
+            "type": "string"
+          },
+          "powerKw": {
+            "title": "Powerkw",
+            "type": "number"
+          },
+          "socNowPct": {
+            "title": "Socnowpct",
+            "type": "number"
+          },
+          "socTargetPct": {
+            "title": "Soctargetpct",
+            "type": "number"
+          },
+          "sourceBookingId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourcebookingid"
+          },
+          "vehicleModel": {
+            "enum": [
+              "VF3",
+              "VF8_NEW_2026",
+              "VF9_123"
+            ],
+            "title": "Vehiclemodel",
+            "type": "string"
+          },
+          "zone": {
+            "enum": [
+              "AC",
+              "DC"
+            ],
+            "title": "Zone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bookingId",
+          "isHero",
+          "displayName",
+          "vehicleModel",
+          "paintHex",
+          "zone",
+          "physicalState",
+          "socNowPct",
+          "socTargetPct",
+          "powerKw",
+          "deadlineIso",
+          "atRisk"
+        ],
+        "title": "DemoVehicleResponse",
+        "type": "object"
+      },
+      "DemoVehicleSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_power_reduction": {
+            "default": true,
+            "title": "Allow Power Reduction",
+            "type": "boolean"
+          },
+          "arrival_minute": {
+            "exclusiveMaximum": 1440.0,
+            "minimum": 0.0,
+            "title": "Arrival Minute",
+            "type": "integer"
+          },
+          "consent_max_delay_minutes": {
+            "anyOf": [
+              {
+                "maximum": 1440.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consent Max Delay Minutes"
+          },
+          "deadline_minute": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1440.0,
+            "title": "Deadline Minute",
+            "type": "integer"
+          },
+          "display_name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "emergency_curtailment": {
+            "default": true,
+            "title": "Emergency Curtailment",
+            "type": "boolean"
+          },
+          "soc_now": {
+            "exclusiveMaximum": 100.0,
+            "minimum": 0.0,
+            "title": "Soc Now",
+            "type": "number"
+          },
+          "soc_target": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 100.0,
+            "title": "Soc Target",
+            "type": "number"
+          },
+          "source_booking_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Booking Id"
+          },
+          "vehicle_model": {
+            "enum": [
+              "VF3",
+              "VF8_NEW_2026",
+              "VF9_123"
+            ],
+            "title": "Vehicle Model",
+            "type": "string"
+          },
+          "zone": {
+            "enum": [
+              "AC",
+              "DC"
+            ],
+            "title": "Zone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name",
+          "vehicle_model",
+          "zone",
+          "soc_now",
+          "soc_target",
+          "arrival_minute",
+          "deadline_minute"
+        ],
+        "title": "DemoVehicleSpec",
+        "type": "object"
+      },
       "DerivationOp": {
         "enum": [
           "sum",
@@ -9623,6 +10549,122 @@
         "summary": "Why",
         "tags": [
           "copilot"
+        ]
+      }
+    },
+    "/api/v1/demo/replay": {
+      "post": {
+        "operationId": "replay_api_v1_demo_replay_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DemoReplaySpec"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoBattleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Replay",
+        "tags": [
+          "demo"
         ]
       }
     },
