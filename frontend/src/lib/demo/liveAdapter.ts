@@ -1,6 +1,6 @@
 "use client";
 
-import { resolveSceneLayout, type SceneLayout } from "@/components/demo/engine/sceneLayout";
+import { indexSnapshot, resolveSceneLayout, type SceneLayout } from "@/components/demo/engine/sceneLayout";
 import { unwrap } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
 import type {
@@ -14,9 +14,9 @@ import type {
   VehiclePhysicalState,
   Zone,
 } from "@/lib/demo/contract";
-import { clearDemoRoleSession, getDemoApiClient, getDemoRoleSession } from "@/lib/demo/demoSessionStore";
+import { verifyDemoBackend } from "@/lib/demo/demoConnection";
+import { clearDemoRoleIfCurrent, getDemoApiClient, getDemoRoleSession } from "@/lib/demo/demoSessionStore";
 import { enrichFrameWithFacts } from "@/lib/demo/replayAdapter";
-import { API_URL, WS_URL } from "@/lib/env";
 import { ReconnectingSocket, type SocketLike, type SocketStatus } from "@/lib/ws/client";
 import type { WsMessage } from "@/lib/ws/types";
 
@@ -28,26 +28,11 @@ type IncidentPayload = components["schemas"]["Incident"];
 const CONNECTOR_TOPOLOGY: Record<string, { cabinetId: string; sceneBayId: SceneBayId; zone: Zone }> = {
   "AC-01-1": { cabinetId: "AC-01", sceneBayId: "AC-01", zone: "AC" },
   "AC-02-1": { cabinetId: "AC-02", sceneBayId: "AC-02", zone: "AC" },
-  "AC-03-1": { cabinetId: "AC-03", sceneBayId: "AC-03", zone: "AC" },
   "DC-01-1": { cabinetId: "DC-01", sceneBayId: "DC-01-A", zone: "DC" },
   "DC-01-2": { cabinetId: "DC-01", sceneBayId: "DC-01-B", zone: "DC" },
-  "DC-02-1": { cabinetId: "DC-02", sceneBayId: "DC-02-A", zone: "DC" },
-  "DC-02-2": { cabinetId: "DC-02", sceneBayId: "DC-02-B", zone: "DC" },
-  "DC-03-1": { cabinetId: "DC-03", sceneBayId: "DC-03-A", zone: "DC" },
-  "DC-03-2": { cabinetId: "DC-03", sceneBayId: "DC-03-B", zone: "DC" },
 };
 
 const PAINTS = [0x526b83, 0xbc694c, 0x739c66, 0xe4d5af, 0x4d7180, 0xd4d9de];
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
-
-export function isLocalDemoBackendUrl(rawUrl: string = API_URL): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    return LOCAL_HOSTS.has(parsed.hostname.toLowerCase());
-  } catch {
-    return false;
-  }
-}
 
 function stableOrdinal(id: string): number {
   let acc = 0;
@@ -75,6 +60,8 @@ export function mapLiveOverviewToSnapshot(
   const bookingsById = new Map(bookings.map((b) => [b.booking_id, b]));
   const atRiskSet = new Set(overview.at_risk_booking_ids ?? []);
   const timezone = opts.timezone ?? "Asia/Ho_Chi_Minh";
+  if (overview.state.connectors.length !== Object.keys(CONNECTOR_TOPOLOGY).length ||
+    !Number.isFinite(Date.parse(overview.state.timestamp))) throw new Error("Snapshot LIVE không thuộc trạm canonical 4 cổng.");
 
   const bays: DemoBayState[] = overview.state.connectors.map((conn) => {
     const meta = CONNECTOR_TOPOLOGY[conn.connector_id];
@@ -103,28 +90,31 @@ export function mapLiveOverviewToSnapshot(
     if ((physicalState as string) === "plugged_fault") {
       physicalState = "plugged_paused";
     }
-    const socStart = booking?.request.soc_now ?? 20;
-    const socTarget = booking?.request.soc_target ?? 80;
-    const gridTotal = Math.max(1e-6, booking?.energy.grid_energy_kwh ?? 20);
-    const ratio = Math.min(1, Math.max(0, (session.delivered_grid_kwh ?? 0) / gridTotal));
-    const socNowPct = Math.min(100, Math.max(0, socStart + (socTarget - socStart) * ratio));
-    const rawModel = booking?.request.vehicle_model ?? "VF8_NEW_2026";
+    const socTarget = booking?.request.soc_target ?? null;
+    const total = booking?.energy.grid_energy_kwh;
+    const delivered = session.delivered_grid_kwh;
+    const socNowPct = booking && total !== undefined && total > 0 && delivered !== undefined && Number.isFinite(delivered)
+      ? booking.request.soc_now + (booking.request.soc_target - booking.request.soc_now) * Math.min(1, Math.max(0, delivered / total))
+      : null;
+    const rawModel = booking?.request.vehicle_model;
+    const visual = toSceneVehicleModel(rawModel ?? "");
     const ord = stableOrdinal(session.booking_id);
 
     return {
       bookingId: session.booking_id,
-      sourceBookingId: session.booking_id,
       isHero: false,
-      displayName: rawModel === "DEMO-60" ? `${session.booking_id} (DEMO-60)` : session.booking_id,
-      vehicleModel: toSceneVehicleModel(rawModel),
+      displayName: session.booking_id,
+      vehicleModel: visual,
+      vehicleModelLabel: rawModel === visual ? rawModel : `${rawModel ?? "Chưa rõ mẫu xe"} · hình minh họa`,
       paintHex: PAINTS[ord % PAINTS.length],
-      zone: booking?.request.zone === "DC" ? "DC" : "AC",
+      zone: bay?.zone ?? booking?.request.zone ?? null,
       connectorId: session.connector_id ?? null,
       physicalState,
       socNowPct,
       socTargetPct: socTarget,
+      socEvidence: socNowPct === null ? "unknown" : "estimated",
       powerKw: bay?.powerKw ?? 0,
-      deadlineIso: booking?.request.deadline ?? overview.state.timestamp,
+      deadlineIso: booking?.request.deadline ?? null,
       atRisk: atRiskSet.has(session.booking_id),
     };
   });
@@ -142,7 +132,7 @@ export function mapLiveOverviewToSnapshot(
   }));
 
   const gridOutputKw = bays.reduce((sum, b) => sum + b.powerKw, 0);
-  const gridInputKw = overview.grid_input_kw ?? gridOutputKw;
+  const gridInputKw = overview.grid_input_kw;
   const gridInputLimitKw = overview.grid_input_limit_kw ?? overview.power_limit_kw;
   const label =
     opts.socketStatus === "open"
@@ -154,7 +144,7 @@ export function mapLiveOverviewToSnapshot(
   const snapshot: DemoWorldSnapshot = {
     sourceKind: "live",
     sourceLabel: label,
-    profileId: bays.length === 4 ? "CANONICAL" : `LIVE-${bays.length}`,
+    profileId: "CANONICAL",
     scenarioId: "live_station",
     policyId: opts.policyId ?? "LIVE",
     timezone,
@@ -169,7 +159,9 @@ export function mapLiveOverviewToSnapshot(
     events,
   };
 
-  return { snapshot, layout: resolveSceneLayout(bays) };
+  const layout = resolveSceneLayout(bays);
+  indexSnapshot(snapshot, layout);
+  return { snapshot, layout };
 }
 
 export interface LiveAdapterCallbacks {
@@ -186,6 +178,9 @@ export class DemoLiveAdapter {
   private prevSnapshot: DemoWorldSnapshot | null = null;
   private socketStatus: SocketStatus = "idle";
   private disposed = false;
+  private generation?: number;
+  private readonly abort = new AbortController();
+  private restSequence = 0;
 
   constructor(
     private readonly callbacks: LiveAdapterCallbacks,
@@ -193,11 +188,6 @@ export class DemoLiveAdapter {
   ) {}
 
   public async start(): Promise<void> {
-    if (!isLocalDemoBackendUrl(API_URL)) {
-      const msg = "Chế độ LIVE chỉ được phép kết nối backend local (localhost / 127.0.0.1), cấm trỏ production.";
-      this.callbacks.onError(msg);
-      throw new Error(msg);
-    }
     const opSession = getDemoRoleSession("operator");
     if (!opSession) {
       const msg = "Cần đăng nhập tài khoản Ban quản lý (Operator) để mở chế độ LIVE.";
@@ -205,31 +195,38 @@ export class DemoLiveAdapter {
       throw new Error(msg);
     }
 
-    await this.refreshRest();
-    if (this.disposed) return;
+    this.generation = opSession.generation;
+    const connection = await verifyDemoBackend(this.abort.signal);
+    if (!this.isCurrent()) return;
+    await this.refreshRest(true);
+    if (!this.isCurrent()) return;
 
     this.socket = new ReconnectingSocket({
-      url: `${WS_URL}/api/v1/ws/operator`,
-      getToken: () => getDemoRoleSession("operator")?.token ?? null,
+      url: `${connection.ws}/api/v1/ws/operator`,
+      getToken: () => this.isCurrent() ? opSession.token : null,
       createSocket: this.createSocket,
       onStatus: (status, detail) => {
-        if (this.disposed) return;
+        if (!this.isCurrent()) return;
+        if (status === "open") return; // Wait for the server's authenticated station snapshot.
         this.socketStatus = status;
         if (status === "unauthorized" || status === "forbidden") {
-          clearDemoRoleSession("operator");
+          clearDemoRoleIfCurrent("operator", opSession.generation);
           this.callbacks.onError("Phiên Operator đã hết hạn hoặc không hợp lệ — đã ngắt trạng thái LIVE.");
         }
         this.callbacks.onStatus(status, detail);
-        this.emitCurrent();
+        if (this.isCurrent()) this.emitCurrent();
       },
       onReconnect: () => {
         void this.refreshRest();
       },
       onMessage: (msg: WsMessage) => {
-        if (this.disposed) return;
+        if (!this.isCurrent()) return;
         if (msg.type === "station_snapshot") {
-          this.overview = msg.payload;
-          this.emitCurrent();
+          this.updateOverview(msg.payload);
+          const previous = this.socketStatus;
+          this.socketStatus = "open";
+          if (this.emitCurrent()) this.callbacks.onStatus("open");
+          else this.socketStatus = previous;
         } else if (msg.type === "event") {
           this.events = [msg.payload, ...this.events].slice(0, 20);
           this.emitCurrent();
@@ -242,28 +239,47 @@ export class DemoLiveAdapter {
     this.socket.start();
   }
 
-  public async refreshRest(): Promise<void> {
-    if (this.disposed) return;
+  private isCurrent(): boolean {
+    return !this.disposed && this.generation !== undefined && getDemoRoleSession("operator")?.generation === this.generation;
+  }
+
+  private updateOverview(next: StationOverview): void {
+    const previous = this.overview?.state;
+    const current = next.state;
+    if (previous && (Date.parse(current.timestamp) < Date.parse(previous.timestamp) ||
+      (Date.parse(current.timestamp) === Date.parse(previous.timestamp) && current.schedule_version < previous.schedule_version))) return;
+    this.overview = next;
+  }
+
+  public async refreshRest(initial = false): Promise<void> {
+    if (!this.isCurrent()) return;
+    const sequence = ++this.restSequence;
+    const previous = this.overview;
+    const signal = this.abort.signal;
     const client = getDemoApiClient("operator");
     try {
       const [station, bookingList, eventList] = await Promise.all([
-        unwrap(client.GET("/api/v1/operator/station")),
-        unwrap(client.GET("/api/v1/operator/bookings")),
-        unwrap(client.GET("/api/v1/operator/events", { params: { query: { limit: 20 } } })),
+        unwrap(client.GET("/api/v1/operator/station", { signal })),
+        unwrap(client.GET("/api/v1/operator/bookings", { signal })),
+        unwrap(client.GET("/api/v1/operator/events", { params: { query: { limit: 20 } }, signal })),
       ]);
-      if (this.disposed) return;
-      this.overview = station;
+      if (!this.isCurrent() || sequence !== this.restSequence) return;
+      if (this.overview === previous || Date.parse(station.state.timestamp) > Date.parse(this.overview?.state.timestamp ?? "")) {
+        this.updateOverview(station);
+      }
       this.bookings = bookingList;
-      this.events = eventList;
-      this.emitCurrent();
+      const events = new Map([...eventList, ...this.events].map((event) => [event.event_id, event]));
+      this.events = [...events.values()].sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at)).slice(0, 20);
+      if (!this.emitCurrent() && initial) throw new Error("Snapshot LIVE ban đầu không hợp lệ.");
     } catch (err) {
-      if (this.disposed) return;
+      if (initial) throw err;
+      if (!this.isCurrent() || sequence !== this.restSequence) return;
       this.callbacks.onError(err instanceof Error ? err.message : "Không đọc được dữ liệu trạm LIVE.");
     }
   }
 
-  private emitCurrent(): void {
-    if (!this.overview) return;
+  private emitCurrent(): boolean {
+    if (!this.overview || !this.isCurrent()) return false;
     try {
       const { snapshot, layout } = mapLiveOverviewToSnapshot(this.overview, this.bookings, this.events, {
         socketStatus: this.socketStatus,
@@ -271,24 +287,24 @@ export class DemoLiveAdapter {
       const enriched = enrichFrameWithFacts(this.prevSnapshot, snapshot);
       this.prevSnapshot = enriched;
       this.callbacks.onSnapshot(enriched, layout, this.overview);
+      return true;
     } catch (err) {
       this.callbacks.onError(err instanceof Error ? err.message : "Dữ liệu LIVE không khớp ánh xạ 3D.");
+      return false;
     }
   }
 
   public stop(): void {
     this.disposed = true;
+    this.abort.abort();
     this.socket?.stop();
     this.socket = null;
   }
 }
 
-export async function injectLiveDemoIncident(incident: IncidentPayload): Promise<void> {
-  if (!isLocalDemoBackendUrl(API_URL)) {
-    throw new Error("Chỉ được phép bơm sự cố trên backend local biệt lập.");
-  }
+export async function injectLiveDemoIncident(incident: IncidentPayload, signal?: AbortSignal): Promise<void> {
   if (!getDemoRoleSession("operator")) {
     throw new Error("Cần đăng nhập Operator để bơm sự cố vào trạm LIVE.");
   }
-  await unwrap(getDemoApiClient("operator").POST("/api/v1/simulation/incidents", { body: incident }));
+  await unwrap(getDemoApiClient("operator").POST("/api/v1/demo/incidents", { body: incident, signal }));
 }

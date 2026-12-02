@@ -5,14 +5,16 @@ from subprocess import SubprocessError
 from threading import Lock
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
+from src.api.auth import login as login_with_rate_limit
 from src.api.deps import OperatorUser
 from src.config import get_settings
-from src.models.api import ErrorResponse
-from src.models.simulation import ScheduledIncident
+from src.models.api import ErrorResponse, LoginRequest, TokenResponse
+from src.models.simulation import Incident, ScheduledIncident
+from src.services import catalog, simulation_service
 from src.services.demo_scenario import DemoReplaySpec, DemoVehicleSpec, run_demo_battle, trace_revision
 from src.services.simulation_service import InvalidIncidentError
 
@@ -160,6 +162,7 @@ class DemoBattleResponse(_CamelModel):
     scenario_start_iso: str
     revision: int
     seed: int
+    urgent_minutes: list[int]
     hero: DemoVehicleSpec
     incidents: list[ScheduledIncident]
     left: DemoTraceResponse
@@ -169,6 +172,37 @@ class DemoBattleResponse(_CamelModel):
 def require_demo_backend() -> None:
     if get_settings().app_env == "production" or getenv("CHARGEPILOT_DEMO_ENABLED") != "1":
         raise HTTPException(404, "Máy chủ chưa bật demo biệt lập")
+
+
+class DemoCapability(BaseModel):
+    protocol: Literal["chargepilot-demo-v1"] = "chargepilot-demo-v1"
+    live_profile: Literal["CANONICAL"] = "CANONICAL"
+
+
+@router.get("/capability", response_model=DemoCapability)
+def capability(response: Response) -> DemoCapability:
+    require_demo_backend()
+    response.headers["Cache-Control"] = "no-store"
+    return DemoCapability()
+
+
+@router.post("/login", response_model=TokenResponse)
+def demo_login(body: LoginRequest, request: Request, response: Response) -> TokenResponse:
+    require_demo_backend()
+    response.headers["Cache-Control"] = "no-store"
+    return login_with_rate_limit(body, request)
+
+
+@router.post("/incidents", status_code=202)
+async def demo_incident(body: Incident, user: OperatorUser) -> dict[str, str]:
+    require_demo_backend()
+    if (
+        body.new_power_limit_kw is not None
+        and body.new_power_limit_kw > catalog.load_station_config().grid_input_limit_kw
+    ):
+        raise HTTPException(422, "Giới hạn nguồn vượt cấu hình trạm LIVE demo")
+    await simulation_service.inject_incident(body)
+    return {"status": "accepted"}
 
 
 @router.post("/replay", response_model=DemoBattleResponse, responses={429: {"model": ErrorResponse}})

@@ -10,9 +10,9 @@ import {
 import {
   DemoLiveAdapter,
   injectLiveDemoIncident,
-  isLocalDemoBackendUrl,
   mapLiveOverviewToSnapshot,
 } from "@/lib/demo/liveAdapter";
+import { getDemoConnection } from "@/lib/demo/demoConnection";
 import type { SocketLike } from "@/lib/ws/client";
 
 type StationOverview = components["schemas"]["StationOverview"];
@@ -31,13 +31,14 @@ function makeCanonicalOverview(overrides: Partial<StationOverview> = {}): Statio
       queue: ["BK-QUEUED"],
       connectors: [
         { connector_id: "AC-01-1", zone: "AC", status: "charging", max_power_kw: 11, booking_id: "BK-AC-1", power_kw: 10.5 },
-        { connector_id: "AC-02-1", zone: "AC", status: "available", max_power_kw: 11, booking_id: null, power_kw: 0 },
+        { connector_id: "AC-02-1", zone: "AC", status: "idle", max_power_kw: 11, booking_id: null, power_kw: 0 },
         { connector_id: "DC-01-1", zone: "DC", status: "throttled", max_power_kw: 60, booking_id: "BK-DC-PAUSED", power_kw: 0 },
         { connector_id: "DC-01-2", zone: "DC", status: "fault", max_power_kw: 60, booking_id: null, power_kw: 0 },
       ],
       sessions: [
         { booking_id: "BK-AC-1", connector_id: "AC-01-1", delivered_grid_kwh: 10, target_energy_kwh: 20, status: "charging" },
         { booking_id: "BK-DC-PAUSED", connector_id: "DC-01-1", delivered_grid_kwh: 5, target_energy_kwh: 20, status: "paused" },
+        { booking_id: "BK-QUEUED", connector_id: null, delivered_grid_kwh: 0 },
       ],
     },
     ...overrides,
@@ -140,12 +141,15 @@ afterEach(() => {
 
 describe("Demo LiveAdapter (G5)", () => {
   it("allows only loopback localhost URLs for isolated live demo", () => {
-    expect(isLocalDemoBackendUrl("http://localhost:8000")).toBe(true);
-    expect(isLocalDemoBackendUrl("http://127.0.0.1:8000")).toBe(true);
-    expect(isLocalDemoBackendUrl("http://[::1]:8000")).toBe(true);
-    expect(isLocalDemoBackendUrl("https://api.chargepilot.vn")).toBe(false);
-    expect(isLocalDemoBackendUrl("https://staging.example.com")).toBe(false);
-    expect(isLocalDemoBackendUrl("not-a-url")).toBe(false);
+    expect(getDemoConnection("http://localhost:8000", "ws://localhost:8000")).toBeTruthy();
+    expect(getDemoConnection("http://127.0.0.1:8000", "ws://127.0.0.1:8000")).toBeTruthy();
+    expect(getDemoConnection("http://[::1]:8000", "ws://[::1]:8000")).toBeTruthy();
+    expect(getDemoConnection("https://api.example.invalid", "wss://api.example.invalid")).toBeNull();
+    expect(getDemoConnection("http://localhost:8000", "wss://remote.example.invalid")).toBeNull();
+    expect(getDemoConnection("http://localhost:8000", "ws://localhost:8001")).toBeNull();
+    expect(getDemoConnection("http://localhost:8000", "wss://localhost:8000")).toBeNull();
+    expect(getDemoConnection("http://user:pw@localhost:8000", "ws://localhost:8000")).toBeNull();
+    expect(getDemoConnection("not-a-url", "ws://localhost:8000")).toBeNull();
   });
 
   it("maps canonical StationOverview into snapshot & 3D layout and rejects unknown connectors", () => {
@@ -166,6 +170,8 @@ describe("Demo LiveAdapter (G5)", () => {
 
     const vAc = snapshot.vehicles.find((v) => v.bookingId === "BK-AC-1");
     expect(vAc?.socNowPct).toBeCloseTo(55, 5);
+    expect(vAc?.socEvidence).toBe("estimated");
+    expect(snapshot.vehicles.find((v) => v.bookingId === "BK-QUEUED")).toMatchObject({ socNowPct: null, socTargetPct: null, zone: null, vehicleModelLabel: "Chưa rõ mẫu xe · hình minh họa" });
     expect(vAc?.atRisk).toBe(false);
     const vDc = snapshot.vehicles.find((v) => v.bookingId === "BK-DC-PAUSED");
     expect(vDc?.physicalState).toBe("plugged_paused");
@@ -192,6 +198,56 @@ describe("Demo LiveAdapter (G5)", () => {
     await expect(injectLiveDemoIncident({ type: "connector_fault", connector_id: "DC-01-2" })).rejects.toThrow(/Operator/);
   });
 
+  it("never starts a socket when capability or the authenticated initial REST snapshot fails", async () => {
+    setDemoRoleSession({ token: "op", role: "operator", userId: "op", displayName: "Operator" });
+    for (const capable of [false, true]) {
+      const requested: string[] = [];
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+        const url = input instanceof Request ? input.url : String(input);
+        requested.push(url);
+        if (url.endsWith("/demo/capability")) return capable
+          ? Response.json({ protocol: "chargepilot-demo-v1", live_profile: "CANONICAL" })
+          : Response.json({}, { status: 404 });
+        return Response.json({ detail: "unavailable" }, { status: 503 });
+      }));
+      const { created, createSocket } = fakeSocketFactory();
+      const onSnapshot = vi.fn();
+      const adapter = new DemoLiveAdapter({ onSnapshot, onStatus: vi.fn(), onError: vi.fn() }, createSocket);
+      await expect(adapter.start()).rejects.toThrow();
+      expect(created).toHaveLength(0);
+      expect(onSnapshot).not.toHaveBeenCalled();
+      if (!capable) expect(requested).toEqual([expect.stringContaining("/demo/capability")]);
+      adapter.stop();
+    }
+  });
+
+  it("ignores an older snapshot and an expired socket from a replaced Operator generation", async () => {
+    setDemoRoleSession({ token: "old", role: "operator", userId: "op-old", displayName: "Old" });
+    const first = makeCanonicalOverview();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith("/demo/capability")) return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "CANONICAL" });
+      if (url.endsWith("/station")) return Response.json(first);
+      return Response.json([]);
+    }));
+    const { created, createSocket } = fakeSocketFactory();
+    const onSnapshot = vi.fn();
+    const adapter = new DemoLiveAdapter({ onSnapshot, onStatus: vi.fn(), onError: vi.fn() }, createSocket);
+    await adapter.start();
+    created[0].onopen?.();
+    const update = (overview: StationOverview) => created[0].onmessage?.({ data: JSON.stringify({ type: "station_snapshot", payload: overview }) });
+    update({ ...first, grid_input_limit_kw: 40, state: { ...first.state, timestamp: "2026-11-23T20:02:00+07:00" } });
+    update(first);
+    expect(onSnapshot.mock.calls.at(-1)?.[0].gridInputLimitKw).toBe(40);
+    setDemoRoleSession({ token: "new", role: "operator", userId: "op-new", displayName: "New" });
+    const count = onSnapshot.mock.calls.length;
+    update(first);
+    created[0].onclose?.({ code: 4401, reason: "expired" });
+    expect(onSnapshot).toHaveBeenCalledTimes(count);
+    expect(getDemoRoleSession("operator")?.token).toBe("new");
+    adapter.stop();
+  });
+
   it("streams REST + WS snapshots, prepends WS events, injects incident, and clears Operator session on 4401", async () => {
     setDemoRoleSession({
       token: "op-live-jwt",
@@ -212,6 +268,7 @@ describe("Demo LiveAdapter (G5)", () => {
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof Request ? input.url : input.toString();
+      if (url.endsWith("/api/v1/demo/capability")) return jsonOk({ protocol: "chargepilot-demo-v1", live_profile: "CANONICAL" });
       if (url.includes("/api/v1/operator/station")) {
         stationCalls += 1;
         return jsonOk(stationCalls === 1 ? overview1 : overview2);
@@ -222,7 +279,7 @@ describe("Demo LiveAdapter (G5)", () => {
       if (url.includes("/api/v1/operator/events")) {
         return jsonOk(makeEvents());
       }
-      if (url.includes("/api/v1/simulation/incidents")) {
+      if (url.includes("/api/v1/demo/incidents")) {
         const method = init?.method ?? (input instanceof Request ? input.method : "GET");
         const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
         expect(method).toBe("POST");
@@ -259,7 +316,7 @@ describe("Demo LiveAdapter (G5)", () => {
 
     created[0].onopen?.();
     expect(JSON.parse(created[0].sent[0])).toEqual({ type: "auth", token: "op-live-jwt" });
-    expect(statuses).toContain("open");
+    expect(statuses).not.toContain("open");
 
     created[0].onmessage?.({
       data: JSON.stringify({
@@ -268,6 +325,7 @@ describe("Demo LiveAdapter (G5)", () => {
         sent_at: "2026-11-23T20:01:00+07:00",
       }),
     });
+    expect(statuses).toContain("open");
     expect(snapshots[snapshots.length - 1].gridInputLimitKw).toBe(70);
 
     created[0].onmessage?.({
@@ -289,7 +347,7 @@ describe("Demo LiveAdapter (G5)", () => {
     await injectLiveDemoIncident({ type: "power_limit_change", new_power_limit_kw: 40 });
     expect(
       fetchMock.mock.calls.some(([u]) =>
-        (u instanceof Request ? u.url : String(u)).includes("/api/v1/simulation/incidents"),
+        (u instanceof Request ? u.url : String(u)).includes("/api/v1/demo/incidents"),
       ),
     ).toBe(true);
 

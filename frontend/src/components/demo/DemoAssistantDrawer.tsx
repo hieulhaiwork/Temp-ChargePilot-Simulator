@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { ChatPanel } from "@/components/resident/ChatPanel";
 import { unwrap } from "@/lib/api/client";
@@ -8,6 +8,7 @@ import type { components } from "@/lib/api/schema";
 import type { Role } from "@/lib/auth/session";
 import { DemoRoleSessionProvider } from "@/lib/demo/DemoRoleSessionProvider";
 import { mapBookingToDemoHeroSpec } from "@/lib/demo/bookingMapper";
+import { verifyDemoBackend } from "@/lib/demo/demoConnection";
 import type {
   BattleComparisonBundle,
   DemoVehicleSpecDto,
@@ -16,6 +17,7 @@ import type {
 import {
   clearDemoRoleSession,
   getDemoApiClient,
+  getDemoRoleSession,
   loginDemoRole,
   useDemoRoleSession,
 } from "@/lib/demo/demoSessionStore";
@@ -33,8 +35,9 @@ export interface DemoAssistantDrawerProps {
   snapshot: DemoWorldSnapshot | null;
   bundle: BattleComparisonBundle | null;
   activeHeroOverride: DemoVehicleSpecDto | null;
+  pendingHeroOverride: DemoVehicleSpecDto | null;
   onJumpToMinute: (minute: number) => void;
-  onApplyHeroClone: (heroSpec: DemoVehicleSpecDto) => Promise<void>;
+  onApplyHeroClone: (heroSpec: DemoVehicleSpecDto) => Promise<"pending" | "applied">;
   onClearHeroClone: () => Promise<void>;
   onClose: () => void;
   onSwitchRole: (nextRole: Role) => void;
@@ -44,15 +47,34 @@ function RoleLoginForm({ role }: { role: Role }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const login = useRef<AbortController | null>(null);
   const isResident = role === "resident";
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void verifyDemoBackend(controller.signal).then(() => {
+      if (!controller.signal.aborted) setReady(true);
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Máy chủ demo chưa sẵn sàng.");
+    });
+    return () => {
+      controller.abort();
+      login.current?.abort();
+    };
+  }, []);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!ready || busy) return;
     setError(null);
     setBusy(true);
     try {
-      await loginDemoRole(role, email, password);
+      login.current?.abort();
+      const controller = new AbortController();
+      login.current = controller;
+      await loginDemoRole(role, email, password, controller.signal);
       setPassword("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Đăng nhập thất bại.");
@@ -95,7 +117,7 @@ function RoleLoginForm({ role }: { role: Role }) {
       )}
       <button
         type="submit"
-        disabled={busy}
+        disabled={busy || !ready}
         className="rounded-lg bg-emerald-500 px-3 py-2 font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
       >
         {busy ? "Đang xác thực…" : `Đăng nhập ${isResident ? "Cư dân" : "Operator"}`}
@@ -104,12 +126,18 @@ function RoleLoginForm({ role }: { role: Role }) {
   );
 }
 
-export function DemoAssistantDrawer({
+export function DemoAssistantDrawer(props: DemoAssistantDrawerProps) {
+  const session = useDemoRoleSession(props.role);
+  return <ScopedDrawer key={`${props.role}:${session?.generation ?? "anonymous"}`} {...props} />;
+}
+
+function ScopedDrawer({
   role,
   sourceMode,
   snapshot,
   bundle,
   activeHeroOverride,
+  pendingHeroOverride,
   onJumpToMinute,
   onApplyHeroClone,
   onClearHeroClone,
@@ -119,24 +147,32 @@ export function DemoAssistantDrawer({
   const residentSession = useDemoRoleSession("resident");
   const operatorSession = useDemoRoleSession("operator");
 
-  const [residentTab, setResidentTab] = useState<"sample" | "real">("sample");
+  const [residentTab, setResidentTab] = useState<"sample" | "real">(residentSession ? "real" : "sample");
   const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(null);
   const [bookingLoading, setBookingLoading] = useState(false);
   const [cloneBusy, setCloneBusy] = useState(false);
   const [cloneMessage, setCloneMessage] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+  const bookingRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => bookingRequest.current?.abort(), []);
 
   const isResident = role === "resident";
   const activeSession = isResident ? residentSession : operatorSession;
   const heroSpec = bundle?.hero ?? null;
   const heroVehicle = snapshot?.vehicles.find((v) => v.isHero) ?? null;
-  const tariff = snapshot ? formatTariffBand(snapshot.tariffBand) : null;
+  const tariff = snapshot?.tariffBand ? formatTariffBand(snapshot.tariffBand) : null;
 
   const fetchCurrentResidentBooking = async () => {
     if (!residentSession) return;
+    bookingRequest.current?.abort();
+    const controller = new AbortController();
+    bookingRequest.current = controller;
+    const current = () => !controller.signal.aborted && getDemoRoleSession("resident")?.generation === residentSession.generation;
     setBookingLoading(true);
     setCloneMessage(null);
     try {
-      const booking = await unwrap(getDemoApiClient("resident").GET("/api/v1/resident/bookings/current"));
+      const booking = await unwrap(getDemoApiClient("resident").GET("/api/v1/resident/bookings/current", { signal: controller.signal }));
+      if (!current()) return;
+      if (booking && booking.resident_id !== residentSession.userId) throw new Error("Đơn trả về không thuộc phiên Cư dân.");
       setConfirmedBooking(booking ?? null);
       if (!booking) {
         setCloneMessage({
@@ -145,12 +181,13 @@ export function DemoAssistantDrawer({
         });
       }
     } catch (err) {
+      if (!current()) return;
       setCloneMessage({
         tone: "err",
         text: err instanceof Error ? err.message : "Không tải được đơn đặt lịch hiện tại.",
       });
     } finally {
-      setBookingLoading(false);
+      if (current()) setBookingLoading(false);
     }
   };
 
@@ -167,14 +204,19 @@ export function DemoAssistantDrawer({
       setCloneMessage({ tone: "err", text: mapped.error });
       return;
     }
+    await applyClone(mapped.heroSpec);
+  };
+
+  const applyClone = async (hero: DemoVehicleSpecDto) => {
     setCloneBusy(true);
+    setCloneMessage(null);
     try {
-      await onApplyHeroClone(mapped.heroSpec);
+      const outcome = await onApplyHeroClone(hero);
       setCloneMessage({
         tone: "ok",
-        text: operatorSession
-          ? `Đã đưa bản sao đơn ${confirmedBooking.booking_id} vào mô phỏng S9 (không ghi vào trạm live).`
-          : `Đã chọn bản sao đơn ${confirmedBooking.booking_id}. Hãy chuyển sang tab Operator và đăng nhập Ban quản lý để chạy recomputed replay.`,
+        text: outcome === "applied"
+          ? "Đã áp dụng bản sao vào replay S9. Đơn nguồn vẫn lưu tại trạm demo LIVE."
+          : "Đã chọn đơn. Đăng nhập Operator rồi bấm Áp dụng bản sao đã chọn để chạy replay S9.",
       });
     } catch (err) {
       setCloneMessage({
@@ -239,7 +281,7 @@ export function DemoAssistantDrawer({
               residentTab === "sample" ? "bg-emerald-500 text-slate-950" : "bg-white/10 text-slate-200"
             }`}
           >
-            Hồ sơ mẫu (Sample)
+            {heroSpec?.source_booking_id ? "Bản sao S9" : "Hồ sơ mẫu (Sample)"}
           </button>
           <button
             type="button"
@@ -261,7 +303,7 @@ export function DemoAssistantDrawer({
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <span className="inline-block rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
-                    SAMPLE · REPLAY (Không phải tài khoản thật)
+                    {heroSpec?.source_booking_id ? "BẢN SAO · REPLAY S9" : "SAMPLE · REPLAY S9"}
                   </span>
                   <h4 className="mt-1 text-sm font-bold text-white">
                     {heroSpec?.display_name ?? "Nguyễn Minh Anh"}
@@ -281,7 +323,7 @@ export function DemoAssistantDrawer({
                 <div className="mt-3">
                   <div className="flex items-baseline justify-between font-mono">
                     <span className="text-lg font-bold text-emerald-300">
-                      {heroVehicle.socNowPct.toFixed(1)}%
+                      {heroVehicle.socNowPct === null ? "Chưa biết" : `${heroVehicle.socNowPct.toFixed(1)}%`}
                     </span>
                     <span className="text-[11px] text-slate-300">
                       Mục tiêu {heroVehicle.socTargetPct}% · {heroVehicle.powerKw} kW
@@ -290,7 +332,7 @@ export function DemoAssistantDrawer({
                   <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-white/10">
                     <div
                       className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-sky-400"
-                      style={{ width: `${Math.min(100, Math.max(0, heroVehicle.socNowPct))}%` }}
+                      style={{ width: `${Math.min(100, Math.max(0, heroVehicle.socNowPct ?? 0))}%` }}
                     />
                   </div>
                   <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400">
@@ -320,23 +362,19 @@ export function DemoAssistantDrawer({
                 </div>
               )}
 
-              <p className="mt-3 rounded-lg bg-black/30 px-2.5 py-2 text-[11px] leading-relaxed text-slate-300">
-                Trong trace S9 mặc định, Hero AC chỉ đạt ~58,0% tại 06:29 do giới hạn tốc độ AC 11 kW và nghẽn trạm —
-                đây là tình huống kích hoạt thương lượng AI-1 &amp; xác nhận HITL thật.
-              </p>
-
               {activeHeroOverride && (
                 <div className="mt-2 flex items-center justify-between rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-100">
                   <span>Đang dùng bản sao từ đơn: {activeHeroOverride.source_booking_id ?? "Custom"}</span>
                   <button
                     type="button"
-                    onClick={() => void onClearHeroClone()}
+                    onClick={() => void onClearHeroClone().catch((err: unknown) => setCloneMessage({ tone: "err", text: err instanceof Error ? err.message : "Không bỏ được bản sao." }))}
                     className="rounded bg-white/15 px-2 py-0.5 text-[10.5px] font-semibold"
                   >
                     Về mẫu S9
                   </button>
                 </div>
               )}
+              {cloneMessage?.tone === "err" && <p role="alert">{cloneMessage.text}</p>}
             </div>
           </div>
         ) : isResident ? (
@@ -362,12 +400,16 @@ export function DemoAssistantDrawer({
                       {confirmedBooking.request.zone})
                     </div>
                     <div className="mt-0.5 text-slate-600">
-                      Pin {confirmedBooking.request.soc_now}% → {confirmedBooking.request.soc_target}% · Hạn{" "}
+                      Cam kết hiệu lực · Pin {confirmedBooking.request.soc_now}% → {confirmedBooking.request.soc_target}% · Hạn{" "}
                       {formatStationDateTime(confirmedBooking.request.deadline, snapshot?.timezone ?? "Asia/Ho_Chi_Minh")}
                     </div>
+                    {confirmedBooking.original_request && (
+                      <div className="mt-0.5 text-slate-600">
+                        Cam kết gốc · {confirmedBooking.original_request.soc_target}% · Hạn {formatStationDateTime(confirmedBooking.original_request.deadline, snapshot?.timezone ?? "Asia/Ho_Chi_Minh")}
+                      </div>
+                    )}
                     <div className="mt-0.5 text-slate-500">
-                      Consent: lùi tối đa {confirmedBooking.consent?.max_start_delay_minutes ?? 0} phút · bản sao test S9
-                      không sửa đơn gốc.
+                      Lùi tối đa {confirmedBooking.consent?.max_start_delay_minutes ?? 0} phút. Replay giữ giờ địa phương và chuyển ngày sang cửa sổ S9. Mã nguồn do phiên Cư dân chọn.
                     </div>
                     <button
                       type="button"
@@ -402,6 +444,7 @@ export function DemoAssistantDrawer({
                   <ChatPanel
                     role="resident"
                     onBookingConfirmed={(booking) => {
+                      if (booking.resident_id !== getDemoRoleSession("resident")?.userId) return;
                       setConfirmedBooking(booking);
                       setCloneMessage(null);
                     }}
@@ -415,6 +458,16 @@ export function DemoAssistantDrawer({
         ) : (
           /* Operator Tab */
           <div className="flex flex-col">
+            {pendingHeroOverride && (
+              <div className="space-y-2 border-b border-white/10 p-3">
+                <p>Bản sao đã chọn đang chờ áp dụng vào replay S9.</p>
+                <button type="button" disabled={!operatorSession || cloneBusy} onClick={() => void applyClone(pendingHeroOverride)}
+                  className="rounded bg-emerald-500 px-2.5 py-1.5 font-semibold text-slate-950 disabled:opacity-50">
+                  Áp dụng bản sao đã chọn
+                </button>
+              </div>
+            )}
+            {cloneMessage && <p role={cloneMessage.tone === "err" ? "alert" : "status"} className="px-3 py-2">{cloneMessage.text}</p>}
             {sourceMode === "replay" && snapshot && (
               <div className="border-b border-white/10 bg-white/[0.03] p-3 text-[11px]">
                 <div className="font-bold text-sky-300">

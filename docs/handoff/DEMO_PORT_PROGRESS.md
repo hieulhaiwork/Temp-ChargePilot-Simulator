@@ -120,3 +120,12 @@ G2 thêm observer tùy chọn ở runner và collector replay. Khi có observer,
   - `cd frontend && npm run lint && npm run typecheck && npm test && npm run build` → **PASS** (**25/25** file test, **92 passed**, Next.js build `18/18` routes).
   - `.simulator/bin/python -m pytest tests/test_api/test_demo_e2e_isolated.py -q` → **PASS** (**2 passed** in `7.55s`).
 - **Bước tiếp theo:** Chạy browser smoke `/demo` trên `http://localhost:3001/demo`, sau đó format/ruff, re-export `.json.gz` cuối, chạy full pytest regression (gồm clean `/tmp` copy cho `test_architecture.py`), tạo runbook và diff audit cuối.
+
+## Finalization — Codex, 02/12/2026
+
+- Tiếp nhận cây Gemini theo review mirror `2133dea1d6d4cb33be5715d63d042ba28ff6a296`. Branch và BASE khớp, Git diff vùng bảo vệ rỗng. Các nhãn PASS ở mục lịch sử describe kết quả của Gemini. Verdict review hiện hành vẫn NO-GO MERGE trong khi xác minh phần sửa.
+- **P0-A** Thêm capability, login và incident route riêng cho demo. REST/WS phải chung loopback origin tương ứng. Credential và token demo dùng transport có capability và chặn redirect. Legacy auth và endpoint sự cố cũ giữ nguyên. LIVE chỉ trong tab Operator và chờ snapshot thực đã xác thực trước khi bật nút sự cố.
+- **P0-B** Validator kiểm schema, profile/cổng/policy, 24 giờ và timezone, frame/occupancy, accounting, incidents và provenance, rồi đối chiếu spec request. Backend echo `urgentMinutes` để đối chiếu danh tính và mã xe gấp tại frame đến.
+- **P0-C** Áp dụng spec và bundle trong cùng state sau thành công, giữ riêng clone đang chọn và ràng buộc dữ liệu cá nhân theo generation Cư dân. Mapping giữ mode, SOC, hạn, vùng và consent. Cửa sổ clone hoặc lịch xe gấp không biểu diễn được trả lỗi rõ.
+- **P1** Live adapter bỏ dữ liệu SOC/model giả định khi chưa có metadata, phân biệt SOC ước tính, ràng buộc REST/WS theo generation, chờ snapshot sau xác thực WS và chặn kết quả REST cũ. UI giữ story mẫu và timeline trong chế độ replay.
+- Đang chạy test hội tụ, tái xuất trace và schema. Chưa kết luận PASS hoặc nghiệm thu.

@@ -19,7 +19,10 @@ import {
   TraceValidationError,
   validateBattleBundle,
 } from "@/lib/demo/replayAdapter";
-import type { DemoReplaySpecDto } from "@/lib/demo/contract";
+import type { BattleComparisonBundle, DemoReplaySpecDto } from "@/lib/demo/contract";
+import { getDemoRoleSession, resetAllDemoSessions, setDemoRoleSession } from "@/lib/demo/demoSessionStore";
+
+type Mutable<T> = { -readonly [P in keyof T]: Mutable<T[P]> };
 
 function readTraceFile(filename: string): Buffer {
   return readFileSync(resolve(process.cwd(), "public/demo/traces", filename));
@@ -27,11 +30,47 @@ function readTraceFile(filename: string): Buffer {
 
 afterEach(() => {
   clearStaticTraceCache();
+  resetAllDemoSessions();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 describe("Demo ReplayAdapter (G2/G3)", () => {
+  it("rejects all eight inconsistent variants from independent review", async () => {
+    const raw = await decodeTraceResponse(new Response(new Uint8Array(readTraceFile("hybrid_evening.battle.json.gz")))) as BattleComparisonBundle;
+    const mutations: ((copy: Mutable<BattleComparisonBundle>) => void)[] = [
+      (copy) => { copy.left.provenance.policyId = "NON_EXISTENT"; },
+      (copy) => { Object.assign(copy.left.frames[0], { sourceKind: "live", profileId: "BAD", policyId: "invalid" }); },
+      (copy) => { copy.left.finalKpis.energyCostVnd = -1; copy.left.frames[0].cumulativeCostVnd = 1e12; },
+      (copy) => { Object.assign(copy.left.frames[0], { gridInputKw: 10000, gridOutputKw: -1 }); },
+      (copy) => { copy.incidents.push({ at_minute: 6, type: "connector_fault", connector_id: "DC-01-2" }); },
+      (copy) => { for (const side of [copy.left, copy.right]) { side.provenance.horizonMinutes = 10; side.frames.splice(11); } },
+      (copy) => { copy.scenarioStartIso = "garbage"; },
+      (copy) => { copy.right.provenance.baseCommit = "e".repeat(40); },
+    ];
+    for (const mutate of mutations) {
+      const copy = structuredClone(raw) as Mutable<BattleComparisonBundle>;
+      mutate(copy);
+      expect(() => validateBattleBundle(copy)).toThrow(TraceValidationError);
+    }
+  });
+
+  it("rejects a mismatched replay identity and preserves a newer Operator login on stale 401", async () => {
+    const raw = await decodeTraceResponse(new Response(new Uint8Array(readTraceFile("hybrid_evening.battle.json.gz")))) as Mutable<BattleComparisonBundle>;
+    const spec: DemoReplaySpecDto = { scenario_id: "hybrid_evening", revision: 4, seed: 42, urgent_minutes: [], incidents: null };
+    raw.revision = 3;
+    for (const side of [raw.left, raw.right]) for (const frame of side.frames) frame.sourceKind = "recomputed_replay";
+    expect(() => validateBattleBundle(raw, { source: "recomputed_replay", spec })).toThrow(/revision/);
+
+    const old = setDemoRoleSession({ token: "op-old", role: "operator", userId: "op", displayName: "Operator" });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/demo/capability")) return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "CANONICAL" });
+      setDemoRoleSession({ token: "op-new", role: "operator", userId: "new-op", displayName: "Operator" });
+      return Response.json({ detail: "Expired" }, { status: 401 });
+    }));
+    await expect(requestRecomputedReplay(spec, old.token)).rejects.toThrow(DemoAuthRequiredError);
+    expect(getDemoRoleSession("operator")?.token).toBe("op-new");
+  });
   it("decodes and validates both real Python-exported S9 gzip bundles", async () => {
     for (const [filename, expectedIncidents, expectedCostRight] of [
       ["hybrid_evening.battle.json.gz", 0, 955040],
@@ -159,7 +198,9 @@ describe("Demo ReplayAdapter (G2/G3)", () => {
 
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(new Response(JSON.stringify({ detail: "Đang bận" }), { status: 429, headers: { "Retry-After": "2" } })),
+      vi.fn(async (url: string) => url.endsWith("/api/v1/demo/capability")
+        ? Response.json({ protocol: "chargepilot-demo-v1", live_profile: "CANONICAL" })
+        : new Response(JSON.stringify({ detail: "Đang bận" }), { status: 429, headers: { "Retry-After": "2" } })),
     );
     await expect(requestRecomputedReplay(spec, "op-token")).rejects.toThrow(/thử lại sau 2s/);
 

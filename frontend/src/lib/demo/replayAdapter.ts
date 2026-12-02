@@ -9,6 +9,8 @@ import type {
   DemoWorldSnapshot,
   ThoughtBubble,
 } from "@/lib/demo/contract";
+import { demoFetch } from "@/lib/demo/demoConnection";
+import { clearDemoRoleIfCurrent, getDemoRoleSession } from "@/lib/demo/demoSessionStore";
 import { API_PREFIX, API_URL } from "@/lib/env";
 
 export interface DemoScenarioOption {
@@ -70,7 +72,7 @@ export const STORY_CHAPTERS: readonly StoryChapter[] = [
     battle: true,
     camera: "aerial",
     narrative:
-      "Cùng workload, cùng seed và cùng sự cố — trái là B0 (FCFS), phải là M3a (ChargePilot Optimizer). Guard giữ 0 vi phạm trần cứng.",
+      "Hai policy chạy cùng workload, seed và sự cố. Đọc số vi phạm trên bảng KPI cuối ngày.",
   },
   {
     id: "ch3",
@@ -80,7 +82,7 @@ export const STORY_CHAPTERS: readonly StoryChapter[] = [
     battle: true,
     camera: "dc",
     narrative:
-      "Từ 22:00 giá điện giả định giảm xuống 1.200 ₫/kWh — M3a dịch chuyển tải sang khung giờ rẻ hơn so với B0.",
+      "Từ 22:00 giá điện giả định giảm xuống 1.200 ₫/kWh. So sánh công suất và chi phí hai policy trên cùng khung giá.",
   },
   {
     id: "ch4",
@@ -90,7 +92,7 @@ export const STORY_CHAPTERS: readonly StoryChapter[] = [
     battle: true,
     camera: "aerial",
     narrative:
-      "Tại 06:29 (phút 1109), Hero chỉ đạt ~58,0% thay vì 85% do nghẽn — phản ánh đúng nhu cầu thương lượng AI-1/HITL. Mở KPI MT1–MT6 để xem trade-off đầy đủ.",
+      "Trace mẫu ghi khoảng 58,0% lúc 06:29, dưới mục tiêu 85%. Bảng KPI MT1–MT6 có số đúng hạn, chi phí và an toàn của mỗi policy.",
     openKpiAtEnd: true,
   },
 ] as const;
@@ -160,191 +162,289 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function assertNonEmptyString(value: unknown, field: string): string {
-  if (typeof value !== "string" || value.trim().length === 0) {
-    throw new TraceValidationError(`Trường ${field} thiếu hoặc rỗng.`);
+const HORIZON = 1440;
+const STATION_TIMEZONE = "Asia/Ho_Chi_Minh";
+const SHA256 = /^[0-9a-f]{64}$/;
+const S9 = new Map<string, { cabinet: string; bay: string; zone: string; power: number }>();
+for (const i of [1, 2, 3]) {
+  const ac = `AC-0${i}`;
+  const dc = `DC-0${i}`;
+  S9.set(`${ac}-1`, { cabinet: ac, bay: ac, zone: "AC", power: 11 });
+  S9.set(`${dc}-1`, { cabinet: dc, bay: `${dc}-A`, zone: "DC", power: 60 });
+  S9.set(`${dc}-2`, { cabinet: dc, bay: `${dc}-B`, zone: "DC", power: 60 });
+}
+const connectorStatuses = new Set(["idle", "charging", "throttled", "paused", "finished", "fault"]);
+const models = new Set(["VF3", "VF8_NEW_2026", "VF9_123"]);
+const vehicleStates = new Set(["queued", "plugged_charging", "plugged_throttled", "plugged_paused", "plugged_finished"]);
+const eventTypes = new Set([
+  "tick", "vehicle_arrived", "vehicle_departed", "booking_created", "booking_changed", "booking_cancelled",
+  "connector_fault", "connector_restored", "power_limit_changed", "charge_completed", "replan_requested",
+  "hard_limit_violated",
+]);
+
+function requireTrace(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new TraceValidationError(message);
+}
+
+function nonnegative(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function integer(value: unknown, max: number = Number.MAX_SAFE_INTEGER): value is number {
+  return nonnegative(value) && Number.isInteger(value) && value <= max;
+}
+
+function stationIso(epoch: number): string {
+  return `${new Date(epoch + 7 * 60 * 60_000).toISOString().slice(0, 19)}+07:00`;
+}
+
+type TraceExpectation = { source: "replay"; scenarioId: BattleComparisonBundle["scenarioId"] }
+  | { source: "recomputed_replay"; spec: DemoReplaySpecDto };
+type Incident = BattleComparisonBundle["incidents"][number];
+type Hero = BattleComparisonBundle["hero"];
+
+function incidentKey(event: Incident) {
+  return JSON.stringify([event.at_minute, event.type, event.connector_id ?? null, event.new_power_limit_kw ?? null]);
+}
+
+function validateIncidents(value: unknown): readonly Incident[] {
+  requireTrace(Array.isArray(value) && value.length <= 12, "Danh sách sự cố không hợp lệ.");
+  const statuses = new Set<string>();
+  for (const incident of value) {
+    requireTrace(isRecord(incident) && integer(incident.at_minute, HORIZON - 1), "Phút sự cố không hợp lệ.");
+    const isLimit = incident.type === "power_limit_change";
+    requireTrace(isLimit
+      ? incident.connector_id == null && nonnegative(incident.new_power_limit_kw) && incident.new_power_limit_kw > 0 && incident.new_power_limit_kw <= 260
+      : (incident.type === "connector_fault" || incident.type === "connector_restored") &&
+        typeof incident.connector_id === "string" && S9.has(incident.connector_id) && incident.new_power_limit_kw == null,
+    "Thông số sự cố không thuộc S9.");
+    const key = `${incident.at_minute}:${isLimit ? "grid" : incident.connector_id}`;
+    requireTrace(!statuses.has(key), "Sự cố trùng tại cùng phút.");
+    statuses.add(key);
   }
   return value;
 }
 
-function assertFiniteNumber(value: unknown, field: string): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new TraceValidationError(`Trường ${field} phải là số hữu hạn.`);
-  }
-  return value;
+function defaultIncidents(id: BattleComparisonBundle["scenarioId"]): readonly Incident[] {
+  return id === "hybrid_evening" ? [] : [
+    { at_minute: 420, type: "power_limit_change", new_power_limit_kw: 150 },
+    { at_minute: 480, type: "connector_fault", connector_id: "DC-01-2" },
+    { at_minute: 540, type: "power_limit_change", new_power_limit_kw: 260 },
+    { at_minute: 600, type: "connector_restored", connector_id: "DC-01-2" },
+  ];
 }
 
-function validateTraceSide(
-  rawSide: unknown,
-  sideName: "left" | "right",
-  expectedScenarioId: string,
-  expectedSeed: number,
-): DemoTraceBundle {
-  if (!isRecord(rawSide)) {
-    throw new TraceValidationError(`Thiếu dữ liệu nhánh ${sideName}.`);
-  }
-  if (rawSide.schemaVersion !== "2") {
-    throw new TraceValidationError(`schemaVersion nhánh ${sideName} phải là "2".`);
-  }
-  if (!isRecord(rawSide.provenance) || !isRecord(rawSide.finalKpis) || !isRecord(rawSide.tariff)) {
-    throw new TraceValidationError(`Thiếu provenance/finalKpis/tariff ở nhánh ${sideName}.`);
-  }
-
-  const prov = rawSide.provenance;
-  assertNonEmptyString(prov.policyId, `${sideName}.provenance.policyId`);
-  assertNonEmptyString(prov.policyVersion, `${sideName}.provenance.policyVersion`);
-  assertNonEmptyString(prov.profileId, `${sideName}.provenance.profileId`);
-  assertNonEmptyString(prov.scenarioHash, `${sideName}.provenance.scenarioHash`);
-  assertNonEmptyString(prov.workloadHash, `${sideName}.provenance.workloadHash`);
-  assertNonEmptyString(prov.stationConfigHash, `${sideName}.provenance.stationConfigHash`);
-  assertNonEmptyString(prov.tariffHash, `${sideName}.provenance.tariffHash`);
-  assertNonEmptyString(prov.experimentFingerprint, `${sideName}.provenance.experimentFingerprint`);
-
-  if (prov.scenarioId !== expectedScenarioId) {
-    throw new TraceValidationError(`scenarioId nhánh ${sideName} không khớp gói battle.`);
-  }
-  if (prov.seed !== expectedSeed) {
-    throw new TraceValidationError(`seed nhánh ${sideName} không khớp gói battle.`);
-  }
-
-  const horizonMinutes = assertFiniteNumber(prov.horizonMinutes, `${sideName}.provenance.horizonMinutes`);
-  const stepMinutes = assertFiniteNumber(prov.stepMinutes, `${sideName}.provenance.stepMinutes`);
-  if (horizonMinutes <= 0 || stepMinutes !== 1) {
-    throw new TraceValidationError(`Horizon/step nhánh ${sideName} không hợp lệ.`);
-  }
-
-  if (!isRecord(prov.incidents)) {
-    throw new TraceValidationError(`Thiếu incidents ở nhánh ${sideName}.`);
-  }
-  const planned = assertFiniteNumber(prov.incidents.planned, `${sideName}.incidents.planned`);
-  const applied = assertFiniteNumber(prov.incidents.applied, `${sideName}.incidents.applied`);
-  const skipped = assertFiniteNumber(prov.incidents.skipped, `${sideName}.incidents.skipped`);
-  if (skipped !== 0 || applied !== planned) {
-    throw new TraceValidationError(
-      `Sự cố nhánh ${sideName} không trọn vẹn (planned=${planned}, applied=${applied}, skipped=${skipped}).`,
-    );
-  }
-
-  if (!Array.isArray(rawSide.frames) || rawSide.frames.length !== horizonMinutes + 1) {
-    throw new TraceValidationError(
-      `Số frame nhánh ${sideName} phải bằng ${horizonMinutes + 1}, nhận được ${Array.isArray(rawSide.frames) ? rawSide.frames.length : 0}.`,
-    );
-  }
-
-  return rawSide as unknown as DemoTraceBundle;
+function sameIncidents(left: readonly Incident[], right: readonly Incident[]): boolean {
+  return JSON.stringify(left.map(incidentKey).sort()) === JSON.stringify(right.map(incidentKey).sort());
 }
 
-function validateFrameInvariants(frame: DemoWorldSnapshot, expectedMinute: number, prevTimeMs: number | null): number {
-  if (frame.minuteIndex !== expectedMinute) {
-    throw new TraceValidationError(`Thứ tự minuteIndex sai: kỳ vọng ${expectedMinute}, nhận ${frame.minuteIndex}.`);
+function validateHero(raw: unknown): Hero {
+  requireTrace(isRecord(raw) && typeof raw.display_name === "string" && raw.display_name.trim() &&
+    typeof raw.vehicle_model === "string" && models.has(raw.vehicle_model) &&
+    (raw.zone === "AC" || raw.zone === "DC") && (raw.mode == null || raw.mode === "reservation" || raw.mode === "walk_in") &&
+    nonnegative(raw.soc_now) && nonnegative(raw.soc_target) && raw.soc_target <= 100 && raw.soc_target > raw.soc_now &&
+    integer(raw.arrival_minute, HORIZON - 1) && integer(raw.deadline_minute, HORIZON) && raw.deadline_minute > raw.arrival_minute &&
+    (raw.source_booking_id == null || typeof raw.source_booking_id === "string") &&
+    (raw.consent_max_delay_minutes == null || integer(raw.consent_max_delay_minutes, HORIZON)) &&
+    typeof raw.allow_power_reduction === "boolean" && typeof raw.emergency_curtailment === "boolean", "Cam kết Hero trong trace không hợp lệ.");
+  return raw as unknown as Hero;
+}
+
+function compareHero(a: Hero, b: Hero) {
+  return a.display_name === b.display_name && a.vehicle_model === b.vehicle_model && a.zone === b.zone &&
+    a.soc_now === b.soc_now && a.soc_target === b.soc_target && a.arrival_minute === b.arrival_minute &&
+    a.deadline_minute === b.deadline_minute && (a.source_booking_id ?? null) === (b.source_booking_id ?? null) &&
+    (a.consent_max_delay_minutes ?? null) === (b.consent_max_delay_minutes ?? null) && (a.mode ?? null) === (b.mode ?? null) &&
+    (a.allow_power_reduction ?? true) === (b.allow_power_reduction ?? true) &&
+    (a.emergency_curtailment ?? true) === (b.emergency_curtailment ?? true);
+}
+
+function validateTraceSide(raw: unknown, policy: "B0" | "M3a", scenario: string, seed: number, incidentCount: number): DemoTraceBundle {
+  requireTrace(isRecord(raw) && raw.schemaVersion === "2" &&
+    isRecord(raw.provenance) && isRecord(raw.tariff) && isRecord(raw.finalKpis), `Trace ${policy} thiếu schema/provenance/KPI.`);
+  const prov = raw.provenance;
+  requireTrace(prov.policyId === policy && prov.policyVersion === "1" && prov.profileId === "S9" &&
+    prov.scenarioId === scenario && prov.seed === seed && prov.horizonMinutes === HORIZON && prov.stepMinutes === 1,
+    `Policy, profile hoặc thời lượng của ${policy} không khớp hợp đồng S9.`);
+  requireTrace(typeof prov.baseCommit === "string" && /^[0-9a-f]{40}$/.test(prov.baseCommit) &&
+    typeof prov.runId === "string" && /^[0-9a-f]{12}$/.test(prov.runId) && typeof prov.policyDescription === "string" &&
+    (prov.workingTreeDirty === true
+      ? typeof prov.workingTreeFingerprint === "string" && SHA256.test(prov.workingTreeFingerprint)
+      : prov.workingTreeDirty === false && prov.workingTreeFingerprint === null), `Provenance ${policy} không hợp lệ.`);
+  for (const key of ["scenarioHash", "workloadHash", "stationConfigHash", "tariffHash", "experimentFingerprint"]) {
+    requireTrace(typeof prov[key] === "string" && SHA256.test(prov[key]), `Hash ${key} không hợp lệ.`);
   }
-  const timeMs = Date.parse(frame.stationNowIso);
-  if (!Number.isFinite(timeMs)) {
-    throw new TraceValidationError(`stationNowIso không hợp lệ tại phút ${expectedMinute}.`);
+  const counts = prov.incidents;
+  requireTrace(isRecord(counts) && counts.planned === incidentCount && counts.applied === incidentCount && counts.skipped === 0, "Số sự cố không khớp trace.");
+  requireTrace(typeof raw.tariff.verified === "boolean" && typeof raw.tariff.source === "string" &&
+    typeof raw.scenarioDescription === "string" && typeof raw.scenarioName === "string" && raw.heroBookingId === "demo-hero",
+    "Thiếu nguồn biểu giá hoặc định danh Hero.");
+  requireTrace(Array.isArray(raw.frames) && raw.frames.length === HORIZON + 1, "Trace S9 cần đúng 1.441 frame.");
+  requireTrace(Array.isArray(raw.keyEventMinutes) && Array.isArray(raw.keyEvents) &&
+    raw.keyEventMinutes.every((minute, i, all) => integer(minute, HORIZON) && (i === 0 || all[i - 1] < minute)) &&
+    raw.keyEvents.every((event) => isRecord(event) && integer(event.minuteIndex, HORIZON) &&
+      ["tariff", "incident", "hero", "urgent"].includes(String(event.kind)) && typeof event.label === "string") &&
+    JSON.stringify([...new Set(raw.keyEvents.map((event) => event.minuteIndex))].sort((a,b) => a-b)) === JSON.stringify(raw.keyEventMinutes),
+    "Mốc trình bày không hợp lệ.");
+  const kpi = raw.finalKpis;
+  for (const key of ["onTimeRate", "waitMeanMinutes", "waitP90Minutes", "energyCostVnd", "deliveredEnergyKwh",
+    "serviceRate", "unmetEnergyKwh", "peakLoadKw"]) requireTrace(nonnegative(kpi[key]), `KPI ${key} không hợp lệ.`);
+  for (const key of ["powerLimitViolations", "appliedConstraintViolations", "blockedCommands", "servedCount", "onTimeCount", "totalFeasibleCount"]) {
+    requireTrace(integer(kpi[key]), `KPI ${key} phải là số đếm.`);
   }
-  if (prevTimeMs !== null && timeMs - prevTimeMs !== 60_000) {
-    throw new TraceValidationError(`Dấu thời gian không đều 1 phút tại phút ${expectedMinute}.`);
-  }
+  const summary = kpi as unknown as DemoTraceBundle["finalKpis"];
+  requireTrace(summary.serviceRate <= 1 && summary.onTimeRate <= 1 &&
+    summary.onTimeCount <= summary.servedCount && summary.onTimeCount <= summary.totalFeasibleCount &&
+    summary.onTimeRate === (summary.totalFeasibleCount === 0 ? 1 : summary.onTimeCount / summary.totalFeasibleCount) &&
+    (summary.replanP95Seconds === null || nonnegative(summary.replanP95Seconds)), "Tỷ lệ và số đếm KPI không nhất quán.");
+  return raw as unknown as DemoTraceBundle;
+}
+
+function validateFrame(
+  frame: DemoWorldSnapshot, minute: number, expectedTime: string, source: "replay" | "recomputed_replay",
+  prov: DemoTraceBundle["provenance"], layout: SceneLayout,
+) {
+  requireTrace(frame && frame.minuteIndex === minute && frame.stationNowIso === expectedTime,
+    `Dấu thời gian hoặc minuteIndex sai tại phút ${minute}.`);
+  requireTrace(frame.sourceKind === source && frame.profileId === "S9" && frame.scenarioId === prov.scenarioId &&
+    frame.policyId === prov.policyId && frame.timezone === STATION_TIMEZONE && typeof frame.sourceLabel === "string",
+    `Nguồn, profile hoặc policy của frame ${minute} không khớp.`);
+  requireTrace(Array.isArray(frame.bays) && frame.bays.length === S9.size &&
+    Array.isArray(frame.vehicles) && Array.isArray(frame.queueBookingIds) && Array.isArray(frame.events),
+    `Frame ${minute} thiếu dữ liệu trạng thái.`);
   for (const bay of frame.bays) {
-    if (bay.status === "fault" && bay.powerKw !== 0) {
-      throw new TraceValidationError(`Cổng lỗi ${bay.connectorId} không được cấp công suất > 0.`);
-    }
-    if ((bay.status === "paused" || bay.status === "finished" || bay.status === "idle") && bay.powerKw !== 0) {
-      throw new TraceValidationError(`Cổng ${bay.connectorId} ở trạng thái ${bay.status} phải có 0 kW.`);
-    }
-    if (bay.status === "throttled" && bay.powerKw <= 0) {
-      throw new TraceValidationError(`Cổng ${bay.connectorId} ở trạng thái throttled phải có công suất > 0.`);
-    }
+    const expected = bay && S9.get(bay.connectorId);
+    requireTrace(expected && expected.bay === bay.sceneBayId && expected.cabinet === bay.cabinetId &&
+      expected.zone === bay.zone && expected.power === bay.maxPowerKw && connectorStatuses.has(bay.status) &&
+      nonnegative(bay.powerKw) && (bay.occupiedBookingId === null || typeof bay.occupiedBookingId === "string"), "Cổng S9 không hợp lệ.");
+    const powered = bay.status === "charging" || bay.status === "throttled";
+    requireTrace(powered ? bay.powerKw > 0 : bay.powerKw === 0, `Cổng ${bay.connectorId} phải có ${powered ? "> " : ""}0 kW theo trạng thái.`);
+    requireTrace(bay.status === "fault" || (bay.status === "idle") === (bay.occupiedBookingId === null), "Trạng thái chiếm cổng không hợp lệ.");
   }
   for (const vehicle of frame.vehicles) {
-    if (
-      (vehicle.physicalState === "queued" ||
-        vehicle.physicalState === "plugged_paused" ||
-        vehicle.physicalState === "plugged_finished") &&
-      vehicle.powerKw !== 0
-    ) {
-      throw new TraceValidationError(
-        `Xe ${vehicle.bookingId} (${vehicle.physicalState}) phải có powerKw = 0 tại phút ${expectedMinute}.`,
-      );
-    }
-    if (vehicle.physicalState === "plugged_throttled" && vehicle.powerKw <= 0) {
-      throw new TraceValidationError(
-        `Xe ${vehicle.bookingId} (plugged_throttled) phải có powerKw > 0 tại phút ${expectedMinute}.`,
-      );
-    }
+    requireTrace(vehicle && typeof vehicle.bookingId === "string" && typeof vehicle.displayName === "string" &&
+      typeof vehicle.isHero === "boolean" && models.has(vehicle.vehicleModel) && integer(vehicle.paintHex, 0xffffff) &&
+      (vehicle.zone === "AC" || vehicle.zone === "DC") && vehicleStates.has(vehicle.physicalState) &&
+      nonnegative(vehicle.socNowPct) && vehicle.socNowPct <= 100 && nonnegative(vehicle.socTargetPct) && vehicle.socTargetPct <= 100 &&
+      nonnegative(vehicle.powerKw) && typeof vehicle.deadlineIso === "string" && Number.isFinite(Date.parse(vehicle.deadlineIso)),
+      "Xe trong trace thiếu dữ liệu hoặc có giá trị không hợp lệ.");
+    const bay = frame.bays.find((row) => row.connectorId === vehicle.connectorId);
+    const state = bay ? `plugged_${bay.status === "fault" ? "paused" : bay.status}` : "queued";
+    requireTrace(vehicle.physicalState === state && vehicle.powerKw === (bay?.powerKw ?? 0), "Công suất hoặc trạng thái xe lệch cổng.");
   }
-  return timeMs;
+  try {
+    indexSnapshot(frame, layout);
+  } catch (err) {
+    throw new TraceValidationError(`Snapshot phút ${minute} không nhất quán: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const total = frame.bays.reduce((sum, bay) => sum + bay.powerKw, 0);
+  requireTrace(nonnegative(frame.gridOutputKw) && nonnegative(frame.gridInputKw) &&
+    Math.abs(total - frame.gridOutputKw) < 1e-5 && Math.abs(total / 0.95 - frame.gridInputKw) < 1e-5,
+    `Công suất vào/ra lưới không nhất quán tại phút ${minute}.`);
+  requireTrace(["off_peak", "normal", "peak"].includes(frame.tariffBand ?? "") &&
+    nonnegative(frame.tariffPriceVndPerKwh) && frame.tariffPriceVndPerKwh > 0 &&
+    integer(frame.cumulativeCostVnd), "Dữ liệu giá hoặc chi phí tích lũy không hợp lệ.");
 }
 
-export function validateBattleBundle(raw: unknown): { bundle: BattleComparisonBundle; layout: SceneLayout } {
-  if (!isRecord(raw)) {
-    throw new TraceValidationError("Gói dữ liệu battle không phải JSON object.");
+export function validateBattleBundle(raw: unknown, expectation?: TraceExpectation): { bundle: BattleComparisonBundle; layout: SceneLayout } {
+  requireTrace(isRecord(raw), "Gói dữ liệu battle không phải JSON object.");
+  const scenario = raw.scenarioId;
+  requireTrace(scenario === "hybrid_evening" || scenario === "hybrid_power_drop", "Kịch bản không thuộc demo.");
+  requireTrace(integer(raw.seed, 2_147_483_647) && integer(raw.revision, 2_147_483_647), "Seed hoặc revision không hợp lệ.");
+  const incidents = validateIncidents(raw.incidents);
+  const hero = validateHero(raw.hero);
+  const urgent = raw.urgentMinutes;
+  requireTrace(Array.isArray(urgent) && urgent.length <= 3 && urgent.every((minute, i) =>
+    integer(minute, HORIZON - 120) && (i === 0 || urgent[i - 1] < minute)), "Danh sách xe gấp không hợp lệ.");
+  const start = typeof raw.scenarioStartIso === "string" ? Date.parse(raw.scenarioStartIso) : NaN;
+  requireTrace(Number.isFinite(start) && raw.scenarioStartIso === stationIso(start) && stationIso(start).endsWith("T12:00:00+07:00"),
+    "Mốc scenarioStartIso không hợp lệ.");
+  const left = validateTraceSide(raw.left, "B0", scenario, raw.seed, incidents.length);
+  const right = validateTraceSide(raw.right, "M3a", scenario, raw.seed, incidents.length);
+  for (const key of ["baseCommit", "workingTreeDirty", "workingTreeFingerprint", "scenarioHash", "workloadHash", "stationConfigHash", "tariffHash"] as const) {
+    requireTrace(left.provenance[key] === right.provenance[key], `Trace không công bằng: ${key} không khớp.`);
   }
-  const scenarioId = raw.scenarioId;
-  if (scenarioId !== "hybrid_evening" && scenarioId !== "hybrid_power_drop") {
-    throw new TraceValidationError(`Kịch bản không hợp lệ: ${String(scenarioId)}.`);
-  }
-  const seed = assertFiniteNumber(raw.seed, "seed");
-  const left = validateTraceSide(raw.left, "left", scenarioId, seed);
-  const right = validateTraceSide(raw.right, "right", scenarioId, seed);
-
-  if (left.provenance.policyId === right.provenance.policyId) {
-    throw new TraceValidationError("Hai nhánh Battle Mode không được trùng policyId.");
-  }
-  const parityKeys = [
-    "profileId",
-    "scenarioHash",
-    "workloadHash",
-    "stationConfigHash",
-    "tariffHash",
-    "horizonMinutes",
-    "stepMinutes",
-  ] as const;
-  for (const key of parityKeys) {
-    if (left.provenance[key] !== right.provenance[key]) {
-      throw new TraceValidationError(`Trace không công bằng: trường ${key} giữa 2 policy không khớp.`);
-    }
-  }
-  if (
-    left.provenance.incidents.planned !== right.provenance.incidents.planned ||
-    left.provenance.incidents.applied !== right.provenance.incidents.applied
-  ) {
-    throw new TraceValidationError("Trace không công bằng: số lượng sự cố giữa 2 policy không khớp.");
-  }
-
-  const firstBays = left.frames[0]?.bays ?? [];
-  const rightFirstBays = right.frames[0]?.bays ?? [];
-  if (firstBays.length === 0 || firstBays.length !== rightFirstBays.length) {
-    throw new TraceValidationError("Danh sách cổng giữa 2 policy không khớp hoặc rỗng.");
+  requireTrace(left.provenance.runId !== right.provenance.runId && left.provenance.experimentFingerprint !== right.provenance.experimentFingerprint &&
+    left.tariff.verified === right.tariff.verified && left.tariff.source === right.tariff.source &&
+    typeof raw.scenarioName === "string" && left.scenarioName === raw.scenarioName && right.scenarioName === raw.scenarioName,
+    "Thông tin chung của hai nhánh Battle không nhất quán.");
+  const source = expectation?.source ?? left.frames[0]?.sourceKind;
+  requireTrace(source === "replay" || source === "recomputed_replay", "Nguồn trace không hợp lệ.");
+  if (source === "replay") {
+    requireTrace(raw.seed === 42 && raw.revision === 0 && urgent.length === 0 && !hero.source_booking_id &&
+      sameIncidents(incidents, defaultIncidents(scenario)) &&
+      (expectation?.source !== "replay" || expectation.scenarioId === scenario), "Trace đóng gói sai danh tính kịch bản.");
+  } else if (expectation?.source === "recomputed_replay") {
+    const spec = expectation.spec;
+    requireTrace(spec.scenario_id === scenario && spec.seed === raw.seed && spec.revision === raw.revision &&
+      sameIncidents(incidents, spec.incidents ?? defaultIncidents(scenario)) &&
+      JSON.stringify(urgent) === JSON.stringify([...spec.urgent_minutes].sort((a,b) => a-b)) &&
+      (spec.hero_override ? compareHero(hero, spec.hero_override) : !hero.source_booking_id),
+      "Kết quả replay không khớp kịch bản, revision, Hero, xe gấp hoặc sự cố đã yêu cầu.");
   }
 
   let layout: SceneLayout;
   try {
-    layout = resolveSceneLayout(firstBays);
-  } catch (err) {
-    throw new TraceValidationError(err instanceof Error ? err.message : "Ánh xạ cổng 3D không hợp lệ.");
+    layout = resolveSceneLayout(left.frames[0].bays);
+  } catch {
+    throw new TraceValidationError("Ánh xạ S9 không hợp lệ.");
   }
-
-  let prevLeftMs: number | null = null;
-  let prevRightMs: number | null = null;
-  for (let i = 0; i < left.frames.length; i++) {
-    const lf = left.frames[i];
-    const rf = right.frames[i];
-    prevLeftMs = validateFrameInvariants(lf, i, prevLeftMs);
-    prevRightMs = validateFrameInvariants(rf, i, prevRightMs);
-    try {
-      indexSnapshot(lf, layout);
-      indexSnapshot(rf, layout);
-    } catch (err) {
-      throw new TraceValidationError(
-        `Snapshot phút ${i} không nhất quán: ${err instanceof Error ? err.message : String(err)}`,
-      );
+  const byMinute = new Map<number, Incident[]>();
+  for (const event of incidents) byMinute.set(event.at_minute, [...(byMinute.get(event.at_minute) ?? []), event]);
+  let gridLimit = 260;
+  const money = [0, 0];
+  const previousCost = [0, 0];
+  const overLimit = [0, 0];
+  const physicalViolation = [false, false];
+  const eventIds = [new Set<string>(), new Set<string>()];
+  for (let minute = 0; minute <= HORIZON; minute++) {
+    const expected = byMinute.get(minute) ?? [];
+    const change = expected.find((event) => event.type === "power_limit_change");
+    if (change) gridLimit = change.new_power_limit_kw!;
+    const l = left.frames[minute];
+    const r = right.frames[minute];
+    const time = stationIso(start + minute * 60_000);
+    for (const [index, frame] of [l, r].entries()) {
+      validateFrame(frame, minute, time, source, (index === 0 ? left : right).provenance, layout);
+      requireTrace(frame.gridInputLimitKw === gridLimit && frame.cumulativeCostVnd! >= previousCost[index] &&
+        Math.abs(frame.cumulativeCostVnd! - money[index]) <= 0.500001,
+        `Trần lưới hoặc chi phí tích lũy lệch dữ kiện tại phút ${minute}.`);
+      previousCost[index] = frame.cumulativeCostVnd!;
+      const observed: Incident[] = [];
+      for (const event of frame.events) {
+        requireTrace(event && typeof event.eventId === "string" && event.eventId && !eventIds[index].has(event.eventId) &&
+          eventTypes.has(event.type) && event.occurredAtIso === time &&
+          (event.connectorId == null || S9.has(event.connectorId)), "Sự kiện trạm không hợp lệ.");
+        eventIds[index].add(event.eventId);
+        if (event.type === "hard_limit_violated") physicalViolation[index] = true;
+        if (event.type === "power_limit_changed" || event.type === "connector_fault" || event.type === "connector_restored") {
+          observed.push({
+            at_minute: minute, type: event.type === "power_limit_changed" ? "power_limit_change" : event.type,
+            connector_id: event.connectorId, new_power_limit_kw: event.newPowerLimitKw,
+          });
+        }
+      }
+      requireTrace(sameIncidents(observed, expected), `Sự cố tại phút ${minute} không khớp sự kiện runner.`);
+      const heroVehicle = frame.vehicles.find((vehicle) => vehicle.isHero);
+      if (heroVehicle) requireTrace(heroVehicle.bookingId === "demo-hero" &&
+        (heroVehicle.sourceBookingId ?? null) === (hero.source_booking_id ?? null) && heroVehicle.vehicleModel === hero.vehicle_model &&
+        heroVehicle.displayName === hero.display_name && heroVehicle.zone === hero.zone && heroVehicle.socTargetPct === hero.soc_target,
+        "Dữ liệu xe Hero lệch cam kết.");
+      if (minute === hero.arrival_minute) requireTrace(heroVehicle?.socNowPct === hero.soc_now, "Trace thiếu xe Hero tại giờ đến.");
+      for (const arrival of urgent) if (minute === arrival) requireTrace(frame.vehicles.some((vehicle) =>
+        vehicle.bookingId === `demo-urgent-${arrival}` && !vehicle.isHero), "Trace thiếu xe gấp đã yêu cầu.");
+      if (minute < HORIZON) {
+        money[index] += frame.gridInputKw / 60 * frame.tariffPriceVndPerKwh!;
+        if (frame.gridInputKw > gridLimit + 1e-6) overLimit[index]++;
+      }
     }
-    if (lf.stationNowIso !== rf.stationNowIso) {
-      throw new TraceValidationError(`Mốc thời gian 2 policy lệch nhau tại phút ${i}.`);
-    }
+    requireTrace(l.tariffBand === r.tariffBand && l.tariffPriceVndPerKwh === r.tariffPriceVndPerKwh, "Hai policy có biểu giá khác nhau.");
   }
-
+  for (const [index, side] of [left, right].entries()) {
+    const kpi = side.finalKpis;
+    requireTrace(kpi.energyCostVnd === side.frames[HORIZON].cumulativeCostVnd && kpi.powerLimitViolations === overLimit[index] &&
+      (kpi.appliedConstraintViolations === 0 || physicalViolation[index]), "KPI cuối ngày lệch bằng chứng trace.");
+  }
   return { bundle: raw as unknown as BattleComparisonBundle, layout };
 }
 
@@ -363,7 +463,7 @@ export async function loadStaticBattleTrace(
     throw new TraceValidationError(`Không tải được trace đóng gói (${res.status}).`);
   }
   const decoded = await decodeTraceResponse(res);
-  const validated = validateBattleBundle(decoded);
+  const validated = validateBattleBundle(decoded, { source: "replay", scenarioId });
   staticBundleCache.set(scenarioId, validated);
   return validated;
 }
@@ -379,9 +479,11 @@ export async function requestRecomputedReplay(
       "Cần đăng nhập tài khoản Ban quản lý (Operator) để chạy lại mô phỏng trên backend biệt lập.",
     );
   }
+  const session = getDemoRoleSession("operator");
+  const generation = session?.token === operatorToken ? session.generation : undefined;
   let res: Response;
   try {
-    res = await fetch(`${API_URL}${API_PREFIX}/demo/replay`, {
+    res = await demoFetch(`${API_URL}${API_PREFIX}/demo/replay`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -397,6 +499,7 @@ export async function requestRecomputedReplay(
 
   const body = (await res.json().catch(() => null)) as { detail?: string } | null;
   if (res.status === 401) {
+    clearDemoRoleIfCurrent("operator", generation);
     throw new DemoAuthRequiredError("operator", body?.detail || "Phiên Operator hết hạn hoặc không hợp lệ.");
   }
   if (res.status === 403) {
@@ -412,7 +515,7 @@ export async function requestRecomputedReplay(
   if (!res.ok) {
     throw new DemoApiError(res.status, body?.detail || `Lỗi máy chủ demo (${res.status}).`);
   }
-  return validateBattleBundle(body);
+  return validateBattleBundle(body, { source: "recomputed_replay", spec });
 }
 
 export function getFrameAt(
@@ -443,7 +546,8 @@ export function formatStationClock(iso: string, timezone = "Asia/Ho_Chi_Minh"): 
   }).format(d);
 }
 
-export function formatStationDateTime(iso: string, timezone = "Asia/Ho_Chi_Minh"): string {
+export function formatStationDateTime(iso: string | null, timezone = "Asia/Ho_Chi_Minh"): string {
+  if (iso === null) return "chưa có dữ liệu";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "--:--";
   return new Intl.DateTimeFormat("vi-VN", {
@@ -523,9 +627,9 @@ export function computePresentationSpeed(bundle: BattleComparisonBundle, minuteI
   const frameR = bundle.right.frames[Math.min(minuteIndex, bundle.right.frames.length - 1)];
   const frameL = bundle.left.frames[Math.min(minuteIndex, bundle.left.frames.length - 1)];
   const activeCount = (frameR?.vehicles.length ?? 0) + (frameL?.vehicles.length ?? 0);
-  if (activeCount >= 8) return 8;
+  if (activeCount >= 8) return 7;
   if (activeCount >= 1) return 12;
-  return 40;
+  return 30;
 }
 
 function vehicleFactBubble(vehicle: DemoVehicleState, prevVehicle: DemoVehicleState | undefined, faultBayIds: Set<string>): ThoughtBubble {
@@ -533,7 +637,7 @@ function vehicleFactBubble(vehicle: DemoVehicleState, prevVehicle: DemoVehicleSt
     return { icon: "🚨", label: "Cổng lỗi · 0 kW" };
   }
   if (vehicle.physicalState === "plugged_finished") {
-    return { icon: "✅", label: `Đạt ${Math.round(vehicle.socNowPct)}% · Giữ cổng` };
+    return { icon: "✅", label: "Hoàn thành sạc · Giữ cổng" };
   }
   if (vehicle.physicalState === "plugged_throttled") {
     return { icon: "⚡", label: `Giảm tải ${vehicle.powerKw.toFixed(1)} kW` };
@@ -575,7 +679,7 @@ export function describeStationSituation(snap: DemoWorldSnapshot): string {
   const finished = snap.bays.filter((b) => b.status === "finished").length;
   const fault = snap.bays.filter((b) => b.status === "fault").length;
   const qCount = snap.queueBookingIds.length;
-  const band = formatTariffBand(snap.tariffBand);
+  const band = snap.tariffBand ? ` (${formatTariffBand(snap.tariffBand).label})` : "";
 
   const parts: string[] = [];
   if (fault > 0) parts.push(`${fault} cổng lỗi`);
@@ -585,7 +689,7 @@ export function describeStationSituation(snap: DemoWorldSnapshot): string {
   if (qCount > 0) parts.push(`${qCount} xe xếp hàng`);
   if (parts.length === 0) {
     parts.push(
-      `Trạm rảnh lúc ${formatStationClock(snap.stationNowIso, snap.timezone)} (${band.label})`,
+      `Trạm rảnh lúc ${formatStationClock(snap.stationNowIso, snap.timezone)}${band}`,
     );
   }
   return parts.join(" · ");

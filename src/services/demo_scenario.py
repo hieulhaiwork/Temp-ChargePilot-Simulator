@@ -33,6 +33,7 @@ class DemoVehicleSpec(BaseModel):
     display_name: str = Field(min_length=1, max_length=80)
     vehicle_model: Literal["VF3", "VF8_NEW_2026", "VF9_123"]
     zone: Literal["AC", "DC"]
+    mode: ChargeMode | None = None
     soc_now: float = Field(ge=0, lt=100)
     soc_target: float = Field(gt=0, le=100)
     arrival_minute: int = Field(ge=0, lt=HORIZON_MINUTES)
@@ -132,7 +133,7 @@ def _booking(spec: DemoVehicleSpec, booking_id: str, start: datetime, config: St
         soc_target=spec.soc_target,
         arrival_time=arrival,
         deadline=start + timedelta(minutes=spec.deadline_minute),
-        mode=ChargeMode.RESERVATION if spec.zone == "AC" else ChargeMode.WALK_IN,
+        mode=spec.mode or (ChargeMode.RESERVATION if spec.zone == "AC" else ChargeMode.WALK_IN),
         zone=spec.zone,
     )
     vehicle = catalog.get_vehicle(spec.vehicle_model)
@@ -236,6 +237,7 @@ def run_demo_battle(
         "scenarioStartIso": start.isoformat(),
         "revision": spec.revision,
         "seed": spec.seed,
+        "urgentMinutes": sorted(spec.urgent_minutes),
         "hero": hero.model_dump(mode="json"),
         "incidents": [incident.model_dump(mode="json") for incident in scenario.incidents],
         "left": runs[0],

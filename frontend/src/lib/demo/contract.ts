@@ -45,14 +45,16 @@ export interface DemoVehicleState {
   readonly isHero: boolean;
   readonly displayName: string;
   readonly vehicleModel: VehicleModelCode;
+  readonly vehicleModelLabel?: string;
   readonly paintHex: number;
-  readonly zone: Zone;
+  readonly zone: Zone | null;
   readonly connectorId: LiveConnectorId | null;
   readonly physicalState: VehiclePhysicalState;
-  readonly socNowPct: number;
-  readonly socTargetPct: number;
+  readonly socNowPct: number | null;
+  readonly socTargetPct: number | null;
+  readonly socEvidence?: "estimated" | "unknown";
   readonly powerKw: number;
-  readonly deadlineIso: string;
+  readonly deadlineIso: string | null;
   readonly atRisk?: boolean | null;
   readonly thoughtBubble?: ThoughtBubble | null;
 }
@@ -157,6 +159,7 @@ export interface DemoVehicleSpecDto {
   readonly display_name: string;
   readonly vehicle_model: VehicleModelCode;
   readonly zone: Zone;
+  readonly mode?: "walk_in" | "reservation" | null;
   readonly soc_now: number;
   readonly soc_target: number;
   readonly arrival_minute: number;
@@ -195,6 +198,7 @@ export interface BattleComparisonBundle {
   readonly scenarioStartIso: string;
   readonly revision: number;
   readonly seed: number;
+  readonly urgentMinutes: readonly number[];
   readonly hero: DemoVehicleSpecDto;
   readonly incidents: readonly DemoScheduledIncident[];
   readonly left: DemoTraceBundle;

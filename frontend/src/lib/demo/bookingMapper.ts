@@ -54,7 +54,17 @@ export function mapBookingToDemoHeroSpec(
     return { ok: false, error: "Thời gian đến hoặc hạn lấy xe không hợp lệ." };
   }
 
-  const durationMinutes = Math.round((deadlineMs - arrivalMs) / 60_000);
+  const mode = booking.request.mode;
+  const consent = booking.consent;
+  const delay = consent?.max_start_delay_minutes ?? 0;
+  if ((mode !== "walk_in" && mode !== "reservation") || !Number.isInteger(delay) || delay < 0 || delay > 1440) {
+    return { ok: false, error: "Chế độ đặt lịch hoặc phạm vi đồng ý nằm ngoài hợp đồng replay S9." };
+  }
+  if (arrivalMs % 60_000 !== 0 || deadlineMs % 60_000 !== 0) {
+    return { ok: false, error: "Giờ đến và hạn cần nằm đúng mốc phút để đưa sang replay S9." };
+  }
+
+  const durationMinutes = (deadlineMs - arrivalMs) / 60_000;
   if (durationMinutes <= 0 || durationMinutes > 1440) {
     return {
       ok: false,
@@ -82,12 +92,13 @@ export function mapBookingToDemoHeroSpec(
       display_name: displayName.trim() || "Xe cư dân",
       vehicle_model: model,
       zone,
+      mode,
       soc_now: socNow,
       soc_target: socTarget,
       arrival_minute: arrivalMinuteFrom1200,
       deadline_minute: deadlineMinute,
       source_booking_id: booking.booking_id,
-      consent_max_delay_minutes: Math.min(1440, Math.max(0, booking.consent?.max_start_delay_minutes ?? 0)),
+      consent_max_delay_minutes: delay,
       allow_power_reduction: booking.consent?.allow_power_reduction ?? true,
       emergency_curtailment: booking.consent?.emergency_curtailment ?? true,
     },

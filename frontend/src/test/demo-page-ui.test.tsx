@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { gunzipSync } from "node:zlib";
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { DemoWorldSnapshot } from "@/lib/demo/contract";
-import { resetAllDemoSessions } from "@/lib/demo/demoSessionStore";
+import type { BattleComparisonBundle, DemoReplaySpecDto, DemoWorldSnapshot } from "@/lib/demo/contract";
+import { getDemoRoleSession, resetAllDemoSessions, setDemoRoleSession } from "@/lib/demo/demoSessionStore";
 import { clearStaticTraceCache } from "@/lib/demo/replayAdapter";
 
 const engineInstances: { resetScenes: ReturnType<typeof vi.fn>; applySnapshots: ReturnType<typeof vi.fn> }[] = [];
@@ -49,13 +50,14 @@ function stubStaticTraceFetch(extraHandler?: (url: string, init?: RequestInit) =
   const powerDropBytes = readTraceFile("hybrid_power_drop.battle.json.gz");
 
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input.toString();
+    const url = input instanceof Request ? input.url : String(input);
     if (url.endsWith("/demo/traces/hybrid_evening.battle.json.gz")) {
       return new Response(new Uint8Array(eveningBytes), { status: 200 });
     }
     if (url.endsWith("/demo/traces/hybrid_power_drop.battle.json.gz")) {
       return new Response(new Uint8Array(powerDropBytes), { status: 200 });
     }
+    if (url.endsWith("/api/v1/demo/capability")) return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "CANONICAL" });
     if (extraHandler) return extraHandler(url, init);
     return new Response(JSON.stringify({ detail: "Not mocked" }), { status: 500 });
   });
@@ -71,6 +73,80 @@ afterEach(() => {
 });
 
 describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
+  it("applies a pending clone only after Operator login and a successful response", async () => {
+    setDemoRoleSession({ token: "resident-token", role: "resident", userId: "resident-id", displayName: "Cư dân kiểm thử" });
+    const body = JSON.parse(gunzipSync(readTraceFile("hybrid_evening.battle.json.gz")).toString()) as BattleComparisonBundle;
+    const booking = {
+      booking_id: "CLONE-TEST",
+      resident_id: "resident-id",
+      status: "confirmed",
+      created_at: "2026-11-23T20:00:00+07:00",
+      request: {
+        vehicle_model: "VF8_NEW_2026", mode: "walk_in", zone: "AC", soc_now: 52, soc_target: 85,
+        arrival_time: "2026-11-23T20:00:00+07:00", deadline: "2026-11-24T06:30:00+07:00",
+      },
+      consent: { max_start_delay_minutes: 90, allow_power_reduction: false, emergency_curtailment: true },
+    };
+    const replayRequests: DemoReplaySpecDto[] = [];
+    vi.stubGlobal("fetch", stubStaticTraceFetch((url, init) => {
+      if (url.endsWith("/resident/bookings/current")) return Response.json(booking);
+      if (url.endsWith("/demo/login")) return Response.json({ access_token: "operator-token", role: "operator", user_id: "op-id", display_name: "Op" });
+      if (url.endsWith("/demo/replay")) {
+        const spec = JSON.parse(String(init?.body)) as DemoReplaySpecDto;
+        replayRequests.push(spec);
+        if (replayRequests.length === 1) return Response.json({ detail: "busy" }, { status: 429 });
+        if (replayRequests.length === 2) return Response.json({ detail: "bad input" }, { status: 422 });
+        const hero = spec.hero_override!;
+        const withClone = (side: BattleComparisonBundle["left"]) => ({ ...side, frames: side.frames.map((frame) => ({
+          ...frame,
+          sourceKind: "recomputed_replay",
+          sourceLabel: "Replay tính lại",
+          vehicles: frame.vehicles.map((car) => car.isHero ? { ...car, displayName: hero.display_name, sourceBookingId: hero.source_booking_id } : car),
+        })) });
+        return Response.json({ ...body, revision: spec.revision, hero, left: withClone(body.left), right: withClone(body.right) });
+      }
+      return Response.json({ detail: "not found" }, { status: 404 });
+    }));
+
+    render(<DemoWorkspace />);
+    await screen.findByText("Biểu giá giả định");
+    fireEvent.click(screen.getByRole("button", { name: /1\. Cư dân/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Trợ lý Cư dân/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Tải đơn hiện tại/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Đưa bản sao/ }));
+    await screen.findByText(/Đã chọn đơn/);
+    expect(replayRequests).toHaveLength(0);
+    expect((screen.getByLabelText("Thanh tua thời gian mô phỏng") as HTMLInputElement).value).toBe("0");
+    fireEvent.click(screen.getByRole("button", { name: /Sang góc nhìn Ban quản lý/ }));
+    const pendingButton = () => screen.getByRole("button", { name: /Áp dụng bản sao đã chọn/ }) as HTMLButtonElement;
+    expect(pendingButton().disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Email Operator"), { target: { value: "op@example.invalid" } });
+    fireEvent.change(screen.getByLabelText("Mật khẩu"), { target: { value: "demo" } });
+    const login = screen.getByRole("button", { name: "Đăng nhập Operator" }) as HTMLButtonElement;
+    await waitFor(() => expect(login.disabled).toBe(false));
+    fireEvent.click(login);
+    await waitFor(() => expect(pendingButton().disabled).toBe(false));
+    expect(getDemoRoleSession("resident")?.token).toBe("resident-token");
+    expect(replayRequests).toHaveLength(0);
+
+    for (const message of [/đang chạy/, /bad input/]) {
+      fireEvent.click(pendingButton());
+      await waitFor(() => expect(screen.getAllByRole("alert").some((alert) => message.test(alert.textContent ?? ""))).toBe(true));
+      expect(screen.queryByText(/Đã áp dụng bản sao vào replay/)).toBeNull();
+      expect((screen.getByLabelText("Thanh tua thời gian mô phỏng") as HTMLInputElement).value).toBe("0");
+    }
+    fireEvent.click(pendingButton());
+    await screen.findByText(/Đã áp dụng bản sao vào replay/);
+    expect(replayRequests[2]).toEqual(replayRequests[0]);
+    expect(replayRequests[2].hero_override).toMatchObject({ mode: "walk_in", zone: "AC", allow_power_reduction: false, consent_max_delay_minutes: 90 });
+    expect((screen.getByLabelText("Thanh tua thời gian mô phỏng") as HTMLInputElement).value).toBe("475");
+
+    fireEvent.click(screen.getByRole("button", { name: /1\. Cư dân/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Đăng xuất Cư dân" }));
+    await waitFor(() => expect(screen.queryByText("Bản sao S9")).toBeNull());
+    expect(getDemoRoleSession("operator")?.token).toBe("operator-token");
+  }, 15000);
+
   it(
     "loads real Python S9 offline traces, switches scenario, opens Battle KPI modal, resets playback, and retains last good bundle on replay error",
     async () => {

@@ -14,11 +14,13 @@ import type { ApiClient } from "@/lib/api/apiScope";
 import { toApiError } from "@/lib/api/errors";
 import type { components, paths } from "@/lib/api/schema";
 import type { Role, Session } from "@/lib/auth/session";
+import { demoFetch } from "@/lib/demo/demoConnection";
 import { API_URL } from "@/lib/env";
 
 export type DemoScopedSession = Session & { generation: number };
 
 let nextGeneration = 100;
+const loginEpoch: Record<Role, number> = { resident: 0, operator: 0 };
 const sessions: Record<Role, DemoScopedSession | null> = {
   resident: null,
   operator: null,
@@ -47,6 +49,7 @@ export function setDemoRoleSession(session: Session): DemoScopedSession {
 }
 
 export function clearDemoRoleSession(role: Role): void {
+  loginEpoch[role]++;
   if (sessions[role] === null) return;
   sessions[role] = null;
   emit(role);
@@ -77,7 +80,7 @@ export function useDemoRoleSession(role: Role): DemoScopedSession | null {
 function createRoleClient(role: Role): ApiClient {
   const client = createClient<paths>({
     baseUrl: API_URL,
-    fetch: (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init),
+    fetch: demoFetch,
   });
   const reqGenerations = new WeakMap<Request, number>();
   const middleware: Middleware = {
@@ -112,14 +115,18 @@ export async function loginDemoRole(
   expectedRole: Role,
   email: string,
   password: string,
+  signal?: AbortSignal,
 ): Promise<DemoScopedSession> {
-  const res = await fetch(`${API_URL}/api/v1/auth/login`, {
+  const attempt = ++loginEpoch[expectedRole];
+  const res = await demoFetch(`${API_URL}/api/v1/demo/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email: email.trim(), password }),
+    signal,
   });
   const body = (await res.json().catch(() => null)) as components["schemas"]["TokenResponse"] | null;
-  if (!res.ok || !body) {
+  if (signal?.aborted || attempt !== loginEpoch[expectedRole]) throw new DOMException("Đăng nhập đã bị thay thế", "AbortError");
+  if (!res.ok || !body || typeof body.access_token !== "string" || !body.access_token || typeof body.user_id !== "string") {
     throw toApiError(res.status, body, res.headers.get("X-Request-ID"));
   }
   if (body.role !== expectedRole) {

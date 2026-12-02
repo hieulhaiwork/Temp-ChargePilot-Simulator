@@ -1095,7 +1095,8 @@ export class StationScene3D {
                   ? "⚠️ Chờ · Nguy cơ trễ"
                   : "⏳ Đang chờ";
       const badge = v.thoughtBubble ? `${v.thoughtBubble.icon} ${v.thoughtBubble.label}` : fallbackBadge;
-      vis.tagEl.textContent = `${prefix}${v.displayName} · ${Math.round(v.socNowPct)}% · ${badge}`;
+      const soc = v.socNowPct === null ? "" : ` · ${v.socEvidence === "estimated" ? "≈" : ""}${Math.round(v.socNowPct)}%`;
+      vis.tagEl.textContent = `${prefix}${v.displayName}${soc} · ${badge}`;
       vis.tagEl.style.borderColor = v.atRisk
         ? "#ef4444"
         : v.physicalState === "plugged_finished"
@@ -1319,10 +1320,11 @@ export class StationScene3D {
         kind: "vehicle",
         id: v.bookingId,
         title: v.displayName,
-        subtitle: `${VEHICLE_SPECS[v.vehicleModel].name} · ${this.lastSnapshot?.policyId ?? ""}`,
+        subtitle: `${v.vehicleModelLabel ?? VEHICLE_SPECS[v.vehicleModel].name} · ${this.lastSnapshot?.policyId ?? ""}`,
         details: [
           `Trạng thái: ${v.physicalState}`,
-          `Pin: ${Math.round(v.socNowPct)}% → ${v.socTargetPct}%`,
+          v.socNowPct === null ? "Pin: chưa có dữ liệu" :
+            `Pin: ${v.socEvidence === "estimated" ? "ước tính " : ""}${Math.round(v.socNowPct)}% → ${v.socTargetPct}%`,
           `Công suất: ${v.powerKw} kW`,
           `Cổng: ${v.connectorId ?? "Đang xếp hàng"}`,
         ],

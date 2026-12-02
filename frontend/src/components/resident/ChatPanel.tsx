@@ -91,7 +91,7 @@ export function ChatPanel(props: ChatPanelProps = {}) {
 }
 
 function ChatConversation({ role = "resident", onBookingConfirmed }: ChatPanelProps) {
-  const { getSession, clearSessionIfCurrent } = useSessionScope();
+  const { getSession, clearSessionIfCurrent, fetcher } = useSessionScope();
   const api = useApiClient();
   const resident = role === "resident";
   const mountedRef = useRef(true);
@@ -211,7 +211,7 @@ function ChatConversation({ role = "resident", onBookingConfirmed }: ChatPanelPr
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (requestSession) headers.Authorization = `Bearer ${requestSession.token}`;
 
-      const res = await fetch(`${API_URL}/api/v1/chat/stream`, {
+      const res = await (fetcher ?? fetch)(`${API_URL}/api/v1/chat/stream`, {
         method: "POST",
         headers,
         body: JSON.stringify({ message, session_id: sessionId }),
@@ -446,7 +446,7 @@ function ChatConversation({ role = "resident", onBookingConfirmed }: ChatPanelPr
             "Content-Type": "application/json",
             Authorization: `Bearer ${capturedSession.token}`,
           };
-          const res = await fetch(`${API_URL}/api/v1/chat/transcribe`, {
+          const res = await (fetcher ?? fetch)(`${API_URL}/api/v1/chat/transcribe`, {
             method: "POST",
             headers,
             body: JSON.stringify({ audio_base64: audioBase64, mime_type: preferredMime }),

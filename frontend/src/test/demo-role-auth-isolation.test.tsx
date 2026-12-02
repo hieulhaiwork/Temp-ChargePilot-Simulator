@@ -64,6 +64,14 @@ afterEach(() => {
 });
 
 describe("Demo dual-role RAM auth & ChatPanel boundary isolation (G4)", () => {
+  it("checks non-demo localhost without sending credentials or tokens", async () => {
+    const fetchMock = vi.fn(async () => Response.json({ detail: "not demo" }, { status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(loginDemoRole("operator", "operator@example.invalid", "synthetic-password")).rejects.toThrow(/chưa xác nhận/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/v1/demo/capability"), expect.not.objectContaining({ body: expect.anything(), headers: expect.anything() }));
+    expect(getDemoRoleSession("operator")).toBeNull();
+  });
   it("stores resident and operator tokens independently in RAM without touching product sessionStorage", async () => {
     setSession({
       token: "prod-operator-token",
@@ -74,7 +82,9 @@ describe("Demo dual-role RAM auth & ChatPanel boundary isolation (G4)", () => {
 
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockImplementation(async (_url, init) => {
+      vi.fn().mockImplementation(async (url, init) => {
+        if (String(url).endsWith("/api/v1/demo/capability")) return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "CANONICAL" });
+        expect(String(url)).toContain("/api/v1/demo/login");
         const body = JSON.parse(String(init?.body ?? "{}")) as { email: string };
         if (body.email === "res@example.invalid") {
           return new Response(
@@ -133,6 +143,7 @@ describe("Demo dual-role RAM auth & ChatPanel boundary isolation (G4)", () => {
     const seenAuthHeaders: string[] = [];
     const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith("/api/v1/demo/capability")) return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "CANONICAL" });
       const authHeader =
         input instanceof Request
           ? input.headers.get("Authorization")
@@ -201,6 +212,7 @@ describe("Demo dual-role RAM auth & ChatPanel boundary isolation (G4)", () => {
         display_name: "Nguyễn Minh Anh",
         vehicle_model: "VF8_NEW_2026",
         zone: "AC",
+        mode: "reservation",
         soc_now: 52,
         soc_target: 85,
         arrival_minute: 480,

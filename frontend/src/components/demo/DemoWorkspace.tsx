@@ -22,13 +22,11 @@ import type {
   DemoVehicleSpecDto,
   DemoWorldSnapshot,
 } from "@/lib/demo/contract";
-import { useDemoRoleSession } from "@/lib/demo/demoSessionStore";
+import { getDemoRoleSession, useDemoRoleSession } from "@/lib/demo/demoSessionStore";
 import { DemoLiveAdapter, injectLiveDemoIncident } from "@/lib/demo/liveAdapter";
 import {
   computePresentationSpeed,
   DEMO_SCENARIOS,
-  DemoApiError,
-  DemoAuthRequiredError,
   describeStationSituation,
   enrichFrameWithFacts,
   eventToToast,
@@ -130,22 +128,30 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
   const fracMinuteRef = useRef(0);
   const requestSeqRef = useRef(0);
   const activeAbortRef = useRef<AbortController | null>(null);
+  const liveIncidentAbortRef = useRef<AbortController | null>(null);
   const pausedKeysRef = useRef<Set<number>>(new Set());
 
   const [part, setPart] = useState<DemoPart>("operator");
   const [sourceMode, setSourceMode] = useState<"replay" | "live">("replay");
   const [battleSplit, setBattleSplit] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [spec, setSpec] = useState<DemoReplaySpecDto>(() => defaultSpec("hybrid_evening"));
-  const [bundle, setBundle] = useState<BattleComparisonBundle | null>(null);
-  const [bundleLayout, setBundleLayout] = useState<SceneLayout>(EMPTY_LAYOUT);
+  type AppliedReplay = { spec: DemoReplaySpecDto; bundle: BattleComparisonBundle; layout: SceneLayout; owner?: number };
+  const [replays, setReplays] = useState<{ active: AppliedReplay | null; anonymous: AppliedReplay | null }>({ active: null, anonymous: null });
+  const [pendingHero, setPendingHero] = useState<{ hero: DemoVehicleSpecDto; owner: number } | null>(null);
   const [liveSnapshot, setLiveSnapshot] = useState<DemoWorldSnapshot | null>(null);
+  const [liveGeneration, setLiveGeneration] = useState<number>();
   const [liveLayout, setLiveLayout] = useState<SceneLayout>(EMPTY_LAYOUT);
   const [liveSocketStatus, setLiveSocketStatus] = useState<SocketStatus>("idle");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadingInitial, setLoadingInitial] = useState(true);
 
   const operatorSession = useDemoRoleSession("operator");
+  const residentGeneration = useDemoRoleSession("resident")?.generation;
+  const activeReplay = replays.active?.owner !== undefined && replays.active.owner !== residentGeneration ? replays.anonymous : replays.active;
+  const spec = activeReplay?.spec ?? defaultSpec("hybrid_evening");
+  const bundle = activeReplay?.bundle ?? null;
+  const bundleLayout = activeReplay?.layout ?? EMPTY_LAYOUT;
+  const selectedHero = pendingHero?.owner === residentGeneration ? pendingHero?.hero ?? null : null;
   const operatorToken = initialOperatorToken ?? operatorSession?.token ?? null;
   const [triggerBusy, setTriggerBusy] = useState(false);
   const [triggerStatus, setTriggerStatus] = useState<string | null>(null);
@@ -174,20 +180,27 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
     id: string;
   } | null>(null);
 
-  const effectiveSourceMode: "replay" | "live" = sourceMode === "live" && Boolean(operatorToken) ? "live" : "replay";
+  const operatorGeneration = operatorSession?.generation;
+  const effectiveSourceMode = sourceMode === "live" && part === "operator" && operatorGeneration !== undefined ? "live" : "replay";
+  const readyLiveSnapshot = effectiveSourceMode === "live" && liveGeneration === operatorGeneration ? liveSnapshot : null;
+  const sampleStory = effectiveSourceMode === "replay" && bundle?.left.frames[0].sourceKind === "replay";
   const viewMode = effectiveSourceMode === "live" ? "single" : part === "operator" && battleSplit ? "battle" : "single";
-  const activeLayout = effectiveSourceMode === "live" && liveSnapshot ? liveLayout : bundleLayout;
+  const activeLayout = effectiveSourceMode === "live" ? (readyLiveSnapshot ? liveLayout : EMPTY_LAYOUT) : bundleLayout;
 
   // Vòng đời LiveAdapter khi bật chế độ LIVE (Operator RAM JWT trên backend local biệt lập)
   useEffect(() => {
     if (effectiveSourceMode !== "live") return;
+    let active = true;
     const adapter = new DemoLiveAdapter({
       onSnapshot: (snap, nextLayout) => {
+        if (!active) return;
         setLiveSnapshot(snap);
+        setLiveGeneration(operatorGeneration);
         setLiveLayout((prev) => (layoutSignature(prev) === layoutSignature(nextLayout) ? prev : nextLayout));
         setTriggerError(null);
       },
       onStatus: (status) => {
+        if (!active) return;
         setLiveSocketStatus(status);
         if (status === "unauthorized" || status === "forbidden") {
           setSourceMode("replay");
@@ -195,22 +208,30 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
         }
       },
       onError: (msg) => {
-        setTriggerError(msg);
+        if (active) setTriggerError(msg);
       },
     });
-    void adapter.start().catch(() => {
+    void adapter.start().catch((error: unknown) => {
+      if (!active) return;
+      setTriggerError(error instanceof Error ? error.message : "Không mở được trạm LIVE.");
       setSourceMode("replay");
       setLiveSnapshot(null);
     });
     return () => {
+      active = false;
       adapter.stop();
+      liveIncidentAbortRef.current?.abort();
     };
-  }, [effectiveSourceMode]);
+  }, [effectiveSourceMode, operatorGeneration]);
 
   const applyValidatedResult = useCallback(
-    (next: { bundle: BattleComparisonBundle; layout: SceneLayout }, resetPlayback: boolean) => {
-      setBundle(next.bundle);
-      setBundleLayout((prev) => (layoutSignature(prev) === layoutSignature(next.layout) ? prev : next.layout));
+    (next: { bundle: BattleComparisonBundle; layout: SceneLayout }, spec: DemoReplaySpecDto, resetPlayback: boolean, owner?: number) => {
+      setReplays((previous) => {
+        const layout = previous.active && layoutSignature(previous.active.layout) === layoutSignature(next.layout)
+          ? previous.active.layout : next.layout;
+        const active = { ...next, layout, spec, owner };
+        return { active, anonymous: owner === undefined ? active : previous.anonymous };
+      });
       setLoadError(null);
       if (resetPlayback) {
         fracMinuteRef.current = 0;
@@ -223,13 +244,20 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
     [],
   );
 
+  useEffect(() => () => {
+    if (residentGeneration === undefined) return;
+    setPendingHero((pending) => pending?.owner === residentGeneration ? null : pending);
+    setReplays((previous) => previous.active?.owner === residentGeneration
+      ? { ...previous, active: previous.anonymous } : previous);
+  }, [residentGeneration]);
+
   // Nạp trace tĩnh offline mặc định lúc khởi động (không cần backend/login)
   useEffect(() => {
     let cancelled = false;
     loadStaticBattleTrace("hybrid_evening")
       .then((res) => {
         if (cancelled) return;
-        applyValidatedResult(res, true);
+        applyValidatedResult(res, defaultSpec("hybrid_evening"), true);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -251,53 +279,36 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
     candidate.hero_override === null;
 
   const runSpecOrStatic = useCallback(
-    async (nextSpec: DemoReplaySpecDto, opts: { resetPlayback: boolean; statusText?: string }) => {
+    async (nextSpec: DemoReplaySpecDto, opts: { resetPlayback: boolean; statusText?: string }): Promise<{ ok: true } | { ok: false; error: string }> => {
       setTriggerError(null);
       setPausedBanner(null);
-
-      if (isDefaultStaticSpec(nextSpec)) {
-        activeAbortRef.current?.abort();
-        const reqId = ++requestSeqRef.current;
-        setTriggerBusy(true);
-        setTriggerStatus("Đang nạp trace đóng gói từ Python Simulator…");
-        try {
-          const res = await loadStaticBattleTrace(nextSpec.scenario_id);
-          if (reqId !== requestSeqRef.current) return;
-          setSpec(nextSpec);
-          applyValidatedResult(res, opts.resetPlayback);
-          setTriggerStatus(null);
-        } catch (err) {
-          if (reqId !== requestSeqRef.current) return;
-          setTriggerError(err instanceof Error ? err.message : "Lỗi nạp trace đóng gói.");
-        } finally {
-          if (reqId === requestSeqRef.current) setTriggerBusy(false);
-        }
-        return;
-      }
-
       activeAbortRef.current?.abort();
       const controller = new AbortController();
       activeAbortRef.current = controller;
       const reqId = ++requestSeqRef.current;
+      const isStatic = isDefaultStaticSpec(nextSpec);
+      const owner = nextSpec.hero_override?.source_booking_id ? getDemoRoleSession("resident")?.generation : undefined;
+      const loginGeneration = getDemoRoleSession("operator")?.generation;
+      const superseded = "Yêu cầu replay đã được thay thế hoặc phiên đăng nhập đã đổi.";
       setTriggerBusy(true);
-      setTriggerStatus(opts.statusText ?? "Đang chạy lại Python Simulator (B0 vs M3a) trên backend demo…");
+      setTriggerStatus(opts.statusText ?? (isStatic ? "Đang nạp trace đóng gói…" : "Đang chạy lại Python Simulator (B0 vs M3a)…"));
 
       try {
-        const res = await requestRecomputedReplay(nextSpec, operatorToken, controller.signal);
-        if (reqId !== requestSeqRef.current) return;
-        setSpec(nextSpec);
-        applyValidatedResult(res, opts.resetPlayback);
-        setTriggerStatus("Đã cập nhật kết quả recomputed replay từ Python Simulator.");
+        if (nextSpec.hero_override?.source_booking_id && owner === undefined) throw new Error("Phiên Cư dân đã đổi.");
+        const res = isStatic ? await loadStaticBattleTrace(nextSpec.scenario_id)
+          : await requestRecomputedReplay(nextSpec, operatorToken, controller.signal);
+        if (reqId !== requestSeqRef.current || controller.signal.aborted) return { ok: false, error: superseded };
+        if ((!isStatic && getDemoRoleSession("operator")?.generation !== loginGeneration) ||
+          (owner !== undefined && getDemoRoleSession("resident")?.generation !== owner)) throw new Error(superseded);
+        applyValidatedResult(res, nextSpec, opts.resetPlayback, owner);
+        setTriggerStatus(isStatic ? null : "Đã cập nhật replay chạy lại từ Python Simulator.");
+        return { ok: true };
       } catch (err) {
-        if (reqId !== requestSeqRef.current) return;
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        // Giữ nguyên bundle thành công gần nhất; không fallback sang file tĩnh khác kịch bản.
-        if (err instanceof DemoAuthRequiredError || err instanceof DemoApiError) {
-          setTriggerError(err.message);
-        } else {
-          setTriggerError(err instanceof Error ? err.message : "Không chạy lại được mô phỏng.");
-        }
+        if (reqId !== requestSeqRef.current || controller.signal.aborted) return { ok: false, error: superseded };
+        const message = err instanceof Error ? err.message : "Không chạy lại được mô phỏng.";
+        setTriggerError(message);
         setTriggerStatus(null);
+        return { ok: false, error: message };
       } finally {
         if (reqId === requestSeqRef.current) setTriggerBusy(false);
       }
@@ -341,7 +352,11 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
 
   const toggleUrgentVehicle = () => {
     setPlaying(false);
-    const arrival = Math.min(1320, Math.max(0, minuteIndex));
+    const arrival = minuteIndex;
+    if (spec.urgent_minutes.length === 0 && arrival > 1320) {
+      setTriggerError("Xe gấp cần đủ 120 phút trong ngày mô phỏng. Hãy chọn phút 1320 trở về trước.");
+      return;
+    }
     const nextUrgents = spec.urgent_minutes.length > 0 ? [] : [arrival];
     const nextSpec: DemoReplaySpecDto = {
       ...spec,
@@ -387,27 +402,32 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
     setStoryChapterIdx(null);
     setTriggerError(null);
     const clean = defaultSpec(spec.scenario_id);
+    setPendingHero(null);
     setResetCount((c) => c + 1);
     void runSpecOrStatic(clean, { resetPlayback: true });
   };
 
-  const handleApplyHeroClone = async (heroSpec: DemoVehicleSpecDto) => {
+  const handleApplyHeroClone = async (heroSpec: DemoVehicleSpecDto): Promise<"pending" | "applied"> => {
     setPlaying(false);
+    const owner = getDemoRoleSession("resident")?.generation;
+    if (owner === undefined) throw new Error("Cần phiên Cư dân đang đăng nhập để chọn bản sao.");
+    setPendingHero({ hero: heroSpec, owner });
     const nextSpec: DemoReplaySpecDto = {
       ...spec,
       revision: spec.revision + 1,
       hero_override: heroSpec,
     };
     if (!operatorToken) {
-      setSpec(nextSpec);
-      setTriggerError("Đã lưu bản sao lịch xe. Hãy đăng nhập Operator để chạy lại mô phỏng S9 với xe này.");
-      return;
+      return "pending";
     }
-    await runSpecOrStatic(nextSpec, {
+    const result = await runSpecOrStatic(nextSpec, {
       resetPlayback: false,
-      statusText: `Đang đưa bản sao ${heroSpec.source_booking_id ?? heroSpec.display_name} vào mô phỏng S9…`,
+      statusText: "Đang chạy replay S9 với bản sao đã chọn…",
     });
+    if (!result.ok) throw new Error(result.error);
+    setPendingHero(null);
     seekTo(Math.max(0, heroSpec.arrival_minute - 5));
+    return "applied";
   };
 
   const handleClearHeroClone = async () => {
@@ -417,7 +437,8 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
       revision: spec.revision + 1,
       hero_override: null,
     };
-    await runSpecOrStatic(nextSpec, { resetPlayback: false });
+    const result = await runSpecOrStatic(nextSpec, { resetPlayback: false });
+    if (!result.ok) throw new Error(result.error);
   };
 
   const currentFrames = useMemo(() => {
@@ -434,7 +455,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
   }, [bundle, minuteIndex]);
 
   const activeSnap: DemoWorldSnapshot | null =
-    effectiveSourceMode === "live" ? liveSnapshot : (currentFrames?.right ?? null);
+    effectiveSourceMode === "live" ? readyLiveSnapshot : (currentFrames?.right ?? null);
   const effectiveNight =
     nightOverride ?? (activeSnap ? isStationNightHour(activeSnap.stationNowIso, activeSnap.timezone) : false);
 
@@ -452,7 +473,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
 
   // Vòng lặp playback 24h với tự dừng ngắn tại key events trong Presentation Mode
   useEffect(() => {
-    if (!playing || !bundle) return;
+    if (!playing || !bundle || effectiveSourceMode !== "replay") return;
     const maxMin = bundle.left.frames.length - 1;
     let lastTs = performance.now();
     let timerId = 0;
@@ -491,17 +512,17 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
 
     timerId = window.setTimeout(tick, 100);
     return () => window.clearTimeout(timerId);
-  }, [playing, bundle, speedMode, presentationMode, majorPauseByMinute]);
+  }, [playing, bundle, effectiveSourceMode, speedMode, presentationMode, majorPauseByMinute]);
 
   // Tự tiếp tục sau 2.6 giây khi tạm dừng tại key event (nếu người dùng chưa bấm tiếp/dừng)
   useEffect(() => {
-    if (!pausedBanner) return;
+    if (!pausedBanner || effectiveSourceMode !== "replay") return;
     const timer = window.setTimeout(() => {
       setPausedBanner(null);
       setPlaying(true);
     }, 2600);
     return () => window.clearTimeout(timer);
-  }, [pausedBanner]);
+  }, [pausedBanner, effectiveSourceMode]);
 
   const seekTo = (min: number) => {
     const maxMin = bundle ? bundle.left.frames.length - 1 : 1440;
@@ -513,7 +534,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
 
   const goToStoryChapter = (idx: number) => {
     const ch = STORY_CHAPTERS[idx];
-    if (!ch) return;
+    if (!ch || !sampleStory) return;
     setStoryChapterIdx(idx);
     setPart(ch.part);
     setBattleSplit(ch.battle);
@@ -526,6 +547,12 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
   };
 
   const toasts = useMemo<DemoToast[]>(() => {
+    if (effectiveSourceMode === "live") {
+      return (readyLiveSnapshot?.events ?? []).flatMap((event) => {
+        const toast = eventToToast(event, "LIVE", readyLiveSnapshot?.timezone);
+        return toast ? [toast] : [];
+      }).slice(0, 2);
+    }
     if (!bundle || !currentFrames) return [];
     const cur = currentFrames.clampedMinute;
     const from = Math.max(0, cur - 3);
@@ -540,13 +567,13 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
       }
     }
     return out;
-  }, [bundle, currentFrames]);
+  }, [bundle, currentFrames, effectiveSourceMode, readyLiveSnapshot]);
 
   const livePickedInfo = useMemo(() => {
     if (!pickedTarget) return null;
     const snap =
       effectiveSourceMode === "live"
-        ? liveSnapshot
+        ? readyLiveSnapshot
         : currentFrames
           ? viewMode === "single" || pickedTarget.side === "right"
             ? currentFrames.right
@@ -560,10 +587,11 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
         side: pickedTarget.side,
         kind: "vehicle" as const,
         title: v.displayName,
-        subtitle: `${v.vehicleModel} · ${snap.policyId} · Hạn ${formatStationDateTime(v.deadlineIso, snap.timezone)}`,
+        subtitle: `${v.vehicleModelLabel ?? v.vehicleModel} · ${snap.policyId} · Hạn ${formatStationDateTime(v.deadlineIso, snap.timezone)}`,
         details: [
           `Trạng thái: ${v.physicalState}${v.atRisk ? " (nguy cơ trễ hạn)" : ""}`,
-          `Pin: ${v.socNowPct.toFixed(1)}% → ${v.socTargetPct}%`,
+          v.socNowPct === null ? "Pin: chưa có dữ liệu" :
+            `Pin: ${v.socEvidence === "estimated" ? "ước tính " : ""}${v.socNowPct.toFixed(1)}% → ${v.socTargetPct}%`,
           `Công suất: ${v.powerKw} kW`,
           `Cổng: ${v.connectorId ?? "Đang xếp hàng"}`,
           ...(v.sourceBookingId ? [`Bản sao từ đơn: ${v.sourceBookingId}`] : []),
@@ -581,12 +609,12 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
         (b) => `${b.connectorId}: ${b.status} (${b.powerKw}/${b.maxPowerKw} kW) · Xe: ${b.occupiedBookingId ?? "Trống"}`,
       ),
     };
-  }, [pickedTarget, currentFrames, viewMode, effectiveSourceMode, liveSnapshot]);
+  }, [pickedTarget, currentFrames, viewMode, effectiveSourceMode, readyLiveSnapshot]);
 
   const maxMinute = bundle ? bundle.left.frames.length - 1 : 1440;
   const atEnd = bundle !== null && minuteIndex >= maxMinute;
-  const activeChapter = storyChapterIdx !== null ? STORY_CHAPTERS[storyChapterIdx] : null;
-  const tariffBand = activeSnap ? formatTariffBand(activeSnap.tariffBand) : null;
+  const activeChapter = sampleStory && storyChapterIdx !== null ? STORY_CHAPTERS[storyChapterIdx] : null;
+  const tariffBand = activeSnap?.tariffBand ? formatTariffBand(activeSnap.tariffBand) : null;
 
   const powerDropWindow: readonly DemoScheduledIncident[] = [
     { at_minute: 420, type: "power_limit_change", new_power_limit_kw: 150 },
@@ -610,43 +638,69 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
   const handleSwitchToLive = () => {
     setPlaying(false);
     setStoryChapterIdx(null);
+    setPausedBanner(null);
+    setShowKpiModal(false);
+    setPickedTarget(null);
     setTriggerError(null);
-    if (!operatorToken) {
+    if (!operatorSession) {
       setPart("operator");
       setDrawerOpen(true);
       setTriggerError("Hãy đăng nhập tài khoản Ban quản lý (Operator) để kết nối trạm LIVE biệt lập.");
       return;
     }
     setPart("operator");
+    setLiveGeneration(undefined);
+    setLiveSnapshot(null);
     setSourceMode("live");
+  };
+
+  const switchPart = (next: DemoPart) => {
+    if (next === "resident") {
+      liveIncidentAbortRef.current?.abort();
+      setSourceMode("replay");
+      setLiveGeneration(undefined);
+      setLiveSnapshot(null);
+      setTriggerStatus(null);
+      setTriggerBusy(false);
+    }
+    setPart(next);
+    setBattleSplit(next === "operator");
   };
 
   const handleLiveIncident = async (
     incident: { type: "power_limit_change" | "connector_fault" | "connector_restored"; connector_id?: string | null; new_power_limit_kw?: number | null },
     label: string,
   ) => {
+    if (!readyLiveSnapshot || part !== "operator") return;
+    const controller = new AbortController();
+    liveIncidentAbortRef.current?.abort();
+    liveIncidentAbortRef.current = controller;
+    const generation = operatorGeneration;
+    const current = () => !controller.signal.aborted && getDemoRoleSession("operator")?.generation === generation;
     setTriggerBusy(true);
     setTriggerError(null);
     setTriggerStatus(`Đang gửi sự cố LIVE (${label})…`);
     try {
-      await injectLiveDemoIncident(incident);
-      setTriggerStatus(`Đã gửi sự cố LIVE: ${label}.`);
+      await injectLiveDemoIncident(incident, controller.signal);
+      if (current()) setTriggerStatus(`Đã gửi sự cố LIVE: ${label}.`);
     } catch (err) {
-      setTriggerError(err instanceof Error ? err.message : "Không gửi được sự cố tới trạm LIVE.");
-      setTriggerStatus(null);
+      if (current()) {
+        setTriggerError(err instanceof Error ? err.message : "Không gửi được sự cố tới trạm LIVE.");
+        setTriggerStatus(null);
+      }
     } finally {
-      setTriggerBusy(false);
+      if (liveIncidentAbortRef.current === controller) setTriggerBusy(false);
     }
   };
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#0d1318] text-[#eef3f5] select-none">
       {/* 1 WebGLRenderer duy nhất cho Single / Battle */}
-      <DemoSceneViewport
+      {activeSnap && <DemoSceneViewport
         layout={activeLayout}
         left={
           effectiveSourceMode === "live"
-            ? liveSnapshot
+            ? readyLiveSnapshot
             : viewMode === "battle"
               ? (currentFrames?.left ?? null)
               : (currentFrames?.right ?? null)
@@ -667,7 +721,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
           setPickedTarget(picked ? { side: picked.side, kind: picked.info.kind, id: picked.info.id } : null)
         }
         onConfigSync={(cfg) => setGfxConfig({ ...cfg })}
-      />
+      />}
 
       {viewMode === "battle" && (
         <div className="pointer-events-none absolute inset-y-0 left-1/2 z-10 w-[2px] -translate-x-1/2 bg-white/30 shadow-[0_0_12px_rgba(0,0,0,0.6)]" />
@@ -688,19 +742,19 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
                       : "bg-emerald-500/20 text-emerald-300"
                   }`}
                 >
-                  {activeSnap ? activeSnap.sourceLabel : loadingInitial ? "Đang nạp…" : "Chưa có dữ liệu"}
+                  {activeSnap ? activeSnap.sourceLabel : effectiveSourceMode === "live" ? "Đang xác thực và đồng bộ LIVE…" : loadingInitial ? "Đang nạp…" : "Chưa có dữ liệu"}
                 </span>
                 <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10.5px] text-slate-200">
-                  {activeSnap ? `${activeSnap.profileId} · ${activeSnap.bays.length} cổng` : "S9 · 9 cổng"}
+                  {activeSnap ? `${activeSnap.profileId} · ${activeSnap.bays.length} cổng` : effectiveSourceMode === "live" ? "CANONICAL" : "S9 · 9 cổng"}
                 </span>
-                {bundle && !bundle.right.tariff.verified && (
+                {effectiveSourceMode === "replay" && bundle && !bundle.right.tariff.verified && (
                   <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200">
                     Biểu giá giả định
                   </span>
                 )}
               </div>
               <p className="text-[11px] text-slate-300">
-                {bundle ? (
+                {effectiveSourceMode === "live" ? "Trạm LIVE canonical" : bundle ? (
                   <>
                     {bundle.scenarioName} · seed {bundle.seed} · rev {bundle.revision} · hash{" "}
                     <code className="text-sky-300">{bundle.left.provenance.workloadHash.slice(0, 12)}</code>
@@ -719,10 +773,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
           >
             <button
               type="button"
-              onClick={() => {
-                setPart("resident");
-                setBattleSplit(false);
-              }}
+              onClick={() => switchPart("resident")}
               className={`rounded-lg px-2.5 py-1.5 font-semibold ${
                 part === "resident" ? "bg-emerald-500 text-slate-950" : "text-slate-200 hover:bg-white/15"
               }`}
@@ -731,10 +782,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
             </button>
             <button
               type="button"
-              onClick={() => {
-                setPart("operator");
-                setBattleSplit(true);
-              }}
+              onClick={() => switchPart("operator")}
               className={`rounded-lg px-2.5 py-1.5 font-semibold ${
                 part === "operator" ? "bg-emerald-500 text-slate-950" : "text-slate-200 hover:bg-white/15"
               }`}
@@ -754,7 +802,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
                   : `Đơn cảnh ${bundle.right.provenance.policyId}`}
               </button>
             )}
-            <button
+            {part === "operator" && (<button
               type="button"
               onClick={() => (effectiveSourceMode === "live" ? setSourceMode("replay") : handleSwitchToLive())}
               className={`rounded-lg px-2.5 py-1.5 font-semibold ${
@@ -764,8 +812,8 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
               }`}
             >
               {effectiveSourceMode === "live" ? "🟢 Live (Thoát về Replay)" : "📡 Kết nối Live"}
-            </button>
-            <button
+            </button>)}
+            {sampleStory && (<button
               type="button"
               onClick={() => (storyChapterIdx === null ? goToStoryChapter(0) : setStoryChapterIdx(null))}
               className={`rounded-lg px-2.5 py-1.5 font-semibold ${
@@ -773,7 +821,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
               }`}
             >
               🎬 Thuyết trình
-            </button>
+            </button>)}
             <button
               type="button"
               data-tour="assistant-btn"
@@ -788,7 +836,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
 
           {/* KPI, Đồ họa, Ngày/Đêm, Nhãn, 2 nút Reset, ? */}
           <div className="pointer-events-auto relative flex flex-wrap items-center gap-1.5 rounded-xl border border-white/15 bg-[#10171de0] p-1.5 text-xs backdrop-blur-md">
-            {bundle && (
+            {effectiveSourceMode === "replay" && bundle && (
               <button
                 type="button"
                 data-tour="kpi-btn"
@@ -832,22 +880,22 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
             >
               {labelsOn ? "Ẩn nhãn" : "Nhãn"}
             </button>
-            <button
+            {effectiveSourceMode === "replay" && (<button
               type="button"
               onClick={handleResetPlayback}
               className="rounded-lg bg-white/10 px-2 py-1.5 font-semibold hover:bg-white/20"
               title="Đặt lại con trỏ phát về phút 0 (giữ nguyên kịch bản & cấu hình)"
             >
               ↺ Đặt lại phát ({resetCount})
-            </button>
-            <button
+            </button>)}
+            {effectiveSourceMode === "replay" && (<button
               type="button"
               onClick={handleResetScenario}
               className="rounded-lg bg-rose-500/25 px-2 py-1.5 font-semibold text-rose-200 hover:bg-rose-500/35"
               title="Khôi phục kịch bản gốc (seed 42, bỏ sự cố tùy chỉnh)"
             >
               ⟲ Reset kịch bản
-            </button>
+            </button>)}
             <button
               type="button"
               onClick={() => setShowTour(true)}
@@ -964,7 +1012,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
                 {effectiveSourceMode === "replay" && heroSpec && (
                   <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[11px] text-emerald-200">
                     Hero {heroSpec.display_name}:{" "}
-                    {heroVehicleRight ? `${heroVehicleRight.socNowPct.toFixed(1)}% / ${heroSpec.soc_target}%` : "Chưa tới / đã rời"}
+                    {heroVehicleRight?.socNowPct != null ? `${heroVehicleRight.socNowPct.toFixed(1)}% / ${heroSpec.soc_target}%` : "Chưa tới / đã rời"}
                   </span>
                 )}
               </div>
@@ -1018,7 +1066,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
         )}
 
         {/* Banner tạm dừng ngắn tại Key Event trong Presentation Mode */}
-        {pausedBanner && (
+        {effectiveSourceMode === "replay" && pausedBanner && (
           <div className="pointer-events-auto mx-auto flex items-center gap-3 rounded-xl border border-sky-400/50 bg-[#0f171ef2] px-4 py-2 text-xs shadow-xl">
             <span className="font-semibold text-sky-200">
               ⏸ Điểm nhấn ({activeSnap ? formatStationClock(activeSnap.stationNowIso, activeSnap.timezone) : "--:--"}):{" "}
@@ -1073,14 +1121,12 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
             snapshot={activeSnap}
             bundle={bundle}
             activeHeroOverride={spec.hero_override ?? null}
+            pendingHeroOverride={selectedHero}
             onJumpToMinute={seekTo}
             onApplyHeroClone={handleApplyHeroClone}
             onClearHeroClone={handleClearHeroClone}
             onClose={() => setDrawerOpen(false)}
-            onSwitchRole={(nextRole) => {
-              setPart(nextRole);
-              if (nextRole === "operator") setBattleSplit(true);
-            }}
+            onSwitchRole={switchPart}
           />
         </div>
       )}
@@ -1123,7 +1169,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
                 <span className="font-semibold text-rose-200">Sự cố trạm LIVE:</span>
                 <button
                   type="button"
-                  disabled={triggerBusy}
+                  disabled={triggerBusy || !readyLiveSnapshot}
                   onClick={() =>
                     void handleLiveIncident({ type: "power_limit_change", new_power_limit_kw: 40 }, "giảm lưới 40 kW")
                   }
@@ -1133,7 +1179,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
                 </button>
                 <button
                   type="button"
-                  disabled={triggerBusy}
+                  disabled={triggerBusy || !readyLiveSnapshot}
                   onClick={() =>
                     void handleLiveIncident({ type: "power_limit_change", new_power_limit_kw: 106 }, "khôi phục 106 kW")
                   }
@@ -1143,7 +1189,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
                 </button>
                 <button
                   type="button"
-                  disabled={triggerBusy}
+                  disabled={triggerBusy || !readyLiveSnapshot}
                   onClick={() =>
                     void handleLiveIncident({ type: "connector_fault", connector_id: "DC-01-2" }, "lỗi DC-01-2")
                   }
@@ -1153,7 +1199,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
                 </button>
                 <button
                   type="button"
-                  disabled={triggerBusy}
+                  disabled={triggerBusy || !readyLiveSnapshot}
                   onClick={() =>
                     void handleLiveIncident({ type: "connector_restored", connector_id: "DC-01-2" }, "khôi phục DC-01-2")
                   }
@@ -1263,7 +1309,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
           )}
 
           {/* Hàng 2: Playback & Timeline */}
-          <div data-tour="timeline-bar" className="flex flex-wrap items-center gap-1.5 text-xs">
+          {effectiveSourceMode === "replay" && <div data-tour="timeline-bar" className="flex flex-wrap items-center gap-1.5 text-xs">
             <button
               type="button"
               disabled={!bundle}
@@ -1341,7 +1387,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
               className="ml-1 h-2 min-w-[140px] flex-1 cursor-pointer accent-emerald-400"
               aria-label="Thanh tua thời gian mô phỏng"
             />
-          </div>
+          </div>}
         </div>
 
         <div className="pointer-events-auto flex gap-1 rounded-xl border border-white/15 bg-[#10171de0] p-1.5 text-xs backdrop-blur-md">
@@ -1365,7 +1411,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
         </div>
       </div>
 
-      {showKpiModal && bundle && <BattleKpiModal bundle={bundle} onClose={() => setShowKpiModal(false)} />}
+      {effectiveSourceMode === "replay" && showKpiModal && bundle && <BattleKpiModal bundle={bundle} onClose={() => setShowKpiModal(false)} />}
       <DemoSpotlightTour open={showTour} steps={TOUR_STEPS} onClose={() => setShowTour(false)} />
     </div>
   );

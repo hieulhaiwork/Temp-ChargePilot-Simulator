@@ -15,6 +15,7 @@ export interface SessionScopeValue {
   readonly session: ScopedSession | null | undefined;
   readonly getSession: () => ScopedSession | null;
   readonly clearSessionIfCurrent: (generation: number | undefined) => void;
+  readonly fetcher?: typeof fetch;
 }
 
 export const SessionScopeContext = createContext<SessionScopeValue | null>(null);
