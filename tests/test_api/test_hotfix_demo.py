@@ -1,18 +1,97 @@
 """Hotfix V2 showcase through the real app lifespan, incident hook and resident API."""
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from pydantic import ValidationError
 
-from eval.ai1.run_g4_eval import SCENARIOS, _evaluate_post_state_kpis, _seed_booking
 from src import main
 from src.config import Settings, get_settings
+from src.models.charging import Booking, BookingStatus, ChargeMode, ChargeRequest, ConsentScope
 from src.models.control import Role
 from src.models.events import EventType, StationEvent
 from src.models.identity import UserRecord
 from src.services import auth, catalog, control_loop, repository, runtime
+from src.services.copilot.negotiation import run_negotiation_baseline
+from src.services.copilot.sla_tracker import summarize_dual_sla
+from src.services.copilot.snapshot import capture_atomic_snapshot
+from src.services.energy import estimate_energy
+
+
+def _seed_vehicle(
+    rt: runtime.StationRuntime,
+    *,
+    booking_id: str,
+    resident_id: str,
+    zone: str,
+    hours: float,
+    target_soc: float,
+    soc_now: float,
+) -> Booking:
+    now = rt.clock()
+    repository.upsert_user(
+        UserRecord(
+            user_id=resident_id,
+            email=f"{resident_id}@demo-test.invalid",
+            password_hash=None,
+            role=Role.RESIDENT,
+            display_name=resident_id,
+            created_at=now,
+        )
+    )
+    req = ChargeRequest(
+        vehicle_model="VF8_NEW_2026",
+        soc_now=soc_now,
+        soc_target=target_soc,
+        arrival_time=None,
+        deadline=now + timedelta(hours=hours),
+        mode=ChargeMode.WALK_IN,
+        zone=zone,
+    )
+    energy = estimate_energy(catalog.get_vehicle("VF8_NEW_2026"), req.soc_now, req.soc_target, config=rt.config)
+    b = Booking(
+        booking_id=booking_id,
+        resident_id=resident_id,
+        request=req,
+        status=BookingStatus.CONFIRMED,
+        energy=energy,
+        max_charge_power_kw=60.0 if zone == "DC" else 11.0,
+        consent=ConsentScope(max_start_delay_minutes=24 * 60),
+        schedule_version=0,
+        created_at=now,
+    )
+    repository.save_booking(b)
+    rt.simulator.upsert_vehicle(runtime.visit_of(b, now))
+    return b
+
+
+async def _evaluate_dual_sla(rt: runtime.StationRuntime, subject_id: str, horizon_limit_minutes: int) -> dict:
+    bookings = rt.store.active_bookings()
+    deadlines = tuple(b.request.deadline for b in bookings) + tuple(b.initial_request().deadline for b in bookings)
+    needed_min = max(1, int((max(deadlines) - rt.simulator.now).total_seconds() // 60) + 1)
+    horizon = min(horizon_limit_minutes, max(60, needed_min))
+    snap = await capture_atomic_snapshot(rt, horizon_minutes=horizon)
+    rollout = await run_negotiation_baseline(snap)
+    summarize_dual_sla(rollout.outcomes)
+    by_id = {v.booking_id: v for v in rollout.outcomes}
+    subj = by_id[subject_id]
+    peers = {bid: v for bid, v in by_id.items() if bid != subject_id}
+    ledger = rollout.branch.outcome_ledger
+    hard_violations = int(
+        ledger.horizon_applied_constraint_violation_count
+        + ledger.horizon_sampled_grid_over_limit_minutes
+        + ledger.horizon_hard_safety_event_count
+        + rollout.branch.unresolved_safety_count
+    )
+    return {
+        "subject_original_status": subj.original.status.value,
+        "subject_effective_status": subj.effective.status.value,
+        "peer_outcomes": {
+            bid: (p.effective.status.value, round(p.effective.shortfall_kwh or 0.0, 4)) for bid, p in peers.items()
+        },
+        "hard_safety_violations": hard_violations,
+    }
 
 
 @pytest.fixture
@@ -65,11 +144,27 @@ async def test_power_drop_demo_uses_startup_hook_and_explicit_resident_approval(
     demo_settings,
     monkeypatch,
 ):
-    spec = SCENARIOS[3]
-    start = datetime.fromisoformat(spec.start_iso)
+    start = datetime.fromisoformat("2026-11-23T12:00:00+07:00")
     monkeypatch.setattr(runtime, "_live_clock", lambda _: lambda: start)
     rt = runtime.get_runtime()
-    subject, peer = [_seed_booking(rt, vehicle) for vehicle in spec.vehicles]
+    subject = _seed_vehicle(
+        rt,
+        booking_id="sub-s04",
+        resident_id="res-sub-s04",
+        zone="AC",
+        hours=3.3333333333333335,
+        target_soc=80.0,
+        soc_now=25.0,
+    )
+    peer = _seed_vehicle(
+        rt,
+        booking_id="peer-s04",
+        resident_id="res-peer-s04",
+        zone="DC",
+        hours=1.5,
+        target_soc=40.0,
+        soc_now=25.0,
+    )
     operator = UserRecord(
         user_id="demo-operator",
         email="demo-operator@example.invalid",
@@ -98,8 +193,12 @@ async def test_power_drop_demo_uses_startup_hook_and_explicit_resident_approval(
             return future, coalesced
 
         monkeypatch.setattr(coord, "submit_scan", observe_submission)
+        ac_share = rt.config.zone_budgets_kw["AC"] / sum(rt.config.zone_budgets_kw.values())
+        s9_drop_kw = round(9.405 / ac_share / rt.config.power_conversion_efficiency, 1)
         dropped = await client.post(
-            "/api/v1/simulation/incidents", headers=operator_headers, json=spec.incident.model_dump(mode="json")
+            "/api/v1/simulation/incidents",
+            headers=operator_headers,
+            json={"type": "power_limit_change", "new_power_limit_kw": s9_drop_kw},
         )
         assert dropped.status_code == 202, dropped.text
         assert incident_futures
@@ -129,7 +228,7 @@ async def test_power_drop_demo_uses_startup_hook_and_explicit_resident_approval(
         inspected = await client.get(path, headers=resident_headers)
         assert inspected.status_code == 200 and inspected.json()["version"] == observed["version"]
         cfg = catalog.load_negotiation_config()
-        before = await _evaluate_post_state_kpis(rt, subject.booking_id, cfg)
+        before = await _evaluate_dual_sla(rt, subject.booking_id, cfg.horizon_limit_minutes)
         chosen = inspected.json()["options"][0]
         applied = await client.post(
             f"{path}/approve",
@@ -146,7 +245,7 @@ async def test_power_drop_demo_uses_startup_hook_and_explicit_resident_approval(
         saved = repository.get_negotiation_proposal(observed["proposal_id"])
         assert saved is not None and saved.reverification_provenance is not None
 
-        after = await _evaluate_post_state_kpis(rt, subject.booking_id, cfg)
+        after = await _evaluate_dual_sla(rt, subject.booking_id, cfg.horizon_limit_minutes)
         assert before["subject_original_status"] == after["subject_original_status"] == "missed"
         assert after["subject_effective_status"] == "met"
         assert before["peer_outcomes"] == after["peer_outcomes"]

@@ -6,10 +6,10 @@ bằng Pydantic: file sai thì raise ngay lúc nạp (fail loudly), không chạ
 hỏng. Kết quả cache bằng lru_cache — đổi YAML thì khởi động lại server.
 """
 
-from functools import lru_cache
-from pathlib import Path
 import math
 import re
+from functools import lru_cache
+from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
@@ -75,7 +75,7 @@ def load_station_config(profile_id: str | None = None) -> StationConfig:
         raise UnknownStationProfileError(f"Không có station profile {profile!r}")
     config = _load_station_profile(path).model_copy(deep=True)
     if config.planning is not None:
-        _validate_station_planning(config)
+        _validate_station_planning(config, profile)
     return config
 
 
@@ -126,18 +126,24 @@ def _validate_station_topology(config: StationConfig) -> None:
         raise ValueError("layout thiếu ô đỗ đã gán cho cổng")
 
 
-def _validate_station_planning(config: StationConfig) -> None:
-    from datetime import datetime
+def _validate_station_planning(config: StationConfig, profile_id: str) -> None:
+    from src.services.hybrid_planner import validate_planning_config
+    from src.services.runtime import live_policy
 
-    from src.services.runtime import live_policy, live_scheduler, make_station
-    from src.simulator.core.algorithms import DC_MODELS
-
-    _, parameters = live_policy(config)
-    dc_model = config.planning.dc_charging_model
-    if dc_model is not None and dc_model not in DC_MODELS:
-        raise ValueError(f"Unknown dc_charging_model: {dc_model!r}")
-    if parameters:
-        live_scheduler(config, make_station(config, datetime.now(ZoneInfo(config.timezone))))
+    try:
+        policy_id, parameters = live_policy(config)
+        validate_planning_config(
+            policy_id,
+            parameters,
+            config.planning.dc_charging_model if config.planning is not None else None,
+            profile_id=profile_id,
+            version=config.planning.version if config.planning is not None else None,
+            default_zone_budget_kw={z.value: v for z, v in (config.zone_budgets_kw or {}).items()},
+        )
+    except ValueError as exc:
+        if f"Station profile {profile_id!r}" in str(exc):
+            raise
+        raise ValueError(f"Station profile {profile_id!r}: {exc}") from exc
 
 
 def load_negotiation_config() -> NegotiationConfig:

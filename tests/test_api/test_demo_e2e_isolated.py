@@ -75,7 +75,7 @@ async def test_e2e_dual_role_ai1_booking_clone_replay_and_ai4_why(client, clean_
             # 1. Demo capability check + Simultaneous Resident/Operator demo login
             cap = await client.get("/api/v1/demo/capability")
             assert cap.status_code == 200, cap.text
-            assert cap.json() == {"protocol": "chargepilot-demo-v1", "live_profile": "CANONICAL"}
+            assert cap.json() == {"protocol": "chargepilot-demo-v1", "live_profile": "hybrid_9port"}
             assert cap.headers.get("cache-control") == "no-store"
 
             res_login = await client.post(

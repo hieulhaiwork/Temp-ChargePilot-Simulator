@@ -14,7 +14,7 @@ from src.guard.rules import RULES, GuardContext
 from src.models.charging import Booking, BookingStatus, ChargeMode, ChargeRequest, EnergyEstimate
 from src.models.control import Command, CommandSource, CommandType, GuardRule, Role
 from src.models.station import ConnectorState, ConnectorStatus, SessionProgress, StationState
-from src.services import catalog
+from tests.factories import load_4port_fixture
 
 VN = timezone(timedelta(hours=7))
 NOW = datetime(2026, 11, 22, 19, 0, tzinfo=VN)
@@ -27,7 +27,7 @@ WAITING = ("b-new", "b1", "b2")  # xe đã đến bãi, đang chờ cổng
 def _state(available: float = 106, empty: tuple[str, ...] = (), **powers: float) -> StationState:
     """Mọi cổng có xe (trừ `empty`) — Guard chỉ cho cấp điện cổng có xe đang sạc (ADR-017)."""
     conns, sessions = [], []
-    for spec in catalog.load_station_config().connectors:
+    for spec in load_4port_fixture().connectors:
         p = powers.get(spec.connector_id.replace("-", "_"), 0.0)
         booking_id = None if spec.connector_id in empty else OCCUPANTS[spec.connector_id]
         conns.append(
@@ -85,7 +85,7 @@ def _ctx(state: StationState | None = None, **kw) -> GuardContext:
     return GuardContext(
         now=NOW,
         state=state or _state(),
-        config=catalog.load_station_config(),
+        config=load_4port_fixture(),
         bookings={"b-dc1": _booking()},
         **kw,
     )

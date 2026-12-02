@@ -39,10 +39,10 @@ from src.services import catalog, control_loop, decision_trace  # noqa: E402
 from src.services.copilot import explain_why  # noqa: E402
 from src.services.copilot.evidence import resolve_evidence_ref  # noqa: E402
 from src.services.runtime import build_sim_runtime, visit_of  # noqa: E402
-from tests.factories import VN, booking  # noqa: E402
+from tests.factories import VN, booking, load_4port_fixture, load_scenario_fixture  # noqa: E402
 
-_CFG = catalog.load_station_config()
-_SCENARIO = catalog.load_scenario("hybrid_evening")
+_CFG = load_4port_fixture()
+_SCENARIO = load_scenario_fixture("hybrid_evening")
 STATION_ID = _CFG.station_id
 T0 = datetime.combine(date(2026, 11, 24), _SCENARIO.start_time, tzinfo=VN)
 
@@ -78,14 +78,14 @@ def _make_booking(
 
 
 async def _sim_station(strategy: StrategyName, bookings, *, supply_mode: str = "shared"):
-    config = catalog.load_station_config()
+    config = load_4port_fixture()
     if supply_mode == "independent":
         raw_cfg = config.model_dump()
         raw_cfg["supply_mode"] = "independent"
         raw_cfg["independent_grid_input_limit_kw"] = {"AC": 25.0, "DC": 90.0}
         config = type(config).model_validate(raw_cfg)
     tariff = catalog.load_tariff()
-    scenario = catalog.load_scenario("hybrid_evening")
+    scenario = load_scenario_fixture("hybrid_evening")
     rt = build_sim_runtime(scenario, strategy, config, tariff, T0)
     for b in bookings:
         rt.store.save_booking(b)
@@ -200,28 +200,68 @@ async def test_why_engine_is_strictly_read_only_never_steps_or_syncs_clock(monke
     assert rt.simulator.kernel.state_version == state_ver_before
 
 
-async def test_planned_assignment_blocked_or_excluded_never_claims_connected():
+@pytest.mark.parametrize("kind", ["safety_hold", "guard_blocked", "pending_approval"])
+async def test_planned_assignment_blocked_or_excluded_never_claims_connected(kind):
     b_dc = _make_booking("dc-1", zone="DC", kwh=30, hours=1.5)
     rt = await _sim_station(StrategyName.SIM_M3A, [b_dc])
-    rt.safety_hold_booking_ids.add("dc-1")
+    if kind == "safety_hold":
+        rt.safety_hold_booking_ids.add("dc-1")
     await control_loop.on_event(StationEvent(type=EventType.TICK, occurred_at=T0), rt)
-    active = rt.open_trace["trace"]
+    trace = copy.deepcopy(rt.open_trace["trace"])
+    if kind == "guard_blocked":
+        trace["commands"] = [
+            {
+                "command_id": "cmd-blk",
+                "type": "assign_connector",
+                "connector_id": "DC-01-1",
+                "booking_id": "dc-1",
+                "power_kw": None,
+                "source": "optimizer",
+                "executed": False,
+                "guard_passed": False,
+                "approval_id": None,
+                "note": "",
+                "violations": [{"rule": "connector_faulted", "message": "faulted"}],
+            }
+        ]
+    elif kind == "pending_approval":
+        trace["commands"] = [
+            {
+                "command_id": "cmd-pend",
+                "type": "assign_connector",
+                "connector_id": "DC-01-1",
+                "booking_id": "dc-1",
+                "power_kw": None,
+                "source": "optimizer",
+                "executed": False,
+                "guard_passed": True,
+                "approval_id": "appr-123",
+                "note": "",
+                "violations": [],
+            }
+        ]
 
     ans = explain_why(
         WhyQuery(subject_scope=WhySubjectScope.OWN_BOOKING, booking_id="dc-1", topic=WhyTopic.QUEUE, at=T0),
         _resident("res-dc-1"),
         station_id=rt.config.station_id,
-        raw_traces=[active],
-        live_open_correlation_id=active["correlation_id"],
+        raw_traces=[trace],
+        live_open_correlation_id=trace["correlation_id"],
         live_open_known=True,
         bookings_override={"dc-1": b_dc},
     )
     codes = {r.code for r in ans.reasons}
-    assert "PLANNED_ASSIGNMENT_EXCLUDED_SAFETY_HOLD" in codes
+    expected_code = {
+        "safety_hold": "PLANNED_ASSIGNMENT_EXCLUDED_SAFETY_HOLD",
+        "guard_blocked": "PLANNED_ASSIGNMENT_BLOCKED_BY_GUARD",
+        "pending_approval": "PLANNED_ASSIGNMENT_PENDING_APPROVAL",
+    }[kind]
+    assert expected_code in codes
     assert "ASSIGNMENT_DISPATCHED" not in codes
     assert "VEHICLE_ALREADY_CONNECTED" not in codes
-    obs_conn = next(f for f in ans.facts if f.name == "vehicle.observed_connector")
-    assert obs_conn.value is None
+    if kind == "safety_hold":
+        obs_conn = next(f for f in ans.facts if f.name == "vehicle.observed_connector")
+        assert obs_conn.value is None
 
 
 # ---- 3. Domain Explainers & Policy Attribution Fixtures -----------------------------------
@@ -615,72 +655,6 @@ async def test_zero_sample_closed_trace_never_fabricates_zero_measured_power():
     assert not any(f.name.startswith("power.measured") or f.name.startswith("energy.measured") for f in ans.facts)
 
 
-async def test_planned_assignment_blocked_by_guard_and_pending_approval_not_connected():
-    b_dc = _make_booking("dc-1", zone="DC", kwh=30, hours=1.5)
-    rt = await _sim_station(StrategyName.SIM_M3A, [b_dc])
-    await control_loop.on_event(StationEvent(type=EventType.TICK, occurred_at=T0), rt)
-    active = rt.open_trace["trace"]
-
-    # Case A: blocked by Business Guard
-    guard_blocked = copy.deepcopy(active)
-    guard_blocked["commands"] = [
-        {
-            "command_id": "cmd-blk",
-            "type": "assign_connector",
-            "connector_id": "DC-01-1",
-            "booking_id": "dc-1",
-            "power_kw": None,
-            "source": "optimizer",
-            "executed": False,
-            "guard_passed": False,
-            "approval_id": None,
-            "note": "",
-            "violations": [{"rule": "connector_faulted", "message": "faulted"}],
-        }
-    ]
-    ans_blk = explain_why(
-        WhyQuery(subject_scope=WhySubjectScope.OWN_BOOKING, booking_id="dc-1", topic=WhyTopic.QUEUE, at=T0),
-        _resident("res-dc-1"),
-        station_id=rt.config.station_id,
-        raw_traces=[guard_blocked],
-        live_open_correlation_id=guard_blocked["correlation_id"],
-        live_open_known=True,
-        bookings_override={"dc-1": b_dc},
-    )
-    assert "PLANNED_ASSIGNMENT_BLOCKED_BY_GUARD" in {r.code for r in ans_blk.reasons}
-    assert "ASSIGNMENT_DISPATCHED" not in {r.code for r in ans_blk.reasons}
-    assert "VEHICLE_ALREADY_CONNECTED" not in {r.code for r in ans_blk.reasons}
-
-    # Case B: pending approval
-    pending = copy.deepcopy(active)
-    pending["commands"] = [
-        {
-            "command_id": "cmd-pend",
-            "type": "assign_connector",
-            "connector_id": "DC-01-1",
-            "booking_id": "dc-1",
-            "power_kw": None,
-            "source": "optimizer",
-            "executed": False,
-            "guard_passed": True,
-            "approval_id": "appr-123",
-            "note": "",
-            "violations": [],
-        }
-    ]
-    ans_pend = explain_why(
-        WhyQuery(subject_scope=WhySubjectScope.OWN_BOOKING, booking_id="dc-1", topic=WhyTopic.QUEUE, at=T0),
-        _resident("res-dc-1"),
-        station_id=rt.config.station_id,
-        raw_traces=[pending],
-        live_open_correlation_id=pending["correlation_id"],
-        live_open_known=True,
-        bookings_override={"dc-1": b_dc},
-    )
-    assert "PLANNED_ASSIGNMENT_PENDING_APPROVAL" in {r.code for r in ans_pend.reasons}
-    assert "ASSIGNMENT_DISPATCHED" not in {r.code for r in ans_pend.reasons}
-
-
 async def test_deadline_risk_separates_observed_missed_from_hardware_bound_and_projected_shortfall():
     b_dc = _make_booking("dc-1", zone="DC", kwh=50, hours=0.25)  # impossible in 15 min even at 60 kW
     rt = await _sim_station(StrategyName.SIM_M3A, [b_dc])
@@ -756,22 +730,39 @@ async def test_planned_facts_build_failure_is_isolated_from_control_loop(monkeyp
     assert "planned_diagnostics_unavailable" in ans.missing_evidence
 
 
-async def test_why_01_b0_missing_projections_does_not_claim_no_deadline_risk():
-    """ai4-why-01 Tier 1 (Unit): B0 without LP projection reports missing evidence, not NO_DEADLINE_RISK_SIGNALED."""
+async def test_why_missing_or_partial_projections_do_not_claim_no_risk():
+    """B0 (no projection) and partial zone projection must never claim NO_DEADLINE_RISK_SIGNALED."""
     b_ac = _make_booking("ac-b0", zone="AC", kwh=20, hours=3.0)
-    rt = await _sim_station(StrategyName.SIM_B0, [b_ac])
-    await control_loop.on_event(StationEvent(type=EventType.TICK, occurred_at=T0), rt)
-    closed = decision_trace.close_open(rt)
+    rt_b0 = await _sim_station(StrategyName.SIM_B0, [b_ac])
+    await control_loop.on_event(StationEvent(type=EventType.TICK, occurred_at=T0), rt_b0)
+    closed_b0 = decision_trace.close_open(rt_b0)
 
-    ans = explain_why(
+    ans_b0 = explain_why(
         WhyQuery(subject_scope=WhySubjectScope.STATION, topic=WhyTopic.DEADLINE_RISK, at=T0),
         _operator(),
-        station_id=rt.config.station_id,
-        raw_traces=[closed],
+        station_id=rt_b0.config.station_id,
+        raw_traces=[closed_b0],
         bookings_override={"ac-b0": b_ac},
     )
-    assert "NO_DEADLINE_RISK_SIGNALED" not in {r.code for r in ans.reasons}
-    assert ans.missing_evidence
+    assert "NO_DEADLINE_RISK_SIGNALED" not in {r.code for r in ans_b0.reasons}
+    assert ans_b0.missing_evidence
+
+    ac = _make_booking("ac-no-projection", zone="AC", kwh=20, hours=3.0)
+    dc = _make_booking("dc-with-projection", zone="DC", kwh=20, hours=3.0)
+    rt_part = await _sim_station(StrategyName.SIM_M3A, [ac, dc])
+    await control_loop.on_event(StationEvent(type=EventType.TICK, occurred_at=T0), rt_part)
+    trace = copy.deepcopy(decision_trace.close_open(rt_part))
+    trace["planned"]["optimizers"] = {"DC": {"projected_shortfall_kwh": {dc.booking_id: 0.0}}}
+
+    answer = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.STATION, topic=WhyTopic.DEADLINE_RISK, at=T0),
+        _operator(),
+        station_id=rt_part.config.station_id,
+        raw_traces=[trace],
+        bookings_override={ac.booking_id: ac, dc.booking_id: dc},
+    )
+    assert "NO_DEADLINE_RISK_SIGNALED" not in {reason.code for reason in answer.reasons}
+    assert "deadline.projected_shortfall_kwh" in answer.missing_evidence
 
 
 async def test_why_02_other_zone_fault_not_attributed_to_resident_booking():
@@ -810,22 +801,3 @@ async def test_why_04_invalid_cursor_raises_422_domain_error(monkeypatch):
             WhyQuery(subject_scope=WhySubjectScope.STATION, topic=WhyTopic.POWER, at=T0, cursor="not-a-valid-cursor"),
         )
     assert exc.value.code == ErrorCode.COPILOT_INVALID_PATCH
-
-
-async def test_why_partial_projection_does_not_claim_no_station_risk():
-    ac = _make_booking("ac-no-projection", zone="AC", kwh=20, hours=3.0)
-    dc = _make_booking("dc-with-projection", zone="DC", kwh=20, hours=3.0)
-    rt = await _sim_station(StrategyName.SIM_M3A, [ac, dc])
-    await control_loop.on_event(StationEvent(type=EventType.TICK, occurred_at=T0), rt)
-    trace = copy.deepcopy(decision_trace.close_open(rt))
-    trace["planned"]["optimizers"] = {"DC": {"projected_shortfall_kwh": {dc.booking_id: 0.0}}}
-
-    answer = explain_why(
-        WhyQuery(subject_scope=WhySubjectScope.STATION, topic=WhyTopic.DEADLINE_RISK, at=T0),
-        _operator(),
-        station_id=rt.config.station_id,
-        raw_traces=[trace],
-        bookings_override={ac.booking_id: ac, dc.booking_id: dc},
-    )
-    assert "NO_DEADLINE_RISK_SIGNALED" not in {reason.code for reason in answer.reasons}
-    assert "deadline.projected_shortfall_kwh" in answer.missing_evidence

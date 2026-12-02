@@ -270,10 +270,14 @@ async def test_foundation_trace_keeps_decision_time_policy_after_reconfiguration
 async def test_foundation_trace_with_independent_supply_and_no_readings_is_json_safe():
     from src.models.events import EventType, StationEvent
 
-    config = catalog.load_station_config().model_dump()
+    base_cfg = catalog.load_station_config()
+    eta = base_cfg.power_conversion_efficiency
+    config = base_cfg.model_dump()
     config["supply_mode"] = "independent"
-    config["independent_grid_input_limit_kw"] = {"AC": 25, "DC": 90}
-    config = type(catalog.load_station_config()).model_validate(config)
+    config["independent_grid_input_limit_kw"] = {
+        zone.value: round(budget / eta + 5, 1) for zone, budget in (base_cfg.zone_budgets_kw or {}).items()
+    }
+    config = type(base_cfg).model_validate(config)
     scenario = catalog.load_scenario("hybrid_evening")
     start = datetime.combine(NOW.date(), scenario.start_time, tzinfo=NOW.tzinfo)
     rt = build_sim_runtime(scenario, StrategyName.SIM_M3A, config, catalog.load_tariff(), start)

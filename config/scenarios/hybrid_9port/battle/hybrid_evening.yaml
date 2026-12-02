@@ -2,7 +2,7 @@ station_profile: hybrid_9port
 purpose: battle
 scenario_id: hybrid_evening
 name: Cao điểm tối · S9
-description: 16 xe nền + 1 xe Hero trên bãi S9 (3 cổng AC 11 kW + 6 cổng DC 60 kW,
+description: 16 xe tổng hợp trên bãi S9 (3 cổng AC 11 kW + 6 cổng DC 60 kW,
   trần lưới 260 kW), mô phỏng 24 giờ từ 12:00.
 start_time: '12:00:00'
 duration_hours: 24

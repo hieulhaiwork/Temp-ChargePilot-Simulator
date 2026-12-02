@@ -37,6 +37,9 @@ def test_station_config_matches_mvp1_fixture():
     assert cfg.dc_unplug_delay_minutes == 5
     assert (cfg.step_minutes, cfg.horizon_hours) == (1, 24)
     assert cfg.nameplate_power_kw == 142.0
+    assert cfg.layout is not None
+    assert cfg.layout.orientation == "landscape"
+    assert [b.bay_id for b in cfg.layout.bays] == ["B-A1", "B-A2", "B-D1", "B-D2"]
     # 22 + 78 = 100 kW đầu ra ⇒ ≈ 105,263 kW phía lưới, không vượt 106 kW.
     assert sum(cfg.zone_budgets_kw.values()) / cfg.power_conversion_efficiency == pytest.approx(105.263, abs=1e-3)
 
@@ -137,3 +140,8 @@ def test_unknown_scenario_raises_specific_error():
 def test_catalog_only_accepts_bare_scenario_ids():
     with pytest.raises(catalog.UnknownScenarioError):
         catalog.load_scenario("nested/scenario")
+
+
+def test_negotiation_config_keeps_auto_trigger_disabled():
+    cfg = catalog.load_negotiation_config()
+    assert cfg.auto_trigger_enabled is False

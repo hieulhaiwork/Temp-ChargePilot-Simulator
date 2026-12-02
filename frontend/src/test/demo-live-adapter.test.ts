@@ -159,12 +159,14 @@ describe("Demo LiveAdapter (G5)", () => {
 
   it("maps the S9 StationOverview into snapshot & 3D layout and rejects unknown connectors", () => {
     const { snapshot, layout } = mapLiveOverviewToSnapshot(makeS9Overview(), makeBookings(), makeEvents(), {
-      socketStatus: "open", config,
+      socketStatus: "open", profileId: "hybrid_9port", policyId: "M3a", config,
     });
 
     expect(snapshot.sourceKind).toBe("live");
     expect(snapshot.sourceLabel).toBe("LIVE · Trạm demo biệt lập");
-    expect(snapshot.profileId).toBe("CP-S9-DEMO");
+    expect(snapshot.profileId).toBe("hybrid_9port");
+    expect(snapshot.stationId).toBe("CP-S9-DEMO");
+    expect(snapshot.policyId).toBe("M3a");
     expect(layout.placements).toHaveLength(6);
     expect(layout.byConnector.size).toBe(9);
     expect(snapshot.stationGridInputLimitKw).toBe(260);
@@ -284,6 +286,12 @@ describe("Demo LiveAdapter (G5)", () => {
       const url = typeof input === "string" ? input : input instanceof Request ? input.url : input.toString();
       if (url.endsWith("/api/v1/demo/capability")) return jsonOk({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
       if (url.endsWith("/station/config")) return jsonOk(config);
+      if (url.endsWith("/api/v1/simulation/policies")) {
+        return jsonOk([
+          { policy_id: "B0", version: "1", dispatch_dc: "fcfs", optimizer_ac: "equal_share", optimizer_dc: "equal_share", coordinator: "fixed_share", description: "B0", frozen: true, primary: false, legacy_strategy: "B0" },
+          { policy_id: "custom-v2", version: "2", dispatch_dc: "edf", optimizer_ac: "equal_share", optimizer_dc: "deadline_first", coordinator: "fixed_share", description: "Custom", frozen: false, primary: true, legacy_strategy: null },
+        ]);
+      }
       if (url.includes("/api/v1/operator/station")) {
         stationCalls += 1;
         return jsonOk(stationCalls === 1 ? overview1 : overview2);
@@ -327,6 +335,9 @@ describe("Demo LiveAdapter (G5)", () => {
 
     await adapter.start();
     expect(snapshots.length).toBeGreaterThanOrEqual(1);
+    expect(snapshots[snapshots.length - 1].profileId).toBe("hybrid_9port");
+    expect(snapshots[snapshots.length - 1].stationId).toBe("CP-S9-DEMO");
+    expect(snapshots[snapshots.length - 1].policyId).toBe("custom-v2");
     expect(created).toHaveLength(1);
 
     created[0].onopen?.();
@@ -579,5 +590,32 @@ describe("Demo LiveAdapter (G5)", () => {
     expect(adapter.isActionReady).toBe(true);
 
     adapter.stop();
+  });
+
+  it("maps a dynamic non-S9 7-port topology without hardcoded 4-port or S9 assumptions", () => {
+    const sevenPortConfig: components["schemas"]["StationConfig"] = {
+      ...config,
+      station_id: "CP-7PORT-TEST",
+      connectors: config.connectors.filter((c) => c.cabinet_id !== "DC-03"),
+      cabinets: (config.cabinets ?? []).filter((c) => c.cabinet_id !== "DC-03"),
+    };
+    const sevenOverview: StationOverview = {
+      ...makeS9Overview(),
+      state: {
+        ...makeS9Overview().state,
+        connectors: makeS9Overview().state.connectors.filter((c) => !c.connector_id.startsWith("DC-03-")),
+      },
+    };
+    const { snapshot, layout } = mapLiveOverviewToSnapshot(sevenOverview, makeBookings(), makeEvents(), {
+      socketStatus: "open",
+      profileId: "additional_7port",
+      policyId: "B0",
+      config: sevenPortConfig,
+    });
+    expect(snapshot.profileId).toBe("additional_7port");
+    expect(snapshot.stationId).toBe("CP-7PORT-TEST");
+    expect(snapshot.policyId).toBe("B0");
+    expect(snapshot.bays).toHaveLength(7);
+    expect(layout.byConnector.size).toBe(7);
   });
 });

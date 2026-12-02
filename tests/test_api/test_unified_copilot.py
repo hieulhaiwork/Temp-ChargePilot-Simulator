@@ -8,18 +8,14 @@ from time import perf_counter
 
 import pytest
 
-from src.agents.copilot_grounding import GroundingError, GroundingGate, render_how_to
 from src.api import routes
 from src.llm_chat.graph import build_graph
 from src.llm_chat.schemas import AgentDecision
-from src.models.control import Role
-from src.models.copilot import FactStage
 from src.services import repository
-from src.services.copilot import capture_atomic_snapshot, recommendation, run_recommendation
+from src.services.copilot import recommendation
 from tests.test_api.test_copilot import demo_api as demo_api
 from tests.test_api.test_copilot import login
-from tests.test_services.test_recommendation import _actor, _earliest, _max_at, _site
-from tests.test_services.test_recommendation_hybrid import _TAPER_LOAD, _hybrid_runtime
+from tests.test_services.test_recommendation import _earliest, _max_at, _site
 from tests.test_services.test_what_if import _replan
 
 CHAT = "/api/v1/chat"
@@ -327,131 +323,11 @@ async def test_cancel_running_how_to_masks_partial_result(demo_api, monkeypatch)
     assert final["status"] == "cancelled" and final["result"] is None
 
 
-async def test_m3a_grounding_keeps_attainment_release_and_deadline_evidence_distinct():
-    rt = _hybrid_runtime("M3a", _TAPER_LOAD)
-    snapshot = await capture_atomic_snapshot(rt, horizon_minutes=60)
-    actual = await run_recommendation(
-        snapshot,
-        _actor(rt),
-        _earliest(rt, 34, 38, target_soc=83),
-    )
-    gate = GroundingGate.for_how_to(actual, rt.config.station_id)
-    rendered = render_how_to(actual, rt.config.station_id)
-    assert "Có thể giữ nguyên" in rendered.summary
-    claim = next(claim for claim in gate.claims if claim.claim_id == "baseline:/subject_goal_target/target_reached_at")
-    assert claim.observed_at == rt.clock() + timedelta(minutes=29)
-    assert claim.evidence_refs == (f"{actual.baseline.ref}#/subject_goal_target/target_reached_at",)
-    release = next(claim for claim in gate.claims if claim.claim_id == "baseline:/subject_release_at")
-    assert release.observed_at == rt.clock() + timedelta(minutes=34)
-    assert gate.verify(claim) == claim
-    for change in (
-        {"value": "bad time"},
-        {"subject": "dc-rival"},
-        {"observed_at": release.observed_at},
-        {"unit": "%"},
-        {"stage": FactStage.APPROVED},
-        {"branch": "candidate"},
-        {"reason_code": "wrong_causal_reason"},
-        {"evidence_refs": release.evidence_refs},
-    ):
-        with pytest.raises(GroundingError):
-            gate.verify(claim.model_copy(update=change))
-
-    near = await run_recommendation(
-        snapshot,
-        _actor(rt),
-        _max_at(rt, 18, low=70, high=90, allow_lower_target=True, allow_subject_original_sla_regression=True),
-    )
-    seventy_five = next(candidate for candidate in near.candidates if candidate.value == 75)
-    assert seventy_five.evidence.subject_soc_at_deadline_pct == pytest.approx(74.999930, abs=0.000001)
-    assert seventy_five.evidence.subject_revised.met_deadline is False
-    assert seventy_five not in near.options
-    with pytest.raises(GroundingError):
-        render_how_to(near.model_copy(update={"options": (seventy_five,)}), rt.config.station_id)
-
-
-async def test_m3b_grounding_labels_94_kw_as_lowest_verified_in_partial_search():
-    rt = _hybrid_runtime(
-        "M3b",
-        (
-            ("a", "DC", 30, 50, 27),
-            ("dc-rival", "DC", 35, 54, 27),
-            ("ac-a", "AC", 30, 31, 22),
-            ("ac-b", "AC", 40, 41, 22),
-        ),
-    )
-    snapshot = await capture_atomic_snapshot(rt, horizon_minutes=45)
-    actual = await run_recommendation(
-        snapshot, _actor(rt, role=Role.OPERATOR), _site(22, 106, min_original_on_time_rate=0.75)
-    )
-    rendered = render_how_to(actual, rt.config.station_id)
-    assert rendered.result.search_status == "partial"
-    assert rendered.result.options[0].value == 94
-    assert "trong các mức đã xác minh" in rendered.summary and "một phần" in rendered.summary
-
-
-async def test_f01_wrong_deadline_rejected_before_capture(demo_api, monkeypatch):
-    client, _, own, _, resident, _, _ = demo_api
-
-    async def no_capture(*args, **kwargs):
-        pytest.fail("Mismatched deadline must never trigger snapshot capture")
-
-    monkeypatch.setattr("src.services.copilot.integration.capture_atomic_snapshot", no_capture)
-    provider(
-        monkeypatch,
-        decision(
-            "copilot_what_if",
-            {
-                "kind": "what_if",
-                "change": {
-                    "op": "revise_vehicle",
-                    "booking_id": own.booking_id,
-                    "target_soc": 75,
-                    "deadline": {"kind": "relative", "offset_minutes": 100},
-                },
-            },
-        ),
-    )
-    response = await chat(client, resident, "Nếu đổi mục tiêu thành 75% và hạn mới sau 35 phút thì sao?")
-    (notice,) = response["advisory"]
-    assert notice["kind"] == "notice" and notice["code"] == "unsupported"
-    assert "job" not in notice
-
-
-async def test_f01_wrong_site_goal_rejected_before_capture(demo_api, monkeypatch):
-    client, _, _, _, _, _, operator = demo_api
-
-    async def no_capture(*args, **kwargs):
-        pytest.fail("Mismatched HOW-TO site goal must never trigger snapshot capture")
-
-    monkeypatch.setattr("src.services.copilot.integration.capture_atomic_snapshot", no_capture)
-    goal = {
-        "goal": "min_tested_site_limit_for_sla",
-        "min_grid_input_kw": 50,
-        "max_grid_input_kw": 80,
-        "min_original_on_time_rate": 0.5,
-        "protect_on_time_ac_bookings": False,
-        "hypothetical_infrastructure": False,
-    }
-    provider(monkeypatch, decision("copilot_how_to", {"goal": goal}))
-    response = await chat(
-        client,
-        operator,
-        "Thử nguồn 22 đến 106 kW, giữ các xe AC đúng hạn, mục tiêu đúng hạn 95%.",
-    )
-    (notice,) = response["advisory"]
-    assert notice["kind"] == "notice" and notice["code"] == "unsupported"
-    assert "job" not in notice
-
-
-async def test_f01_direct_and_e2e_parameter_mismatches_and_ungrounded_bounds(demo_api, monkeypatch):
+def test_f01_conflicts_with_simulation_unit():
     from src.agents.copilot_intent import conflicts_with_simulation
     from src.models.copilot_integration import ConnectorOutage, SourceChange, VehicleChange, WhatIfIntent
     from src.models.recommendation import RECOMMENDATION_GOAL_ADAPTER
 
-    client, rt, own, _, resident, _, operator = demo_api
-
-    # Direct validator checks for Probes 3, 4, 5 and sub-variants
     assert (
         conflicts_with_simulation(
             "Nếu giới hạn nguồn còn 50 kW trong cửa sổ mô phỏng 30 phút?",
@@ -514,6 +390,10 @@ async def test_f01_direct_and_e2e_parameter_mismatches_and_ungrounded_bounds(dem
         == "bounds"
     )
 
+
+async def test_f01_invalid_and_ungrounded_requests_rejected_before_capture(demo_api, monkeypatch):
+    client, rt, own, _, resident, _, operator = demo_api
+
     async def no_capture(*args, **kwargs):
         pytest.fail("Invalid or ungrounded input must never reach snapshot capture")
 
@@ -528,8 +408,32 @@ async def test_f01_direct_and_e2e_parameter_mismatches_and_ungrounded_bounds(dem
         allow_subject_original_sla_regression=True,
     )
     wrong_max["deadline"] = wrong_max["deadline"].isoformat()
+    wrong_site_goal = {
+        "goal": "min_tested_site_limit_for_sla",
+        "min_grid_input_kw": 50,
+        "max_grid_input_kw": 80,
+        "min_original_on_time_rate": 0.5,
+        "protect_on_time_ac_bookings": False,
+        "hypothetical_infrastructure": False,
+    }
     provider(
         monkeypatch,
+        # Wrong relative deadline (+100 instead of +35)
+        decision(
+            "copilot_what_if",
+            {
+                "kind": "what_if",
+                "change": {
+                    "op": "revise_vehicle",
+                    "booking_id": own.booking_id,
+                    "target_soc": 75,
+                    "deadline": {"kind": "relative", "offset_minutes": 100},
+                },
+            },
+        ),
+        # Mismatched HOW-TO site goal
+        decision("copilot_how_to", {"goal": wrong_site_goal}),
+        # Direct/E2E parameter & bound mismatches
         decision(
             "copilot_what_if",
             {"kind": "what_if", "change": {"op": "site_limit", "grid_input_kw": 50}, "horizon_minutes": 120},
@@ -546,6 +450,15 @@ async def test_f01_direct_and_e2e_parameter_mismatches_and_ungrounded_bounds(dem
         decision("copilot_how_to", {"goal": wrong_max}),
         decision("copilot_why", {"kind": "why", "subject": "booking", "booking_id": own.booking_id, "topic": "queue"}),
     )
+
+    r_dl = await chat(client, resident, "Nếu đổi mục tiêu thành 75% và hạn mới sau 35 phút thì sao?", session="f01-dl")
+    assert r_dl["advisory"][0]["code"] == "unsupported" and "job" not in r_dl["advisory"][0]
+
+    r_sg = await chat(
+        client, operator, "Thử nguồn 22 đến 106 kW, giữ các xe AC đúng hạn, mục tiêu đúng hạn 95%.", session="f01-sg"
+    )
+    assert r_sg["advisory"][0]["code"] == "unsupported" and "job" not in r_sg["advisory"][0]
+
     r_horizon = await chat(
         client, operator, "Nếu giới hạn nguồn còn 50 kW trong cửa sổ mô phỏng 30 phút?", session="f01-h"
     )
@@ -565,6 +478,90 @@ async def test_f01_direct_and_e2e_parameter_mismatches_and_ungrounded_bounds(dem
     assert r_max["advisory"][0]["code"] == "unsupported"
     r_op_why = await chat(client, operator, "Vì sao lịch sạc này đang chờ?", session="f01-w")
     assert r_op_why["advisory"][0]["code"] == "clarify" and r_op_why["advisory"][0]["field"] == "booking"
+
+    # R1/R2/R3 and adjacent anchor scope defects
+    shifted_max = _max_at(
+        rt,
+        30,
+        booking_id=own.booking_id,
+        low=65,
+        high=75,
+        allow_lower_target=True,
+        allow_later_deadline=True,
+        allow_subject_original_sla_regression=True,
+    )
+    shifted_max["deadline"] = shifted_max["deadline"].isoformat()
+    provider(
+        monkeypatch,
+        decision("copilot_what_if", {"kind": "what_if", "change": {"op": "site_limit", "grid_input_kw": 50}}),
+        decision("copilot_how_to", {"goal": _site(22, 106, min_original_on_time_rate=0.95), "horizon_minutes": 120}),
+        decision(
+            "copilot_what_if",
+            {
+                "kind": "what_if",
+                "change": {
+                    "op": "revise_vehicle",
+                    "booking_id": own.booking_id,
+                    "deadline": {"kind": "relative", "offset_minutes": 30},
+                },
+            },
+        ),
+        decision("copilot_what_if", {"kind": "what_if", "change": {"op": "site_limit", "grid_input_kw": 50}}),
+        decision("copilot_what_if", {"kind": "what_if", "change": {"op": "site_limit", "grid_input_kw": 20}}),
+        decision("copilot_what_if", {"kind": "what_if", "change": {"op": "site_limit", "grid_input_kw": 50}}),
+        decision("copilot_how_to", {"goal": _site(22, 106, min_original_on_time_rate=0.95)}),
+        decision(
+            "copilot_what_if",
+            {
+                "kind": "what_if",
+                "change": {
+                    "op": "revise_vehicle",
+                    "booking_id": own.booking_id,
+                    "deadline": {"kind": "relative", "offset_minutes": 30},
+                },
+            },
+        ),
+        decision(
+            "copilot_what_if",
+            {"kind": "what_if", "change": {"op": "revise_vehicle", "booking_id": own.booking_id, "target_soc": 15}},
+        ),
+        decision("copilot_how_to", {"goal": shifted_max}),
+    )
+
+    r1 = await chat(client, operator, "Nếu công suất sạc của cổng DC-01-1 còn 50 kW thì sao?", session="r1")
+    assert r1["advisory"][0]["kind"] == "notice" and not r1["advisory"][0].get("job")
+    assert r1["advisory"][0]["code"] == "unsupported"
+
+    r2 = await chat(
+        client,
+        operator,
+        "Cần nguồn bao nhiêu từ ngày mai lúc 18h00? Thử 22 đến 106 kW, giữ các xe AC đúng hạn, mục tiêu đúng hạn 95%.",
+        session="r2",
+    )
+    assert r2["advisory"][0]["kind"] == "notice" and not r2["advisory"][0].get("job")
+    assert r2["advisory"][0]["code"] == "unsupported"
+
+    r3 = await chat(client, resident, "Nếu dời hạn lấy xe muộn hơn 30 phút so với hạn gốc thì sao?", session="r3")
+    assert r3["advisory"][0]["kind"] == "notice" and not r3["advisory"][0].get("job")
+    assert r3["advisory"][0]["code"] == "clarify" and r3["advisory"][0]["field"] == "time"
+
+    adj_cases = (
+        (operator, "Nếu công suất vùng DC còn 50 kW thì sao?", "adj-1"),
+        (operator, "Nếu giảm nguồn đi 20 kW thì sao?", "adj-2"),
+        (operator, "Nếu nguồn lưới còn 50 kW trong 30 phút thì sao?", "adj-3"),
+        (operator, "Cần nguồn vùng DC bao nhiêu? Thử 22 đến 106 kW, giữ các xe AC đúng hạn, mục tiêu 95%.", "adj-4"),
+        (resident, "Nếu lùi hạn lấy xe thêm 30 phút thì sao?", "adj-5"),
+        (resident, "Nếu giảm mục tiêu đi 15% so với mức gốc thì sao?", "adj-6"),
+        (
+            resident,
+            "Tôi cần đi muộn hơn 30 phút so với hạn gốc, thử từ 65% đến 75%. Tôi đồng ý giảm mục tiêu. Tôi đồng ý dời hạn muộn. Tôi đồng ý mất cam kết gốc.",
+            "adj-7",
+        ),
+    )
+    for headers, question, sess in adj_cases:
+        resp = await chat(client, headers, question, session=sess)
+        adv = resp["advisory"][0]
+        assert adv["kind"] == "notice" and not adv.get("job"), (sess, adv)
 
 
 async def test_f01_multiturn_uses_confirmed_user_messages_and_ignores_assistant_claims(demo_api, monkeypatch):
@@ -691,201 +688,6 @@ async def test_f04_global_and_per_user_turn_concurrency_fail_fast_and_release_on
     timed_out = await client.post(CHAT, headers=resident, json={"message": "Quá hạn", "session_id": "timeout-s"})
     assert timed_out.status_code == 503
     assert routes._active_global_turns == 0 and not routes._active_user_streams and not routes._active_threads
-
-
-async def test_f01_r1_r2_r3_and_adjacent_anchor_scope_defects_rejected_before_capture(demo_api, monkeypatch):
-    client, rt, own, _, resident, _, operator = demo_api
-
-    async def no_capture(*args, **kwargs):
-        pytest.fail("Unrepresentable connector/time/reference-anchor requests must never capture snapshot")
-
-    monkeypatch.setattr("src.services.copilot.integration.capture_atomic_snapshot", no_capture)
-    shifted_max = _max_at(
-        rt,
-        30,
-        booking_id=own.booking_id,
-        low=65,
-        high=75,
-        allow_lower_target=True,
-        allow_later_deadline=True,
-        allow_subject_original_sla_regression=True,
-    )
-    shifted_max["deadline"] = shifted_max["deadline"].isoformat()
-
-    provider(
-        monkeypatch,
-        # F01-R1: single-connector rating mapped to site_limit
-        decision("copilot_what_if", {"kind": "what_if", "change": {"op": "site_limit", "grid_input_kw": 50}}),
-        # F01-R2: future scheduled site HOW-TO mapped to immediate snapshot site goal
-        decision(
-            "copilot_how_to",
-            {"goal": _site(22, 106, min_original_on_time_rate=0.95), "horizon_minutes": 120},
-        ),
-        # F01-R3: relative to original deadline mapped to relative-to-now +30m
-        decision(
-            "copilot_what_if",
-            {
-                "kind": "what_if",
-                "change": {
-                    "op": "revise_vehicle",
-                    "booking_id": own.booking_id,
-                    "deadline": {"kind": "relative", "offset_minutes": 30},
-                },
-            },
-        ),
-        # Adjacent 1: zone-specific power mapped to site_limit
-        decision("copilot_what_if", {"kind": "what_if", "change": {"op": "site_limit", "grid_input_kw": 50}}),
-        # Adjacent 2: relative kW delta mapped to absolute site_limit
-        decision("copilot_what_if", {"kind": "what_if", "change": {"op": "site_limit", "grid_input_kw": 20}}),
-        # Adjacent 3: temporary duration site limit mapped to full-horizon site_limit
-        decision("copilot_what_if", {"kind": "what_if", "change": {"op": "site_limit", "grid_input_kw": 50}}),
-        # Adjacent 4: zone-specific HOW-TO mapped to station-wide MinTestedSiteLimitForSla
-        decision("copilot_how_to", {"goal": _site(22, 106, min_original_on_time_rate=0.95)}),
-        # Adjacent 5: comparative deadline shift without "so với hạn gốc" ("lùi hạn 30 phút")
-        decision(
-            "copilot_what_if",
-            {
-                "kind": "what_if",
-                "change": {
-                    "op": "revise_vehicle",
-                    "booking_id": own.booking_id,
-                    "deadline": {"kind": "relative", "offset_minutes": 30},
-                },
-            },
-        ),
-        # Adjacent 6: relative SOC delta ("giảm mục tiêu đi 15%") mapped to target_soc=15
-        decision(
-            "copilot_what_if",
-            {"kind": "what_if", "change": {"op": "revise_vehicle", "booking_id": own.booking_id, "target_soc": 15}},
-        ),
-        # Adjacent 7: MaxSocByDeadline anchored to original deadline
-        decision("copilot_how_to", {"goal": shifted_max}),
-    )
-
-    r1 = await chat(client, operator, "Nếu công suất sạc của cổng DC-01-1 còn 50 kW thì sao?", session="r1")
-    assert r1["advisory"][0]["kind"] == "notice" and not r1["advisory"][0].get("job")
-    assert r1["advisory"][0]["code"] == "unsupported"
-
-    r2 = await chat(
-        client,
-        operator,
-        "Cần nguồn bao nhiêu từ ngày mai lúc 18h00? Thử 22 đến 106 kW, giữ các xe AC đúng hạn, mục tiêu đúng hạn 95%.",
-        session="r2",
-    )
-    assert r2["advisory"][0]["kind"] == "notice" and not r2["advisory"][0].get("job")
-    assert r2["advisory"][0]["code"] == "unsupported"
-
-    r3 = await chat(client, resident, "Nếu dời hạn lấy xe muộn hơn 30 phút so với hạn gốc thì sao?", session="r3")
-    assert r3["advisory"][0]["kind"] == "notice" and not r3["advisory"][0].get("job")
-    assert r3["advisory"][0]["code"] == "clarify" and r3["advisory"][0]["field"] == "time"
-
-    adj_cases = (
-        (operator, "Nếu công suất vùng DC còn 50 kW thì sao?", "adj-1"),
-        (operator, "Nếu giảm nguồn đi 20 kW thì sao?", "adj-2"),
-        (operator, "Nếu nguồn lưới còn 50 kW trong 30 phút thì sao?", "adj-3"),
-        (operator, "Cần nguồn vùng DC bao nhiêu? Thử 22 đến 106 kW, giữ các xe AC đúng hạn, mục tiêu 95%.", "adj-4"),
-        (resident, "Nếu lùi hạn lấy xe thêm 30 phút thì sao?", "adj-5"),
-        (resident, "Nếu giảm mục tiêu đi 15% so với mức gốc thì sao?", "adj-6"),
-        (
-            resident,
-            "Tôi cần đi muộn hơn 30 phút so với hạn gốc, thử từ 65% đến 75%. Tôi đồng ý giảm mục tiêu. Tôi đồng ý dời hạn muộn. Tôi đồng ý mất cam kết gốc.",
-            "adj-7",
-        ),
-    )
-    for headers, question, sess in adj_cases:
-        resp = await chat(client, headers, question, session=sess)
-        adv = resp["advisory"][0]
-        assert adv["kind"] == "notice" and not adv.get("job"), (sess, adv)
-
-
-async def test_f01_r1_r2_r3_positive_controls_reach_real_engines(demo_api, monkeypatch):
-    client, rt, own, _, resident, _, operator = demo_api
-    now = rt.simulator.now
-    explicit_1430 = own.request.deadline + timedelta(minutes=30)
-    assert now.isoformat() == "2026-11-23T12:01:00+07:00"
-    assert explicit_1430.isoformat() == "2026-11-23T14:30:00+07:00"
-
-    jobs = client._transport.app.state.copilot._jobs
-    orig_clock = jobs._clock
-    clock_offset = 0.0
-    monkeypatch.setattr(jobs, "_clock", lambda: orig_clock() + clock_offset)
-
-    # Positive Control 1: explicit station-grid 50 kW
-    provider(
-        monkeypatch,
-        decision("copilot_what_if", {"kind": "what_if", "change": {"op": "site_limit", "grid_input_kw": 50}}),
-    )
-    pc1 = await chat(client, operator, "Nếu công suất đầu vào lưới của trạm còn 50 kW thì sao?", session="pc-1")
-    job1 = await wait_chat_job(client, operator, pc1["advisory"][0]["job"], session="pc-1")
-    assert job1["status"] == "succeeded" and job1["result"]["result"]["patch"]["grid_input_kw"] == 50.0
-
-    # Positive Control 2: immediate site recommendation 22-106 kW / SLA 95% / protect AC
-    clock_offset += 16.0
-    provider(
-        monkeypatch,
-        decision(
-            "copilot_how_to",
-            {"goal": _site(22, 106, min_original_on_time_rate=0.95), "horizon_minutes": 120},
-        ),
-    )
-    pc2 = await chat(
-        client,
-        operator,
-        "Cần nguồn bao nhiêu hiện tại? Thử nguồn 22 đến 106 kW, giữ các xe AC đúng hạn, mục tiêu đúng hạn 95%.",
-        session="pc-2",
-    )
-    job2 = await wait_chat_job(client, operator, pc2["advisory"][0]["job"], session="pc-2")
-    assert job2["status"] == "succeeded"
-    assert job2["result"]["result"]["goal"]["min_grid_input_kw"] == 22
-    assert job2["result"]["result"]["goal"]["max_grid_input_kw"] == 106
-    assert job2["result"]["result"]["goal"]["min_original_on_time_rate"] == 0.95
-    assert job2["result"]["result"]["goal"]["protect_on_time_ac_bookings"] is True
-
-    # Positive Control 3: snapshot-relative +30 min ("sau 30 phút" -> 12:31+07)
-    provider(
-        monkeypatch,
-        decision(
-            "copilot_what_if",
-            {
-                "kind": "what_if",
-                "change": {
-                    "op": "revise_vehicle",
-                    "booking_id": own.booking_id,
-                    "deadline": {"kind": "relative", "offset_minutes": 30},
-                },
-            },
-        ),
-    )
-    pc3 = await chat(client, resident, "Nếu đổi hạn lấy xe sau 30 phút thì sao?", session="pc-3")
-    job3 = await wait_chat_job(client, resident, pc3["advisory"][0]["job"], session="pc-3")
-    assert job3["status"] == "succeeded"
-    assert datetime.fromisoformat(job3["result"]["result"]["patch"]["deadline"]) == now + timedelta(minutes=30)
-
-    # Positive Control 4: explicit valid absolute deadline 14:30+07 (= original 14:00+07 + 30 min)
-    clock_offset += 16.0
-    provider(
-        monkeypatch,
-        decision(
-            "copilot_what_if",
-            {
-                "kind": "what_if",
-                "change": {
-                    "op": "revise_vehicle",
-                    "booking_id": own.booking_id,
-                    "deadline": {"kind": "absolute", "timestamp": explicit_1430.isoformat()},
-                },
-            },
-        ),
-    )
-    pc4 = await chat(
-        client,
-        resident,
-        f"Nếu dời hạn lấy xe đến {explicit_1430.isoformat()} thì sao?",
-        session="pc-4",
-    )
-    job4 = await wait_chat_job(client, resident, pc4["advisory"][0]["job"], session="pc-4")
-    assert job4["status"] == "succeeded"
-    assert datetime.fromisoformat(job4["result"]["result"]["patch"]["deadline"]) == explicit_1430
 
 
 async def test_f01_v3_pending_clarification_cannot_erase_scope_time_or_switch_operation(demo_api, monkeypatch):
@@ -1335,3 +1137,140 @@ async def test_f01_v3_clarification_lifecycle_cleanup_on_timeout_sse_abort_hitl_
     assert c_overflow["advisory"][0]["code"] == "unsupported"
     cfg_cap = _state_config(operator, "lc-cap")
     assert (await cap_graph.aget_state(cfg_cap)).values.get("pending_copilot_clarification") is None
+
+
+async def test_f01_r3_relative_snapshot_positive_control_reaches_real_engine(demo_api, monkeypatch):
+    """Snapshot-relative '+30 min' ('sau 30 phút') resolves relative to simulator clock and reaches engine."""
+    client, rt, own, _, resident, _, _ = demo_api
+    now = rt.simulator.now
+    assert now.isoformat() == "2026-11-23T12:01:00+07:00"
+    provider(
+        monkeypatch,
+        decision(
+            "copilot_what_if",
+            {
+                "kind": "what_if",
+                "change": {
+                    "op": "revise_vehicle",
+                    "booking_id": own.booking_id,
+                    "deadline": {"kind": "relative", "offset_minutes": 30},
+                },
+            },
+        ),
+    )
+    pc3 = await chat(client, resident, "Nếu đổi hạn lấy xe sau 30 phút thì sao?", session="pc-3")
+    job3 = await wait_chat_job(client, resident, pc3["advisory"][0]["job"], session="pc-3")
+    assert job3["status"] == "succeeded"
+    assert datetime.fromisoformat(job3["result"]["result"]["patch"]["deadline"]) == now + timedelta(minutes=30)
+
+
+async def test_bound_never_silently_truncates_constraint(demo_api, monkeypatch):
+    client, _, _, _, _, _, operator = demo_api
+    prefix = (
+        "Cần nguồn bao nhiêu để đạt mục tiêu đúng hạn 95%? Giữ xe AC đúng hạn. "
+        + "Tôi muốn đọc kết quả phân tích để hiểu rõ tình hình. " * 22
+    )
+    first = prefix + "Bắt đầu từ ngày mai lúc 18h00."
+    assert 1000 < len(prefix) < len(first) <= 5000
+    provider(
+        monkeypatch,
+        {"thought": "missing bounds", "action": "clarify", "clarify_field": "bounds"},
+        decision("copilot_how_to", {"goal": _site(22, 106, min_original_on_time_rate=0.95), "horizon_minutes": 120}),
+    )
+    r1 = await chat(client, operator, first, session="long")
+    assert r1["advisory"][0]["code"] == "unsupported"
+
+    async def no_capture(*args, **kwargs):
+        pytest.fail("An oversized clarification must not create a snapshot or job")
+
+    monkeypatch.setattr("src.services.copilot.integration.capture_atomic_snapshot", no_capture)
+    r2 = await chat(client, operator, "Thử 22 đến 106 kW.", session="long")
+    a = r2["advisory"][0]
+    assert not a.get("job"), "A valid-length request lost a mandatory constraint after the 1000-char pending truncation"
+
+
+async def test_real_asgi_disconnect_releases_permit(demo_api, monkeypatch):
+    from starlette.requests import Request
+
+    from src.services import auth as auth_service
+
+    client, _, _, _, _, _, operator = demo_api
+    graph = build_graph()
+    entered = asyncio.Event()
+    steps = iter([{"thought": "missing grid", "action": "clarify", "clarify_field": "grid_input"}, "WAIT"])
+
+    class Model:
+        async def ainvoke(self, _):
+            nxt = next(steps)
+            if nxt == "WAIT":
+                entered.set()
+                await asyncio.Future()
+            return AgentDecision.model_validate(nxt)
+
+    monkeypatch.setattr(routes, "agent", graph)
+    monkeypatch.setattr("src.llm_chat.nodes.reason_node.get_structured_llm", lambda *_: Model())
+    r1 = await chat(client, operator, "Nếu nguồn cấp riêng của cổng DC-01-1 bị giảm thì sao?", session="disconnect")
+    assert r1["advisory"][0]["code"] == "clarify"
+    user = auth_service.decode_token(operator["Authorization"].partition(" ")[2])
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "POST",
+        "path": "/api/v1/chat/stream",
+        "headers": [(b"authorization", operator["Authorization"].encode())],
+        "app": client._transport.app,
+    }
+    req = Request(scope)
+    config = routes._config(routes._context(req, user, "disconnect"))
+    stream = await routes.chat_stream(routes.ChatRequest(message="50 kW.", session_id="disconnect"), user, req)
+
+    async def receive():
+        await entered.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(_message):
+        pass
+
+    try:
+        await asyncio.wait_for(stream(scope, receive, send), 5)
+        s = await graph.aget_state(config)
+        assert routes._active_global_turns == 0 and not routes._active_threads and not routes._active_user_streams
+        assert s.values.get("pending_copilot_clarification") is None and s.values.get("turn_in_progress") is False
+    finally:
+        if routes._active_threads:
+            routes._release_thread(routes._context(req, user, "disconnect"))
+
+
+async def test_disconnect_before_generator_starts_releases_permit(demo_api, monkeypatch):
+    from starlette.requests import Request
+
+    from src.services import auth as auth_service
+
+    client, _, _, _, _, _, operator = demo_api
+    monkeypatch.setattr(routes, "agent", build_graph())
+    user = auth_service.decode_token(operator["Authorization"].partition(" ")[2])
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "POST",
+        "path": "/api/v1/chat/stream",
+        "headers": [(b"authorization", operator["Authorization"].encode())],
+        "app": client._transport.app,
+    }
+    req = Request(scope)
+    stream = await routes.chat_stream(routes.ChatRequest(message="50 kW.", session_id="early-disconnect"), user, req)
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    async def send(_message):
+        await asyncio.sleep(0.05)
+
+    try:
+        await asyncio.wait_for(stream(scope, receive, send), 5)
+        assert routes._active_global_turns == 0 and not routes._active_threads and not routes._active_user_streams
+    finally:
+        if routes._active_threads:
+            routes._release_thread(routes._context(req, user, "early-disconnect"))

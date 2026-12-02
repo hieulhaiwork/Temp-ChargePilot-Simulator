@@ -12,19 +12,21 @@ from src.agents.copilot_grounding import GroundingError, GroundingGate, render_w
 from src.agents.copilot_intent import CopilotIntentParser
 from src.main import app
 from src.models.control import Role
-from src.models.copilot import FactStage
+from src.models.copilot import ActorContext, FactStage
 from src.models.events import EventType, StationEvent
 from src.models.identity import UserRecord
 from src.models.simulation import Incident, IncidentType
-from src.models.what_if import WhatIfResult
 from src.services import auth, decision_trace, repository, runtime
+from src.services.copilot import capture_atomic_snapshot
 from src.services.copilot import what_if as what_if_module
 from src.services.copilot.jobs import WhatIfJobs
+from src.services.copilot.what_if import run_what_if
 from src.simulator.hybrid_station import HybridStation
 from tests.test_services.test_what_if import _add, _replan, _rt
 
 PREFIX = "/api/v1/copilot"
 PASSWORD = "fixture-only-passphrase"
+_DEMO_PASSWORD_HASH = auth.hash_password(PASSWORD)
 WHY = "Tại sao xe của tôi vẫn chưa được sạc?"
 SOC = "Nếu tôi chỉ cần sạc đến 75% thay vì 90% thì sao?"
 OUTAGE = "Nếu một cổng DC bị lỗi trong 30 phút thì sao?"
@@ -52,7 +54,7 @@ async def seed_demo():
             UserRecord(
                 user_id=user_id,
                 email=f"{user_id}@g6a.example",
-                password_hash=auth.hash_password(PASSWORD),
+                password_hash=_DEMO_PASSWORD_HASH,
                 role=role,
                 display_name=user_id,
                 created_at=rt.clock(),
@@ -74,6 +76,12 @@ async def login(client, user_id):
     return {"Authorization": f"Bearer {login_result.json()['access_token']}"}
 
 
+def _auth_header(user_id: str) -> dict[str, str]:
+    user = repository.get_user(user_id)
+    assert user is not None
+    return {"Authorization": f"Bearer {auth._issue_token(user)}"}
+
+
 @pytest.fixture
 async def demo_api(clean_db, monkeypatch):
     rt, own, dc = await seed_demo()
@@ -81,9 +89,9 @@ async def demo_api(clean_db, monkeypatch):
     async with app.router.lifespan_context(app):
         integration = app.state.copilot
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            resident = await login(client, own.resident_id)
-            other = await login(client, "second-resident")
-            operator = await login(client, "operator")
+            resident = _auth_header(own.resident_id)
+            other = _auth_header("second-resident")
+            operator = _auth_header("operator")
             yield client, rt, own, dc, resident, other, operator
     assert not hasattr(app.state, "copilot")
     closed_jobs = integration._jobs
@@ -124,6 +132,9 @@ def install_parser(monkeypatch, responses):
 
 async def test_resident_why_and_what_if_uses_real_engines_and_preserves_live_state(demo_api, monkeypatch):
     client, rt, own, _, resident, other, operator = demo_api
+    # Exercise real /auth/login flow once for the seeded demo accounts.
+    logged_in = await login(client, own.resident_id)
+    assert logged_in["Authorization"].startswith("Bearer ")
     seen = install_parser(
         monkeypatch,
         {
@@ -217,10 +228,15 @@ async def test_operator_outage_offline_site_limit_and_deferred_how_to(demo_api, 
         },
     )
     assert (await client.get(f"{PREFIX}/context")).status_code == 401
+    assert (await client.get(f"{PREFIX}/context", headers={"Authorization": "Bearer demo"})).status_code == 401
     rc = (await client.get(f"{PREFIX}/context", headers=resident)).json()
     oc = (await client.get(f"{PREFIX}/context", headers=operator)).json()
     assert rc["role"] == "resident" and not rc["connectors"] and rc["booking_ids"] == ["resident-demo"]
-    assert len(oc["booking_ids"]) == 5 and len(oc["connectors"]) == 4
+    assert len(oc["booking_ids"]) == 5 and len(oc["connectors"]) == len(rt.config.connectors)
+    why_query = {"subject_scope": "station", "topic": "power", "at": oc["as_of"]}
+    assert (await client.post(f"{PREFIX}/why", headers=resident, json=why_query)).status_code == 403
+    why_op = await client.post(f"{PREFIX}/why", headers=operator, json=why_query)
+    assert why_op.status_code == 200 and why_op.json()["claims"]
     question = {"message": OUTAGE}
     missing = await client.post(f"{PREFIX}/query", headers=operator, json=question)
     assert missing.json()["code"] == "clarify" and missing.json()["field"] == "connector"
@@ -348,7 +364,7 @@ async def test_off_grid_relative_time_roles_and_hostile_provider_output(demo_api
             f"{PREFIX}/what-if",
             headers=operator,
             json={
-                "patch": {"op": "site_limit", "grid_input_kw": 130},
+                "patch": {"op": "site_limit", "grid_input_kw": rt.config.grid_input_limit_kw + 24},
             },
         )
     ).status_code == 422
@@ -363,12 +379,55 @@ async def test_off_grid_relative_time_roles_and_hostile_provider_output(demo_api
     ).status_code == 422
 
 
-async def test_job_cancellation_expiry_and_shutdown_ownership(demo_api, monkeypatch):
-    client, _, _, _, _, other, operator = demo_api
-    jobs = WhatIfJobs(ttl_s=0.20)
+async def test_job_cancellation_expiry_eviction_and_shutdown_ownership(demo_api, monkeypatch):
+    client, rt, own, _, resident, other, operator = demo_api
+    jobs = WhatIfJobs(ttl_s=0.20, max_queued=2, max_retained=3, max_active_per_actor=1)
     app.state.copilot._jobs = jobs
     now = jobs._clock()
     monkeypatch.setattr(jobs, "_clock", lambda: now)
+
+    # 1. Per-actor quota, cooldown, validation & cancelled job eviction
+    path = f"{PREFIX}/what-if"
+    res_payload = {
+        "patch": {
+            "op": "revise_vehicle",
+            "booking_id": own.booking_id,
+            "deadline": (rt.simulator.now + timedelta(minutes=15)).isoformat(),
+        },
+        "horizon_minutes": 4,
+    }
+    first_id = None
+    for attempt in range(3):
+        accepted = await client.post(path, headers=resident, json=res_payload)
+        assert accepted.status_code == 202, accepted.text
+        jid = accepted.json()["job"]["job_id"]
+        first_id = first_id or jid
+        assert (await client.delete(f"{PREFIX}/jobs/{jid}", headers=other)).status_code == 404
+        assert (await client.delete(f"{PREFIX}/jobs/{jid}", headers=resident)).status_code == 200
+        assert (await wait_job(client, resident, jid))["status"] in ("cancelled", "succeeded")
+        immediate = await client.post(path, headers=resident, json=res_payload)
+        assert immediate.status_code == 429 and immediate.headers["Retry-After"] == "5"
+        if attempt < 2:
+            now += 5
+
+    invalid = {
+        **res_payload,
+        "patch": {
+            **res_payload["patch"],
+            "deadline": (rt.simulator.now + timedelta(minutes=15, seconds=30)).isoformat(),
+        },
+    }
+    assert (await client.post(path, headers=resident, json=invalid)).status_code == 422
+    assert (await client.post(path, headers=other, json=res_payload)).status_code == 403
+    op_payload = {"patch": {"op": "site_limit", "grid_input_kw": 15}, "horizon_minutes": 4}
+    second_actor = await client.post(path, headers=operator, json=op_payload)
+    assert second_actor.status_code == 202
+    assert (await client.get(f"{PREFIX}/jobs/{first_id}", headers=resident)).status_code == 404
+    assert (await client.post(path, headers=resident, json=res_payload)).status_code == 429
+    await wait_job(client, operator, second_actor.json()["job"]["job_id"])
+    now += 5
+
+    # 2. Cancellation, expiry, cooldown & shutdown ownership while work is pending
     entered = asyncio.Event()
     original = what_if_module.run_sandbox_branch
 
@@ -379,12 +438,9 @@ async def test_job_cancellation_expiry_and_shutdown_ownership(demo_api, monkeypa
 
     monkeypatch.setattr(what_if_module, "run_sandbox_branch", gate)
     request = await client.post(
-        f"{PREFIX}/what-if",
+        path,
         headers=operator,
-        json={
-            "patch": {"op": "site_limit", "grid_input_kw": 15},
-            "horizon_minutes": 5,
-        },
+        json={"patch": {"op": "site_limit", "grid_input_kw": 15}, "horizon_minutes": 5},
     )
     job_id = request.json()["job"]["job_id"]
     await asyncio.wait_for(entered.wait(), 2)
@@ -394,18 +450,15 @@ async def test_job_cancellation_expiry_and_shutdown_ownership(demo_api, monkeypa
     now += 0.22
     assert (await wait_job(client, operator, job_id))["status"] == "expired"
     immediate = await client.post(
-        f"{PREFIX}/what-if",
+        path,
         headers=operator,
-        json={
-            "patch": {"op": "site_limit", "grid_input_kw": 18},
-            "horizon_minutes": 5,
-        },
+        json={"patch": {"op": "site_limit", "grid_input_kw": 18}, "horizon_minutes": 5},
     )
     assert immediate.status_code == 429 and int(immediate.headers["Retry-After"]) == 5
     now += 5
     entered.clear()
     second = await client.post(
-        f"{PREFIX}/what-if",
+        path,
         headers=operator,
         json={"patch": {"op": "site_limit", "grid_input_kw": 18}, "horizon_minutes": 5},
     )
@@ -414,29 +467,13 @@ async def test_job_cancellation_expiry_and_shutdown_ownership(demo_api, monkeypa
     # Leaving the API fixture now invokes the real lifespan while work is outstanding.
 
 
-async def test_copilot_requires_real_jwt(demo_api):
-    client, _, _, _, resident, _, operator = demo_api
-    assert (await client.get(f"{PREFIX}/context")).status_code == 401
-    assert (await client.get(f"{PREFIX}/context", headers={"Authorization": "Bearer demo"})).status_code == 401
-    context = (await client.get(f"{PREFIX}/context", headers=operator)).json()
-    query = {"subject_scope": "station", "topic": "power", "at": context["as_of"]}
-    assert (await client.post(f"{PREFIX}/why", headers=resident, json=query)).status_code == 403
-    response = await client.post(f"{PREFIX}/why", headers=operator, json=query)
-    assert response.status_code == 200 and response.json()["claims"]
-
-
-async def test_grounding_rejects_wrong_number_subject_time_unit_stage_and_delta(demo_api):
-    client, rt, _, _, _, _, operator = demo_api
-    request = await client.post(
-        f"{PREFIX}/what-if",
-        headers=operator,
-        json={
-            "patch": {"op": "site_limit", "grid_input_kw": 10},
-            "horizon_minutes": 5,
-        },
-    )
-    job = await wait_job(client, operator, request.json()["job"]["job_id"])
-    result = WhatIfResult.model_validate(job["result"]["result"])
+async def test_grounding_rejects_wrong_number_subject_time_unit_stage_and_delta():
+    rt = _rt()
+    _add(rt, "grounded-ac")
+    await _replan(rt)
+    snap = await capture_atomic_snapshot(rt, horizon_minutes=5)
+    actor = ActorContext(actor_id="operator", role=Role.OPERATOR, station_id=rt.config.station_id)
+    result = await run_what_if(snap, actor, {"op": "site_limit", "grid_input_kw": 10})
     gate = GroundingGate.for_what_if(result, rt.config.station_id)
     canonical = next(claim for claim in gate.claims if claim.claim_id == "delta:horizon_output_kwh")
     assert canonical.value < 0 and gate.verify(canonical) == canonical
@@ -488,29 +525,22 @@ async def test_unsafe_paired_engine_returns_no_delta(demo_api, monkeypatch):
     assert all(claim["branch"] != "delta" for claim in reply["result"]["claims"])
 
 
-async def test_non_comparable_actual_wait_samples_keep_coverage(demo_api, monkeypatch):
-    client, _, _, _, _, _, operator = demo_api
+async def test_non_comparable_actual_wait_samples_keep_coverage():
     rt = _rt()
-    monkeypatch.setattr(runtime, "_live", rt)
     at = rt.simulator.now + timedelta(minutes=1)
     _add(rt, "reserved-future", arrival=at)
-    rt.simulator.inject_incident(Incident(type=IncidentType.CONNECTOR_FAULT, connector_id="AC-02-1"))
-    request = await client.post(
-        f"{PREFIX}/what-if",
-        headers=operator,
-        json={
-            "patch": {"op": "outage", "connector_id": "AC-01-1", "duration_minutes": 4},
-            "horizon_minutes": 4,
-        },
-    )
-    result = await wait_job(client, operator, request.json()["job"]["job_id"])
-    # The reserved booking arrives in both branches but plugs in only on baseline.
-    comparison = result["result"]["result"]
-    assert comparison["delta"]["service_coverage_rate"] is not None
-    assert comparison["delta"]["plug_wait_mean_minutes"] is None
-    assert comparison["delta_reasons"]["plug_wait_mean_minutes"]["code"] == "non_comparable_sample"
-    claim = next(fact for fact in result["result"]["claims"] if fact["claim_id"] == "delta:plug_wait_mean_minutes")
-    assert claim["reason_code"] == "non_comparable_sample" and claim["value"] is None
+    for conn in rt.config.connectors:
+        if conn.zone == "AC" and conn.connector_id != "AC-01-1":
+            rt.simulator.inject_incident(Incident(type=IncidentType.CONNECTOR_FAULT, connector_id=conn.connector_id))
+    snap = await capture_atomic_snapshot(rt, horizon_minutes=4)
+    actor = ActorContext(actor_id="operator", role=Role.OPERATOR, station_id=rt.config.station_id)
+    comparison = await run_what_if(snap, actor, {"op": "outage", "connector_id": "AC-01-1", "duration_minutes": 4})
+    rendered = render_what_if(comparison, rt.config.station_id)
+    assert comparison.delta["service_coverage_rate"] is not None
+    assert comparison.delta["plug_wait_mean_minutes"] is None
+    assert comparison.delta_reasons["plug_wait_mean_minutes"].code == "non_comparable_sample"
+    claim = next(fact for fact in rendered.claims if fact.claim_id == "delta:plug_wait_mean_minutes")
+    assert claim.reason_code == "non_comparable_sample" and claim.value is None
 
 
 async def test_real_timeout_is_bounded_and_uses_deterministic_rule(monkeypatch):
@@ -523,46 +553,3 @@ async def test_real_timeout_is_bounded_and_uses_deterministic_rule(monkeypatch):
     rt = _rt()
     intent, source = await asyncio.wait_for(parser.parse(WHY, rt.clock(), rt.config.timezone), 0.5)
     assert intent.kind == "why" and source == "deterministic"
-
-
-async def test_whatif_02_per_actor_quota_and_cancelled_eviction(demo_api, monkeypatch):
-    """Each actor keeps its own cooldown, including when a cancelled job is evicted."""
-    client, rt, own, _, resident, other, operator = demo_api
-    jobs = WhatIfJobs(max_queued=2, max_retained=3, max_active_per_actor=1)
-    app.state.copilot._jobs = jobs
-    now = jobs._clock()
-    monkeypatch.setattr(jobs, "_clock", lambda: now)
-    path = f"{PREFIX}/what-if"
-    payload = {
-        "patch": {
-            "op": "revise_vehicle",
-            "booking_id": own.booking_id,
-            "deadline": (rt.simulator.now + timedelta(minutes=15)).isoformat(),
-        },
-        "horizon_minutes": 4,
-    }
-    first_id = None
-    for attempt in range(3):
-        accepted = await client.post(path, headers=resident, json=payload)
-        assert accepted.status_code == 202, accepted.text
-        jid = accepted.json()["job"]["job_id"]
-        first_id = first_id or jid
-        assert (await client.delete(f"{PREFIX}/jobs/{jid}", headers=other)).status_code == 404
-        assert (await client.delete(f"{PREFIX}/jobs/{jid}", headers=resident)).status_code == 200
-        assert (await wait_job(client, resident, jid))["status"] in ("cancelled", "succeeded")
-        immediate = await client.post(path, headers=resident, json=payload)
-        assert immediate.status_code == 429 and immediate.headers["Retry-After"] == "5"
-        if attempt < 2:
-            now += 5
-
-    invalid = {
-        **payload,
-        "patch": {**payload["patch"], "deadline": (rt.simulator.now + timedelta(minutes=15, seconds=30)).isoformat()},
-    }
-    assert (await client.post(path, headers=resident, json=invalid)).status_code == 422
-    assert (await client.post(path, headers=other, json=payload)).status_code == 403
-    operator_payload = {"patch": {"op": "site_limit", "grid_input_kw": 15}, "horizon_minutes": 4}
-    second_actor = await client.post(path, headers=operator, json=operator_payload)
-    assert second_actor.status_code == 202
-    assert (await client.get(f"{PREFIX}/jobs/{first_id}", headers=resident)).status_code == 404
-    assert (await client.post(path, headers=resident, json=payload)).status_code == 429

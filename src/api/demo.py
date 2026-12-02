@@ -15,8 +15,8 @@ from src.config import get_settings
 from src.models.api import ErrorResponse, LoginRequest, TokenResponse
 from src.models.simulation import Incident, ScheduledIncident
 from src.services import simulation_service
-from src.services.runtime import primary_station_config, primary_station_profile_id
 from src.services.demo_scenario import DemoReplaySpec, DemoVehicleSpec, run_demo_battle, trace_revision
+from src.services.runtime import primary_station_config, primary_station_profile_id
 from src.services.simulation_service import InvalidIncidentError
 
 router = APIRouter(prefix="/demo", tags=["demo"])
@@ -197,10 +197,7 @@ def demo_login(body: LoginRequest, request: Request, response: Response) -> Toke
 @router.post("/incidents", status_code=202)
 async def demo_incident(body: Incident, user: OperatorUser) -> dict[str, str]:
     require_demo_backend()
-    if (
-        body.new_power_limit_kw is not None
-        and body.new_power_limit_kw > primary_station_config().grid_input_limit_kw
-    ):
+    if body.new_power_limit_kw is not None and body.new_power_limit_kw > primary_station_config().grid_input_limit_kw:
         raise HTTPException(422, "Giới hạn nguồn vượt cấu hình trạm LIVE demo")
     await simulation_service.inject_incident(body)
     return {"status": "accepted"}

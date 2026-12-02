@@ -27,7 +27,7 @@ export async function verifyDemoBackend(signal?: AbortSignal) {
   if (data?.protocol !== "chargepilot-demo-v1" || typeof data?.live_profile !== "string" || !data.live_profile) {
     throw new Error("Máy chủ chưa xác nhận chế độ demo biệt lập.");
   }
-  return connection;
+  return { ...connection, liveProfile: data.live_profile };
 }
 
 export async function demoFetch(input: RequestInfo | URL, init?: RequestInit) {

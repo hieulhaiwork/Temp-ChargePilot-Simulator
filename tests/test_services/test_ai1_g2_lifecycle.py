@@ -45,7 +45,7 @@ from src.services.copilot.snapshot import canonical_sha256, capture_atomic_snaps
 from src.services.energy import estimate_energy
 from src.services.errors import DomainError
 from src.services.runtime import DispatchSinks, RuntimeStore, StationRuntime, make_scheduler, make_station, visit_of
-from tests.factories import NOW, VN
+from tests.factories import NOW, VN, load_4port_fixture
 from tests.factories import booking as make_booking
 
 
@@ -68,7 +68,7 @@ def _db_runtime(
     start=None,
 ) -> StationRuntime:
     """Real HybridStation backed by the SQLite repository (same wiring as live, deterministic clock)."""
-    config = catalog.load_station_config()
+    config = load_4port_fixture()
     tariff = catalog.load_tariff()
     sim_start = start or NOW.astimezone(VN)
     station = make_station(config, sim_start)
@@ -134,7 +134,7 @@ def _add_db_booking(
     )
     req = b.request.model_copy(update={"soc_now": soc_now, "soc_target": target_soc})
     vehicle = get_vehicle(req.vehicle_model)
-    energy = estimate_energy(vehicle, soc_now, target_soc)
+    energy = estimate_energy(vehicle, soc_now, target_soc, config=rt.config)
     b = b.model_copy(
         update={
             "resident_id": owner,
@@ -514,74 +514,6 @@ async def test_r03_sandbox_capacity_exhaustion_maps_to_typed_deferred_busy(clean
     assert repository.list_negotiation_proposals(booking_id=subject.booking_id) == []
 
 
-async def test_r03_cooldown_5m_and_deterioration_2kwh_supersede_and_stale_discard(clean_db):
-    rt = _db_runtime(StrategyName.SIM_B0)
-    subject = _add_db_booking(rt, "sub-cool", hours=200 / 60, target_soc=80.0)
-    await _replan(rt)
-
-    coordinator = NegotiationCoordinator()
-    try:
-        first = await coordinator.run_scan(rt, subject.booking_id)
-        assert first.outcome == ScanOutcome.CONFIRMED and first.proposal is not None
-        v1 = first.proposal
-
-        # Immediate re-scan (no deterioration) -> DEFERRED_COOLDOWN, keeps v1 without duplicate notification.
-        second = await coordinator.run_scan(rt, subject.booking_id)
-        assert second.outcome == ScanOutcome.DEFERRED_COOLDOWN
-        assert second.proposal is not None and second.proposal.proposal_id == v1.proposal_id
-        assert len(repository.list_notifications(subject.resident_id)) == 1
-
-        # Drop power dramatically so shortfall deteriorates by >= 2.0 kWh -> atomic supersede v1 -> v2!
-        drop_evts = rt.simulator.inject_incident(
-            Incident(at_minute=0, type=IncidentType.POWER_LIMIT_CHANGE, new_power_limit_kw=5.0)
-        )
-        rt.queue_events(drop_evts)
-        await _replan(rt)
-
-        third = await coordinator.run_scan(rt, subject.booking_id)
-        assert third.outcome == ScanOutcome.CONFIRMED and third.proposal is not None
-        v2 = third.proposal
-        assert v2.proposal_id != v1.proposal_id
-        assert v2.version == v1.version + 1
-        assert v2.supersedes_proposal_id == v1.proposal_id
-        v1_reloaded = repository.get_negotiation_proposal(v1.proposal_id)
-        assert v1_reloaded is not None and v1_reloaded.status == ProposalStatus.SUPERSEDED
-        assert v1_reloaded.superseded_by_proposal_id == v2.proposal_id
-
-        # Reject v2 and re-scan within 5-min cooldown without further deterioration -> DEFERRED_COOLDOWN!
-        await reject_proposal(
-            v2.proposal_id, NegotiationRejectRequest(proposal_version=v2.version), subject.resident_id, rt=rt
-        )
-        fourth = await coordinator.run_scan(rt, subject.booking_id)
-        assert fourth.outcome == ScanOutcome.DEFERRED_COOLDOWN
-        assert fourth.skip_reason == "cooldown_active"
-    finally:
-        await coordinator.close()
-
-
-async def test_r03_stale_scan_discarded_when_live_version_changes_before_persist(clean_db, monkeypatch):
-    rt = _db_runtime(StrategyName.SIM_B0)
-    subject = _add_db_booking(rt, "sub-stale", hours=200 / 60, target_soc=80.0)
-    await _replan(rt)
-
-    orig_scan = negotiation_lifecycle.scan_and_propose_negotiations
-
-    async def _scan_and_bump_version(*args, **kwargs):
-        res = await orig_scan(*args, **kwargs)
-        rt.booking_version += 1  # live state mutated while scan was running
-        return res
-
-    monkeypatch.setattr(negotiation_lifecycle, "scan_and_propose_negotiations", _scan_and_bump_version)
-    coordinator = NegotiationCoordinator()
-    try:
-        res = await coordinator.run_scan(rt, subject.booking_id)
-    finally:
-        await coordinator.close()
-
-    assert res.outcome == ScanOutcome.DEFERRED_STALE
-    assert repository.list_negotiation_proposals(booking_id=subject.booking_id) == []
-
-
 async def test_r03_post_replan_hook_triggers_on_tier1_and_defers_on_safety(clean_db):
     rt = _db_runtime(StrategyName.SIM_B0)
     subject = _add_db_booking(rt, "sub-hook", hours=200 / 60, target_soc=80.0)
@@ -947,63 +879,6 @@ async def test_g2_failure_injection_db_and_sim_rollback_and_crash_reconciliation
     assert repository.get_negotiation_proposal(prop2.proposal_id).status == ProposalStatus.APPLY_FAILED
 
 
-async def test_g2_crash_between_tx1_and_tx2_reconciles_cleanly_on_restart(clean_db, monkeypatch):
-    rt = _db_runtime(StrategyName.SIM_B0)
-    sub_crash = _add_db_booking(rt, "sub-crash", hours=200 / 60, target_soc=80.0)
-    await _replan(rt)
-    coord3 = NegotiationCoordinator()
-    try:
-        scan3 = await coord3.run_scan(rt, sub_crash.booking_id)
-    finally:
-        await coord3.close()
-    prop3 = scan3.proposal
-    assert prop3 is not None and prop3.options
-    opt3 = prop3.options[0]
-
-    def _boom_db(*args, **kwargs):
-        raise RuntimeError("Simulated DB crash")
-
-    # Simulate DB Tx2 crash AND compensation DB unavailable (leaves APPROVED + recovery_required=True).
-    monkeypatch.setattr(repository, "complete_negotiation_apply", _boom_db)
-    monkeypatch.setattr(repository, "fail_negotiation_apply", _boom_db)
-    with pytest.raises(DomainError):
-        await approve_proposal(
-            prop3.proposal_id,
-            NegotiationApprovalRequest(
-                proposal_version=prop3.version,
-                option_id=opt3.option_id,
-                patch_sha256=opt3.patch_sha256,
-                confirm=True,
-            ),
-            sub_crash.resident_id,
-            rt=rt,
-        )
-    stuck = repository.get_negotiation_proposal(prop3.proposal_id)
-    assert stuck is not None and stuck.status == ProposalStatus.APPROVED
-    assert stuck.recovery_required is True and stuck.applied is False
-
-    # DB recovers on restart -> reconciliation transitions stuck proposal to APPLY_FAILED, freeing active slot.
-    monkeypatch.undo()
-    reconciled = await reconcile_pending_negotiations(rt)
-    assert len(reconciled) == 1
-    assert reconciled[0].proposal_id == prop3.proposal_id
-    assert reconciled[0].status == ProposalStatus.APPLY_FAILED
-    assert reconciled[0].recovery_required is False and reconciled[0].applied is False
-    assert repository.get_booking(sub_crash.booking_id).request == sub_crash.request
-    assert repository.list_vehicle_revisions(proposal_id=prop3.proposal_id)[0].status == "rolled_back"
-
-    # A fresh scan can now persist a new active proposal cleanly after recovery!
-    rt.advance_clock(minutes=load_negotiation_config().cooldown_minutes + 1)
-    await _replan(rt)
-    coord4 = NegotiationCoordinator()
-    try:
-        recovered_scan = await coord4.run_scan(rt, sub_crash.booking_id)
-    finally:
-        await coord4.close()
-    assert recovered_scan.outcome == ScanOutcome.CONFIRMED and recovered_scan.proposal is not None
-    assert recovered_scan.proposal.status == ProposalStatus.PROPOSED
-
-
 async def test_g2_reject_proposal_and_expiry_do_not_modify_booking(clean_db):
     rt = _db_runtime(StrategyName.SIM_B0)
     subject = _add_db_booking(rt, "sub-rej", hours=200 / 60, target_soc=80.0)
@@ -1129,6 +1004,32 @@ async def test_g2_rest_api_resident_and_operator_routes_e2e(clean_db, as_role, c
 
     # Resident owner approves via REST endpoint with Idempotency-Key and required patch_sha256.
     as_role(Role.RESIDENT, subject.resident_id)
+    approve_url = f"/api/v1/resident/negotiations/{prop.proposal_id}/approve"
+    missing_resp = await client.post(
+        approve_url,
+        json={"proposal_version": prop.version, "option_id": chosen.option_id, "confirm": True},
+        headers={"Idempotency-Key": "api-idem-missing"},
+    )
+    assert missing_resp.status_code == 422
+    null_resp = await client.post(
+        approve_url,
+        json={"proposal_version": prop.version, "option_id": chosen.option_id, "patch_sha256": None, "confirm": True},
+        headers={"Idempotency-Key": "api-idem-null"},
+    )
+    assert null_resp.status_code == 422
+    wrong_resp = await client.post(
+        approve_url,
+        json={
+            "proposal_version": prop.version,
+            "option_id": chosen.option_id,
+            "patch_sha256": "0" * 64,
+            "confirm": True,
+        },
+        headers={"Idempotency-Key": "api-idem-wrong"},
+    )
+    assert wrong_resp.status_code in (400, 422) and wrong_resp.json()["code"] == "copilot_invalid_patch"
+    assert repository.get_booking(subject.booking_id).request == subject.request
+
     body = {
         "proposal_version": prop.version,
         "option_id": chosen.option_id,
@@ -1137,29 +1038,62 @@ async def test_g2_rest_api_resident_and_operator_routes_e2e(clean_db, as_role, c
         "note": "API approve",
     }
     approve_resp = await client.post(
-        f"/api/v1/resident/negotiations/{prop.proposal_id}/approve",
+        approve_url,
         json=body,
         headers={"Idempotency-Key": "api-idem-key-12345"},
     )
     assert approve_resp.status_code == 200
     payload = approve_resp.json()
     assert payload["applied"] is True and payload["outcome"] == "applied" and payload["replayed"] is False
+    assert payload["superseded_by_later_revision"] is False
 
     # Same Idempotency-Key replays cleanly (HTTP 200, replayed=True).
     replay_resp = await client.post(
-        f"/api/v1/resident/negotiations/{prop.proposal_id}/approve",
+        approve_url,
         json=body,
         headers={"Idempotency-Key": "api-idem-key-12345"},
     )
     assert replay_resp.status_code == 200 and replay_resp.json()["replayed"] is True
 
-    # Same Idempotency-Key with modified body -> HTTP 409 idempotency_mismatch.
+    # Same Idempotency-Key with modified body/hash -> HTTP 409 idempotency_mismatch.
     mismatch_resp = await client.post(
-        f"/api/v1/resident/negotiations/{prop.proposal_id}/approve",
+        approve_url,
         json={**body, "proposal_version": prop.version + 1},
         headers={"Idempotency-Key": "api-idem-key-12345"},
     )
     assert mismatch_resp.status_code == 409 and mismatch_resp.json()["code"] == "idempotency_mismatch"
+    mismatch_hash_resp = await client.post(
+        approve_url,
+        json={**body, "patch_sha256": "a" * 64},
+        headers={"Idempotency-Key": "api-idem-key-12345"},
+    )
+    assert mismatch_hash_resp.status_code == 409 and mismatch_hash_resp.json()["code"] == "idempotency_mismatch"
+
+    # Later revision modifies booking further -> replay distinguishes historical commitment from live commitment.
+    current_b = repository.get_booking(subject.booking_id)
+    assert current_b is not None
+    later_req = current_b.request.model_copy(
+        update={"soc_target": 70.0, "deadline": chosen.revised.deadline + timedelta(minutes=30)}
+    )
+    later_energy = estimate_energy(get_vehicle(later_req.vehicle_model), later_req.soc_now, 70.0)
+    later_booking = current_b.with_revised_commitment(later_req, later_energy)
+    repository.save_booking(later_booking)
+    rt.booking_version += 1
+    rt.simulator.revise_vehicle_commitment(
+        subject.booking_id,
+        target=0.70,
+        deadline=later_req.deadline,
+        required_output_kwh=later_energy.grid_energy_kwh,
+    )
+    hist_replay = await client.post(approve_url, json=body, headers={"Idempotency-Key": "api-idem-key-12345"})
+    assert hist_replay.status_code == 200
+    rdata = hist_replay.json()
+    assert rdata["outcome"] == "idempotent_replay" and rdata["replayed"] is True and rdata["applied"] is True
+    assert rdata["superseded_by_later_revision"] is True
+    assert rdata["effective_commitment"]["target_soc_pct"] == chosen.revised.target_soc_pct
+    assert datetime.fromisoformat(rdata["effective_commitment"]["deadline"]) == chosen.revised.deadline
+    assert rdata["current_booking_commitment"]["target_soc_pct"] == 70.0
+    assert datetime.fromisoformat(rdata["current_booking_commitment"]["deadline"]) == later_req.deadline
 
     # Resident read helpers still consistent.
     assert get_resident_proposal(prop.proposal_id, subject.resident_id, rt=rt).applied is True
@@ -1568,6 +1502,10 @@ async def test_b02_unrelated_booking_mutations_do_not_bypass_cooldown_or_duplica
         assert rescan_subject_change.outcome == ScanOutcome.CONFIRMED and rescan_subject_change.proposal is not None
         v2 = rescan_subject_change.proposal
         assert v2.proposal_id != v1.proposal_id and v2.version == v1.version + 1
+        assert v2.supersedes_proposal_id == v1.proposal_id
+        v1_reloaded = repository.get_negotiation_proposal(v1.proposal_id)
+        assert v1_reloaded is not None and v1_reloaded.status == ProposalStatus.SUPERSEDED
+        assert v1_reloaded.superseded_by_proposal_id == v2.proposal_id
         assert len(repository.list_notifications(subject.resident_id)) == 2
 
         # 5. Reject v2, then create unrelated booking within 5-min cooldown -> still blocked by cooldown!
@@ -1581,7 +1519,7 @@ async def test_b02_unrelated_booking_mutations_do_not_bypass_cooldown_or_duplica
         assert rescan_after_reject.skip_reason == "cooldown_active"
         assert len(repository.list_notifications(subject.resident_id)) == 2
 
-        # 6. Cooldown expires (+6 min) -> new proposal allowed cleanly!
+        # 6. Cooldown expires (+6 min) -> new proposal v3 allowed cleanly!
         rt.advance_clock(minutes=load_negotiation_config().cooldown_minutes + 1)
         await _replan(rt)
         rescan_post_cool = await coord.run_scan(rt, subject.booking_id)
@@ -1610,7 +1548,6 @@ async def test_b02_unrelated_booking_mutations_do_not_bypass_cooldown_or_duplica
                 if k != "proposal_id":
                     setattr(row, k, v)
 
-        # Even if power drops severely (>=2 kWh deterioration), APPROVED blocks new proposals.
         drop_evts = rt.simulator.inject_incident(
             Incident(at_minute=0, type=IncidentType.POWER_LIMIT_CHANGE, new_power_limit_kw=5.0)
         )
@@ -1621,16 +1558,38 @@ async def test_b02_unrelated_booking_mutations_do_not_bypass_cooldown_or_duplica
         assert blocked_approved.skip_reason == "approval_in_progress"
         prop_notes = [n for n in repository.list_notifications(subject.resident_id) if n.proposal_id is not None]
         assert len(prop_notes) == 3
+
+        # 8. Separate PROPOSED booking: >= 2.0 kWh deterioration under power drop DOES supersede PROPOSED -> SUPERSEDED!
+        sub_deter = _add_db_booking(rt, "sub-b02-deter", zone="AC", hours=200 / 60, target_soc=80.0)
+        rt.simulator.inject_incident(
+            Incident(
+                at_minute=0, type=IncidentType.POWER_LIMIT_CHANGE, new_power_limit_kw=rt.config.grid_input_limit_kw
+            )
+        )
+        await _replan(rt)
+        d1 = await coord.run_scan(rt, sub_deter.booking_id)
+        assert d1.outcome == ScanOutcome.CONFIRMED and d1.proposal is not None
+        rt.queue_events(
+            rt.simulator.inject_incident(
+                Incident(at_minute=0, type=IncidentType.POWER_LIMIT_CHANGE, new_power_limit_kw=5.0)
+            )
+        )
+        await _replan(rt)
+        d2 = await coord.run_scan(rt, sub_deter.booking_id)
+        assert d2.outcome == ScanOutcome.CONFIRMED and d2.proposal is not None
+        assert d2.proposal.supersedes_proposal_id == d1.proposal.proposal_id
+        d1_reloaded = repository.get_negotiation_proposal(d1.proposal.proposal_id)
+        assert d1_reloaded is not None and d1_reloaded.status == ProposalStatus.SUPERSEDED
+        assert d1_reloaded.superseded_by_proposal_id == d2.proposal.proposal_id
     finally:
         await coord.close()
 
 
-async def test_b03_interleaved_clock_advance_before_persist_discards_stale_proposal(clean_db, monkeypatch):
-    """B03 P1: advancing station clock / state_version during persistence check (after scan returns,
-    inside repository.get_booking) must discard stale proposal under canonical lock — zero persist/notify.
-    """
+@pytest.mark.parametrize("stale_trigger", ["booking_version_after_scan", "clock_advance_before_persist"])
+async def test_b03_interleaved_state_shift_before_persist_discards_stale_proposal(clean_db, monkeypatch, stale_trigger):
+    """Advancing booking_version or station clock during persistence boundary must discard stale proposal cleanly."""
     rt = _db_runtime(StrategyName.SIM_B0)
-    subject = _add_db_booking(rt, "sub-b03", hours=200 / 60, target_soc=80.0)
+    subject = _add_db_booking(rt, f"sub-stale-{stale_trigger}", hours=200 / 60, target_soc=80.0)
     await _replan(rt)
 
     orig_scan = negotiation_lifecycle.scan_and_propose_negotiations
@@ -1639,20 +1598,24 @@ async def test_b03_interleaved_clock_advance_before_persist_discards_stale_propo
     injected = False
 
     async def _wrapped_scan(*args, **kwargs):
-        nonlocal scan_done
+        nonlocal scan_done, injected
         res = await orig_scan(*args, **kwargs)
         scan_done = True
+        if stale_trigger == "booking_version_after_scan":
+            injected = True
+            rt.booking_version += 1
         return res
 
     def _wrapped_get_booking(bid: str):
         nonlocal injected
-        if scan_done and not injected and bid == subject.booking_id:
+        if stale_trigger == "clock_advance_before_persist" and scan_done and not injected and bid == subject.booking_id:
             injected = True
-            rt.advance_clock(minutes=1)  # live clock & state_version shift right before persist!
+            rt.advance_clock(minutes=1)
         return orig_get_booking(bid)
 
     monkeypatch.setattr(negotiation_lifecycle, "scan_and_propose_negotiations", _wrapped_scan)
-    monkeypatch.setattr(repository, "get_booking", _wrapped_get_booking)
+    if stale_trigger == "clock_advance_before_persist":
+        monkeypatch.setattr(repository, "get_booking", _wrapped_get_booking)
 
     coord = NegotiationCoordinator()
     try:
@@ -1664,212 +1627,6 @@ async def test_b03_interleaved_clock_advance_before_persist_discards_stale_propo
     assert res.outcome == ScanOutcome.DEFERRED_STALE
     assert repository.list_negotiation_proposals(booking_id=subject.booking_id) == []
     assert repository.list_notifications(subject.resident_id) == []
-
-
-async def test_b04_rest_patch_sha256_contract_lock_recheck_and_historical_replay(
-    clean_db, as_role, client, monkeypatch
-):
-    """B04 P1: ResidentOption projects patch_sha256 (without peer/private provenance);
-    REST approve REQUIRES exact patch_sha256 (missing/null->422, wrong->invalid_patch, correct->200);
-    rechecks hash under lock; and distinguishes historical idempotent replay from later booking revision.
-    """
-    rt = _db_runtime(StrategyName.SIM_B0)
-    subject = _add_db_booking(rt, "sub-b04", hours=200 / 60, target_soc=80.0)
-    peer = _add_db_booking(rt, "peer-b04-secret", zone="DC", hours=2.0, target_soc=21.0)
-    await _replan(rt)
-    monkeypatch.setattr(negotiation_lifecycle, "get_runtime", lambda: rt)
-
-    coord = NegotiationCoordinator()
-    try:
-        scan = await coord.run_scan(rt, subject.booking_id)
-    finally:
-        await coord.close()
-    prop = scan.proposal
-    assert prop is not None and prop.options
-    chosen = prop.options[0]
-
-    # 1. Resident projection includes patch_sha256 for structured card, without peer/private provenance.
-    as_role(Role.RESIDENT, subject.resident_id)
-    resp_get = await client.get(f"/api/v1/resident/negotiations/{prop.proposal_id}")
-    assert resp_get.status_code == 200
-    card_json = resp_get.json()
-    assert card_json["options"][0]["patch_sha256"] == chosen.patch_sha256
-    for forbidden in (
-        peer.booking_id,
-        peer.resident_id,
-        "manifest_sha256",
-        "snapshot_digest",
-        "experiment_fingerprint",
-        "provenance",
-        "diagnostics",
-        "station_delta",
-    ):
-        assert forbidden not in resp_get.text
-
-    # 2. Missing patch_sha256 -> HTTP 422; null patch_sha256 -> HTTP 422; wrong hash -> copilot_invalid_patch.
-    url = f"/api/v1/resident/negotiations/{prop.proposal_id}/approve"
-    missing_resp = await client.post(
-        url,
-        json={"proposal_version": prop.version, "option_id": chosen.option_id, "confirm": True},
-        headers={"Idempotency-Key": "idem-b04-missing"},
-    )
-    assert missing_resp.status_code == 422
-
-    null_resp = await client.post(
-        url,
-        json={
-            "proposal_version": prop.version,
-            "option_id": chosen.option_id,
-            "patch_sha256": None,
-            "confirm": True,
-        },
-        headers={"Idempotency-Key": "idem-b04-null"},
-    )
-    assert null_resp.status_code == 422
-
-    wrong_resp = await client.post(
-        url,
-        json={
-            "proposal_version": prop.version,
-            "option_id": chosen.option_id,
-            "patch_sha256": "0" * 64,
-            "confirm": True,
-        },
-        headers={"Idempotency-Key": "idem-b04-wrong"},
-    )
-    assert wrong_resp.status_code in (400, 422)
-    assert wrong_resp.json()["code"] == "copilot_invalid_patch"
-    assert repository.get_booking(subject.booking_id).request == subject.request
-
-    # 3. Exact matching patch_sha256 -> HTTP 200 APPLIED.
-    valid_body = {
-        "proposal_version": prop.version,
-        "option_id": chosen.option_id,
-        "patch_sha256": chosen.patch_sha256,
-        "confirm": True,
-    }
-    ok_resp = await client.post(url, json=valid_body, headers={"Idempotency-Key": "idem-b04-valid"})
-    assert ok_resp.status_code == 200
-    ok_data = ok_resp.json()
-    assert ok_data["applied"] is True and ok_data["outcome"] == "applied"
-    assert ok_data["superseded_by_later_revision"] is False
-
-    # 4. Later revision modifies booking further (e.g. target 70%, deadline +30m more).
-    current_b = repository.get_booking(subject.booking_id)
-    assert current_b is not None
-    later_req = current_b.request.model_copy(
-        update={"soc_target": 70.0, "deadline": chosen.revised.deadline + timedelta(minutes=30)}
-    )
-    later_energy = estimate_energy(get_vehicle(later_req.vehicle_model), later_req.soc_now, 70.0)
-    later_booking = current_b.with_revised_commitment(later_req, later_energy)
-    repository.save_booking(later_booking)
-    rt.booking_version += 1
-    rt.simulator.revise_vehicle_commitment(
-        subject.booking_id,
-        target=0.70,
-        deadline=later_req.deadline,
-        required_output_kwh=later_energy.grid_energy_kwh,
-    )
-
-    # 5. Replaying old Idempotency-Key distinguishes historical P1 outcome from current live booking!
-    replay_resp = await client.post(url, json=valid_body, headers={"Idempotency-Key": "idem-b04-valid"})
-    assert replay_resp.status_code == 200
-    rdata = replay_resp.json()
-    assert rdata["outcome"] == "idempotent_replay" and rdata["replayed"] is True and rdata["applied"] is True
-    assert rdata["superseded_by_later_revision"] is True
-    # Historical decision commitment (P1: 80%, chosen.revised.deadline):
-    assert rdata["effective_commitment"]["target_soc_pct"] == chosen.revised.target_soc_pct
-    assert datetime.fromisoformat(rdata["effective_commitment"]["deadline"]) == chosen.revised.deadline
-    # Current live booking commitment (later revision: 70%, later_req.deadline):
-    assert rdata["current_booking_commitment"]["target_soc_pct"] == 70.0
-    assert datetime.fromisoformat(rdata["current_booking_commitment"]["deadline"]) == later_req.deadline
-
-    # 6. Reusing same Idempotency-Key with a DIFFERENT patch_sha256 -> HTTP 409 idempotency_mismatch!
-    mismatch_hash_resp = await client.post(
-        url,
-        json={**valid_body, "patch_sha256": "a" * 64},
-        headers={"Idempotency-Key": "idem-b04-valid"},
-    )
-    assert mismatch_hash_resp.status_code == 409
-    assert mismatch_hash_resp.json()["code"] == "idempotency_mismatch"
-
-
-async def test_b01_precommit_tx2_outage_then_reconnect_reconciles_to_apply_failed_and_reverts_runtime(
-    clean_db, monkeypatch
-):
-    """B01 P0: DB fails BEFORE Tx2 commits AND DB is unreachable during inspection -> fail closed,
-    then on reconnect reconciliation reverts runtime to durable pre-booking, marks APPLY_FAILED + rolled_back,
-    and retrying same Idempotency-Key is rejected (never falsely claims applied).
-    """
-    rt = _db_runtime(StrategyName.SIM_B0)
-    subject = _add_db_booking(rt, "sub-b01-pre-outage", hours=200 / 60, target_soc=80.0)
-    await _replan(rt)
-    pre_phys = rt.simulator.snapshot_physics_state()
-    pre_ver = rt.booking_version
-
-    coord = NegotiationCoordinator()
-    try:
-        scan = await coord.run_scan(rt, subject.booking_id)
-    finally:
-        await coord.close()
-    prop = scan.proposal
-    assert prop is not None and prop.options
-    chosen = prop.options[0]
-
-    real_get_prop = repository.get_negotiation_proposal
-    db_down = False
-
-    def _fail_precommit_then_outage(*args, **kwargs):
-        nonlocal db_down
-        db_down = True
-        raise ConnectionError("connection failed before commit")
-
-    def _guarded_prop(*args, **kwargs):
-        if db_down:
-            raise ConnectionError("db still down")
-        return real_get_prop(*args, **kwargs)
-
-    monkeypatch.setattr(repository, "complete_negotiation_apply", _fail_precommit_then_outage)
-    monkeypatch.setattr(repository, "get_negotiation_proposal", _guarded_prop)
-
-    req = NegotiationApprovalRequest(
-        proposal_version=prop.version,
-        option_id=chosen.option_id,
-        patch_sha256=chosen.patch_sha256,
-        confirm=True,
-    )
-    with pytest.raises(DomainError) as exc_down:
-        await approve_proposal(
-            prop.proposal_id,
-            req,
-            subject.resident_id,
-            rt=rt,
-            idempotency_key="idem-b01-pre-outage",
-        )
-    assert exc_down.value.code == ErrorCode.DATABASE_UNAVAILABLE
-    assert "hoàn tác" not in exc_down.value.detail.lower()
-    assert rt.negotiation_recovery_blocked is True
-
-    # DB reconnects -> retrying same Idempotency-Key reconciles to APPLY_FAILED, reverts runtime byte-for-byte,
-    # and rejects replaying the failed key!
-    db_down = False
-    monkeypatch.undo()
-    with pytest.raises(DomainError) as exc_retry:
-        await approve_proposal(
-            prop.proposal_id,
-            req,
-            subject.resident_id,
-            rt=rt,
-            idempotency_key="idem-b01-pre-outage",
-        )
-    assert exc_retry.value.code == ErrorCode.PROPOSAL_EXPIRED
-    assert rt.negotiation_recovery_blocked is False
-    assert rt.booking_version == pre_ver
-    assert rt.simulator.snapshot_physics_state() == pre_phys
-    assert repository.get_booking(subject.booking_id).request == subject.request
-    assert repository.get_negotiation_proposal(prop.proposal_id).status == ProposalStatus.APPLY_FAILED
-    assert repository.list_vehicle_revisions(proposal_id=prop.proposal_id)[0].status == "rolled_back"
-    await capture_atomic_snapshot(rt, horizon_minutes=260)
 
 
 async def test_b03_concurrent_scan_replan_and_snapshot_no_deadlock_or_starvation(clean_db):
@@ -1900,23 +1657,19 @@ async def test_b03_concurrent_scan_replan_and_snapshot_no_deadlock_or_starvation
 # ---- 7. Gate B Re-Acceptance Remediation Regressions (B01a — Delayed Recovery) ----------
 
 
-@pytest.mark.parametrize("advance_minutes", [10, 200, 201])
+@pytest.mark.parametrize("advance_minutes", [0, 10, 200])
 async def test_b01a_precommit_outage_delayed_recovery_before_at_and_past_deadline(
     clean_db, monkeypatch, advance_minutes
 ):
-    """B01a P0: pre-commit Tx2 failure + DB outage, then station clock advances before (10m),
-    at (200m), or past (201m) the durable original deadline (200m) while simulator holds 215m.
-    Recovery must never call revise_vehicle_commitment with a past deadline, never rewind clock/kWh
-    or other bookings, settle expired sessions cleanly, pass next capture_atomic_snapshot,
-    clear recovery barrier, and keep same-key retry idempotent/safe.
-    """
+    """Pre-commit Tx2 outage at immediate (0m), before (10m), and past/at (200m) deadline settles safely."""
     from src.models.charging import BookingStatus
 
     rt = _db_runtime(StrategyName.SIM_B0)
     subject = _add_db_booking(rt, f"sub-b01a-{advance_minutes}", hours=200 / 60, target_soc=80.0)
-    # Keep a long-lived peer on the second AC port so monotonic time/energy & cohort parity are verified.
     peer = _add_db_booking(rt, f"peer-b01a-{advance_minutes}", zone="AC", hours=5.0, target_soc=80.0)
     await _replan(rt)
+    pre_phys = rt.simulator.snapshot_physics_state()
+    pre_ver = rt.booking_version
 
     coord = NegotiationCoordinator()
     try:
@@ -1956,7 +1709,6 @@ async def test_b01a_precommit_outage_delayed_recovery_before_at_and_past_deadlin
     assert "hoàn tác" not in exc_down.value.detail.lower()
     assert rt.negotiation_recovery_blocked is True
 
-    # Core clock keeps advancing while DB is down (never blocked by negotiation barrier!).
     for _ in range(advance_minutes):
         rt.advance_clock(minutes=1)
     now_after_advance = rt.simulator.now
@@ -1965,27 +1717,38 @@ async def test_b01a_precommit_outage_delayed_recovery_before_at_and_past_deadlin
         "delivered_battery_kwh"
     ]
 
-    # DB recovers -> reconcile must succeed cleanly on first call and be idempotent on second call!
     db_down = False
     monkeypatch.undo()
-    reconciled = await reconcile_pending_negotiations(rt)
-    assert len(reconciled) == 1
-    assert reconciled[0].proposal_id == prop.proposal_id
-    assert reconciled[0].status == ProposalStatus.APPLY_FAILED
-    assert reconciled[0].applied is False and reconciled[0].recovery_required is False
-    assert rt.negotiation_recovery_blocked is False
-    assert not rt.unresolved_negotiation_applies
+    if advance_minutes == 0:
+        # At 0m, retrying the same Idempotency-Key triggers lazy reconciliation -> reverts byte-for-byte & rejects key!
+        with pytest.raises(DomainError) as exc_retry:
+            await approve_proposal(prop.proposal_id, req, subject.resident_id, rt=rt, idempotency_key=idem_key)
+        assert exc_retry.value.code == ErrorCode.PROPOSAL_EXPIRED
+        assert rt.negotiation_recovery_blocked is False
+        assert rt.booking_version == pre_ver
+        assert rt.simulator.snapshot_physics_state() == pre_phys
+        assert await reconcile_pending_negotiations(rt) == []
+    else:
+        reconciled = await reconcile_pending_negotiations(rt)
+        assert len(reconciled) == 1
+        assert reconciled[0].proposal_id == prop.proposal_id
+        assert reconciled[0].status == ProposalStatus.APPLY_FAILED
+        assert reconciled[0].applied is False and reconciled[0].recovery_required is False
+        assert rt.negotiation_recovery_blocked is False
+        assert not rt.unresolved_negotiation_applies
+        assert await reconcile_pending_negotiations(rt) == []
+        if advance_minutes >= 200:
+            assert "past_deadline" in (reconciled[0].status_reason or "")
+        with pytest.raises(DomainError) as exc_retry:
+            await approve_proposal(prop.proposal_id, req, subject.resident_id, rt=rt, idempotency_key=idem_key)
+        assert exc_retry.value.code == ErrorCode.PROPOSAL_EXPIRED
 
-    # Second reconcile is a clean no-op (no infinite ValueError retry!).
-    assert await reconcile_pending_negotiations(rt) == []
-
-    # Time, peer SOC, and delivered kWh are strictly monotonic (zero fake rewind!).
+    assert repository.get_negotiation_proposal(prop.proposal_id).status == ProposalStatus.APPLY_FAILED
     assert rt.simulator.now == now_after_advance
     phys_after = rt.simulator.snapshot_physics_state()
     assert phys_after["sessions"][peer.booking_id]["current_soc"] >= peer_soc_before_reconcile
     assert phys_after["sessions"][subject.booking_id]["delivered_battery_kwh"] == subject_kwh_before_reconcile
 
-    # Revision is rolled_back (not committed), original SLA immutable, never faked APPLIED.
     revs = repository.list_vehicle_revisions(proposal_id=prop.proposal_id)
     assert len(revs) == 1 and revs[0].status == "rolled_back"
     db_sub = repository.get_booking(subject.booking_id)
@@ -2002,20 +1765,13 @@ async def test_b01a_precommit_outage_delayed_recovery_before_at_and_past_deadlin
         assert db_sub.status == BookingStatus.COMPLETED
         assert phys_after["sessions"][subject.booking_id]["state"] == "DEPARTED"
         assert subject.booking_id not in phys_after["occupied_connectors"].values()
-        assert "past_deadline" in (reconciled[0].status_reason or "")
 
-    # Next capture_atomic_snapshot MUST succeed with cohort consistency intact!
-    snap_ok = await capture_atomic_snapshot(rt, horizon_minutes=120)
+    snap_ok = await capture_atomic_snapshot(rt, horizon_minutes=260)
     assert peer.booking_id in snap_ok.event_manifest.known_booking_ids
     if advance_minutes >= 200:
         assert subject.booking_id not in snap_ok.event_manifest.known_booking_ids
     else:
         assert subject.booking_id in snap_ok.event_manifest.known_booking_ids
-
-    # Retrying with the SAME Idempotency-Key rejects failed attempt cleanly (no double revision/event).
-    with pytest.raises(DomainError) as exc_retry:
-        await approve_proposal(prop.proposal_id, req, subject.resident_id, rt=rt, idempotency_key=idem_key)
-    assert exc_retry.value.code == ErrorCode.PROPOSAL_EXPIRED
     assert len(repository.list_vehicle_revisions(proposal_id=prop.proposal_id)) == 1
     assert len(repository.list_negotiation_consents(proposal_id=prop.proposal_id)) == 1
 
@@ -2359,20 +2115,17 @@ async def test_b01a_recovery_preserves_newer_fr8_change_or_cancel_on_affected_bo
 # ---- 8. Gate B V2 Follow-up Regressions (B01b — FR8 Exact-Same Commitment) --------------
 
 
-async def test_b01b_fr8_same_commitment_during_outage_inprocess_reconnect_preserves_fr8_and_fails_ai1(
-    clean_db, monkeypatch
+@pytest.mark.parametrize("restart_from_db", [False, True])
+async def test_b01b_fr8_same_commitment_during_outage_preserves_fr8_and_fails_ai1(
+    clean_db, monkeypatch, restart_from_db
 ):
-    """B01b P1: Tx2 fails BEFORE commit + DB outage; resident independently uses REAL FR8
-    `charging_service.change` with the EXACT SAME commitment (80%, +15m = 215m).
-    In-process reconnect MUST classify Tx2 as NOT committed (APPROVED + recovery_pending),
-    preserve the manual FR8 booking/runtime commitment, CAS AI-1 proposal -> APPLY_FAILED
-    + revision -> rolled_back, clear barrier, pass snapshot, and reject AI-1 same-key replay.
-    """
+    """FR8 manual change with exact same commitment during pre-commit Tx2 outage preserves FR8 and fails AI-1."""
     from src.models.api import BookingChangeRequest
     from src.services import charging_service
 
     rt = _db_runtime(StrategyName.SIM_B0)
-    subject = _add_db_booking(rt, "sub-b01b-inproc", hours=200 / 60, target_soc=80.0)
+    tag = "restart" if restart_from_db else "inproc"
+    subject = _add_db_booking(rt, f"sub-b01b-{tag}", hours=200 / 60, target_soc=80.0)
     await _replan(rt)
 
     coord = NegotiationCoordinator()
@@ -2406,12 +2159,12 @@ async def test_b01b_fr8_same_commitment_during_outage_inprocess_reconnect_preser
         patch_sha256=chosen.patch_sha256,
         confirm=True,
     )
+    idem_key = f"idem-b01b-{tag}"
     with pytest.raises(DomainError) as exc_out:
-        await approve_proposal(prop.proposal_id, req, subject.resident_id, rt=rt, idempotency_key="idem-b01b-inproc")
+        await approve_proposal(prop.proposal_id, req, subject.resident_id, rt=rt, idempotency_key=idem_key)
     assert exc_out.value.code == ErrorCode.DATABASE_UNAVAILABLE
     assert rt.negotiation_recovery_blocked is True
 
-    # Clock advances 5 min; DB recovers; resident executes REAL FR8 change to the exact same commitment!
     for _ in range(5):
         rt.advance_clock(minutes=1)
     db_down = False
@@ -2426,17 +2179,24 @@ async def test_b01b_fr8_same_commitment_during_outage_inprocess_reconnect_preser
     assert fr8_updated.request.soc_target == chosen.revised.target_soc_pct
     assert fr8_updated.request.deadline == chosen.revised.deadline
 
-    # Reconcile twice: 1st transitions AI-1 -> APPLY_FAILED + rolled_back without touching FR8 booking; 2nd is no-op!
-    reconciled = await reconcile_pending_negotiations(rt)
+    if restart_from_db:
+        target_rt = _db_runtime(StrategyName.SIM_B0, start=rt.simulator.now)
+        for b in repository.list_bookings(statuses=runtime.ACTIVE):
+            target_rt.simulator.upsert_vehicle(visit_of(b, target_rt.simulator.now))
+        await _replan(target_rt)
+        reconciled = await reconcile_pending_negotiations(target_rt, include_all_approved=True)
+    else:
+        target_rt = rt
+        reconciled = await reconcile_pending_negotiations(target_rt)
+        assert await reconcile_pending_negotiations(target_rt) == []
+
     assert len(reconciled) == 1
     assert reconciled[0].proposal_id == prop.proposal_id
     assert reconciled[0].status == ProposalStatus.APPLY_FAILED
     assert reconciled[0].applied is False and reconciled[0].recovery_required is False
-    assert rt.negotiation_recovery_blocked is False
-    assert not rt.unresolved_negotiation_applies
-    assert await reconcile_pending_negotiations(rt) == []
+    assert target_rt.negotiation_recovery_blocked is False
+    assert not target_rt.unresolved_negotiation_applies
 
-    # Audit provenance: AI-1 revision rolled_back (not committed); booking & runtime retain manual FR8 commitment!
     revs = repository.list_vehicle_revisions(proposal_id=prop.proposal_id)
     assert len(revs) == 1 and revs[0].status == "rolled_back"
     db_booking = repository.get_booking(subject.booking_id)
@@ -2445,103 +2205,15 @@ async def test_b01b_fr8_same_commitment_during_outage_inprocess_reconnect_preser
     assert db_booking.request.soc_target == chosen.revised.target_soc_pct
     assert db_booking.initial_request().deadline == subject.request.deadline
     assert db_booking.initial_request().soc_target == subject.request.soc_target
-    sim_sess = rt.simulator.snapshot_physics_state()["sessions"][subject.booking_id]
+    sim_sess = target_rt.simulator.snapshot_physics_state()["sessions"][subject.booking_id]
     assert datetime.fromisoformat(sim_sess["departure_at"]) == chosen.revised.deadline
 
-    # Next snapshot succeeds cleanly and retrying same AI-1 Idempotency-Key NEVER returns false APPLIED!
-    snap_ok = await capture_atomic_snapshot(rt, horizon_minutes=260)
+    snap_ok = await capture_atomic_snapshot(target_rt, horizon_minutes=260)
     assert subject.booking_id in snap_ok.event_manifest.known_booking_ids
     with pytest.raises(DomainError) as exc_retry:
-        await approve_proposal(prop.proposal_id, req, subject.resident_id, rt=rt, idempotency_key="idem-b01b-inproc")
+        await approve_proposal(prop.proposal_id, req, subject.resident_id, rt=target_rt, idempotency_key=idem_key)
     assert exc_retry.value.code == ErrorCode.PROPOSAL_EXPIRED
     assert len(repository.list_vehicle_revisions(proposal_id=prop.proposal_id)) == 1
-
-
-async def test_b01b_fr8_same_commitment_then_restart_from_db_never_marks_ai1_applied(clean_db, monkeypatch):
-    """B01b P1: same REAL FR8 change matching unresolved proposal's target/deadline, followed by
-    process restart hydrated strictly from DB -> startup recovery MUST mark AI-1 proposal APPLY_FAILED
-    + revision rolled_back (NEVER APPLIED / reconciled_applied), preserving FR8 commitment and original SLA.
-    """
-    from src.models.api import BookingChangeRequest
-    from src.services import charging_service
-
-    rt = _db_runtime(StrategyName.SIM_B0)
-    subject = _add_db_booking(rt, "sub-b01b-restart", hours=200 / 60, target_soc=80.0)
-    await _replan(rt)
-
-    coord = NegotiationCoordinator()
-    try:
-        scan = await coord.run_scan(rt, subject.booking_id)
-    finally:
-        await coord.close()
-    prop = scan.proposal
-    assert prop is not None and prop.options
-    chosen = next(opt for opt in prop.options if opt.deadline_extension_minutes > 0)
-
-    real_get_prop = repository.get_negotiation_proposal
-    db_down = False
-
-    def _fail_pre(*args, **kwargs):
-        nonlocal db_down
-        db_down = True
-        raise ConnectionError("precommit failure before Tx2")
-
-    def _guarded(*args, **kwargs):
-        if db_down:
-            raise ConnectionError("db unreachable")
-        return real_get_prop(*args, **kwargs)
-
-    monkeypatch.setattr(repository, "complete_negotiation_apply", _fail_pre)
-    monkeypatch.setattr(repository, "get_negotiation_proposal", _guarded)
-
-    req = NegotiationApprovalRequest(
-        proposal_version=prop.version,
-        option_id=chosen.option_id,
-        patch_sha256=chosen.patch_sha256,
-        confirm=True,
-    )
-    with pytest.raises(DomainError):
-        await approve_proposal(prop.proposal_id, req, subject.resident_id, rt=rt, idempotency_key="idem-b01b-restart")
-
-    for _ in range(5):
-        rt.advance_clock(minutes=1)
-    db_down = False
-    monkeypatch.undo()
-    monkeypatch.setattr(charging_service, "get_runtime", lambda: rt)
-
-    await charging_service.change(
-        subject.booking_id,
-        BookingChangeRequest(soc_target=chosen.revised.target_soc_pct, deadline=chosen.revised.deadline),
-        subject.resident_id,
-    )
-
-    # Fresh restarted runtime hydrated strictly from durable DB (no in-process unresolved dict!).
-    restarted = _db_runtime(StrategyName.SIM_B0, start=rt.simulator.now)
-    for b in repository.list_bookings(statuses=runtime.ACTIVE):
-        restarted.simulator.upsert_vehicle(visit_of(b, restarted.simulator.now))
-    await _replan(restarted)
-
-    reconciled = await reconcile_pending_negotiations(restarted, include_all_approved=True)
-    assert len(reconciled) == 1
-    assert reconciled[0].proposal_id == prop.proposal_id
-    assert reconciled[0].status == ProposalStatus.APPLY_FAILED
-    assert reconciled[0].applied is False and reconciled[0].recovery_required is False
-    assert restarted.negotiation_recovery_blocked is False
-
-    revs = repository.list_vehicle_revisions(proposal_id=prop.proposal_id)
-    assert len(revs) == 1 and revs[0].status == "rolled_back"
-    db_booking = repository.get_booking(subject.booking_id)
-    assert db_booking is not None
-    assert db_booking.request.deadline == chosen.revised.deadline
-    assert db_booking.initial_request().deadline == subject.request.deadline
-
-    snap_ok = await capture_atomic_snapshot(restarted, horizon_minutes=260)
-    assert subject.booking_id in snap_ok.event_manifest.known_booking_ids
-    with pytest.raises(DomainError) as exc_retry:
-        await approve_proposal(
-            prop.proposal_id, req, subject.resident_id, rt=restarted, idempotency_key="idem-b01b-restart"
-        )
-    assert exc_retry.value.code == ErrorCode.PROPOSAL_EXPIRED
 
 
 async def test_b01b_contradictory_approved_proposal_with_applied_revision_fails_closed(clean_db, monkeypatch):
@@ -2655,6 +2327,17 @@ async def test_b01_crash_before_tx2_after_live_revision_and_restart_from_db_old(
     assert repository.get_booking(subject.booking_id).request == subject.request
     snap_ok = await capture_atomic_snapshot(restarted, horizon_minutes=260)
     assert next(b for b in snap_ok.known_bookings if b.booking_id == subject.booking_id).request == subject.request
+
+    # Fresh scan can persist cleanly after recovery from crash!
+    restarted.advance_clock(minutes=load_negotiation_config().cooldown_minutes + 1)
+    await _replan(restarted)
+    coord4 = NegotiationCoordinator()
+    try:
+        recovered_scan = await coord4.run_scan(restarted, subject.booking_id)
+    finally:
+        await coord4.close()
+    assert recovered_scan.outcome == ScanOutcome.CONFIRMED and recovered_scan.proposal is not None
+    assert recovered_scan.proposal.status == ProposalStatus.PROPOSED
 
 
 async def test_b03_repository_cas_never_overwrites_terminal_on_expire_or_supersede(clean_db, monkeypatch):

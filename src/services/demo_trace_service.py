@@ -40,6 +40,7 @@ class DemoTraceCollector:
         hero_booking_id: str | None = None,
         hero_name: str | None = None,
         hero_source_id: str | None = None,
+        scenario_description: str | None = None,
     ) -> None:
         self._connectors = {connector.connector_id: connector for connector in config.connectors}
         if scene_bays.keys() != self._connectors.keys() or len(set(scene_bays.values())) != len(scene_bays):
@@ -59,6 +60,7 @@ class DemoTraceCollector:
         self._hero_booking_id = hero_booking_id
         self._hero_name = hero_name
         self._hero_source_id = hero_source_id
+        self._scenario_description = scenario_description or self._scenario.description
         self._frames: list[dict] = []
         self._workload_hash: str | None = None
         self._vehicle_ordinals: dict[str, int] = {}
@@ -251,7 +253,7 @@ class DemoTraceCollector:
         self.bundle = {
             "schemaVersion": SCHEMA_VERSION,
             "scenarioName": self._scenario.name,
-            "scenarioDescription": self._scenario.description,
+            "scenarioDescription": self._scenario_description,
             "heroBookingId": self._hero_booking_id,
             "tariff": {"verified": self._tariff.verified, "source": self._tariff.source},
             "provenance": {

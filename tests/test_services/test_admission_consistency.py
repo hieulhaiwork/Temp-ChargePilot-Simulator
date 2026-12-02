@@ -179,12 +179,13 @@ async def test_booking_reruns_admission_when_supply_or_connector_changes_during_
             with live.simulator.lock:
                 live.simulator.inject_incident(incident)
 
+    initial_limit = live.config.grid_input_limit_kw
     calls = _wrap_evaluate(monkeypatch, live, during=change_station)
     booked = await charging_service.book(_request(hours=10), "res-a")
     assert calls["n"] == 2  # snapshot ≠ commit ⇒ tính lại trên trạng thái mới
     assert booked.booking_id in live.simulator.queue.sessions
     if incident.type == IncidentType.POWER_LIMIT_CHANGE:
-        assert seen_limits == [106.0, 80.0]
+        assert seen_limits == [initial_limit, 80.0]
     else:
         assert booked.connector_id != "AC-02-1"
 

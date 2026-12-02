@@ -8,3 +8,6 @@ hero:
   soc_target: 85
   arrival_minute: 480
   deadline_minute: 1110
+scenario_descriptions:
+  hybrid_evening: 16 xe nền + 1 xe Hero trên bãi S9 (3 cổng AC 11 kW + 6 cổng DC 60 kW,
+    trần lưới 260 kW), mô phỏng 24 giờ từ 12:00.

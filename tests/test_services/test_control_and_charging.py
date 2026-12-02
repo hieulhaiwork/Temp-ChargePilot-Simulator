@@ -206,15 +206,16 @@ async def test_only_first_step_becomes_commands():
 async def test_benchmark_runtime_applies_plan_through_guard():
     """Benchmark đi đúng đường Guard: sau on_event xe được cắm và cấp điện, tổng ≤ ngân sách."""
     rt = _sim_runtime()
-    for i in range(3):
+    n_dc = sum(c.zone == "DC" for c in rt.config.connectors)
+    for i in range(n_dc + 1):
         b = booking(f"d{i}", zone="DC", kwh=40, hours=2, now=rt.clock())
         rt.store.save_booking(b)
         rt.simulator.upsert_vehicle(visit_of(b, rt.clock()))
     await control_loop.on_event(StationEvent(type=EventType.TICK, occurred_at=rt.clock()), rt)
     st = rt.simulator.state()
-    assert sum(1 for c in st.connectors if c.booking_id) == 2 and st.queue == ["d2"]
-    assert 0 < st.total_power_kw <= 78 + 1e-6
-    assert rt.store.get_booking("d2").status == BookingStatus.QUEUED
+    assert sum(1 for c in st.connectors if c.booking_id) == n_dc and st.queue == [f"d{n_dc}"]
+    assert 0 < st.total_power_kw <= rt.config.zone_budgets_kw["DC"] + 1e-6
+    assert rt.store.get_booking(f"d{n_dc}").status == BookingStatus.QUEUED
 
 
 async def test_rejected_adjustment_is_not_proposed_again(live):
@@ -246,3 +247,38 @@ async def test_rejected_adjustment_is_not_proposed_again(live):
     held = control_loop._filter_held(live, [cut])
     assert held == []
     assert next(c for c in live.simulator.state().connectors if c.connector_id == conn.connector_id).power_kw > 10
+
+
+async def test_replan_does_not_push_site_occupancy_while_no_consumer_exists():
+    """Không có frontend nào nhận `site_occupancy` -> replan không được broadcast nó."""
+    import dataclasses
+
+    from src.models.events import WsMessageType
+
+    rt = _sim_runtime()
+    rt.live = True
+    sent: list[WsMessageType] = []
+
+    async def recorder(message, resident_id):
+        sent.append(message.type)
+
+    rt.sinks = dataclasses.replace(rt.sinks, notify=recorder)
+    await control_loop.on_event(StationEvent(type=EventType.TICK, occurred_at=rt.clock()), rt)
+
+    assert WsMessageType.SCHEDULE_CHANGED in sent
+    assert WsMessageType.SITE_OCCUPANCY not in sent
+
+
+def test_queue_zones_follow_configured_connectors_not_a_hardcoded_pair():
+    from types import SimpleNamespace
+
+    from src.models.station import ChargerZone
+    from src.services.station_service import queue_zones
+
+    connectors = [
+        SimpleNamespace(zone=ChargerZone.AC),
+        SimpleNamespace(zone=ChargerZone.DC),
+        SimpleNamespace(zone=ChargerZone.AC),
+    ]
+    assert queue_zones(connectors) == (ChargerZone.AC, ChargerZone.DC)
+    assert queue_zones([SimpleNamespace(zone=ChargerZone.AC)]) == (ChargerZone.AC,)

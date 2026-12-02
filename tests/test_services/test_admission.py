@@ -23,11 +23,13 @@ async def _runtime(strategy=StrategyName.SIM_M3A):
     scenario = catalog.load_scenario("hybrid_evening")
     start = datetime.combine(datetime(2026, 11, 23).date(), scenario.start_time, tzinfo=VN)
     rt = build_sim_runtime(scenario, strategy, config, tariff, start)
-    for b in (
-        booking("dc-a", zone="DC", kwh=35, hours=1.5, now=rt.clock()),
-        booking("dc-b", zone="DC", kwh=30, hours=2, now=rt.clock()),
-        booking("ac-a", zone="AC", kwh=20, hours=8, now=rt.clock()),
-    ):
+    n_dc = sum(c.zone == "DC" for c in config.connectors)
+    seed_bookings = [
+        booking(f"dc-{idx}", zone="DC", kwh=35 if idx == 0 else 30, hours=1.5 if idx == 0 else 2, now=rt.clock())
+        for idx in range(n_dc)
+    ]
+    seed_bookings.append(booking("ac-a", zone="AC", kwh=20, hours=8, now=rt.clock()))
+    for b in seed_bookings:
         rt.store.save_booking(b)
         rt.simulator.upsert_vehicle(visit_of(b, rt.clock()))
     await control_loop.on_event(StationEvent(type=EventType.TICK, occurred_at=rt.clock()), rt)

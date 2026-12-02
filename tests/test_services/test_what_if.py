@@ -26,17 +26,17 @@ from src.services.copilot.snapshot import build_sandbox_runtime
 from src.services.copilot.what_if import WhatIfForbiddenError, _prepare_patch, run_what_if
 from src.services.runtime import build_sim_runtime, visit_of
 from src.simulator.hybrid_station import HybridStation
-from tests.factories import NOW, booking
+from tests.factories import NOW, booking, load_4port_fixture, load_scenario_fixture
 
 
 def _rt(*, config=None, start=None):
-    scenario = catalog.load_scenario("hybrid_evening")
+    scenario = load_scenario_fixture("hybrid_evening")
     if start is not None:
         scenario = scenario.model_copy(update={"start_time": start})
     return build_sim_runtime(
         scenario,
         StrategyName.SIM_B0,
-        config or catalog.load_station_config(),
+        config or load_4port_fixture(),
         catalog.load_tariff(),
         NOW,
     )
@@ -931,7 +931,7 @@ async def test_site_increase_at_binding_shared_source_changes_mixed_delivery_and
     ("bottleneck", "expected_dc"), [("connector", 60), ("cabinet", 25), ("zone", 25), ("vehicle", 16)]
 )
 async def test_site_increase_cannot_exceed_equipment_or_vehicle_caps(bottleneck, expected_dc):
-    config = catalog.load_station_config().model_dump()
+    config = load_4port_fixture().model_dump()
     if bottleneck == "cabinet":
         next(cab for cab in config["cabinets"] if cab["zone"] == "DC")["output_limit_kw"] = 25
     if bottleneck == "zone":

@@ -214,6 +214,24 @@ def _observe_frame(
     )
 
 
+def _resolve_run_station(
+    station_config: StationConfig | None,
+    station_profile_id: str | None,
+) -> tuple[StationConfig, str | None]:
+    if station_config is None:
+        resolved_profile = catalog.station_profile_id(station_profile_id)
+        return catalog.load_station_config(resolved_profile), resolved_profile
+    if station_profile_id is None:
+        return station_config, None
+    resolved_profile = catalog.station_profile_id(station_profile_id)
+    catalog_config = catalog.load_station_config(resolved_profile)
+    if canonical_sha256(station_config.model_dump(mode="json")) != canonical_sha256(
+        catalog_config.model_dump(mode="json")
+    ):
+        raise ValueError(f"station_config không khớp với station_profile_id={resolved_profile!r}")
+    return station_config, resolved_profile
+
+
 async def _run(
     scenario: Scenario,
     strategy: StrategyName | str,
@@ -227,10 +245,15 @@ async def _run(
     tariff: Tariff | None = None,
 ) -> SimulationRunResult:
     started_at = datetime.now(UTC)
-    if station_config is None:
-        station_profile_id = catalog.station_profile_id(station_profile_id)
-        station_config = catalog.load_station_config(station_profile_id)
-    config = station_config
+    config, station_profile_id = _resolve_run_station(station_config, station_profile_id)
+    scenario_purpose = ScenarioPurpose(scenario_purpose) if scenario_purpose is not None else None
+    if not 0 < scenario.power_limit_kw <= config.grid_input_limit_kw:
+        raise ValueError("power_limit_kw phải dương và không vượt giới hạn nguồn của trạm")
+    for inc in scenario.incidents:
+        if inc.type == IncidentType.POWER_LIMIT_CHANGE and (
+            inc.connector_id is not None or not 0 < inc.new_power_limit_kw <= config.grid_input_limit_kw
+        ):
+            raise ValueError("Sự cố nguồn có mục tiêu hoặc giới hạn nguồn không hợp lệ")
     tariff = tariff if tariff is not None else catalog.load_tariff()
     tz = ZoneInfo(config.timezone)
     start = datetime.combine(SIM_DATE, scenario.start_time, tzinfo=tz)
@@ -263,7 +286,9 @@ async def _run(
         workload_sha256=canonical_sha256([by_id[key].model_dump(mode="json") for key in sorted(by_id)]),
         seed=scenario.seed,
     )
-    rt: StationRuntime = build_sim_runtime(scenario, strategy, config, tariff, start)
+    rt: StationRuntime = build_sim_runtime(
+        scenario, strategy, config, tariff, start, station_profile_id=station_profile_id
+    )
     sim = rt.simulator
     pending = sorted(bookings, key=lambda b: (b.created_at, b.booking_id))
     incidents = {i.at_minute: [] for i in scenario.incidents}
@@ -430,9 +455,8 @@ def run_benchmark(
     mỗi seed (PRD §8 "chạy nhiều ngày mô phỏng"); báo cáo ghi trung bình ± độ lệch chuẩn ở `notes`.
     `strict_incidents`: như `run_scenario` — benchmark nghiên cứu dừng ngay ở kịch bản có sự cố không hợp lệ.
     """
-    if station_config is None:
-        station_profile_id = catalog.station_profile_id(station_profile_id)
-        station_config = catalog.load_station_config(station_profile_id)
+    station_config, station_profile_id = _resolve_run_station(station_config, station_profile_id)
+    scenario_purpose = ScenarioPurpose(scenario_purpose) if scenario_purpose is not None else None
     tariff = catalog.load_tariff()
     timezone = ZoneInfo(station_config.timezone)
     runs: list[SimulationRunResult] = []
@@ -474,8 +498,12 @@ def run_benchmark(
     experiments, conflicts = run_experiments(runs)
     notes += [f"Cấu hình đã resolve KHÁC NHAU giữa các run của {pid} (fingerprint lệch)." for pid in conflicts]
     source = benchmark_source(
-        station_config, scenarios, strategies, seeds or sorted({s.seed for s in scenarios}),
-        station_profile_id=station_profile_id, scenario_purpose=scenario_purpose,
+        station_config,
+        scenarios,
+        strategies,
+        seeds or sorted({s.seed for s in scenarios}),
+        station_profile_id=station_profile_id,
+        scenario_purpose=scenario_purpose,
     )
     source.experiments = experiments
     return BenchmarkReport(generated_at=datetime.now(UTC), runs=runs, notes=notes, source=source)

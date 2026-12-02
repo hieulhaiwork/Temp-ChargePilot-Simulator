@@ -5,13 +5,15 @@ from datetime import timedelta
 
 import pytest
 
+from src.agents.copilot_grounding import GroundingError, GroundingGate, render_how_to
 from src.models.control import Role
+from src.models.copilot import FactStage
 from src.models.recommendation import Feasibility, SearchStatus
 from src.services import catalog
 from src.services.copilot import capture_atomic_snapshot, recommendation, run_recommendation
 from src.services.copilot.counterfactual import run_sandbox_branch
 from src.services.runtime import build_sim_runtime, visit_of
-from tests.factories import NOW, booking
+from tests.factories import NOW, booking, load_4port_fixture, load_scenario_fixture
 from tests.test_services.test_recommendation import _actor, _earliest, _max_at, _site
 
 CAPACITY_KWH = 60.13
@@ -20,8 +22,8 @@ EFFICIENCY = 0.98
 
 
 def _hybrid_runtime(policy, vehicles):
-    config = catalog.load_station_config()
-    scenario = catalog.load_scenario("hybrid_evening")
+    config = load_4port_fixture()
+    scenario = load_scenario_fixture("hybrid_evening")
     assert config.grid_input_limit_kw == scenario.power_limit_kw == 106
     rt = build_sim_runtime(scenario, policy, config, catalog.load_tariff(), NOW)
     for name, zone, soc, target, deadline in vehicles:
@@ -207,6 +209,12 @@ async def test_m3a_dc_max_soc_uses_deadline_taper_and_keeps_original_sla(minute_
     assert res.options[0].evidence.subject_original.met_deadline is False
     assert res.options[0].evidence.subject_revised.met_deadline is True
     assert res.goal.allow_lower_target and res.goal.allow_subject_original_sla_regression
+    seventy_five = next(candidate for candidate in res.candidates if candidate.value == 75)
+    assert seventy_five.evidence.subject_soc_at_deadline_pct == pytest.approx(74.999930, abs=0.000001)
+    assert seventy_five.evidence.subject_revised.met_deadline is False
+    assert seventy_five not in res.options
+    with pytest.raises(GroundingError):
+        render_how_to(res.model_copy(update={"options": (seventy_five,)}), rt.config.station_id)
     _record_oracle(record_property, res, hardware_soc_ceiling_pct=100 * soc_bound, physics=physics)
 
 
@@ -272,6 +280,27 @@ async def test_m3a_baseline_already_meets_goal_and_feasible_deadlines_do_not_imp
     assert unchanged.evidence.subject_revised.target_soc == res.baseline.subject_original.target_soc
     assert unchanged.evidence.subject_original.met_deadline == res.baseline.subject_original.met_deadline
     assert unchanged.evidence.subject_release_at == res.baseline.subject_release_at
+    gate = GroundingGate.for_how_to(res, rt.config.station_id)
+    rendered = render_how_to(res, rt.config.station_id)
+    assert "Có thể giữ nguyên" in rendered.summary
+    claim = next(c for c in gate.claims if c.claim_id == "baseline:/subject_goal_target/target_reached_at")
+    assert claim.observed_at == t + timedelta(minutes=29)
+    assert claim.evidence_refs == (f"{res.baseline.ref}#/subject_goal_target/target_reached_at",)
+    release = next(c for c in gate.claims if c.claim_id == "baseline:/subject_release_at")
+    assert release.observed_at == t + timedelta(minutes=34)
+    assert gate.verify(claim) == claim
+    for change in (
+        {"value": "bad time"},
+        {"subject": "dc-rival"},
+        {"observed_at": release.observed_at},
+        {"unit": "%"},
+        {"stage": FactStage.APPROVED},
+        {"branch": "candidate"},
+        {"reason_code": "wrong_causal_reason"},
+        {"evidence_refs": release.evidence_refs},
+    ):
+        with pytest.raises(GroundingError):
+            gate.verify(claim.model_copy(update=change))
     _record_oracle(record_property, res, goal_reached_minute=29, original_release_minute=34)
 
 
@@ -328,6 +357,10 @@ async def test_m3b_shared_source_increase_and_per_booking_ac_protection(minute_s
         low_source_ceiling_kwh=low_source_ceiling,
         physics=physics,
     )
+    rendered = render_how_to(res, rt.config.station_id)
+    assert rendered.result.search_status == "partial"
+    assert rendered.result.options[0].value == 94
+    assert "trong các mức đã xác minh" in rendered.summary and "một phần" in rendered.summary
 
 
 async def test_earliest_baseline_observes_requested_target_separately_from_original(minute_samples, record_property):

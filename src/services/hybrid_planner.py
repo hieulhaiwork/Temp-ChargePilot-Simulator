@@ -21,6 +21,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 from src.models.charging import PowerSlot, SchedulePlan, SessionPlan, StrategyName
 from src.models.control import quantize_kw
@@ -32,7 +33,7 @@ from src.models.simulation_core import Tariff as SimTariff
 from src.models.station import Tariff
 from src.optimizer import registry
 from src.optimizer.registry import POLICIES as REGISTRY_POLICIES
-from src.simulator.core.algorithms import Algorithms, resolve_algorithms
+from src.simulator.core.algorithms import DC_MODELS, Algorithms, resolve_algorithms
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +90,52 @@ def selection(
     if dc_charging_model is not None:
         result["dc_charging_model"] = dc_charging_model
     return result
+
+
+def validate_planning_config(
+    policy_id: PolicyRef,
+    parameters: Mapping[str, Mapping] | None = None,
+    dc_charging_model: str | None = None,
+    *,
+    profile_id: str | None = None,
+    version: str | None = None,
+    default_zone_budget_kw: Mapping[str, float] | None = None,
+) -> None:
+    """Kiểm tra policy, version, DC charging model và tham số lập lịch thuần dữ liệu/registry."""
+    key = policy_key(policy_id)
+    ctx = f"Station profile {profile_id!r}, policy {key!r}" if profile_id else f"Policy {key!r}"
+    try:
+        spec = registry.policy_spec(key)
+    except registry.UnknownPolicyError as exc:
+        raise ValueError(f"{ctx}: Policy {key!r} không có trong registry") from exc
+    if version is not None and version != spec.version:
+        raise ValueError(f"{ctx}: planning.version={version!r} không khớp version đăng ký của {key}: {spec.version!r}")
+    if dc_charging_model is not None and dc_charging_model not in DC_MODELS:
+        raise ValueError(f"{ctx}: Unknown dc_charging_model: {dc_charging_model!r}. Available: {', '.join(DC_MODELS)}")
+    component_tables = {
+        "dispatch_dc": (registry.DISPATCH, spec.dispatch_dc),
+        "optimizer_ac": (registry.OPTIMIZERS, spec.optimizer_ac),
+        "optimizer_dc": (registry.OPTIMIZERS, spec.optimizer_dc),
+        "coordinator": (registry.COORDINATORS, spec.coordinator),
+    }
+    stub_scenario = SimpleNamespace(default_zone_budget_kw=dict(default_zone_budget_kw or {}))
+    for component, params in (parameters or {}).items():
+        if component not in component_tables:
+            raise ValueError(f"{ctx}: Thành phần policy không hợp lệ: {component!r}")
+        table, algo_name = component_tables[component]
+        if algo_name not in table:
+            raise ValueError(f"{ctx}: Thuật toán {algo_name!r} của {component} chưa đăng ký")
+        if not isinstance(params, Mapping):
+            raise ValueError(f"{ctx}: Tham số của {component} ({algo_name}) phải là mapping")
+        entry = table[algo_name]
+        unknown = sorted(set(params) - set(entry.parameters))
+        if unknown:
+            raise ValueError(f"{ctx}: Tham số không hợp lệ cho {component} ({algo_name}): {', '.join(unknown)}")
+        if params and entry.configure is not None:
+            try:
+                entry.configure(dict(params), stub_scenario)
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f"{ctx}: Tham số không hợp lệ cho {component} ({algo_name}): {exc}") from exc
 
 
 class SimulatorScheduler:
@@ -350,4 +397,5 @@ __all__ = [
     "is_registered",
     "policy_key",
     "selection",
+    "validate_planning_config",
 ]

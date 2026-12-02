@@ -17,6 +17,7 @@ from src.models.charging import ConsentScope
 from src.models.control import ApprovalStatus, Command, CommandSource, CommandType, Role
 from src.models.events import EventType, WsMessage, WsMessageType
 from src.models.identity import UserRecord
+from src.models.station import ChargerZone
 from src.services import auth, control_loop, realtime, repository, runtime
 
 VN = timezone(timedelta(hours=7))
@@ -145,10 +146,11 @@ async def test_infeasible_quote_has_alternatives(client, station_clock, resident
 
 
 async def test_walk_in_when_full_gets_queue_position(client, station_clock, resident):
-    """AC2. 2 cổng AC đã có xe (giữ tới giờ rời — F14) → xe AC thứ ba vào hàng đợi, có vị trí + ETA."""
-    for uid, hours in (("res-a", 3), ("res-b", 4)):
-        resident(uid)
-        r = await client.post("/api/v1/resident/bookings", json=_ac_request(hours=hours, soc_now=70, soc_target=80))
+    """AC2. Toàn bộ cổng AC đã có xe (giữ tới giờ rời — F14) → xe AC kế tiếp vào hàng đợi, có vị trí + ETA."""
+    n_ac = sum(c.zone == ChargerZone.AC for c in runtime.primary_station_config().connectors)
+    for idx in range(n_ac):
+        resident(f"res-ac-{idx}")
+        r = await client.post("/api/v1/resident/bookings", json=_ac_request(hours=3 + idx, soc_now=70, soc_target=80))
         assert r.status_code == 201, r.text
     resident("res-c")
     r = await client.post("/api/v1/resident/bookings", json=_ac_request(hours=10, soc_now=70, soc_target=80))
@@ -156,7 +158,7 @@ async def test_walk_in_when_full_gets_queue_position(client, station_clock, resi
     assert r.json()["status"] == "queued"
     queue = (await client.get("/api/v1/resident/queue")).json()
     assert queue["position"] == 1
-    # Có cổng sau ~3 h (21:00, xe res-a rời); LP dời lúc BẮT ĐẦU SẠC sang thấp điểm 22:00 vì vẫn kịp hạn.
+    # Có cổng sau ~3 h (21:00, xe đầu tiên rời); LP dời lúc BẮT ĐẦU SẠC sang thấp điểm 22:00 vì vẫn kịp hạn.
     assert 180 <= queue["estimated_wait_minutes"] <= 240
     assert queue["estimated_start"] is not None
 
@@ -336,16 +338,19 @@ async def test_blocked_commands_show_up_for_operator(client, station_clock, as_r
 
 
 async def test_operator_views_and_manual_assign(client, station_clock, resident, as_role):
-    for uid, hours in (("res-a", 3), ("res-b", 4), ("res-c", 10)):
-        resident(uid)
-        await client.post("/api/v1/resident/bookings", json=_ac_request(hours=hours, soc_now=70, soc_target=80))
+    n_ac = sum(c.zone == ChargerZone.AC for c in runtime.primary_station_config().connectors)
+    for idx in range(n_ac):
+        resident(f"res-ac-{idx}")
+        await client.post("/api/v1/resident/bookings", json=_ac_request(hours=3 + idx, soc_now=70, soc_target=80))
+    resident("res-c")
+    await client.post("/api/v1/resident/bookings", json=_ac_request(hours=10, soc_now=70, soc_target=80))
     as_role(Role.OPERATOR, user_id="op-1")
     overview = (await client.get("/api/v1/operator/station")).json()
     # 18:00 là giờ cao điểm: LP dời việc sạc sang 22:00 (vẫn kịp hạn) nên xe đã cắm nhưng chưa cấp điện.
     assert overview["queue_length"] == 1
-    assert sum(1 for c in overview["state"]["connectors"] if c["booking_id"]) == 2
+    assert sum(1 for c in overview["state"]["connectors"] if c["booking_id"]) == n_ac
     plan = (await client.get("/api/v1/operator/schedule")).json()
-    assert plan["queue"] and len(plan["sessions"]) == 3
+    assert plan["queue"] and len(plan["sessions"]) == n_ac + 1
     queued = (await client.get("/api/v1/operator/bookings", params={"status": "queued"})).json()
     assert len(queued) == 1
     detail = (await client.get("/api/v1/operator/connectors/AC-01-1")).json()

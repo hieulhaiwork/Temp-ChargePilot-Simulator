@@ -31,6 +31,8 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -61,14 +63,28 @@ from src.models.copilot import (  # noqa: E402
     WhyTopic,
 )
 from src.models.events import EventType, StationEvent  # noqa: E402
-from src.models.simulation import Incident, IncidentType  # noqa: E402
+from src.models.simulation import Incident, IncidentType, Scenario  # noqa: E402
+from src.models.station import StationConfig  # noqa: E402
 from src.services import catalog, control_loop, decision_trace  # noqa: E402
 from src.services.copilot import explain_why  # noqa: E402
+from src.services.experiment import canonical_sha256  # noqa: E402
 from src.services.runtime import build_sim_runtime, visit_of  # noqa: E402
 
+HISTORICAL_4PORT_FIXTURE = ROOT / "tests" / "fixtures" / "stations" / "hybrid_4port.yaml"
+HISTORICAL_SCENARIO_FIXTURE = ROOT / "tests" / "fixtures" / "scenarios" / "hybrid_evening.yaml"
+
+
+def _load_4port_cfg() -> StationConfig:
+    return StationConfig.model_validate(yaml.safe_load(HISTORICAL_4PORT_FIXTURE.read_text(encoding="utf-8")))
+
+
+def _load_4port_scenario() -> Scenario:
+    return Scenario.model_validate(yaml.safe_load(HISTORICAL_SCENARIO_FIXTURE.read_text(encoding="utf-8")))
+
+
 VN = ZoneInfo("Asia/Ho_Chi_Minh")
-CFG = catalog.load_station_config()
-SCENARIO = catalog.load_scenario("hybrid_evening")
+CFG = _load_4port_cfg()
+SCENARIO = _load_4port_scenario()
 STATION_ID = CFG.station_id
 T0 = datetime.combine(date(2026, 11, 24), SCENARIO.start_time, tzinfo=VN)
 
@@ -483,14 +499,14 @@ def _booking(
 
 
 async def _sim(strategy: StrategyName, bookings: list[Booking], *, supply_mode: str = "shared"):
-    config = catalog.load_station_config()
+    config = _load_4port_cfg()
     if supply_mode == "independent":
         raw = config.model_dump()
         raw["supply_mode"] = "independent"
         raw["independent_grid_input_limit_kw"] = {"AC": 25.0, "DC": 90.0}
         config = type(config).model_validate(raw)
     tariff = catalog.load_tariff()
-    scenario = catalog.load_scenario("hybrid_evening")
+    scenario = _load_4port_scenario()
     rt = build_sim_runtime(scenario, strategy, config, tariff, T0)
     for b in bookings:
         rt.store.save_booking(b)
@@ -1401,6 +1417,9 @@ async def run_evaluation(out_dir: Path) -> dict[str, Any]:
 
     summary = {
         "suite": "ai4_4_1_remediation_independent_why_eval",
+        "station_id": CFG.station_id,
+        "station_fixture": "tests/fixtures/stations/hybrid_4port.yaml",
+        "station_config_sha256": canonical_sha256(CFG.model_dump(mode="json")),
         "llm_judge_used": False,
         "independent_oracle": True,
         "note": "Evaluates finite deterministic fixture suite with explicit denominators; does not extrapolate general accuracy beyond covered fixtures.",

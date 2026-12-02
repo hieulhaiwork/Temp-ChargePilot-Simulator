@@ -1092,7 +1092,7 @@ export interface paths {
         };
         /**
          * Scenarios
-         * @description Dropdown "Kịch bản" ở S8 — nạp từ config/scenarios/*.yaml (chạy thật).
+         * @description Kịch bản đối chứng của profile đang dùng.
          */
         get: operations["scenarios_api_v1_simulation_scenarios_get"];
         put?: never;
@@ -1112,7 +1112,7 @@ export interface paths {
         };
         /**
          * Station Config
-         * @description Tham số bãi sạc mô phỏng — topology hybrid AC/DC lấy từ config/station.yaml (ADR-010).
+         * @description Cấu hình đã resolve của trạm sản phẩm đang dùng.
          */
         get: operations["station_config_api_v1_station_config_get"];
         put?: never;
@@ -1388,10 +1388,17 @@ export interface components {
             path?: string | null;
             /** Policies */
             policies?: string[];
+            scenario_purpose?: components["schemas"]["ScenarioPurpose"] | null;
             /** Scenarios */
             scenarios?: string[];
             /** Seeds */
             seeds?: number[];
+            /** Station Config Sha256 */
+            station_config_sha256?: string | null;
+            /** Station Id */
+            station_id?: string | null;
+            /** Station Profile Id */
+            station_profile_id?: string | null;
             /**
              * Status
              * @description provisional = baseline tạm; final = baseline nghiệm thu
@@ -2087,12 +2094,8 @@ export interface components {
         };
         /** DemoCapability */
         DemoCapability: {
-            /**
-             * Live Profile
-             * @default CANONICAL
-             * @constant
-             */
-            live_profile: "CANONICAL";
+            /** Live Profile */
+            live_profile: string;
             /**
              * Protocol
              * @default chargepilot-demo-v1
@@ -3106,6 +3109,12 @@ export interface components {
             optimizer_dc: string;
             /** Policy Id */
             policy_id: string;
+            /**
+             * Primary
+             * @description Policy đã chọn cho Primary Runtime
+             * @default false
+             */
+            primary: boolean;
             /** Version */
             version: string;
         };
@@ -3603,8 +3612,25 @@ export interface components {
          */
         Role: "resident" | "operator";
         /**
+         * RunInputs
+         * @description Danh tính kịch bản và workload của lần chạy, bổ sung cho ResolvedExperiment.
+         */
+        RunInputs: {
+            scenario_purpose?: components["schemas"]["ScenarioPurpose"] | null;
+            /** Scenario Sha256 */
+            scenario_sha256: string;
+            /** Seed */
+            seed: number;
+            /** Station Id */
+            station_id: string;
+            /** Station Profile Id */
+            station_profile_id?: string | null;
+            /** Workload Sha256 */
+            workload_sha256: string;
+        };
+        /**
          * Scenario
-         * @description Một kịch bản mô phỏng — config/scenarios/<scenario_id>.yaml.
+         * @description Một kịch bản mô phỏng, độc lập với cấu hình phần cứng.
          */
         Scenario: {
             /**
@@ -3636,6 +3662,11 @@ export interface components {
              */
             start_time: string;
         };
+        /**
+         * ScenarioPurpose
+         * @enum {string}
+         */
+        ScenarioPurpose: "interactive" | "battle";
         /**
          * SchedulePlan
          * @description Đầu ra của bộ tối ưu — dữ liệu của Gantt S6.
@@ -3835,6 +3866,8 @@ export interface components {
             finished_at: string;
             /** @description Số sự cố dự kiến / thực thi / bỏ qua */
             incidents?: components["schemas"]["IncidentCounts"] | null;
+            /** @description Inputs used for this run, when recorded */
+            inputs?: components["schemas"]["RunInputs"] | null;
             kpis: components["schemas"]["KpiReport"];
             /**
              * Notes

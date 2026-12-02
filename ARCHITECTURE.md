@@ -13,12 +13,12 @@
 
 ## System Overview
 
-ChargePilot là web app hai vai trò (cư dân / vận hành) cho **một** bãi sạc mô phỏng hỗn hợp AC + DC
-([ADR-010](docs/adr/ADR-010-bai-hybrid-ac-dc.md)). Fixture nền `mvp1` (`evening_9cars_hybrid_v1`): 2 tủ AC × 1 cổng
-11 kW; 1 tủ DC × 2 cổng 60 kW, giới hạn tủ 120 kW; lưới 106 kW; ngân sách chính sách AC 22 / DC 78 kW, trần vùng thiết bị AC 22 / DC 120 kW (Guard áp,
-[ADR-017](docs/adr/ADR-017-guard-theo-hop-dong-an-toan-simulator.md)); η chuyển đổi
-0,95, η sạc 0,98; bước 1 phút; 9 lượt xe (4 AC, 5 DC). Topology này là fixture regression, **không phải chốt cuối**;
-nguồn chung AC/DC (`supply_mode: shared`) là **[GIẢ ĐỊNH]**. Mọi số topology lấy từ `config/` / API, không hardcode.
+ChargePilot là web app hai vai trò (cư dân / vận hành) cho **một** bãi sạc mô phỏng hỗn hợp AC + DC.
+Từ Product Finalization G1, station profile sản phẩm mặc định là `hybrid_9port` (`config/stations/hybrid_9port.yaml`,
+`station_id: CP-S9-DEMO`): 3 tủ AC × 1 cổng 11 kW + 3 tủ DC × 2 cổng 60 kW (giới hạn tủ 120 kW), lưới 260 kW,
+ngân sách vùng AC 33 / DC 214 kW, trần vùng thiết bị AC 33 / DC 360 kW (η chuyển đổi 0,95, η sạc 0,98).
+Topology 4 cổng `mvp1` (`tests/fixtures/stations/hybrid_4port.yaml`: 2 AC 11 kW + 2 DC 60 kW, lưới 106 kW, [ADR-010](docs/adr/ADR-010-bai-hybrid-ac-dc.md))
+chỉ giữ làm fixture kiểm thử và hồi quy lịch sử, không nằm trong product catalog. Mọi số topology lấy từ `config/` / API, không hardcode.
 
 > (cũ, thay bởi ADR-010) Bản 17/11 mô tả bãi 8 đầu nối × 7 kW, giới hạn tổng 35 kW. Từ 22/11 code và `config/`
 > đã theo fixture `mvp1` (4 đầu nối, lưới 106 kW).
@@ -53,11 +53,12 @@ Ký hiệu: ✅ chạy thật · 🧩 stub có hợp đồng (API trả 501) · 
 
 ```text
 P-019/
-├── config/                         📄 THAM SỐ MÔ PHỎNG — đổi ở đây, không hardcode (ADR-003)
-│   ├── station.yaml                   (cũ) 8 × 7 kW, giới hạn 35 kW, bước 15' — sẽ thay bằng fixture hybrid (ADR-010/012)
-│   ├── vehicles.yaml                  danh mục xe (FR2) — hiện chỉ có DEMO-60, verified: false
-│   ├── tariff.yaml                    biểu giá MÔ PHỎNG theo khung giờ (MT3) — verified: false
-│   └── scenarios/                     peak_evening (AC3) · connector_failure (FR18) · power_drop (AC5)
+├── config/                         📄 THAM SỐ MÔ PHỎNG — đổi ở đây, không hardcode (ADR-003; chi tiết: config/README.md)
+│   ├── stations/hybrid_9port.yaml     station profile sản phẩm mặc định (9 cổng · 260 kW)
+│   ├── vehicles.yaml                  danh mục xe (FR2)
+│   ├── tariff.yaml                    biểu giá MÔ PHỎNG theo khung giờ (MT3)
+│   ├── demo/s9.yaml                   metadata hero/trình chiếu Replay chuyển tiếp (không phải station profile độc lập)
+│   └── scenarios/<profile>/           battle/ (đối chứng) · interactive/ (catalog ở G1, nối live runtime ở G3)
 ├── prompts/                        📄 PROMPT của Agent — file .md, biến {{placeholder}} (không nhúng trong Python)
 │   ├── reason.md, finalize.md         prompt 2 node của vòng ReAct
 │   ├── charging_domain.md             kiến thức miền + quy tắc trích ChargeRequest

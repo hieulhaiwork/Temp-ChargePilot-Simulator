@@ -46,6 +46,7 @@ export function mapLiveOverviewToSnapshot(
   recentEvents: readonly StationEvent[],
   opts: {
     socketStatus: SocketStatus;
+    profileId?: string;
     policyId?: string;
     config: StationConfig;
   },
@@ -139,7 +140,8 @@ export function mapLiveOverviewToSnapshot(
   const snapshot: DemoWorldSnapshot = {
     sourceKind: "live",
     sourceLabel: label,
-    profileId: config.station_id,
+    profileId: opts.profileId ?? config.station_id,
+    stationId: config.station_id,
     scenarioId: "live_station",
     policyId: opts.policyId ?? "LIVE",
     timezone: config.timezone ?? "Asia/Ho_Chi_Minh",
@@ -175,6 +177,8 @@ export class DemoLiveAdapter {
   private events: StationEvent[] = [];
   private prevSnapshot: DemoWorldSnapshot | null = null;
   private socketStatus: SocketStatus = "idle";
+  private liveProfile: string | null = null;
+  private primaryPolicyId: string | undefined = undefined;
   private actionReady = false;
   private disposed = false;
   private generation?: number;
@@ -209,6 +213,7 @@ export class DemoLiveAdapter {
     this.callbacks.onReady?.(false);
     const connection = await verifyDemoBackend(this.abort.signal);
     if (!this.isCurrent()) return;
+    this.liveProfile = connection.liveProfile;
     await this.refreshRest(true);
     if (!this.isCurrent()) return;
 
@@ -297,14 +302,21 @@ export class DemoLiveAdapter {
     const signal = this.abort.signal;
     const client = getDemoApiClient("operator");
     try {
-      const [station, bookingList, eventList, config] = await Promise.all([
+      const [station, bookingList, eventList, config, policyList] = await Promise.all([
         unwrap(client.GET("/api/v1/operator/station", { signal })),
         unwrap(client.GET("/api/v1/operator/bookings", { signal })),
         unwrap(client.GET("/api/v1/operator/events", { params: { query: { limit: 20 } }, signal })),
         this.config ?? unwrap(client.GET("/api/v1/station/config", { signal })),
+        this.primaryPolicyId
+          ? Promise.resolve(null)
+          : client.GET("/api/v1/simulation/policies", { signal }).then((res) => res.data ?? null).catch(() => null),
       ]);
       if (!this.isCurrent() || sequence !== this.restSequence) return;
       this.config = config;
+      if (Array.isArray(policyList)) {
+        const primary = policyList.find((p) => p && typeof p === "object" && p.primary === true);
+        if (primary?.policy_id) this.primaryPolicyId = primary.policy_id;
+      }
       const events = new Map([...eventList, ...this.events].map((event) => [event.event_id, event]));
       const mergedEvents = [...events.values()].sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at)).slice(0, 20);
       const candidate = this.overview && this.isStaleOverview(station) ? this.overview : station;
@@ -331,6 +343,8 @@ export class DemoLiveAdapter {
     try {
       const { snapshot, layout } = mapLiveOverviewToSnapshot(candidate, bookings, events, {
         socketStatus: status,
+        profileId: this.liveProfile ?? undefined,
+        policyId: this.primaryPolicyId,
         config: this.config,
       });
       const enriched = enrichFrameWithFacts(this.prevSnapshot, snapshot);

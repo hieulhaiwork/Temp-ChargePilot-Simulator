@@ -75,6 +75,7 @@ export interface DemoWorldSnapshot {
   readonly sourceKind: DataSourceKind;
   readonly sourceLabel: string;
   readonly profileId: string;
+  readonly stationId?: string;
   readonly scenarioId: string;
   readonly policyId: string;
   readonly timezone: string;

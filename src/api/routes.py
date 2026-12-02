@@ -45,7 +45,7 @@ from src.models.charging import ChargeRequest, ScheduleProposal
 from src.models.control import Role
 from src.models.copilot_integration import JobReply
 from src.models.schemas import ChatRequest, ChatResponse, PendingChatAction, TranscribeRequest, TranscribeResponse
-from src.services import catalog, charging_service, speech
+from src.services import charging_service, speech
 from src.services.errors import DomainError
 from src.services.llm import describe_provider
 from src.services.runtime import get_runtime, primary_station_config

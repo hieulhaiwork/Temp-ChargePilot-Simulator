@@ -32,14 +32,15 @@ from src.services.copilot import (
     run_paired_noop,
     run_sandbox_branch,
 )
+from src.services.experiment import canonical_sha256 as experiment_sha256
 from src.services.runtime import build_sim_runtime, visit_of
 from src.simulator.hybrid_station import HybridStation
-from tests.factories import VN, booking
+from tests.factories import VN, booking, load_4port_fixture, load_scenario_fixture
 
 
 def _make_rt(strategy: StrategyName = StrategyName.SIM_M3A, *, vinfast_dc: bool = False):
-    config, tariff = catalog.load_station_config(), catalog.load_tariff()
-    scenario = catalog.load_scenario("hybrid_evening")
+    config, tariff = load_4port_fixture(), catalog.load_tariff()
+    scenario = load_scenario_fixture("hybrid_evening")
     start = datetime.combine(datetime(2026, 11, 23).date(), scenario.start_time, tzinfo=VN)
     if vinfast_dc:
         station = HybridStation(config, start, dc_charging_model="vinfast_profiles_v0_1")
@@ -99,7 +100,7 @@ async def _run_cases(out_dir: Path) -> dict:
         await control_loop.on_minute(rt2, ev)
     t_snap2 = rt2.simulator.now
     spec_vf3 = catalog.get_vehicle("VF3")
-    est_vf3 = energy.estimate_energy(spec_vf3, soc_now=70, soc_target=80)
+    est_vf3 = energy.estimate_energy(spec_vf3, soc_now=70, soc_target=80, config=rt2.config)
     req_vf3 = ChargeRequest(
         vehicle_model="VF3",
         soc_now=70,
@@ -380,7 +381,11 @@ async def _run_cases(out_dir: Path) -> dict:
         mutations_caught += 1
 
     passed_cases = sum(1 for c in case_results if c["passed"])
+    station_cfg = load_4port_fixture()
     summary = {
+        "station_id": station_cfg.station_id,
+        "station_fixture": "tests/fixtures/stations/hybrid_4port.yaml",
+        "station_config_sha256": experiment_sha256(station_cfg.model_dump(mode="json")),
         "total_cases": len(case_results),
         "passed_cases": passed_cases,
         "mutations_total": total_mutations,

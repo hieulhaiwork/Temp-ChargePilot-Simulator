@@ -245,10 +245,13 @@ async def test_policies_endpoint_reads_the_registry(client, as_role, new_policy)
         "coordinator": "fixed_share",
         "description": "LLF + AC/DC LP + Fixed Share",
         "frozen": True,
+        "primary": True,
         "legacy_strategy": "M3a",
     }
     assert rows[NEW_ID]["version"] == NEW_VERSION
-    assert rows[NEW_ID]["frozen"] is False and rows[NEW_ID]["legacy_strategy"] is None
+    assert rows[NEW_ID]["frozen"] is False
+    assert rows[NEW_ID]["primary"] is False
+    assert rows[NEW_ID]["legacy_strategy"] is None
 
 
 async def test_policies_endpoint_needs_operator(client, as_role):

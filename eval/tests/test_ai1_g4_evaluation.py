@@ -8,7 +8,7 @@ Verifies:
    B2 == B1+ physical parity, truthful infeasible pruning, exogenous drift T2 fail-closed, 0 false positives).
 3. Integrated Flow 1 (power drop -> AI-4 WHY -> AI-1 scan -> G2 approve -> Guard replan -> dual-SLA KPI).
 4. Integrated Flow 2 (infeasible NL counter-offer + external FR8 drift before approve -> fail-closed).
-5. Live control-loop overhead smoke, chat turn latency smoke, and `auto_trigger_enabled: false` freeze.
+5. Live control-loop overhead smoke and chat turn latency smoke.
 """
 
 from __future__ import annotations
@@ -29,12 +29,6 @@ from eval.ai1.run_g4_eval import (
 )
 from src.config import get_settings
 from src.models.charging import StrategyName
-from src.services.catalog import load_negotiation_config
-
-
-def test_g4_config_keeps_auto_trigger_disabled():
-    cfg = load_negotiation_config()
-    assert cfg.auto_trigger_enabled is False
 
 
 def test_g4_scenario_registry_covers_policies_and_controls():

@@ -13,6 +13,7 @@ Covers every required temporal and security case:
   cross-resident privacy projection across all 6 topics, and EvidenceRef dereference auth bypass block.
 """
 
+import copy
 import json
 from datetime import datetime, timedelta
 
@@ -24,18 +25,29 @@ from src.models.charging import BookingStatus  # noqa: E402
 from src.models.control import Role  # noqa: E402
 from src.models.copilot import (  # noqa: E402
     ActorContext,
+    EvidenceCategory,
     EvidenceRef,
+    FactStage,
+    TemporalBasis,
     TimeWindow,
+    WhyAnswer,
     WhyQuery,
+    WhyReason,
     WhyStatus,
     WhySubjectScope,
     WhyTopic,
 )
 from src.models.decision_trace import TRACE_SCHEMA  # noqa: E402
 from src.models.identity import UserRecord  # noqa: E402
-from src.services import decision_trace, repository  # noqa: E402
+from src.services import decision_trace, repository, runtime  # noqa: E402
 from src.services.copilot import explain_why  # noqa: E402
-from src.services.copilot.evidence import resolve_evidence_ref  # noqa: E402
+from src.services.copilot.evidence import (  # noqa: E402
+    AuthorizedSubject,
+    EvidenceCollector,
+    resolve_evidence_ref,
+    verify_privacy_projection,
+)
+from src.services.copilot.trace_reader import extract_measured_slice, resolve_traces_from_records  # noqa: E402
 from tests.factories import VN, booking  # noqa: E402
 
 T0 = datetime(2026, 11, 24, 18, 0, tzinfo=VN)
@@ -471,7 +483,7 @@ def test_early_replan_truncates_effective_interval_and_same_timestamp_returns_bo
     assert ans_t6.policy_id == "M3a"
 
 
-def test_stale_active_trace_after_restart_is_never_infinitely_active(clean_db):
+def test_stale_active_trace_after_restart_is_never_infinitely_active(clean_db, monkeypatch):
     _seed_user_and_booking("b-a", "res-a")
     # Old active trace saved before crash/restart (planned 15m, never closed)
     stale_active = _synthetic_trace("t-stale", T0, minute=0, planned_minutes=15, closed=False, schedule_version=1)
@@ -494,7 +506,7 @@ def test_stale_active_trace_after_restart_is_never_infinitely_active(clean_db):
     assert "stale_active_trace_unclosed_after_restart" in ans_later.missing_evidence
     assert "query_exceeds_available_evidence" in ans_later.missing_evidence
 
-    # Query within [T0, T0+15m) after restart with live_open_known=True (different/None open trace) -> flagged stale_after_restart
+    # Query within [T0, T0+15m) after restart with live_open_known=True -> flagged stale_after_restart
     ans_during = explain_why(
         WhyQuery(
             subject_scope=WhySubjectScope.BOOKING,
@@ -510,6 +522,22 @@ def test_stale_active_trace_after_restart_is_never_infinitely_active(clean_db):
     assert ans_during.status == WhyStatus.PARTIAL
     assert ans_during.traces[0].stale_after_restart is True
     assert "stale_active_trace_unclosed_after_restart" in ans_during.missing_evidence
+
+    # Same check via DEFAULT path when process restarted (runtime._live = None, no injected live_open_known)
+    monkeypatch.setattr(runtime, "_live", None)
+    ans_default = explain_why(
+        WhyQuery(
+            subject_scope=WhySubjectScope.BOOKING,
+            booking_id="b-a",
+            topic=WhyTopic.POWER,
+            at=T0 + timedelta(minutes=3),
+        ),
+        _operator(),
+        station_id=STATION_ID,
+    )
+    assert ans_default.status == WhyStatus.PARTIAL
+    assert ans_default.traces[0].stale_after_restart is True
+    assert "stale_active_trace_unclosed_after_restart" in ans_default.missing_evidence
 
 
 def test_temporal_gap_zero_sample_incomplete_with_violation_legacy_and_truncation(clean_db):
@@ -713,3 +741,791 @@ def test_syntactically_valid_evidence_ref_cannot_bypass_resident_authorization()
         # Operator in same station CAN dereference the exact same valid pointer
         op_ok, _ = resolve_evidence_ref(ref, t, _operator())
         assert op_ok, f"Operator should dereference valid pointer {path}"
+
+
+# ---- 3. G2-F01..F07 / F05a / F05b Temporal Integration, Grounding, Attribution & Auth ------
+
+
+def _make_dummy_booking(bid: str, resident_id: str):
+    return booking(bid, zone="DC", kwh=35.0, hours=2.0, now=T0).model_copy(update={"resident_id": resident_id})
+
+
+def _trace_with_t12_violation(*, vehicle_ids: list[str], held_booking_ids: list[str] | None = None) -> dict:
+    tr = _synthetic_trace(
+        "t-viol-t12",
+        T0,
+        minute=0,
+        planned_minutes=15,
+        closed=True,
+        closed_after_minutes=15,
+        booking_kw_samples=[(m, {"b-a": 20.0, "b-b": 40.0}) for m in range(15)],
+        post_apply="violation",
+        hard_violations=["charging_model exceeded at minute 12"],
+        held_booking_ids=held_booking_ids or [],
+    )
+    tr["applied"]["hard_violation_details"] = [
+        {
+            "minute": 12,
+            "kind": "charging_model",
+            "vehicle_ids": list(vehicle_ids),
+            "message": "charging_model exceeded at minute 12",
+        }
+    ]
+    return tr
+
+
+def test_g2_f01_fractional_window_uses_exact_overlap_not_full_sample_duration():
+    trace = _synthetic_trace(
+        "t-frac",
+        T0,
+        minute=0,
+        planned_minutes=15,
+        closed=True,
+        closed_after_minutes=2,
+        booking_kw_samples=[(0, {"b-a": 60.0}), (1, {"b-a": 30.0})],
+    )
+    win = TimeWindow(start=T0 + timedelta(seconds=30), end=T0 + timedelta(seconds=90))
+    ans = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.BOOKING, booking_id="b-a", topic=WhyTopic.POWER, window=win),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[trace],
+        bookings_override={"b-a": _make_dummy_booking("b-a", "res-a")},
+    )
+    kwh = next(f for f in ans.facts if f.name == "energy.measured_output_kwh")
+    avg = next(f for f in ans.facts if f.name == "power.measured_actual_output_avg_kw")
+    assert kwh.value == pytest.approx(0.75, abs=1e-5)
+    assert avg.value == pytest.approx(45.0, abs=1e-5)
+    assert any("piecewise-constant" in a for a in ans.assumptions)
+
+
+def test_g2_f01_as_of_query_exposes_power_never_accumulated_sample_energy():
+    trace = _synthetic_trace(
+        "t-asof-e",
+        T0,
+        minute=0,
+        planned_minutes=15,
+        closed=True,
+        closed_after_minutes=2,
+        booking_kw_samples=[(0, {"b-a": 60.0}), (1, {"b-a": 30.0})],
+    )
+    ans = explain_why(
+        WhyQuery(
+            subject_scope=WhySubjectScope.BOOKING,
+            booking_id="b-a",
+            topic=WhyTopic.POWER,
+            at=T0 + timedelta(seconds=30),
+        ),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[trace],
+        bookings_override={"b-a": _make_dummy_booking("b-a", "res-a")},
+    )
+    assert not any(f.name.startswith("energy.measured") for f in ans.facts)
+    power_fact = next(
+        f for f in ans.facts if f.name in ("power.measured_actual_output_kw", "power.measured_actual_output_avg_kw")
+    )
+    assert power_fact.value == pytest.approx(60.0, abs=1e-5)
+
+
+def test_g2_f01_overlapping_duplicate_samples_never_double_counted():
+    trace = _synthetic_trace(
+        "t-dup-sample",
+        T0,
+        minute=0,
+        planned_minutes=15,
+        closed=True,
+        closed_after_minutes=2,
+        booking_kw_samples=[(0, {"b-a": 60.0}), (1, {"b-a": 30.0})],
+    )
+    dup = copy.deepcopy(trace["power"]["actual_output"]["samples"][0])
+    trace["power"]["actual_output"]["samples"].insert(1, dup)
+    res = resolve_traces_from_records([trace], window=TimeWindow(start=T0, end=T0 + timedelta(minutes=2)))
+    sl = extract_measured_slice(res.traces[0], window=TimeWindow(start=T0, end=T0 + timedelta(minutes=2)))
+    assert sl.output_kwh_by_booking["b-a"] == pytest.approx(1.5, abs=1e-5)
+
+
+def test_g2_f02_subwindow_derived_facts_list_all_contributing_samples_and_efficiency():
+    trace = _synthetic_trace(
+        "t-ground",
+        T0,
+        minute=0,
+        planned_minutes=15,
+        closed=True,
+        closed_after_minutes=5,
+        booking_kw_samples=[(m, {"b-a": 10.0 * (m + 1)}) for m in range(5)],
+    )
+    win = TimeWindow(start=T0 + timedelta(minutes=1), end=T0 + timedelta(minutes=4))
+    ans = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.BOOKING, booking_id="b-a", topic=WhyTopic.POWER, window=win),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[trace],
+        bookings_override={"b-a": _make_dummy_booking("b-a", "res-a")},
+    )
+    avg_fact = next(f for f in ans.facts if f.name == "power.measured_actual_output_avg_kw")
+    kwh_fact = next(f for f in ans.facts if f.name == "energy.measured_output_kwh")
+    grid_fact = next(f for f in ans.facts if f.name == "energy.measured_grid_input_kwh")
+    appr_fact = next(f for f in ans.facts if f.name == "power.approved_output_kw")
+
+    assert getattr(appr_fact, "derivation_kind", None) == "direct"
+    assert getattr(avg_fact, "derivation_kind", None) == "derived"
+    assert getattr(avg_fact, "derivation_op", None) == "average"
+    assert getattr(kwh_fact, "derivation_op", None) == "time_integration"
+    assert getattr(grid_fact, "derivation_op", None) == "efficiency_conversion"
+
+    for fact in (avg_fact, kwh_fact):
+        paths = [r.split("#", 1)[1] for r in getattr(fact, "input_evidence_refs", [])]
+        assert "/power/actual_output/samples/1/by_booking_kw/b-a" in paths
+        assert "/power/actual_output/samples/2/by_booking_kw/b-a" in paths
+        assert "/power/actual_output/samples/3/by_booking_kw/b-a" in paths
+
+    grid_paths = [r.split("#", 1)[1] for r in getattr(grid_fact, "input_evidence_refs", [])]
+    assert "/planned/physical_limits/conversion_efficiency" in grid_paths
+
+
+def test_g2_f02_direct_fact_rejects_value_mismatch_against_canonical_trace_field():
+    trace = _synthetic_trace(
+        "t-direct", T0, minute=0, closed=True, closed_after_minutes=1, booking_kw_samples=[(0, {"b-a": 20.0})]
+    )
+    resolved = resolve_traces_from_records([trace], at=T0).traces[0]
+    collector = EvidenceCollector(_operator())
+    with pytest.raises(ValueError):
+        collector.add_fact(
+            resolved,
+            name="power.approved_output_kw",
+            subject="b-a",
+            stage=FactStage.APPROVED,
+            value=999.0,
+            unit="kW",
+            source_path="/power/approved/by_booking_kw/b-a",
+        )
+
+
+def test_g2_f03_subwindow_measured_facts_carry_derivation_interval_and_observed_has_no_planned_span():
+    trace = _synthetic_trace(
+        "t-meta",
+        T0,
+        minute=0,
+        planned_minutes=15,
+        closed=True,
+        closed_after_minutes=5,
+        booking_kw_samples=[(m, {"b-a": 20.0}) for m in range(5)],
+    )
+    sub_start = T0 + timedelta(minutes=1)
+    sub_end = T0 + timedelta(minutes=3)
+    win = TimeWindow(start=sub_start, end=sub_end)
+
+    ans_b = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.BOOKING, booking_id="b-a", topic=WhyTopic.POWER, window=win),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[trace],
+        bookings_override={"b-a": _make_dummy_booking("b-a", "res-a")},
+    )
+    avg_b = next(f for f in ans_b.facts if f.name == "power.measured_actual_output_avg_kw")
+    assert avg_b.interval_start == sub_start
+    assert avg_b.interval_end == sub_end
+    obs_allow = next(f for f in ans_b.facts if f.name == "vehicle.allowed_output_kw")
+    assert obs_allow.interval_start is None and obs_allow.interval_end is None
+
+    ans_s = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.STATION, topic=WhyTopic.POWER, window=win),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[trace],
+        bookings_override={"b-a": _make_dummy_booking("b-a", "res-a")},
+    )
+    st_kwh = next(f for f in ans_s.facts if f.name == "energy.station_measured_output_kwh")
+    assert st_kwh.interval_start == sub_start
+    assert st_kwh.interval_end == sub_end
+
+    ans_q = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.BOOKING, booking_id="b-a", topic=WhyTopic.QUEUE, window=win),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[trace],
+        bookings_override={"b-a": _make_dummy_booking("b-a", "res-a")},
+    )
+    obs_state = next(f for f in ans_q.facts if f.name == "vehicle.observed_state")
+    assert obs_state.interval_start is None and obs_state.interval_end is None
+
+
+def test_g2_f04_booking_query_respects_station_level_superseding_trace(clean_db, monkeypatch):
+    _seed_user_and_booking("b-a", "res-a")
+    _seed_user_and_booking("b-other", "res-other")
+    t1 = _synthetic_trace(
+        "t-sup-1", T0, minute=0, planned_minutes=15, closed=False, schedule_version=1, booking_kw_samples=[]
+    )
+    t2 = _synthetic_trace(
+        "t-sup-2",
+        T0 + timedelta(minutes=4),
+        minute=4,
+        planned_minutes=15,
+        closed=True,
+        closed_after_minutes=10,
+        schedule_version=2,
+        booking_kw_samples=[(m, {"b-other": 30.0}) for m in range(10)],
+    )
+    decision_trace.persist(t1, False)
+    decision_trace.persist(t2, True)
+    monkeypatch.setattr(runtime, "_live", None)
+
+    ans = explain_why(
+        WhyQuery(
+            subject_scope=WhySubjectScope.BOOKING,
+            booking_id="b-a",
+            topic=WhyTopic.POWER,
+            at=T0 + timedelta(minutes=6),
+        ),
+        _operator(),
+        station_id=STATION_ID,
+    )
+    assert ans.status == WhyStatus.NO_DATA
+    assert not ans.traces
+
+
+def test_g2_f04_as_of_beyond_live_physics_clock_flagged_and_candidate_limit_not_starved(clean_db, monkeypatch):
+    _seed_user_and_booking("b-a", "res-a")
+    for i in range(25):
+        ts = T0 - timedelta(minutes=60 - i)
+        tr = _synthetic_trace(
+            f"t-old-{i:02d}",
+            ts,
+            minute=i,
+            planned_minutes=1,
+            closed=True,
+            closed_after_minutes=1,
+            schedule_version=i + 1,
+            booking_kw_samples=[(0, {"b-a": 10.0})],
+        )
+        decision_trace.persist(tr, True)
+    for j in range(3):
+        ts = T0 + timedelta(minutes=j * 3)
+        tr = _synthetic_trace(
+            f"t-win-{j}",
+            ts,
+            minute=100 + j * 3,
+            planned_minutes=3,
+            closed=True,
+            closed_after_minutes=3,
+            schedule_version=100 + j,
+            booking_kw_samples=[(m, {"b-a": 20.0}) for m in range(3)],
+        )
+        decision_trace.persist(tr, True)
+
+    win = TimeWindow(start=T0, end=T0 + timedelta(minutes=9))
+    page1 = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.BOOKING, booking_id="b-a", topic=WhyTopic.POWER, window=win, limit=2),
+        _operator(),
+        station_id=STATION_ID,
+    )
+    assert [t.correlation_id for t in page1.traces] == ["t-win-0", "t-win-1"]
+    assert page1.truncated is True
+    next_cursor = getattr(page1, "next_cursor", None)
+    assert next_cursor is not None
+
+    page2 = explain_why(
+        WhyQuery(
+            subject_scope=WhySubjectScope.BOOKING,
+            booking_id="b-a",
+            topic=WhyTopic.POWER,
+            window=win,
+            limit=2,
+            cursor=next_cursor,
+        ),
+        _operator(),
+        station_id=STATION_ID,
+    )
+    assert [t.correlation_id for t in page2.traces] == ["t-win-2"]
+    assert page2.truncated is False
+
+    live_trace = _synthetic_trace("t-live-clk", T0, minute=0, planned_minutes=15, closed=False, schedule_version=200)
+
+    class _FakeSim:
+        now = T0 + timedelta(minutes=2)
+
+    class _FakeLive:
+        open_trace = {"trace": live_trace}
+        simulator = _FakeSim()
+
+    monkeypatch.setattr(runtime, "_live", _FakeLive())
+    ans_future = explain_why(
+        WhyQuery(
+            subject_scope=WhySubjectScope.BOOKING,
+            booking_id="b-a",
+            topic=WhyTopic.POWER,
+            at=T0 + timedelta(minutes=10),
+        ),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[live_trace],
+        bookings_override={"b-a": _make_dummy_booking("b-a", "res-a")},
+    )
+    assert ans_future.status == WhyStatus.PARTIAL
+    assert "query_exceeds_live_physics_clock" in ans_future.missing_evidence
+
+
+def test_g2_f05_no_future_completion_leakage_and_completion_ref_not_pre_decision_state():
+    trace = _synthetic_trace(
+        "t-comp",
+        T0,
+        minute=0,
+        planned_minutes=15,
+        closed=True,
+        closed_after_minutes=15,
+        booking_kw_samples=[(m, {"b-a": 30.0}) for m in range(12)],
+    )
+    trace["applied"]["completed"] = ["b-a"]
+    trace["applied"]["completed_by_booking"] = {
+        "b-a": {"minute": 12, "completed_at": (T0 + timedelta(minutes=12)).isoformat()}
+    }
+
+    ans_t5 = explain_why(
+        WhyQuery(
+            subject_scope=WhySubjectScope.BOOKING,
+            booking_id="b-a",
+            topic=WhyTopic.DEADLINE_RISK,
+            at=T0 + timedelta(minutes=5),
+        ),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[trace],
+        bookings_override={"b-a": _make_dummy_booking("b-a", "res-a")},
+    )
+    assert "OBSERVED_CHARGE_COMPLETED" not in {r.code for r in ans_t5.reasons}
+
+    ans_t12 = explain_why(
+        WhyQuery(
+            subject_scope=WhySubjectScope.BOOKING,
+            booking_id="b-a",
+            topic=WhyTopic.DEADLINE_RISK,
+            at=T0 + timedelta(minutes=12),
+        ),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[trace],
+        bookings_override={"b-a": _make_dummy_booking("b-a", "res-a")},
+    )
+    comp = next(r for r in ans_t12.reasons if r.code == "OBSERVED_CHARGE_COMPLETED")
+    assert all(not ref.endswith("/planned/observed/vehicles/b-a/state") for ref in comp.evidence_refs)
+    done_fact = next(f for f in ans_t12.facts if f.name == "deadline.observed_completed_at_minute")
+    assert done_fact.time_scope != TemporalBasis.DECISION_SNAPSHOT
+    assert done_fact.interval_start == T0 + timedelta(minutes=12)
+    assert done_fact.interval_end == T0 + timedelta(minutes=12)
+
+
+def test_no_incident_abstains_when_evidence_incomplete():
+    trace_active = _synthetic_trace("t-act-inc", T0, minute=0, planned_minutes=15, closed=False)
+    ans_act = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.STATION, topic=WhyTopic.INCIDENT, at=T0),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[trace_active],
+        live_open_correlation_id="t-act-inc",
+        live_open_known=True,
+        bookings_override={"b-a": _make_dummy_booking("b-a", "res-a")},
+    )
+    assert "NO_INCIDENT_OBSERVED" not in {r.code for r in ans_act.reasons}
+
+    trace_incomp = _synthetic_trace(
+        "t-incomp-inc",
+        T0,
+        minute=0,
+        planned_minutes=15,
+        closed=True,
+        closed_after_minutes=5,
+        booking_kw_samples=[(0, {"b-a": 20.0})],
+        coverage_status="incomplete",
+        post_apply="incomplete",
+    )
+    ans_inc = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.STATION, topic=WhyTopic.INCIDENT, at=T0 + timedelta(minutes=1)),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[trace_incomp],
+        bookings_override={"b-a": _make_dummy_booking("b-a", "res-a")},
+    )
+    assert "NO_INCIDENT_OBSERVED" not in {r.code for r in ans_inc.reasons}
+
+
+def test_g2_f05_guard_block_pending_approval_and_hardware_bound_complete_evidence():
+    trace = _synthetic_trace(
+        "t-ev-full",
+        T0,
+        minute=0,
+        planned_minutes=15,
+        closed=True,
+        closed_after_minutes=2,
+        booking_kw_samples=[(0, {"b-a": 30.0}), (1, {"b-a": 30.0})],
+    )
+    trace["commands"] = [
+        {
+            "command_id": "cmd-guard",
+            "recorded_at": T0.isoformat(),
+            "type": "set_power",
+            "source": "optimizer",
+            "connector_id": "DC-01-1",
+            "booking_id": "b-a",
+            "power_kw": 30.0,
+            "guard_passed": False,
+            "violations": [{"rule": "site_limit_exceeded", "message": "too high"}],
+            "approval_id": None,
+            "executed": False,
+            "note": "",
+        },
+        {
+            "command_id": "cmd-pend",
+            "recorded_at": T0.isoformat(),
+            "type": "set_power",
+            "source": "optimizer",
+            "connector_id": "DC-01-1",
+            "booking_id": "b-a",
+            "power_kw": 25.0,
+            "guard_passed": True,
+            "violations": [],
+            "approval_id": "appr-42",
+            "executed": False,
+            "note": "",
+        },
+    ]
+    ans_p = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.BOOKING, booking_id="b-a", topic=WhyTopic.POWER, at=T0),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[trace],
+        bookings_override={"b-a": _make_dummy_booking("b-a", "res-a")},
+    )
+    blk = next(r for r in ans_p.reasons if r.code == "BUSINESS_GUARD_BLOCKED")
+    blk_paths = [ref.split("#", 1)[1] for ref in blk.evidence_refs]
+    assert "/commands/0/guard_passed" in blk_paths
+    assert "/commands/0/violations/0/rule" in blk_paths
+
+    pend = next(r for r in ans_p.reasons if r.code == "COMMAND_PENDING_APPROVAL")
+    pend_paths = [ref.split("#", 1)[1] for ref in pend.evidence_refs]
+    assert "/commands/1/approval_id" in pend_paths
+    assert pend.params.get("decision_time_only") is True
+
+    trace["planned"]["observed"]["vehicles"]["b-a"]["remaining_kwh"] = 50.0
+    trace["planned"]["observed"]["vehicles"]["b-a"]["deadline_minute"] = 10
+    ans_dr = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.BOOKING, booking_id="b-a", topic=WhyTopic.DEADLINE_RISK, at=T0),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[trace],
+        bookings_override={"b-a": _make_dummy_booking("b-a", "res-a")},
+    )
+    hw = next(r for r in ans_dr.reasons if r.code == "SINGLE_VEHICLE_HARDWARE_BOUND_EXCEEDED")
+    hw_paths = [ref.split("#", 1)[1] for ref in hw.evidence_refs]
+    assert "/planned/observed/vehicles/b-a/remaining_kwh" in hw_paths
+    assert "/planned/observed/vehicles/b-a/deadline_minute" in hw_paths
+    assert "/planned/observed/vehicles/b-a/vehicle_max_output_kw" in hw_paths
+    assert "/planned/physical_limits/charging_efficiency" in hw_paths
+    assert any("port_output_kw" in p or "port_limit_kw" in p for p in hw_paths)
+
+
+def test_g2_f06_missing_efficiencies_report_missing_evidence_instead_of_silent_defaults():
+    trace = _synthetic_trace(
+        "t-no-eff",
+        T0,
+        minute=0,
+        planned_minutes=15,
+        closed=True,
+        closed_after_minutes=2,
+        booking_kw_samples=[(0, {"b-a": 30.0}), (1, {"b-a": 30.0})],
+    )
+    trace["planned"]["physical_limits"]["conversion_efficiency"] = None
+    trace["planned"]["physical_limits"]["charging_efficiency"] = None
+    trace["planned"]["observed"]["vehicles"]["b-a"]["remaining_kwh"] = 50.0
+    trace["planned"]["observed"]["vehicles"]["b-a"]["deadline_minute"] = 10
+
+    ans_p = explain_why(
+        WhyQuery(
+            subject_scope=WhySubjectScope.BOOKING,
+            booking_id="b-a",
+            topic=WhyTopic.POWER,
+            window=TimeWindow(start=T0, end=T0 + timedelta(minutes=1)),
+        ),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[trace],
+        bookings_override={"b-a": _make_dummy_booking("b-a", "res-a")},
+    )
+    assert ans_p.status == WhyStatus.PARTIAL
+    assert "missing_conversion_efficiency_evidence" in ans_p.missing_evidence
+    assert not any(f.name == "energy.measured_grid_input_kwh" for f in ans_p.facts)
+
+    ans_d = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.BOOKING, booking_id="b-a", topic=WhyTopic.DEADLINE_RISK, at=T0),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[trace],
+        bookings_override={"b-a": _make_dummy_booking("b-a", "res-a")},
+    )
+    assert ans_d.status == WhyStatus.PARTIAL
+    assert "missing_charging_efficiency_evidence" in ans_d.missing_evidence
+    assert "SINGLE_VEHICLE_HARDWARE_BOUND_EXCEEDED" not in {r.code for r in ans_d.reasons}
+
+
+def test_g2_f07_adversarial_evidence_ref_mismatches_rejected():
+    trace = _synthetic_trace(
+        "t-adv",
+        T0,
+        minute=0,
+        planned_minutes=15,
+        closed=True,
+        closed_after_minutes=2,
+        booking_kw_samples=[(0, {"b-a": 20.0, "b-b": 40.0})],
+    )
+    op = _operator()
+
+    bad_ref_id = EvidenceRef(
+        ref_id=f"t-adv:{TRACE_SCHEMA}#/policy/version",
+        correlation_id="t-adv",
+        trace_schema=TRACE_SCHEMA,
+        source_path="/policy/id",
+        subject="station",
+        decided_at=T0,
+        policy_id="M3a",
+        policy_version="1",
+    )
+    assert resolve_evidence_ref(bad_ref_id, trace, op)[0] is False
+
+    bad_subject = EvidenceRef(
+        ref_id=f"t-adv:{TRACE_SCHEMA}#/power/approved/by_booking_kw/b-b",
+        correlation_id="t-adv",
+        trace_schema=TRACE_SCHEMA,
+        source_path="/power/approved/by_booking_kw/b-b",
+        subject="b-a",
+        decided_at=T0,
+        policy_id="M3a",
+        policy_version="1",
+    )
+    assert resolve_evidence_ref(bad_subject, trace, op)[0] is False
+
+    bad_interval = EvidenceRef(
+        ref_id=f"t-adv:{TRACE_SCHEMA}#/power/actual_output/samples/0/by_booking_kw/b-a",
+        correlation_id="t-adv",
+        trace_schema=TRACE_SCHEMA,
+        source_path="/power/actual_output/samples/0/by_booking_kw/b-a",
+        subject="b-a",
+        decided_at=T0,
+        policy_id="M3a",
+        policy_version="1",
+        interval_start=T0 + timedelta(minutes=10),
+        interval_end=T0 + timedelta(minutes=12),
+    )
+    assert resolve_evidence_ref(bad_interval, trace, op)[0] is False
+
+    bad_policy = EvidenceRef(
+        ref_id=f"t-adv:{TRACE_SCHEMA}#/policy/id",
+        correlation_id="t-adv",
+        trace_schema=TRACE_SCHEMA,
+        source_path="/policy/id",
+        subject="station",
+        decided_at=T0,
+        policy_id="B0",
+        policy_version="1",
+    )
+    assert resolve_evidence_ref(bad_policy, trace, op)[0] is False
+
+    b_b = _make_dummy_booking("b-b", "res-b")
+    ref_b = EvidenceRef(
+        ref_id=f"t-adv:{TRACE_SCHEMA}#/power/approved/by_booking_kw/b-b",
+        correlation_id="t-adv",
+        trace_schema=TRACE_SCHEMA,
+        source_path="/power/approved/by_booking_kw/b-b",
+        subject="b-b",
+        decided_at=T0,
+        policy_id="M3a",
+        policy_version="1",
+    )
+    assert resolve_evidence_ref(ref_b, trace, _resident("res-a"), booking=b_b)[0] is False
+
+    b_a = _make_dummy_booking("b-a", "res-a")
+    for container_path in ("/applied/coverage", "/planned/physical_limits", "/planned/observed/zone_summary/DC"):
+        cref = EvidenceRef(
+            ref_id=f"t-adv:{TRACE_SCHEMA}#{container_path}",
+            correlation_id="t-adv",
+            trace_schema=TRACE_SCHEMA,
+            source_path=container_path,
+            subject="station",
+            decided_at=T0,
+            policy_id="M3a",
+            policy_version="1",
+        )
+        assert resolve_evidence_ref(cref, trace, _resident("res-a"), booking=b_a)[0] is False
+
+    resolved = resolve_traces_from_records([trace], at=T0).traces[0]
+    auth_a = AuthorizedSubject(actor=_resident("res-a"), station_id=STATION_ID, own_booking_id="b-a")
+    leaked_ans = WhyAnswer(
+        status=WhyStatus.OK,
+        topic="power",
+        subject_scope=WhySubjectScope.OWN_BOOKING,
+        subject_id="b-a",
+        query_at=T0,
+        reasons=[
+            WhyReason(
+                code="TEST_LEAK",
+                category=EvidenceCategory.OBSERVED,
+                subject="b-a",
+                correlation_id="t-adv",
+                policy_id="M3a",
+                policy_version="1",
+                decided_at=T0,
+                template_key="test.leak",
+                params={"other": "b-b"},
+                summary="Blocked by b-b",
+            )
+        ],
+    )
+    with pytest.raises(PermissionError):
+        verify_privacy_projection(leaked_ans, _resident("res-a"), [resolved], authorized_subject=auth_a)
+
+
+@pytest.mark.parametrize("topic", [WhyTopic.POWER, WhyTopic.INCIDENT, WhyTopic.OVERVIEW])
+def test_g2_f05a_future_t12_violation_does_not_leak_into_t5_as_of_or_early_window(topic):
+    tr = _trace_with_t12_violation(vehicle_ids=["b-a"])
+    bookings = {"b-a": _make_dummy_booking("b-a", "res-a"), "b-b": _make_dummy_booking("b-b", "res-b")}
+
+    ans_b_t5 = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.BOOKING, booking_id="b-a", topic=topic, at=T0 + timedelta(minutes=5)),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[tr],
+        bookings_override=bookings,
+    )
+    assert not any("VIOLATION" in r.code for r in ans_b_t5.reasons)
+
+    ans_s_t5 = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.STATION, topic=topic, at=T0 + timedelta(minutes=5)),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[tr],
+        bookings_override=bookings,
+    )
+    assert not any("VIOLATION" in r.code for r in ans_s_t5.reasons)
+
+    early_win = TimeWindow(start=T0, end=T0 + timedelta(minutes=10))
+    ans_s_early = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.STATION, topic=topic, window=early_win),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[tr],
+        bookings_override=bookings,
+    )
+    assert not any("VIOLATION" in r.code for r in ans_s_early.reasons)
+
+    ans_b_t12 = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.BOOKING, booking_id="b-a", topic=topic, at=T0 + timedelta(minutes=12)),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[tr],
+        bookings_override=bookings,
+    )
+    viol_b = next(r for r in ans_b_t12.reasons if r.code == "POST_APPLY_HARD_VIOLATION")
+    assert viol_b.subject == "b-a"
+    paths_b = [ref.split("#", 1)[1] for ref in viol_b.evidence_refs]
+    assert "/applied/hard_violation_details/0/kind" in paths_b
+    assert "/applied/hard_violation_details/0/minute" in paths_b
+    assert "/applied/hard_violation_details/0/vehicle_ids/0" in paths_b
+
+    late_win = TimeWindow(start=T0 + timedelta(minutes=10), end=T0 + timedelta(minutes=15))
+    ans_s_late = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.STATION, topic=topic, window=late_win),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[tr],
+        bookings_override=bookings,
+    )
+    viol_s = next(r for r in ans_s_late.reasons if r.code == "POST_APPLY_HARD_VIOLATION")
+    paths_s = [ref.split("#", 1)[1] for ref in viol_s.evidence_refs]
+    assert "/applied/hard_violation_details/0/minute" in paths_s
+
+
+def test_g2_f05a_evicted_violation_preserves_retrospective_evidence_and_flags_missing_temporal_attribution():
+    tr = _synthetic_trace(
+        "t-evict-viol",
+        T0,
+        minute=0,
+        planned_minutes=15,
+        closed=True,
+        closed_after_minutes=15,
+        booking_kw_samples=[(14, {"b-a": 20.0})],
+        coverage_status="incomplete",
+        post_apply="violation",
+        hard_violations=["grid limit exceeded"],
+    )
+    tr["applied"]["coverage"]["dropped_hard_violations"] = 1
+    tr["applied"]["hard_violation_details"] = []
+
+    ans = explain_why(
+        WhyQuery(subject_scope=WhySubjectScope.STATION, topic=WhyTopic.INCIDENT, at=T0 + timedelta(minutes=5)),
+        _operator(),
+        station_id=STATION_ID,
+        raw_traces=[tr],
+        bookings_override={"b-a": _make_dummy_booking("b-a", "res-a")},
+    )
+    assert ans.status == WhyStatus.PARTIAL
+    assert "post_apply_violation_temporal_attribution_missing" in ans.missing_evidence
+    assert "POST_APPLY_HARD_VIOLATION" in {r.code for r in ans.reasons}
+    assert not any(f.name == "incident.hard_violation_minute" for f in ans.facts)
+
+
+def test_g2_f05b_prior_safety_hold_on_vehicle_a_never_attributes_vehicle_b_violation_to_a():
+    tr = _trace_with_t12_violation(vehicle_ids=["b-b"], held_booking_ids=["b-a"])
+    bookings = {"b-a": _make_dummy_booking("b-a", "res-a"), "b-b": _make_dummy_booking("b-b", "res-b")}
+
+    for topic in (WhyTopic.POWER, WhyTopic.INCIDENT, WhyTopic.OVERVIEW):
+        ans_a = explain_why(
+            WhyQuery(
+                subject_scope=WhySubjectScope.BOOKING, booking_id="b-a", topic=topic, at=T0 + timedelta(minutes=12)
+            ),
+            _operator(),
+            station_id=STATION_ID,
+            raw_traces=[tr],
+            bookings_override=bookings,
+        )
+        assert not any(r.code == "POST_APPLY_HARD_VIOLATION" and r.subject == "b-a" for r in ans_a.reasons)
+        assert any(r.code == "STATION_POST_APPLY_HARD_VIOLATION" and r.subject == "station" for r in ans_a.reasons)
+        if topic in (WhyTopic.INCIDENT, WhyTopic.OVERVIEW):
+            assert any(r.code == "BOOKING_UNDER_SAFETY_HOLD" and r.subject == "b-a" for r in ans_a.reasons)
+
+
+def test_g2_f05b_resident_multi_vehicle_violation_falls_back_to_station_level_without_leaking():
+    tr = _trace_with_t12_violation(vehicle_ids=["b-a", "b-b"])
+    bookings = {"b-a": _make_dummy_booking("b-a", "res-a"), "b-b": _make_dummy_booking("b-b", "res-b")}
+
+    ans_res = explain_why(
+        WhyQuery(
+            subject_scope=WhySubjectScope.OWN_BOOKING,
+            booking_id="b-a",
+            topic=WhyTopic.INCIDENT,
+            at=T0 + timedelta(minutes=12),
+        ),
+        _resident("res-a"),
+        station_id=STATION_ID,
+        raw_traces=[tr],
+        bookings_override=bookings,
+    )
+    assert any(r.code == "STATION_POST_APPLY_HARD_VIOLATION" and r.subject == "station" for r in ans_res.reasons)
+    assert "b-b" not in ans_res.model_dump_json()
+
+    tr_own = _trace_with_t12_violation(vehicle_ids=["b-a"])
+    ans_own = explain_why(
+        WhyQuery(
+            subject_scope=WhySubjectScope.OWN_BOOKING,
+            booking_id="b-a",
+            topic=WhyTopic.INCIDENT,
+            at=T0 + timedelta(minutes=12),
+        ),
+        _resident("res-a"),
+        station_id=STATION_ID,
+        raw_traces=[tr_own],
+        bookings_override=bookings,
+    )
+    viol_own = next(r for r in ans_own.reasons if r.code == "POST_APPLY_HARD_VIOLATION")
+    assert viol_own.subject == "b-a"
+    paths = [ref.split("#", 1)[1] for ref in viol_own.evidence_refs]
+    assert "/applied/hard_violation_details/0/vehicle_ids/0" in paths
+    assert "b-b" not in ans_own.model_dump_json()

@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.models.charging import Booking, BookingStatus, ChargeMode, ChargeRequest, ConsentScope
-from src.models.simulation import Scenario, ScheduledIncident
+from src.models.simulation import Scenario, ScenarioPurpose, ScheduledIncident
 from src.models.station import StationConfig
 from src.services import catalog, simulation_service
 from src.services.charging_service import vehicle_power_cap
@@ -70,10 +70,19 @@ class DemoReplaySpec(BaseModel):
         return self
 
 
-@lru_cache(maxsize=1)
-def _profile() -> tuple[str, DemoVehicleSpec]:
+@lru_cache(maxsize=4)
+def _profile_for(config_dir: Path) -> tuple[str, DemoVehicleSpec, dict[str, str]]:
     data = catalog.read_demo_replay_config()
-    return catalog.station_profile_id(data["station_profile"]), DemoVehicleSpec.model_validate(data["hero"])
+    descriptions = {str(k): str(v) for k, v in (data.get("scenario_descriptions") or {}).items()}
+    return (
+        catalog.station_profile_id(data["station_profile"]),
+        DemoVehicleSpec.model_validate(data["hero"]),
+        descriptions,
+    )
+
+
+def _profile() -> tuple[str, DemoVehicleSpec, dict[str, str]]:
+    return _profile_for(catalog.CONFIG_DIR)
 
 
 def demo_station_config() -> StationConfig:
@@ -81,13 +90,15 @@ def demo_station_config() -> StationConfig:
 
 
 def _scenario(spec: DemoReplaySpec, config: StationConfig) -> Scenario:
-    base = catalog.load_scenario(spec.scenario_id, _profile()[0])
+    base = catalog.load_scenario(spec.scenario_id, _profile()[0], ScenarioPurpose.BATTLE)
     incidents = base.incidents if spec.incidents is None else spec.incidents
     scenario = Scenario.model_validate(
         {
             **base.model_dump(),
             "seed": spec.seed,
-            "incidents": sorted(incidents, key=lambda event: (event.at_minute, event.type.value, event.connector_id or "")),
+            "incidents": sorted(
+                incidents, key=lambda event: (event.at_minute, event.type.value, event.connector_id or "")
+            ),
         }
     )
     catalog.validate_scenario(scenario, config)
@@ -155,11 +166,12 @@ def run_demo_battle(
     *,
     source_kind: Literal["replay", "recomputed_replay"],
 ) -> dict:
-    config = demo_station_config()
+    profile_id, default_hero, descriptions = _profile()
+    config = catalog.load_station_config(profile_id)
     tariff = catalog.load_tariff()
     scenario = _scenario(spec, config)
     start = datetime.combine(simulation_service.SIM_DATE, scenario.start_time, tzinfo=ZoneInfo(config.timezone))
-    hero = spec.hero_override or _profile()[1]
+    hero = spec.hero_override or default_hero
     extras = [_booking(hero, HERO_ID, start, config)]
     for minute in sorted(spec.urgent_minutes):
         urgent = DemoVehicleSpec(
@@ -188,6 +200,7 @@ def run_demo_battle(
             hero_booking_id=HERO_ID,
             hero_name=hero.display_name,
             hero_source_id=hero.source_booking_id,
+            scenario_description=descriptions.get(scenario.scenario_id),
         )
         simulation_service.run_scenario(
             scenario,
@@ -196,6 +209,9 @@ def run_demo_battle(
             trace_observer=observer,
             station_config=config,
             workload=workload,
+            station_profile_id=profile_id,
+            scenario_purpose=ScenarioPurpose.BATTLE,
+            tariff=tariff,
         )
         if observer.bundle is None:
             raise RuntimeError("Runner chưa hoàn tất dữ liệu replay")

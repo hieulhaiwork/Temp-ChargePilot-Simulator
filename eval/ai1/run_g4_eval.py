@@ -36,6 +36,8 @@ from time import perf_counter
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -78,6 +80,7 @@ from src.models.negotiation import (  # noqa: E402
     StationDelta,
 )
 from src.models.simulation import Incident, IncidentType  # noqa: E402
+from src.models.station import StationConfig  # noqa: E402
 from src.models.what_if import ReviseVehicle  # noqa: E402
 from src.services import catalog, charging_service, control_loop, decision_trace, repository, runtime  # noqa: E402
 from src.services.catalog import get_vehicle, load_negotiation_config  # noqa: E402
@@ -102,11 +105,13 @@ from src.services.copilot.snapshot import canonical_sha256, capture_atomic_snaps
 from src.services.copilot.why import explain_why  # noqa: E402
 from src.services.energy import estimate_energy  # noqa: E402
 from src.services.errors import DomainError  # noqa: E402
+from src.services.experiment import canonical_sha256 as experiment_sha256  # noqa: E402
 from src.services.runtime import DispatchSinks, RuntimeStore, StationRuntime, make_scheduler, make_station, visit_of  # noqa: E402
 
 VN = ZoneInfo("Asia/Ho_Chi_Minh")
 BLIND_HOLDOUT_PATH = ROOT / "eval" / "datasets" / "negotiation_nl_blind_holdout.jsonl"
 REGRESSION_DATASET_PATH = ROOT / "eval" / "datasets" / "negotiation_nl_holdout.jsonl"
+HISTORICAL_4PORT_FIXTURE = ROOT / "tests" / "fixtures" / "stations" / "hybrid_4port.yaml"
 FROZEN_BLIND_HOLDOUT_SHA256 = "ee252ceb0a783609a7ea9d22e8733d04896ff55a6e9bc999de3945a5184b6c47"
 
 ArmName = Literal["B0", "B1", "B1+", "B2"]
@@ -458,13 +463,17 @@ def _temp_db_context(db_path: Path):
         get_settings.cache_clear()
 
 
+def _load_historical_4port_station_config() -> StationConfig:
+    return StationConfig.model_validate(yaml.safe_load(HISTORICAL_4PORT_FIXTURE.read_text(encoding="utf-8")))
+
+
 def _build_db_runtime(
     strategy: StrategyName,
     *,
     start: datetime,
     persist_traces: bool = False,
 ) -> StationRuntime:
-    config = catalog.load_station_config()
+    config = _load_historical_4port_station_config()
     tariff = catalog.load_tariff()
     station = make_station(config, start.astimezone(VN))
     scheduler = make_scheduler(strategy, lambda: station)
@@ -534,7 +543,7 @@ def _seed_booking(rt: StationRuntime, spec: VehicleSpec) -> Booking:
         zone=spec.zone,
     )
     veh = get_vehicle(spec.vehicle_model)
-    energy = estimate_energy(veh, req.soc_now, req.soc_target)
+    energy = estimate_energy(veh, req.soc_now, req.soc_target, config=rt.config)
     cap = 60.0 if spec.zone == "DC" else 11.0
     b = Booking(
         booking_id=spec.booking_id,
@@ -1773,6 +1782,10 @@ def _collect_provenance() -> dict:
         "pydantic": pydantic.__version__,
         "auto_trigger_enabled": load_negotiation_config().auto_trigger_enabled,
         "negotiation_config": load_negotiation_config().model_dump(mode="json"),
+        "station_id": _load_historical_4port_station_config().station_id,
+        "station_fixture": "tests/fixtures/stations/hybrid_4port.yaml",
+        "station_config_sha256": experiment_sha256(_load_historical_4port_station_config().model_dump(mode="json")),
+        "topology": "hybrid_4port_historical_fixture",
         "database_backend": "sqlite_ephemeral_migrated_alembic_0005",
     }
 

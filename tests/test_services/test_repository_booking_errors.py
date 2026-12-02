@@ -42,3 +42,30 @@ def test_second_active_booking_for_same_resident_is_booking_conflict(clean_db):
     with pytest.raises(DomainError) as exc:
         repository.save_booking(second)
     assert exc.value.code == ErrorCode.BOOKING_CONFLICT
+
+
+def _fake_integrity(orig):
+    return IntegrityError("INSERT ...", {}, orig)
+
+
+class _PgError(Exception):
+    def __init__(self, sqlstate: str, message: str = "") -> None:
+        super().__init__(message)
+        self.sqlstate = sqlstate
+
+
+def test_unique_violation_detected_by_sqlstate_not_message_text():
+    assert repository.is_unique_violation(_fake_integrity(_PgError("23505", "anything at all")))
+
+
+def test_foreign_key_violation_is_not_unique_even_if_message_mentions_unique():
+    assert not repository.is_unique_violation(_fake_integrity(_PgError("23503", "violates unique-looking constraint")))
+
+
+def test_sqlite_unique_violation_is_detected_when_no_sqlstate():
+    import sqlite3
+
+    assert repository.is_unique_violation(
+        _fake_integrity(sqlite3.IntegrityError("UNIQUE constraint failed: bookings.x"))
+    )
+    assert not repository.is_unique_violation(_fake_integrity(sqlite3.IntegrityError("FOREIGN KEY constraint failed")))

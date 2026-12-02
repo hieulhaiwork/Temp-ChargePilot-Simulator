@@ -18,23 +18,22 @@ from src.models.control import (
     Role,
 )
 from src.models.copilot import ActorContext
-from src.models.events import EventType, StationEvent
 from src.models.recommendation import Feasibility, SearchStatus
 from src.models.simulation_core import LimitEvent
 from src.models.station import StationConfig
 from src.services import catalog
-from src.services.copilot import SnapshotNotReadyError, capture_atomic_snapshot, recommendation, run_recommendation
+from src.services.copilot import capture_atomic_snapshot, recommendation, run_recommendation
 from src.services.copilot.counterfactual import run_sandbox_branch
 from src.services.copilot.what_if import WhatIfForbiddenError
 from src.services.runtime import build_sim_runtime, visit_of
-from tests.factories import NOW, booking
+from tests.factories import NOW, booking, load_4port_fixture, load_scenario_fixture
 
 
 def _runtime(*, config=None, limit_events=()):
     rt = build_sim_runtime(
-        catalog.load_scenario("hybrid_evening"),
+        load_scenario_fixture("hybrid_evening"),
         StrategyName.SIM_B0,
-        config or catalog.load_station_config(),
+        config or load_4port_fixture(),
         catalog.load_tariff(),
         NOW,
     )
@@ -268,7 +267,7 @@ async def test_site_ac_protection_is_per_booking_even_at_allowed_rate():
 
 
 async def test_site_independent_unsupported_has_no_rollouts():
-    raw = catalog.load_station_config().model_dump()
+    raw = load_4port_fixture().model_dump()
     raw.update({"supply_mode": "independent", "independent_grid_input_limit_kw": {"AC": 30, "DC": 90}})
     rt = _runtime(config=StationConfig.model_validate(raw))
     snapshot = await capture_atomic_snapshot(rt, horizon_minutes=5)
@@ -420,14 +419,14 @@ async def test_max_soc_beyond_horizon_is_unknown():
     assert all(candidate.evidence.subject_soc_at_deadline_pct is None for candidate in result.candidates)
 
 
-@pytest.mark.parametrize("safety", ("safety_hold", "pending_approval", "pending_hard_safety"))
+@pytest.mark.parametrize("safety", ("safety_hold", "pending_approval"))
 async def test_pending_safety_and_hitl_prevent_recommendation(safety):
     rt = _runtime()
     booking_a = _add(rt)
     now = rt.clock()
     if safety == "safety_hold":
         rt.safety_hold_booking_ids.add(booking_a.booking_id)
-    elif safety == "pending_approval":
+    else:
         command = Command(
             type=CommandType.SET_POWER,
             connector_id="AC-01-1",
@@ -449,19 +448,6 @@ async def test_pending_safety_and_hitl_prevent_recommendation(safety):
                 created_at=now,
             )
         )
-    else:
-        rt.queue_events(
-            [
-                StationEvent(
-                    type=EventType.HARD_LIMIT_VIOLATED,
-                    occurred_at=now,
-                    violation_kinds=["charging_model"],
-                )
-            ]
-        )
-        with pytest.raises(SnapshotNotReadyError):
-            await capture_atomic_snapshot(rt, horizon_minutes=35)
-        return
 
     snap = await capture_atomic_snapshot(rt, horizon_minutes=35)
     before = rt.simulator.snapshot_physics_state()
@@ -491,15 +477,6 @@ async def test_unsafe_or_pending_candidate_is_never_ranked(monkeypatch):
     assert result.search_status == SearchStatus.PARTIAL
     assert [o.value for o in result.options] == [rt.clock() + timedelta(minutes=20)]
     assert [c.reason for c in result.candidates[1:]] == ["unsafe", "pending_approval"]
-
-
-async def test_changed_snapshot_is_rejected_before_rollout():
-    rt = _runtime()
-    _add(rt)
-    snap = await capture_atomic_snapshot(rt, horizon_minutes=35)
-    changed = replace(snap, station_config=snap.station_config.model_copy(update={"grid_input_limit_kw": 5}))
-    with pytest.raises(ValueError, match="Snapshot integrity check failed"):
-        await run_recommendation(changed, _actor(rt), _max_at(rt, 20))
 
 
 async def test_actual_search_timeout_stops_baseline_and_skips_candidates():

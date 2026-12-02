@@ -279,3 +279,78 @@ def test_password_verification_holds_scrypt_semaphore(monkeypatch):
     finally:
         for _ in range(3):
             semaphore.release()
+
+
+async def test_patch_notification_without_explicit_read_true_is_rejected(client, as_role, clean_db):
+    from datetime import UTC, datetime
+
+    from src.models.api import Notification, NotificationKind, Role
+    from src.models.identity import UserRecord
+    from src.services import repository
+
+    repository.upsert_user(
+        UserRecord(
+            user_id="res-1",
+            email="res-1@example.test",
+            role=Role.RESIDENT,
+            display_name="res-1",
+            created_at=datetime.now(UTC),
+        )
+    )
+    as_role(Role.RESIDENT, user_id="res-1")
+    repository.add_notification(
+        "res-1",
+        Notification(
+            notification_id="n-body",
+            kind=NotificationKind.INFO,
+            title="T",
+            body="B",
+            created_at=datetime.now(UTC),
+            read=False,
+        ),
+    )
+    res = await client.patch("/api/v1/resident/notifications/n-body", json={})
+    assert res.status_code == 422
+
+
+async def test_chat_session_id_longer_than_128_is_rejected(client, as_role):
+    from src.models.control import Role
+
+    as_role(Role.RESIDENT, user_id="res-1")
+    res = await client.post("/api/v1/chat", json={"message": "xin chào", "session_id": "s" * 129})
+    assert res.status_code == 422
+
+
+def test_hitl_fallback_message_does_not_expose_internal_tool_name():
+    from types import SimpleNamespace
+
+    from src.api.routes import _to_chat_response
+
+    payload = {"question": "Phê duyệt hành động này?", "tool": "send_email", "args": {}}
+    result = {"__interrupt__": [SimpleNamespace(value=payload)]}
+    response = _to_chat_response(result, "s1")
+    assert response.response == "[CẦN PHÊ DUYỆT] Phê duyệt hành động này?"
+    assert "send_email" not in response.response
+
+
+async def test_decision_log_before_beyond_int64_is_rejected_not_500(client, as_role, clean_db):
+    from src.models.control import Role
+
+    as_role(Role.OPERATOR, user_id="op-1")
+    res = await client.get("/api/v1/operator/decision-log", params={"before": 10**30})
+    assert res.status_code == 422
+
+
+def test_decision_page_reports_has_more_and_next_cursor_from_extra_row():
+    from src.models.control import DecisionLogEntry
+    from src.services.station_service import build_decision_page
+
+    rows = [DecisionLogEntry.model_construct(seq=s) for s in (5, 4, 3)]
+    page = build_decision_page(rows, limit=2)
+    assert [e.seq for e in page.items] == [5, 4]
+    assert page.has_more is True
+    assert page.next_cursor == 4
+
+    last = build_decision_page(rows[:2], limit=2)
+    assert last.has_more is False
+    assert last.next_cursor is None

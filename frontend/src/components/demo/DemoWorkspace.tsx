@@ -657,7 +657,10 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
       side: pickedTarget.side,
       kind: "charger" as const,
       title: `Trụ sạc ${pickedTarget.id}`,
-      subtitle: `${snap.policyId} · Profile ${snap.profileId}`,
+      subtitle:
+        snap.stationId && snap.stationId !== snap.profileId
+          ? `${snap.policyId} · Profile ${snap.profileId} (${snap.stationId})`
+          : `${snap.policyId} · Profile ${snap.profileId}`,
       details: bays.map(
         (b) => `${b.connectorId}: ${b.status} (${b.powerKw}/${b.maxPowerKw} kW) · Xe: ${b.occupiedBookingId ?? "Trống"}`,
       ),
@@ -801,7 +804,13 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
                   {activeSnap ? activeSnap.sourceLabel : effectiveSourceMode === "live" ? "Đang xác thực và đồng bộ LIVE…" : loadingInitial ? "Đang nạp…" : "Chưa có dữ liệu"}
                 </span>
                 <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10.5px] text-slate-200">
-                  {activeSnap ? `${activeSnap.profileId} · ${activeSnap.bays.length} cổng` : effectiveSourceMode === "live" ? "Trạm LIVE" : "S9 · 9 cổng"}
+                  {activeSnap
+                    ? activeSnap.stationId && activeSnap.stationId !== activeSnap.profileId
+                      ? `${activeSnap.profileId} (${activeSnap.stationId}) · ${activeSnap.bays.length} cổng`
+                      : `${activeSnap.profileId} · ${activeSnap.bays.length} cổng`
+                    : effectiveSourceMode === "live"
+                      ? "Trạm LIVE"
+                      : "S9 · 9 cổng"}
                 </span>
                 {effectiveSourceMode === "replay" && bundle && !bundle.right.tariff.verified && (
                   <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200">

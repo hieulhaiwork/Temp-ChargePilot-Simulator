@@ -10,7 +10,7 @@ from src.models.charging import StrategyName
 from src.services import catalog, simulation_service
 from src.services.hybrid_planner import SIMULATOR_STRATEGIES
 from src.services.runtime import make_scheduler, make_station
-from tests.factories import NOW
+from tests.factories import NOW, load_4port_fixture, load_scenario_fixture
 
 pytest.importorskip("ev2gym")
 
@@ -50,8 +50,12 @@ def test_removed_lp_strategies_are_rejected_by_runtime(name, monkeypatch):
 
 @pytest.fixture(scope="module")
 def power_drop_runs():
-    scenario = catalog.load_scenario("hybrid_power_drop")
-    return {s: simulation_service.run_scenario(scenario, s) for s in (StrategyName.SIM_B0, StrategyName.SIM_M3A)}
+    station = load_4port_fixture()
+    scenario = load_scenario_fixture("hybrid_power_drop")
+    return {
+        s: simulation_service.run_scenario(scenario, s, station_config=station)
+        for s in (StrategyName.SIM_B0, StrategyName.SIM_M3A)
+    }
 
 
 def test_power_limit_is_never_exceeded_even_when_supply_drops(power_drop_runs):
@@ -70,3 +74,14 @@ def test_replan_p95_under_two_seconds(power_drop_runs):
     p95 = power_drop_runs[StrategyName.SIM_M3A].kpis.replan_p95_seconds
     assert p95 is not None
     assert p95 <= 2.0
+
+
+def test_s9_power_drop_never_exceeds_limit_and_replans_fast():
+    scenario = catalog.load_scenario("hybrid_power_drop")
+    config = catalog.load_station_config()
+    cap = sum(config.zone_budgets_kw.values())
+    for strategy in (StrategyName.SIM_B0, StrategyName.SIM_M3A):
+        run = simulation_service.run_scenario(scenario, strategy, strict_incidents=True)
+        assert run.kpis.power_limit_violations == 0
+        assert run.kpis.peak_load_kw <= cap + 1e-6
+        assert run.kpis.replan_p95_seconds is not None and run.kpis.replan_p95_seconds <= 2.0

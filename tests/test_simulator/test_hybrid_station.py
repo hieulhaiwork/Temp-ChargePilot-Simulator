@@ -18,16 +18,15 @@ from src.models.events import EventType  # noqa: E402
 from src.models.simulation import Incident, IncidentType  # noqa: E402
 from src.models.simulation_core import Scenario  # noqa: E402
 from src.models.station_protocols import VehicleVisit  # noqa: E402
-from src.services import catalog  # noqa: E402
 from src.simulator.hybrid import HybridSimulator  # noqa: E402
 from src.simulator.hybrid_station import HybridStation  # noqa: E402
-from tests.factories import NOW  # noqa: E402
+from tests.factories import NOW, load_4port_fixture  # noqa: E402
 
 MVP1 = Path(__file__).resolve().parents[2] / "src" / "simulator" / "scenario" / "mvp1.json"
 
 
 def _station(config=None, start=NOW) -> HybridStation:
-    return HybridStation(config or catalog.load_station_config(), start=start)
+    return HybridStation(config or load_4port_fixture(), start=start)
 
 
 def _cmd(ctype, connector_id, booking_id=None, power=None) -> Command:
@@ -223,7 +222,7 @@ def test_replay_mvp1_matches_hybrid_simulator():
     tz = ZoneInfo("Asia/Ho_Chi_Minh")
     start = datetime(2026, 11, 18, 0, 0, tzinfo=tz) + timedelta(minutes=scenario.start)
     # mvp1 không khai physical_zone_cap_kw ⇒ trần vùng = ngân sách 22/78 như simulator.
-    config = catalog.load_station_config().model_copy(update={"physical_zone_cap_kw": None})
+    config = load_4port_fixture().model_copy(update={"physical_zone_cap_kw": None})
     live = _station(config, start)
     for v in scenario.vehicles:
         live.upsert_vehicle(

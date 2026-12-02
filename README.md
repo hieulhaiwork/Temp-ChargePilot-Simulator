@@ -140,6 +140,17 @@ Tài khoản demo được seed từ `SEED_USERS_JSON` trong `.env` (xem `.env.e
 Kiểm tra: `make check` (ruff + format + pytest + docs) · `make check-all` (+ OpenAPI, eval Agent offline) ·
 `make web-check` (lint, typecheck, test, build của web) · `make benchmark`.
 
+## Cấu hình trạm, kịch bản và policy
+
+Chi tiết hướng dẫn đầy đủ tại [`config/README.md`](config/README.md):
+
+- **Trạm sản phẩm mặc định (`hybrid_9port`):** khai báo tại [`config/stations/hybrid_9port.yaml`](config/stations/hybrid_9port.yaml) (3 cổng AC 11 kW + 6 cổng DC 60 kW, lưới 260 kW, `station_id: CP-S9-DEMO`). Chọn qua biến môi trường `STATION_PROFILE` (mặc định `hybrid_9port`).
+- **Fixture 4 cổng lịch sử (`hybrid_4port`):** chỉ tồn tại trong `tests/fixtures/stations/hybrid_4port.yaml` và `tests/fixtures/scenarios/` cho hồi quy lịch sử và bằng chứng cũ, **không** nằm trong product catalog.
+- **Metadata Replay chuyển tiếp:** [`config/demo/s9.yaml`](config/demo/s9.yaml) chỉ giữ thông tin hero/trình chiếu cho Replay, không phải station profile vật lý độc lập.
+- **Thêm trạm mới bằng YAML:** tạo file `config/stations/<profile_id>.yaml` (không cần sửa code Python), kiểm tra bằng `STATION_PROFILE=<profile_id>`.
+- **Thêm kịch bản mới:** đặt theo `<station_profile>` và `<purpose>` tại `config/scenarios/<profile_id>/battle/<scenario_id>.yaml` hoặc `config/scenarios/<profile_id>/interactive/<scenario_id>.yaml`. Kịch bản `interactive` đã được catalog và kiểm tra hợp lệ ở G1 nhưng **chưa đưa vào live runtime cho đến G3**.
+- **Chọn policy từ registry:** đặt `LIVE_STRATEGY=<policy_id>` hoặc cấu hình `planning.policy_id` / `planning.version` / `planning.parameters` trong profile YAML; mọi policy đã đăng ký ở `src/optimizer/registry.py` tự hiển thị qua `/api/v1/simulation/policies`.
+
 ## Project Structure
 
 ```
@@ -156,7 +167,7 @@ Kiểm tra: `make check` (ruff + format + pytest + docs) · `make check-all` (+ 
 │   ├── forecast/        # F6 dự báo giờ rút cổng (hoãn)
 │   ├── config.py        # Settings
 │   └── main.py          # App entry point
-├── config/              # station.yaml, vehicles.yaml, tariff.yaml, scenarios/ — tham số mô phỏng
+├── config/              # stations/ (mặc định hybrid_9port.yaml), scenarios/<profile>/{battle,interactive}/, demo/s9.yaml (Replay chuyển tiếp), vehicles.yaml, tariff.yaml
 ├── prompts/             # prompt ngoài code
 ├── migrations/          # Alembic
 ├── frontend/            # Next.js

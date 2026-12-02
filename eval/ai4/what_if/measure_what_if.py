@@ -13,13 +13,14 @@ from src.models.control import Role
 from src.models.copilot import ActorContext
 from src.services import catalog
 from src.services.copilot import capture_atomic_snapshot, run_what_if
+from src.services.experiment import canonical_sha256
 from src.services.runtime import build_sim_runtime, visit_of
-from tests.factories import NOW, booking
+from tests.factories import NOW, booking, load_4port_fixture, load_scenario_fixture
 
 
 async def run(out: Path) -> None:
-    config, tariff = catalog.load_station_config(), catalog.load_tariff()
-    rt = build_sim_runtime(catalog.load_scenario("hybrid_evening"), StrategyName.SIM_B0, config, tariff, NOW)
+    config, tariff = load_4port_fixture(), catalog.load_tariff()
+    rt = build_sim_runtime(load_scenario_fixture("hybrid_evening"), StrategyName.SIM_B0, config, tariff, NOW)
     record = booking("demo-ac", now=rt.clock(), hours=0.5)
     rt.store.save_booking(record)
     rt.simulator.upsert_vehicle(visit_of(record, rt.clock()))
@@ -57,7 +58,18 @@ async def run(out: Path) -> None:
         print(
             f"{label}: 3/3 repeated signatures, median={statistics.median(samples):.3f} ms, max={max(samples):.3f} ms"
         )
-    out.write_text(json.dumps({"fixture": "B0 synthetic AC, 25 simulated minutes", "operations": output}, indent=2))
+    out.write_text(
+        json.dumps(
+            {
+                "fixture": "B0 synthetic AC, 25 simulated minutes",
+                "station_id": config.station_id,
+                "station_fixture": "tests/fixtures/stations/hybrid_4port.yaml",
+                "station_config_sha256": canonical_sha256(config.model_dump(mode="json")),
+                "operations": output,
+            },
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

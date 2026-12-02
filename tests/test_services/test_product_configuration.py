@@ -61,7 +61,7 @@ def test_shipped_station_matches_g0_normalized_snapshots(monkeypatch):
     root = catalog.CONFIG_DIR.parent
     snapshot_file = root / "docs" / "handoff" / "g0-station-snapshots.json"
     snapshots = json.loads(snapshot_file.read_text(encoding="utf-8"))["stations"]
-    expected_s9 = snapshots["s9_demo"]["after"]["sha256"]
+    expected_s9 = snapshots["s9"]["after"]["sha256"]
     expected_4port = snapshots["canonical"]["after"]["sha256"]
     monkeypatch.setattr(get_settings(), "station_profile", S9)
     assert catalog.list_station_profiles() == [S9]
@@ -106,7 +106,7 @@ def test_product_catalog_rejects_links_to_fixtures(product_config):
         ("dc_model", "Unknown dc_charging_model"),
         ("policy", "không có trong registry"),
         ("version", "không khớp version"),
-        ("parameters", "bad_parameter"),
+        ("parameters", r"Station profile 'invalid'.*policy 'M2b'.*bad_parameter"),
     ],
 )
 def test_invalid_station_configs(product_config, change, message):
@@ -168,7 +168,9 @@ async def test_new_profile_discovers_and_starts_with_own_api_and_runtime(product
     assert runtime.fork_runtime(simulated, []).config.default_charging_efficiency == 0.98
     simulated.config.connectors.pop()
     simulated.config.zone_budgets_kw["AC"] = 1.0
-    assert len(second.config.connectors) == len(other.connectors) == len(catalog.load_station_config(S9).connectors) == 9
+    assert (
+        len(second.config.connectors) == len(other.connectors) == len(catalog.load_station_config(S9).connectors) == 9
+    )
     assert second.config.zone_budgets_kw["AC"] == 33.0
     assert len(primary.config.connectors) == 7
     monkeypatch.setattr(get_settings(), "station_profile", S9)
@@ -216,7 +218,9 @@ def test_incompatible_scenario_fails_catalog_validation(product_config, changes,
         catalog.load_scenario("hybrid_evening", EXTRA)
 
 
-async def test_primary_policy_registry_extensible_with_versions_and_precedence(product_config, monkeypatch, client, as_role):
+async def test_primary_policy_registry_extensible_with_versions_and_precedence(
+    product_config, monkeypatch, client, as_role
+):
     policy = replace(registry.policy_spec("M2b"), id="test-new-policy", version="test-v2")
     before = {key: registry.policy_spec(key) for key in registry.FROZEN_POLICY_IDS}
     registry.register_policy(policy)
@@ -234,7 +238,60 @@ async def test_primary_policy_registry_extensible_with_versions_and_precedence(p
         configured = _additional_station(product_config, planning={"policy_id": "M3b", "version": "1"})
         assert configured["planning"]["policy_id"] == runtime.live_policy(catalog.load_station_config(EXTRA))[0]
         assert runtime.live_policy(catalog.load_station_config(EXTRA), policy.id) == (policy.id, {})
-        assert runtime.build_sim_runtime(scenario, "B0", config, catalog.load_tariff(), start).scheduler.policy_id == "B0"
+        assert (
+            runtime.build_sim_runtime(scenario, "B0", config, catalog.load_tariff(), start).scheduler.policy_id == "B0"
+        )
         assert {key: registry.policy_spec(key) for key in before} == before
     finally:
         registry.unregister_policy(policy.id)
+
+
+def test_planning_validation_is_pure_data_and_checks_parameter_values(product_config, monkeypatch):
+    monkeypatch.setattr(runtime, "make_station", lambda *a, **k: pytest.fail("make_station không được chạy khi load"))
+    _additional_station(
+        product_config,
+        planning={"policy_id": "M2b", "version": "1", "parameters": {"optimizer_dc": {"horizon_minutes": 30}}},
+    )
+    loaded = catalog.load_station_config(EXTRA)
+    assert loaded.planning is not None and loaded.planning.parameters["optimizer_dc"]["horizon_minutes"] == 30
+
+    invalid_raw = _raw_station()
+    invalid_raw["station_id"] = "CP-ADDITIONAL-BAD"
+    invalid_raw["timezone"] = "UTC"
+    invalid_raw["planning"] = {
+        "policy_id": "M2b",
+        "version": "1",
+        "parameters": {"optimizer_dc": {"horizon_minutes": -5}},
+    }
+    _write_yaml(product_config / "stations" / "extra_invalid.yaml", invalid_raw)
+    with pytest.raises(ValueError, match=r"Station profile 'extra_invalid'.*policy 'M2b'.*horizon_minutes"):
+        catalog.load_station_config("extra_invalid")
+
+
+def test_explicit_simulation_context_isolates_provenance_and_rejects_mismatch(product_config, monkeypatch):
+    _additional_station(product_config)
+    monkeypatch.setattr(get_settings(), "station_profile", EXTRA)
+    primary = runtime.get_runtime()
+    assert primary.station_profile_id == EXTRA
+
+    s9_scenario = catalog.load_scenario("hybrid_evening", S9, ScenarioPurpose.BATTLE).model_copy(
+        update={"duration_hours": 2, "n_vehicles": 3}
+    )
+    result = simulation_service.run_scenario(
+        s9_scenario,
+        "B0",
+        station_profile_id=S9,
+        scenario_purpose=ScenarioPurpose.BATTLE,
+    )
+    assert result.inputs is not None
+    assert result.inputs.station_id == STATION
+    assert result.inputs.station_profile_id == S9
+    assert result.inputs.scenario_purpose == ScenarioPurpose.BATTLE
+
+    extra_cfg = catalog.load_station_config(EXTRA)
+    with pytest.raises(ValueError, match="không khớp với station_profile_id"):
+        simulation_service.run_scenario(s9_scenario, "B0", station_config=extra_cfg, station_profile_id=S9)
+
+    bad_scenario = s9_scenario.model_copy(update={"power_limit_kw": extra_cfg.grid_input_limit_kw + 10})
+    with pytest.raises(ValueError, match="giới hạn nguồn"):
+        simulation_service.run_scenario(bad_scenario, "B0", station_profile_id=EXTRA)

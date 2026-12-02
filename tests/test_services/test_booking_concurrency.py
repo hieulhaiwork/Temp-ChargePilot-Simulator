@@ -94,10 +94,15 @@ async def test_same_idempotency_key_concurrently_returns_the_same_booking(live, 
 
 
 async def test_two_residents_racing_for_the_last_port_do_not_overbook(live, monkeypatch):
-    """AC-01-1 bị xe ở lại 10 h giữ; còn MỘT cổng AC. Hai xe cần ~45' sạc trước hạn 1 h: một mình thì kịp, cả hai thì
-    xe sau phải chờ cổng tới khi xe trước rời (giờ rời khai báo, F14) ⇒ không kịp."""
-    stay = await charging_service.book(_request(hours=10), "res-c")
-    assert stay.connector_id is not None
+    """Giữ n_ac - 1 cổng AC bằng xe ở lại 10 h; còn đúng MỘT cổng AC cho res-a và res-b tranh nhau."""
+    n_ac = sum(c.zone == "AC" for c in live.config.connectors)
+    for idx in range(n_ac - 1):
+        uid = f"res-stay-{idx}"
+        repository.upsert_user(
+            UserRecord(user_id=uid, email=f"{uid}@example.invalid", role=Role.RESIDENT, display_name=uid, created_at=T0)
+        )
+        stay = await charging_service.book(_request(hours=10), uid)
+        assert stay.connector_id is not None
     urgent = _request(hours=1, soc_now=70, soc_target=80)
     assert charging_service.quote(urgent, "res-a").feasible  # mỗi xe một mình: khả thi
     calls = _barrier(monkeypatch, live)

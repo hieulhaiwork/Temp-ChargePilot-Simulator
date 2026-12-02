@@ -532,6 +532,7 @@ def build_sim_runtime(
     engine: str | None = None,
     *,
     parameters: dict | None = None,
+    station_profile_id: str | None = None,
 ) -> StationRuntime:
     """Runtime cho MỘT lần chạy benchmark: simulator mới, đồng hồ mô phỏng, store + sinks vào bộ nhớ.
 
@@ -545,7 +546,13 @@ def build_sim_runtime(
     simulator.reset(scenario)
     params = policy_parameters(config, strategy) if parameters is None else dict(parameters)
     scheduler = make_scheduler(strategy, lambda: simulator, parameters=params or None)
-    return _memory_runtime(simulator, scheduler, config, tariff.model_copy(deep=True))
+    return _memory_runtime(
+        simulator,
+        scheduler,
+        config,
+        tariff.model_copy(deep=True),
+        station_profile_id=station_profile_id,
+    )
 
 
 def fork_runtime(rt: StationRuntime, bookings: list[Booking]) -> StationRuntime:
@@ -600,6 +607,7 @@ def _memory_runtime(
     *,
     bookings: list[Booking] = (),
     approvals: list[Approval] = (),
+    station_profile_id: str | None = None,
 ) -> StationRuntime:
     store_bookings: dict[str, Booking] = {b.booking_id: b for b in bookings}
     store_approvals: dict[str, Approval] = {a.approval_id: a for a in approvals}
@@ -637,6 +645,7 @@ def _memory_runtime(
         ),
         store=store,
         live=False,
+        station_profile_id=station_profile_id,
     )
     rt_ref.append(rt)
     return rt

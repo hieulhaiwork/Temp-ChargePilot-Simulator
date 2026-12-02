@@ -84,10 +84,11 @@ def _visit(bid="b1", hours=10, kwh=20, zone="AC", arrival=NOW, cap=11) -> Vehicl
 
 
 def test_adapter_contract_reset_gives_idle_connectors():
+    cfg = catalog.load_station_config()
     st = _station().reset(catalog.load_scenario("hybrid_evening"))
-    assert {c.connector_id for c in st.connectors} == {"AC-01-1", "AC-02-1", "DC-01-1", "DC-01-2"}
+    assert {c.connector_id for c in st.connectors} == {c.connector_id for c in cfg.connectors}
     assert all(c.status == "idle" and c.power_kw == 0 for c in st.connectors)
-    assert st.available_power_kw == 106 and st.schedule_version == 0
+    assert st.available_power_kw == cfg.grid_input_limit_kw and st.schedule_version == 0
 
 
 def test_adapter_contract_energy_is_conserved():
