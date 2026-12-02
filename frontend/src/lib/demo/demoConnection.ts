@@ -24,7 +24,7 @@ export async function verifyDemoBackend(signal?: AbortSignal) {
     cache: "no-store", credentials: "omit", redirect: "error", signal,
   });
   const data = response.ok ? await response.json().catch(() => null) : null;
-  if (data?.protocol !== "chargepilot-demo-v1" || data?.live_profile !== "CANONICAL") {
+  if (data?.protocol !== "chargepilot-demo-v1" || typeof data?.live_profile !== "string" || !data.live_profile) {
     throw new Error("Máy chủ chưa xác nhận chế độ demo biệt lập.");
   }
   return connection;

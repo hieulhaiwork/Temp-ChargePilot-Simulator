@@ -106,7 +106,7 @@ def chat_booking_receipt(request: ChargeRequest, resident_id: str, thread_id: st
 
 def _hypothetical(rt: StationRuntime, request: ChargeRequest, resident_id: str, booking_id: str) -> Booking:
     vehicle = _vehicle(request.vehicle_model)
-    energy = estimate_energy(vehicle, request.soc_now, request.soc_target)
+    energy = estimate_energy(vehicle, request.soc_now, request.soc_target, config=rt.config)
     return Booking(
         booking_id=booking_id,
         resident_id=resident_id,

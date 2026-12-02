@@ -11,10 +11,11 @@ from pydantic import ValidationError
 
 from src.models.station import ChargerZone, SupplyMode, Tariff, TariffPeriod
 from src.services import catalog
+from tests.factories import load_4port_fixture
 
 
 def test_station_config_matches_mvp1_fixture():
-    cfg = catalog.load_station_config()
+    cfg = load_4port_fixture()
     assert [(c.connector_id, c.cabinet_id, c.zone, c.max_power_kw) for c in cfg.connectors] == [
         ("AC-01-1", "AC-01", ChargerZone.AC, 11.0),
         ("AC-02-1", "AC-02", ChargerZone.AC, 11.0),
@@ -133,11 +134,6 @@ def test_unknown_scenario_raises_specific_error():
         catalog.load_scenario("khong_co")
 
 
-def test_catalog_only_accepts_bare_scenario_ids(tmp_path, monkeypatch):
-    nested = tmp_path / "nested"
-    nested.mkdir()
-    (nested / "scenario.yaml").touch()
-    monkeypatch.setattr(catalog, "SCENARIO_DIR", tmp_path)
-
+def test_catalog_only_accepts_bare_scenario_ids():
     with pytest.raises(catalog.UnknownScenarioError):
         catalog.load_scenario("nested/scenario")

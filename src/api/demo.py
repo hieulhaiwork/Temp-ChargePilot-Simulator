@@ -14,7 +14,8 @@ from src.api.deps import OperatorUser
 from src.config import get_settings
 from src.models.api import ErrorResponse, LoginRequest, TokenResponse
 from src.models.simulation import Incident, ScheduledIncident
-from src.services import catalog, simulation_service
+from src.services import simulation_service
+from src.services.runtime import primary_station_config, primary_station_profile_id
 from src.services.demo_scenario import DemoReplaySpec, DemoVehicleSpec, run_demo_battle, trace_revision
 from src.services.simulation_service import InvalidIncidentError
 
@@ -176,14 +177,14 @@ def require_demo_backend() -> None:
 
 class DemoCapability(BaseModel):
     protocol: Literal["chargepilot-demo-v1"] = "chargepilot-demo-v1"
-    live_profile: Literal["CANONICAL"] = "CANONICAL"
+    live_profile: str
 
 
 @router.get("/capability", response_model=DemoCapability)
 def capability(response: Response) -> DemoCapability:
     require_demo_backend()
     response.headers["Cache-Control"] = "no-store"
-    return DemoCapability()
+    return DemoCapability(live_profile=primary_station_profile_id())
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -198,7 +199,7 @@ async def demo_incident(body: Incident, user: OperatorUser) -> dict[str, str]:
     require_demo_backend()
     if (
         body.new_power_limit_kw is not None
-        and body.new_power_limit_kw > catalog.load_station_config().grid_input_limit_kw
+        and body.new_power_limit_kw > primary_station_config().grid_input_limit_kw
     ):
         raise HTTPException(422, "Giới hạn nguồn vượt cấu hình trạm LIVE demo")
     await simulation_service.inject_incident(body)

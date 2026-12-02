@@ -39,14 +39,13 @@ def test_removed_lp_strategies_fail_loudly(name):
 
 
 @pytest.mark.parametrize("name", REMOVED)
-def test_removed_lp_strategies_are_rejected_by_settings(name, monkeypatch):
-    from pydantic import ValidationError
+def test_removed_lp_strategies_are_rejected_by_runtime(name, monkeypatch):
+    from src.config import get_settings
+    from src.services.runtime import live_policy
 
-    from src.config import Settings
-
-    monkeypatch.setenv("LIVE_STRATEGY", name)
-    with pytest.raises(ValidationError):
-        Settings()
+    monkeypatch.setattr(get_settings(), "live_strategy", name)
+    with pytest.raises(ValueError, match="không có trong registry"):
+        live_policy(catalog.load_station_config())
 
 
 @pytest.fixture(scope="module")

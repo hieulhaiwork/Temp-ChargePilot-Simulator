@@ -1,0 +1,12 @@
+station_profile: hybrid_9port
+purpose: interactive
+scenario_id: typical_day
+name: Ngày điển hình · S9
+description: Tải tổng hợp 16 xe, mô phỏng 24 giờ từ 12:00.
+start_time: '12:00:00'
+duration_hours: 24
+n_vehicles: 16
+power_limit_kw: 260.0
+session_source: synthetic
+seed: 42
+incidents: []

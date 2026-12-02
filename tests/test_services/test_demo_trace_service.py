@@ -85,15 +85,13 @@ def test_collector_preserves_runner_cost_events_and_workload(scenario_id):
     assert left["experimentFingerprint"] != right["experimentFingerprint"]
 
 
-def test_s9_battle_isolates_canonical_config_and_enforces_power_drop_and_hero_continuity(clean_db):
-    canonical = catalog.load_station_config()
-    assert len(canonical.connectors) == 4
-    assert canonical.grid_input_limit_kw == 106.0
-
+def test_s9_battle_isolates_primary_runtime_and_enforces_power_drop_and_hero_continuity(clean_db):
+    primary = catalog.load_station_config()
     s9 = demo_station_config()
     assert len(s9.connectors) == 9
     assert s9.grid_input_limit_kw == 260.0
     assert s9.power_conversion_efficiency == 0.95
+    assert s9 == primary and s9 is not primary
 
     rt = runtime.get_runtime()
     before_live_bookings = len(rt.store.active_bookings())
@@ -126,7 +124,8 @@ def test_s9_battle_isolates_canonical_config_and_enforces_power_drop_and_hero_co
 
     assert len(rt.store.active_bookings()) == before_live_bookings
     assert len(repository.list_bookings()) == before_db_bookings
-    assert catalog.load_station_config().grid_input_limit_kw == 106.0
+    assert rt.config == primary
+    assert rt.simulator.available_power_kw == 260.0
 
     assert battle["scenarioId"] == "hybrid_power_drop"
     assert battle["revision"] == 2

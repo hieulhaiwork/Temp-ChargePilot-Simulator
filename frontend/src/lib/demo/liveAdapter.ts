@@ -12,7 +12,6 @@ import type {
   SceneBayId,
   VehicleModelCode,
   VehiclePhysicalState,
-  Zone,
 } from "@/lib/demo/contract";
 import { verifyDemoBackend } from "@/lib/demo/demoConnection";
 import { clearDemoRoleIfCurrent, getDemoApiClient, getDemoRoleSession } from "@/lib/demo/demoSessionStore";
@@ -21,16 +20,10 @@ import { ReconnectingSocket, type SocketLike, type SocketStatus } from "@/lib/ws
 import type { WsMessage } from "@/lib/ws/types";
 
 type StationOverview = components["schemas"]["StationOverview"];
+type StationConfig = components["schemas"]["StationConfig"];
 type Booking = components["schemas"]["Booking"];
 type StationEvent = components["schemas"]["StationEvent"];
 type IncidentPayload = components["schemas"]["Incident"];
-
-const CONNECTOR_TOPOLOGY: Record<string, { cabinetId: string; sceneBayId: SceneBayId; zone: Zone }> = {
-  "AC-01-1": { cabinetId: "AC-01", sceneBayId: "AC-01", zone: "AC" },
-  "AC-02-1": { cabinetId: "AC-02", sceneBayId: "AC-02", zone: "AC" },
-  "DC-01-1": { cabinetId: "DC-01", sceneBayId: "DC-01-A", zone: "DC" },
-  "DC-01-2": { cabinetId: "DC-01", sceneBayId: "DC-01-B", zone: "DC" },
-};
 
 const PAINTS = [0x526b83, 0xbc694c, 0x739c66, 0xe4d5af, 0x4d7180, 0xd4d9de];
 
@@ -54,27 +47,29 @@ export function mapLiveOverviewToSnapshot(
   opts: {
     socketStatus: SocketStatus;
     policyId?: string;
-    timezone?: string;
+    config: StationConfig;
   },
 ): { snapshot: DemoWorldSnapshot; layout: SceneLayout } {
   const bookingsById = new Map(bookings.map((b) => [b.booking_id, b]));
   const atRiskSet = new Set(overview.at_risk_booking_ids ?? []);
-  const timezone = opts.timezone ?? "Asia/Ho_Chi_Minh";
-  if (overview.state.connectors.length !== Object.keys(CONNECTOR_TOPOLOGY).length ||
-    !Number.isFinite(Date.parse(overview.state.timestamp))) throw new Error("Snapshot LIVE không thuộc trạm canonical 4 cổng.");
+  const { config } = opts;
+  const topology = new Map(config.connectors.map((spec) => [spec.connector_id, spec]));
+  if (overview.state.connectors.length !== topology.size || !Number.isFinite(Date.parse(overview.state.timestamp))) {
+    throw new Error("Snapshot LIVE không khớp cấu hình trạm.");
+  }
 
   const bays: DemoBayState[] = overview.state.connectors.map((conn) => {
-    const meta = CONNECTOR_TOPOLOGY[conn.connector_id];
-    if (!meta) {
+    const spec = topology.get(conn.connector_id);
+    if (!spec?.bay_id || !spec.cabinet_id || spec.max_power_kw !== conn.max_power_kw) {
       throw new Error(`Đầu nối live chưa có ánh xạ 3D: ${conn.connector_id}`);
     }
     const status: ConnectorStatus =
       conn.status === "throttled" && conn.power_kw === 0 ? "paused" : (conn.status as ConnectorStatus);
     return {
       connectorId: conn.connector_id,
-      cabinetId: meta.cabinetId,
-      sceneBayId: meta.sceneBayId,
-      zone: meta.zone,
+      cabinetId: spec.cabinet_id,
+      sceneBayId: spec.bay_id as SceneBayId,
+      zone: spec.zone ?? "AC",
       maxPowerKw: conn.max_power_kw,
       status,
       occupiedBookingId: conn.booking_id ?? null,
@@ -144,15 +139,16 @@ export function mapLiveOverviewToSnapshot(
   const snapshot: DemoWorldSnapshot = {
     sourceKind: "live",
     sourceLabel: label,
-    profileId: "CANONICAL",
+    profileId: config.station_id,
     scenarioId: "live_station",
     policyId: opts.policyId ?? "LIVE",
-    timezone,
+    timezone: config.timezone ?? "Asia/Ho_Chi_Minh",
     minuteIndex: overview.state.schedule_version,
     stationNowIso: overview.state.timestamp,
     gridInputKw,
     gridOutputKw,
     gridInputLimitKw,
+    stationGridInputLimitKw: config.grid_input_limit_kw ?? config.power_limit_kw,
     bays,
     queueBookingIds: [...(overview.state.queue ?? [])],
     vehicles,
@@ -174,6 +170,7 @@ export interface LiveAdapterCallbacks {
 export class DemoLiveAdapter {
   private socket: ReconnectingSocket | null = null;
   private overview: StationOverview | null = null;
+  private config: StationConfig | null = null;
   private bookings: Booking[] = [];
   private events: StationEvent[] = [];
   private prevSnapshot: DemoWorldSnapshot | null = null;
@@ -300,12 +297,14 @@ export class DemoLiveAdapter {
     const signal = this.abort.signal;
     const client = getDemoApiClient("operator");
     try {
-      const [station, bookingList, eventList] = await Promise.all([
+      const [station, bookingList, eventList, config] = await Promise.all([
         unwrap(client.GET("/api/v1/operator/station", { signal })),
         unwrap(client.GET("/api/v1/operator/bookings", { signal })),
         unwrap(client.GET("/api/v1/operator/events", { params: { query: { limit: 20 } }, signal })),
+        this.config ?? unwrap(client.GET("/api/v1/station/config", { signal })),
       ]);
       if (!this.isCurrent() || sequence !== this.restSequence) return;
+      this.config = config;
       const events = new Map([...eventList, ...this.events].map((event) => [event.event_id, event]));
       const mergedEvents = [...events.values()].sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at)).slice(0, 20);
       const candidate = this.overview && this.isStaleOverview(station) ? this.overview : station;
@@ -328,9 +327,11 @@ export class DemoLiveAdapter {
     status: SocketStatus,
   ): { ok: true } | { ok: false; error: string } {
     if (!this.isCurrent()) return { ok: false, error: "Phiên LIVE đã thay đổi." };
+    if (!this.config) return { ok: false, error: "Chưa nhận cấu hình trạm LIVE." };
     try {
       const { snapshot, layout } = mapLiveOverviewToSnapshot(candidate, bookings, events, {
         socketStatus: status,
+        config: this.config,
       });
       const enriched = enrichFrameWithFacts(this.prevSnapshot, snapshot);
       this.overview = candidate;

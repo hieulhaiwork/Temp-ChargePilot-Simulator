@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { s9IdleConnectors, s9StationConfig } from "./s9-station-fixture";
 import { resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 
@@ -57,7 +58,7 @@ function stubStaticTraceFetch(extraHandler?: (url: string, init?: RequestInit) =
     if (url.endsWith("/demo/traces/hybrid_power_drop.battle.json.gz")) {
       return new Response(new Uint8Array(powerDropBytes), { status: 200 });
     }
-    if (url.endsWith("/api/v1/demo/capability")) return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "CANONICAL" });
+    if (url.endsWith("/api/v1/demo/capability")) return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
     if (extraHandler) return extraHandler(url, init);
     return new Response(JSON.stringify({ detail: "Not mocked" }), { status: 500 });
   });
@@ -219,10 +220,10 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
         displayName: "Operator F1",
       });
 
-      const canonicalStation = {
-        power_limit_kw: 106,
+      const s9Station = {
+        power_limit_kw: 260,
         grid_input_kw: 10.5,
-        grid_input_limit_kw: 106,
+        grid_input_limit_kw: 260,
         at_risk_booking_ids: [],
         state: {
           timestamp: "2026-11-23T20:00:00+07:00",
@@ -233,6 +234,7 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
             { connector_id: "AC-02-1", zone: "AC", status: "idle", max_power_kw: 11, booking_id: null, power_kw: 0 },
             { connector_id: "DC-01-1", zone: "DC", status: "idle", max_power_kw: 60, booking_id: null, power_kw: 0 },
             { connector_id: "DC-01-2", zone: "DC", status: "idle", max_power_kw: 60, booking_id: null, power_kw: 0 },
+            ...s9IdleConnectors(["AC-01-1", "AC-02-1", "DC-01-1", "DC-01-2"]),
           ],
           sessions: [{ booking_id: "BK-1", connector_id: "AC-01-1", delivered_grid_kwh: 1, target_energy_kwh: 10, status: "charging" }],
         },
@@ -268,7 +270,8 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
       vi.stubGlobal(
         "fetch",
         stubStaticTraceFetch((url) => {
-          if (url.includes("/api/v1/operator/station")) return Response.json(canonicalStation);
+          if (url.endsWith("/station/config")) return Response.json(s9StationConfig);
+          if (url.includes("/api/v1/operator/station")) return Response.json(s9Station);
           if (url.includes("/api/v1/operator/bookings")) return Response.json([]);
           if (url.includes("/api/v1/operator/events")) return Response.json([]);
           if (url.includes("/api/v1/demo/incidents")) {
@@ -289,12 +292,12 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
       expect(sockets).toHaveLength(1);
 
       const btnDrop40 = () => screen.getByRole("button", { name: /Giảm lưới 40 kW/i }) as HTMLButtonElement;
-      const btnRestore106 = () => screen.getByRole("button", { name: /Khôi phục 106 kW/i }) as HTMLButtonElement;
-      const btnFaultDc = () => screen.getByRole("button", { name: /Lỗi DC-01-2/i }) as HTMLButtonElement;
-      const btnRestoreDc = () => screen.getByRole("button", { name: /Khôi phục DC-01-2/i }) as HTMLButtonElement;
+      const btnRestore = () => screen.getByRole("button", { name: /Khôi phục (nguồn|260 kW)/i }) as HTMLButtonElement;
+      const btnFaultDc = () => screen.getByRole("button", { name: /Lỗi (cổng DC|DC-01-2)/i }) as HTMLButtonElement;
+      const btnRestoreDc = () => screen.getByRole("button", { name: /Khôi phục (cổng DC|DC-01-2)/i }) as HTMLButtonElement;
 
       // All 4 buttons disabled while REST-only (delayed WS auth), clicking triggers 0 POSTs
-      for (const btn of [btnDrop40(), btnRestore106(), btnFaultDc(), btnRestoreDc()]) {
+      for (const btn of [btnDrop40(), btnRestore(), btnFaultDc(), btnRestoreDc()]) {
         expect(btn.disabled).toBe(true);
         fireEvent.click(btn);
       }
@@ -306,8 +309,8 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
         data: JSON.stringify({
           type: "station_snapshot",
           payload: {
-            ...canonicalStation,
-            state: { ...canonicalStation.state, timestamp: "not-a-timestamp", schedule_version: 2 },
+            ...s9Station,
+            state: { ...s9Station.state, timestamp: "not-a-timestamp", schedule_version: 2 },
           },
         }),
       });
@@ -320,8 +323,8 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
         data: JSON.stringify({
           type: "station_snapshot",
           payload: {
-            ...canonicalStation,
-            state: { ...canonicalStation.state, timestamp: "2026-11-23T20:01:00+07:00", schedule_version: 2 },
+            ...s9Station,
+            state: { ...s9Station.state, timestamp: "2026-11-23T20:01:00+07:00", schedule_version: 2 },
           },
         }),
       });
@@ -335,21 +338,21 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
         data: JSON.stringify({
           type: "station_snapshot",
           payload: {
-            ...canonicalStation,
+            ...s9Station,
             grid_input_limit_kw: 50,
-            state: { ...canonicalStation.state, timestamp: "2026-11-23T20:01:00+07:00", schedule_version: 1 },
+            state: { ...s9Station.state, timestamp: "2026-11-23T20:01:00+07:00", schedule_version: 1 },
           },
         }),
       });
       await waitFor(() => {
-        for (const btn of [btnDrop40(), btnRestore106(), btnFaultDc(), btnRestoreDc()]) {
+        for (const btn of [btnDrop40(), btnRestore(), btnFaultDc(), btnRestoreDc()]) {
           expect(btn.disabled).toBe(true);
         }
       });
       expect(screen.getByText(/LIVE · Đang kết nối lại WS/)).toBeTruthy();
-      expect(screen.getByText(/\/ 106 kW/)).toBeTruthy();
+      expect(screen.getByText(/\/ 260 kW/)).toBeTruthy();
       expect(screen.queryByText(/\/ 50 kW/)).toBeNull();
-      for (const btn of [btnDrop40(), btnRestore106(), btnFaultDc(), btnRestoreDc()]) {
+      for (const btn of [btnDrop40(), btnRestore(), btnFaultDc(), btnRestoreDc()]) {
         fireEvent.click(btn);
       }
       expect(incidentPosts).toBe(1);
@@ -359,13 +362,13 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
         data: JSON.stringify({
           type: "station_snapshot",
           payload: {
-            ...canonicalStation,
-            state: { ...canonicalStation.state, timestamp: "2026-11-23T20:01:30+07:00", schedule_version: 3 },
+            ...s9Station,
+            state: { ...s9Station.state, timestamp: "2026-11-23T20:01:30+07:00", schedule_version: 3 },
           },
         }),
       });
       await waitFor(() => {
-        for (const btn of [btnDrop40(), btnRestore106(), btnFaultDc(), btnRestoreDc()]) {
+        for (const btn of [btnDrop40(), btnRestore(), btnFaultDc(), btnRestoreDc()]) {
           expect(btn.disabled).toBe(false);
         }
       });
@@ -384,8 +387,8 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
         data: JSON.stringify({
           type: "station_snapshot",
           payload: {
-            ...canonicalStation,
-            state: { ...canonicalStation.state, timestamp: "2026-11-23T20:02:00+07:00", schedule_version: 3 },
+            ...s9Station,
+            state: { ...s9Station.state, timestamp: "2026-11-23T20:02:00+07:00", schedule_version: 3 },
           },
         }),
       });

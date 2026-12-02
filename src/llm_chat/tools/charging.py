@@ -181,7 +181,9 @@ def get_tariff_info(time_hhmm: str | None = None) -> str:
     from datetime import time as dt_time
 
     tariff = catalog.load_tariff()
-    station = catalog.load_station_config()
+    from src.services.runtime import primary_station_config
+
+    station = primary_station_config()
     ac_kw = max((c.max_power_kw for c in station.connectors if c.zone.value == "AC"), default=0.0)
     dc_kw = max((c.max_power_kw for c in station.connectors if c.zone.value == "DC"), default=0.0)
     periods_out = [

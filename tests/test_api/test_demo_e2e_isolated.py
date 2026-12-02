@@ -272,7 +272,7 @@ def test_e2e_operator_live_ws_and_incident_broadcast(clean_db, monkeypatch):
                     ws.receive_text()
             assert closed.value.code == 4403
 
-            # Resident forbidden & >106 kW capped on /api/v1/demo/incidents
+            # Resident forbidden and requests above the S9 grid limit are rejected.
             assert (
                 tc.post(
                     "/api/v1/demo/incidents",
@@ -285,7 +285,7 @@ def test_e2e_operator_live_ws_and_incident_broadcast(clean_db, monkeypatch):
                 tc.post(
                     "/api/v1/demo/incidents",
                     headers={"Authorization": f"Bearer {op_token}"},
-                    json={"type": "power_limit_change", "new_power_limit_kw": 260.0},
+                    json={"type": "power_limit_change", "new_power_limit_kw": 261.0},
                 ).status_code
                 == 422
             )
@@ -295,7 +295,7 @@ def test_e2e_operator_live_ws_and_incident_broadcast(clean_db, monkeypatch):
                 ws.send_text(json.dumps({"type": "auth", "token": op_token}))
                 snapshot_msg = json.loads(ws.receive_text())
                 assert snapshot_msg["type"] == "station_snapshot"
-                assert len(snapshot_msg["payload"]["state"]["connectors"]) == 4
+                assert len(snapshot_msg["payload"]["state"]["connectors"]) == 9
 
                 inc_resp = tc.post(
                     "/api/v1/demo/incidents",

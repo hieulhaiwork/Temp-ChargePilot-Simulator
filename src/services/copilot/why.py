@@ -37,7 +37,7 @@ from src.models.copilot import (
     WhyTopic,
 )
 from src.models.physical_constraints import TOL
-from src.services import catalog, repository
+from src.services import repository
 from src.services.copilot.evidence import (
     EvidenceCollector,
     authorize_why_query,
@@ -147,7 +147,9 @@ def explain_why(
     bookings_override: Mapping[str, Booking] | None = None,
 ) -> WhyAnswer:
     """Deterministic, read-only WHY Engine entry point."""
-    resolved_station_id = station_id or catalog.load_station_config().station_id
+    from src.services.runtime import primary_station_config
+
+    resolved_station_id = station_id or primary_station_config().station_id
 
     if bookings_override is not None:
         get_booking = bookings_override.get

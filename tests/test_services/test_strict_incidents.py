@@ -11,7 +11,7 @@ from src.models.charging import StrategyName
 from src.models.control import Role
 from src.models.simulation import Scenario
 from src.services import catalog, simulation_service
-from tests.factories import SCENARIO_FIXTURE_DIR, load_scenario_fixture
+from tests.factories import load_4port_fixture, load_scenario_fixture
 
 LEGACY_NOTE = " Bỏ qua sự cố không khớp topology: connector_fault@420' (A05), connector_restored@660' (A05)."
 
@@ -27,7 +27,9 @@ def test_strict_mode_fails_fast_on_a_missing_connector(monkeypatch):
         simulation_service, "build_sim_runtime", lambda *a, **k: started.append(1) or pytest.fail("không được chạy")
     )
     with pytest.raises(simulation_service.InvalidIncidentError, match="A05") as caught:
-        simulation_service.run_scenario(scenario, StrategyName.SIM_B0, strict_incidents=True)
+        simulation_service.run_scenario(
+            scenario, StrategyName.SIM_B0, strict_incidents=True, station_config=load_4port_fixture()
+        )
     assert caught.value.code == "not_found"
     assert "connector_fault@420' (A05)" in caught.value.detail
     assert not started  # fail-fast: không mô phỏng phút nào
@@ -35,7 +37,9 @@ def test_strict_mode_fails_fast_on_a_missing_connector(monkeypatch):
 
 def test_default_mode_keeps_skip_and_note_and_counts_incidents():
     result = simulation_service.run_scenario(
-        _short(load_scenario_fixture("connector_failure"), 12), StrategyName.SIM_B0
+        _short(load_scenario_fixture("connector_failure"), 12),
+        StrategyName.SIM_B0,
+        station_config=load_4port_fixture(),
     )
     assert result.notes.endswith(LEGACY_NOTE)  # đúng định dạng note cũ (baseline so notes từng ký tự)
     counts = result.incidents
@@ -71,8 +75,11 @@ def test_incident_that_fails_while_injecting_is_an_error_in_strict_mode(monkeypa
 def test_benchmark_cli_exits_3_in_strict_mode(capsys, monkeypatch):
     from eval import run_benchmark
 
-    monkeypatch.setattr(catalog, "SCENARIO_DIR", SCENARIO_FIXTURE_DIR)
-    code = run_benchmark.main(["--scenarios", "connector_failure", "--strategies", "B0", "--strict-incidents"])
+    def refuse_incident(*args, **kwargs):
+        raise simulation_service.InvalidIncidentError("A05")
+
+    monkeypatch.setattr(simulation_service, "run_benchmark", refuse_incident)
+    code = run_benchmark.main(["--scenarios", "hybrid_power_drop", "--strategies", "B0", "--strict-incidents"])
     assert code == 3
     assert "A05" in capsys.readouterr().err
 
@@ -84,10 +91,9 @@ def test_benchmark_cli_rejects_unknown_policy(capsys):
     assert "khong-co" in capsys.readouterr().err
 
 
-async def test_run_endpoint_strict_incidents(client, as_role, monkeypatch):
-    monkeypatch.setattr(catalog, "SCENARIO_DIR", SCENARIO_FIXTURE_DIR)
+async def test_run_endpoint_rejects_historical_incident_scenario(client, as_role):
     as_role(Role.OPERATOR)
     body = {"scenario_id": "connector_failure", "strategy": "B0", "n_vehicles": 2, "strict_incidents": True}
     response = await client.post("/api/v1/simulation/runs", json=body)
     assert response.status_code == 404
-    assert response.json()["code"] == "not_found" and "A05" in response.json()["detail"]
+    assert response.json()["code"] == "not_found" and "connector_failure" in response.json()["detail"]

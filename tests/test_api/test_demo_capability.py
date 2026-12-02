@@ -28,7 +28,7 @@ async def test_demo_capability_and_incident_are_disabled_on_regular_or_productio
                     "/api/v1/demo/login", json={"email": "op@example.invalid", "password": "not-a-secret"}
                 )
             ).status_code == 404
-            assert station.state().available_power_kw == 106
+            assert station.state().available_power_kw == 260
     finally:
         get_settings.cache_clear()
 
@@ -38,14 +38,14 @@ async def test_only_operator_on_enabled_backend_can_mutate_demo_live_station(cli
     resident = _create_user_headers("res-inc", "res-inc@example.invalid", Role.RESIDENT)
     operator = _create_user_headers("op-inc", "op-inc@example.invalid", Role.OPERATOR)
     capability = await client.get("/api/v1/demo/capability")
-    assert capability.json() == {"protocol": "chargepilot-demo-v1", "live_profile": "CANONICAL"}
+    assert capability.json() == {"protocol": "chargepilot-demo-v1", "live_profile": "hybrid_9port"}
     assert capability.headers["Cache-Control"] == "no-store"
     body = {"type": "power_limit_change", "new_power_limit_kw": 40}
     assert (await client.post("/api/v1/demo/incidents", json=body)).status_code == 401
     assert (await client.post("/api/v1/demo/incidents", headers=resident, json=body)).status_code == 403
     assert (
-        await client.post("/api/v1/demo/incidents", headers=operator, json={**body, "new_power_limit_kw": 260})
+        await client.post("/api/v1/demo/incidents", headers=operator, json={**body, "new_power_limit_kw": 261})
     ).status_code == 422
-    assert runtime.get_runtime().simulator.state().available_power_kw == 106
+    assert runtime.get_runtime().simulator.state().available_power_kw == 260
     assert (await client.post("/api/v1/demo/incidents", headers=operator, json=body)).status_code == 202
     assert runtime.get_runtime().simulator.state().available_power_kw == 40

@@ -49,24 +49,27 @@ def reset() -> None:
     _now_override = None
 
 
-def _plan(request: ChargeRequest, grid_kwh: float) -> tuple[str, float, datetime, datetime]:
+def _plan(request: ChargeRequest, grid_kwh: float, station=None) -> tuple[str, float, datetime, datetime]:
     """(connector_id, công suất kW, giờ bắt đầu, giờ xong) — hỗ trợ cả AC và DC (ADR-010)."""
-    station = catalog.load_station_config()
+    from src.services.runtime import primary_station_config
+
+    station = station if station is not None else primary_station_config()
     tz = ZoneInfo(station.timezone)
     base_now = _now_override.astimezone(tz) if _now_override is not None else datetime.now(tz)
     start = request.arrival_time or base_now
-    if request.zone == "DC":
-        power_kw = 60.0
-        return "DC-01-1", power_kw, start, start + timedelta(hours=grid_kwh / power_kw)
-    connector = station.connectors[0]
-    power_kw = min(connector.max_power_kw, catalog.get_vehicle(request.vehicle_model).max_ac_power_kw)
+    vehicle = catalog.get_vehicle(request.vehicle_model)
+    power_kw = charging_service.vehicle_power_cap(station, request, vehicle)
+    connector = next(c for c in station.connectors if c.zone == request.zone and c.max_power_kw >= power_kw)
     return connector.connector_id, power_kw, start, start + timedelta(hours=grid_kwh / power_kw)
 
 
 def quote(request: ChargeRequest, resident_id: str) -> ScheduleProposal:
+    from src.services.runtime import primary_station_config
+
+    station = primary_station_config()
     vehicle = catalog.get_vehicle(request.vehicle_model)
-    energy = estimate_energy(vehicle, request.soc_now, request.soc_target)
-    connector_id, power_kw, start, end = _plan(request, energy.grid_energy_kwh)
+    energy = estimate_energy(vehicle, request.soc_now, request.soc_target, config=station)
+    connector_id, power_kw, start, end = _plan(request, energy.grid_energy_kwh, station)
     slack_minutes = (request.deadline - end).total_seconds() / 60
     reasons = [f"Sạc đều {power_kw:g} kW tại đầu nối {connector_id} (giả lập — chưa có bộ tối ưu T2.2)"]
 

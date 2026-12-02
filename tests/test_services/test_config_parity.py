@@ -129,16 +129,15 @@ def test_resolved_experiment_is_explicit_and_stable():
     assert len({exp.fingerprint, default.fingerprint, other.fingerprint, dc.fingerprint}) == 4
 
 
-def test_benchmark_report_and_manifest_carry_the_experiment(monkeypatch):
+def test_benchmark_report_and_manifest_carry_the_experiment():
     import json
 
     from eval import run_benchmark
     from src.services import simulation_service
 
     config = _config()
-    monkeypatch.setattr(simulation_service.catalog, "load_station_config", lambda: config)
     scenario = _scenario(duration_hours=2, n_vehicles=3)
-    report = simulation_service.run_benchmark([scenario], ["B0", "M2b"], [1, 2])
+    report = simulation_service.run_benchmark([scenario], ["B0", "M2b"], [1, 2], station_config=config)
     by_policy: dict[str, set[str]] = {}
     for run in report.runs:
         assert run.experiment is not None and run.experiment.policy_id == run.policy_id

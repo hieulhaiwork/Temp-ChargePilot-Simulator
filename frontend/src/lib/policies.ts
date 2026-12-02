@@ -6,9 +6,6 @@ import type { components } from "@/lib/api/schema";
 
 export type PolicyInfo = components["schemas"]["PolicyInfo"];
 
-/** Policy mặc định của runtime live (LIVE_STRATEGY) — chọn sẵn nếu registry có. */
-export const DEFAULT_POLICY_ID = "M3a";
-
 export type PolicyOption = { id: string; label: string };
 
 /** Nhãn dropdown: `id · mô tả` (+ version nếu không phải "1", + "thử nghiệm" nếu không phải bản đóng băng). */
@@ -18,7 +15,7 @@ export function policyLabel(policy: PolicyInfo): string {
   let label = parts.join(" · ");
   if (policy.version !== "1") label += ` (v${policy.version})`;
   if (!policy.frozen) label += " — thử nghiệm";
-  if (policy.policy_id === DEFAULT_POLICY_ID) label += " (mặc định)";
+  if (policy.primary) label += " (mặc định)";
   return label;
 }
 
@@ -26,12 +23,11 @@ export function policyOptions(policies: PolicyInfo[] | undefined): PolicyOption[
   return (policies ?? []).map((p) => ({ id: p.policy_id, label: policyLabel(p) }));
 }
 
-/** Policy được chọn: lựa chọn của người dùng nếu còn hợp lệ, không thì M3a, không thì policy đầu tiên. */
+/** Dùng lựa chọn hợp lệ của người dùng, rồi đến policy được runtime đánh dấu hoặc policy đầu tiên. */
 export function selectedPolicy(policies: PolicyInfo[] | undefined, chosen: string): string {
   const ids = (policies ?? []).map((p) => p.policy_id);
   if (chosen && ids.includes(chosen)) return chosen;
-  if (ids.includes(DEFAULT_POLICY_ID)) return DEFAULT_POLICY_ID;
-  return ids[0] ?? "";
+  return policies?.find((policy) => policy.primary)?.policy_id ?? ids[0] ?? "";
 }
 
 /** Id policy của một run / lịch: `policy_id` (registry, có cả policy mới); `strategy` chỉ là enum cũ B0–M3b. */

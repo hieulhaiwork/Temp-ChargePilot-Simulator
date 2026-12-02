@@ -8,17 +8,20 @@ hỏng. Kết quả cache bằng lru_cache — đổi YAML thì khởi động l
 
 from functools import lru_cache
 from pathlib import Path
+import math
+import re
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
 from src.config import get_settings
 from src.models.charging import VehicleSpec
 from src.models.negotiation import NegotiationConfig
-from src.models.simulation import Scenario
-from src.models.station import StationConfig, Tariff
+from src.models.simulation import IncidentType, Scenario, ScenarioPurpose, SessionSource
+from src.models.station import StationConfig, SupplyMode, Tariff
 
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
-SCENARIO_DIR = CONFIG_DIR / "scenarios"
+_CONFIG_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}")
 
 
 class UnknownVehicleError(KeyError):
@@ -26,7 +29,11 @@ class UnknownVehicleError(KeyError):
 
 
 class UnknownScenarioError(KeyError):
-    """Không có file config/scenarios/<scenario_id>.yaml."""
+    """Không tìm thấy kịch bản trong catalog của trạm và mục đích yêu cầu."""
+
+
+class UnknownStationProfileError(KeyError):
+    """Không tìm thấy profile trong catalog trạm sản phẩm."""
 
 
 def _read_yaml(path: Path) -> dict:
@@ -37,13 +44,108 @@ def _read_yaml(path: Path) -> dict:
     return data
 
 
-@lru_cache(maxsize=1)
-def load_station_config() -> StationConfig:
-    return StationConfig.model_validate(_read_yaml(CONFIG_DIR / "station.yaml"))
+def _product_path(*parts: str) -> Path:
+    root = CONFIG_DIR.resolve()
+    path = root.joinpath(*parts)
+    if path.resolve() != path:
+        raise ValueError(f"Đường dẫn cấu hình sản phẩm không hợp lệ: {path.relative_to(root)}")
+    return path
+
+
+def station_profile_id(profile_id: str | None = None) -> str:
+    resolved = get_settings().station_profile if profile_id is None else profile_id
+    if not _CONFIG_ID.fullmatch(resolved):
+        raise UnknownStationProfileError(f"Station profile ID không hợp lệ: {resolved!r}")
+    return resolved
+
+
+def list_station_profiles() -> list[str]:
+    """Danh sách ID theo tên file, kiểm tra mọi profile được phát hiện."""
+    profiles = sorted(path.stem for path in _product_path("stations").glob("*.yaml"))
+    for profile in profiles:
+        load_station_config(profile)
+    return profiles
+
+
+def load_station_config(profile_id: str | None = None) -> StationConfig:
+    """Resolve profile lúc khởi tạo và cấp một bản cấu hình riêng cho caller."""
+    profile = station_profile_id(profile_id)
+    path = _product_path("stations", f"{profile}.yaml")
+    if not path.is_file():
+        raise UnknownStationProfileError(f"Không có station profile {profile!r}")
+    config = _load_station_profile(path).model_copy(deep=True)
+    if config.planning is not None:
+        _validate_station_planning(config)
+    return config
+
+
+@lru_cache(maxsize=32)
+def _load_station_profile(path: Path) -> StationConfig:
+    try:
+        config = StationConfig.model_validate(_read_yaml(path), extra="forbid")
+        _validate_station_topology(config)
+    except (ValueError, yaml.YAMLError, ZoneInfoNotFoundError) as exc:
+        raise ValueError(f"Station profile {path.stem!r}: {exc}") from exc
+    return config
+
+
+def _validate_station_topology(config: StationConfig) -> None:
+    ZoneInfo(config.timezone)
+    if not config.station_id.strip() or not config.name.strip():
+        raise ValueError("station_id và name phải có giá trị")
+
+    zones = {connector.zone for connector in config.connectors}
+    if config.supply_mode == SupplyMode.INDEPENDENT and set(config.independent_grid_input_limit_kw or {}) != zones:
+        raise ValueError("Nguồn độc lập phải khai giới hạn cho đúng các vùng có cổng")
+    limits = [config.grid_input_limit_kw, *(c.max_power_kw for c in config.connectors)]
+    limits.extend(c.output_limit_kw for c in config.cabinets)
+    for values in (config.zone_budgets_kw, config.physical_zone_cap_kw, config.independent_grid_input_limit_kw):
+        limits.extend((values or {}).values())
+    limits.extend(config.optimizer.model_dump().values())
+    limits.append(config.guard.max_state_age_seconds)
+    if not all(math.isfinite(value) for value in limits):
+        raise ValueError("Giới hạn vật lý và tham số lập lịch phải hữu hạn")
+
+    connectors = {connector.connector_id: connector for connector in config.connectors}
+    connector_bays = [connector.bay_id for connector in connectors.values() if connector.bay_id is not None]
+    if len(set(connector_bays)) != len(connector_bays):
+        raise ValueError("bay_id của các cổng không được trùng")
+    if config.layout is None:
+        return
+    bay_ids = {bay.bay_id for bay in config.layout.bays}
+    attached = [bay.connector_id for bay in config.layout.bays if bay.connector_id is not None]
+    if len(bay_ids) != len(config.layout.bays) or len(set(attached)) != len(attached):
+        raise ValueError("layout chứa bay_id hoặc connector_id bị trùng")
+    for bay in config.layout.bays:
+        if bay.connector_id is None:
+            continue
+        connector = connectors.get(bay.connector_id)
+        if connector is None or connector.zone != bay.zone or connector.bay_id not in (None, bay.bay_id):
+            raise ValueError(f"layout: ô {bay.bay_id!r} không khớp cổng {bay.connector_id!r}")
+    if not set(connector_bays).issubset({bay.bay_id for bay in config.layout.bays if bay.connector_id is not None}):
+        raise ValueError("layout thiếu ô đỗ đã gán cho cổng")
+
+
+def _validate_station_planning(config: StationConfig) -> None:
+    from datetime import datetime
+
+    from src.services.runtime import live_policy, live_scheduler, make_station
+    from src.simulator.core.algorithms import DC_MODELS
+
+    _, parameters = live_policy(config)
+    dc_model = config.planning.dc_charging_model
+    if dc_model is not None and dc_model not in DC_MODELS:
+        raise ValueError(f"Unknown dc_charging_model: {dc_model!r}")
+    if parameters:
+        live_scheduler(config, make_station(config, datetime.now(ZoneInfo(config.timezone))))
 
 
 def load_negotiation_config() -> NegotiationConfig:
     return _load_negotiation_profile(get_settings().negotiation_profile)
+
+
+def read_demo_replay_config() -> dict:
+    return _read_yaml(_product_path("demo", "s9.yaml"))
 
 
 @lru_cache(maxsize=2)
@@ -75,18 +177,60 @@ def load_tariff() -> Tariff:
     return Tariff.model_validate(_read_yaml(CONFIG_DIR / "tariff.yaml"))
 
 
-def load_scenario(scenario_id: str) -> Scenario:
-    """Nạp một kịch bản. Tên file phải trùng scenario_id."""
-    if Path(scenario_id).name != scenario_id:
-        raise UnknownScenarioError(scenario_id)
-    path = SCENARIO_DIR / f"{scenario_id}.yaml"
+def load_scenario(
+    scenario_id: str, profile_id: str | None = None, purpose: ScenarioPurpose | str = ScenarioPurpose.BATTLE
+) -> Scenario:
+    """Nạp theo (station profile, purpose, scenario ID)."""
+    profile = station_profile_id(profile_id)
+    config = load_station_config(profile)
+    return _load_scenario(scenario_id, profile, ScenarioPurpose(purpose), config)
+
+
+def _load_scenario(scenario_id: str, profile: str, purpose: ScenarioPurpose, config: StationConfig) -> Scenario:
+    if not _CONFIG_ID.fullmatch(scenario_id):
+        raise UnknownScenarioError(f"Scenario ID không hợp lệ: {scenario_id!r}")
+    path = _product_path("scenarios", profile, purpose.value, f"{scenario_id}.yaml")
     if not path.is_file():
-        raise UnknownScenarioError(scenario_id)
-    scenario = Scenario.model_validate(_read_yaml(path))
-    if scenario.scenario_id != scenario_id:
-        raise ValueError(f"{path.name}: scenario_id={scenario.scenario_id!r} không khớp tên file")
+        raise UnknownScenarioError(f"Không có kịch bản {profile}/{purpose}/{scenario_id}")
+    try:
+        data = _read_yaml(path)
+        if data.pop("station_profile", None) != profile or data.pop("purpose", None) != purpose:
+            raise ValueError("station_profile hoặc purpose không khớp thư mục")
+        scenario = Scenario.model_validate(data, extra="forbid")
+        if scenario.scenario_id != scenario_id:
+            raise ValueError(f"scenario_id={scenario.scenario_id!r} không khớp tên file")
+        validate_scenario(scenario, config)
+    except (ValueError, yaml.YAMLError) as exc:
+        raise ValueError(f"Kịch bản {profile}/{purpose}/{scenario_id}: {exc}") from exc
     return scenario
 
 
-def list_scenarios() -> list[Scenario]:
-    return [load_scenario(p.stem) for p in sorted(SCENARIO_DIR.glob("*.yaml"))]
+def list_scenarios(
+    profile_id: str | None = None, purpose: ScenarioPurpose | str = ScenarioPurpose.BATTLE
+) -> list[Scenario]:
+    profile = station_profile_id(profile_id)
+    config = load_station_config(profile)
+    purpose = ScenarioPurpose(purpose)
+    directory = _product_path("scenarios", profile, purpose.value)
+    return [_load_scenario(path.stem, profile, purpose, config) for path in sorted(directory.glob("*.yaml"))]
+
+
+def validate_scenario(scenario: Scenario, config: StationConfig) -> None:
+    """Kiểm tra kịch bản sản phẩm và các override tường minh trước khi thực thi."""
+    if not 0 < scenario.power_limit_kw <= config.grid_input_limit_kw:
+        raise ValueError("power_limit_kw phải dương và không vượt giới hạn nguồn của trạm")
+    if scenario.session_source != SessionSource.SYNTHETIC:
+        raise ValueError(f"Nguồn workload chưa hỗ trợ: {scenario.session_source}")
+    connectors = {connector.connector_id for connector in config.connectors}
+    events = set()
+    for incident in scenario.incidents:
+        power = incident.type == IncidentType.POWER_LIMIT_CHANGE
+        key = (incident.at_minute, incident.connector_id)
+        if key in events:
+            raise ValueError(f"Sự cố trùng mốc phút và mục tiêu: {key}")
+        events.add(key)
+        if power:
+            if incident.connector_id is not None or not 0 < incident.new_power_limit_kw <= config.grid_input_limit_kw:
+                raise ValueError("Sự cố nguồn có mục tiêu hoặc giới hạn nguồn không hợp lệ")
+        elif incident.connector_id not in connectors or incident.new_power_limit_kw is not None:
+            raise ValueError(f"Sự cố tham chiếu cổng không hợp lệ: {incident.connector_id!r}")

@@ -12,8 +12,7 @@ Phiên sạc tổng hợp (FR18) — generate_bookings, xác định theo seed. 
   - 65% xe AC (qua đêm, ở lại 9–13 giờ), 35% xe DC (sạc nhanh, ở lại 1–2,5 giờ), xe DC chọn trong mẫu có max_dc_kw.
   - Giờ đến ~ chuẩn quanh 19:00 (σ = 2 giờ); AC 60% đặt trước 1–3 giờ, còn lại đến trực tiếp.
   - Cư dân mô phỏng đồng ý trước cho lùi giờ bắt đầu tới sát hạn (không có người trả lời S4 trong benchmark).
-Kịch bản trong config/scenarios/ mang nhãn legacy_ac_only (ADR-012): chỉ dùng n_vehicles, seed, giờ bắt đầu,
-thời lượng, giới hạn nguồn và sự cố; topology lấy từ config/station.yaml hiện hành (ADR-010).
+Kịch bản sản phẩm nạp theo profile và mục đích. Runner cũng nhận input nghiên cứu và topology tường minh.
 
 Owner: TV1. Task: T3.4 (benchmark B0 / M2b / M3a / M3b, baseline có version — Phase 4), T3.5 (sự cố).
 """
@@ -44,7 +43,9 @@ from src.models.simulation import (
     KpiReport,
     PolicyInfo,
     ResolvedExperiment,
+    RunInputs,
     Scenario,
+    ScenarioPurpose,
     SessionOutcome,
     SimulationRunResult,
     ViolationCounts,
@@ -55,7 +56,7 @@ from src.services.admission import run_sync
 from src.services.charging_service import vehicle_power_cap
 from src.services.energy import estimate_energy
 from src.services.errors import DomainError
-from src.services.experiment import try_resolve_experiment
+from src.services.experiment import canonical_sha256, try_resolve_experiment
 from src.services.hybrid_planner import as_policy_ref, policy_key
 from src.services.runtime import StationRuntime, build_sim_runtime, get_runtime, make_station, visit_of
 
@@ -75,11 +76,12 @@ def generate_bookings(scenario: Scenario, config: StationConfig, start: datetime
     rng = random.Random(scenario.seed)
     vehicles = [v for m, v in sorted(catalog.load_vehicle_catalog().items()) if m not in DEMO_ONLY_VEHICLES]
     dc_vehicles = [v for v in vehicles if v.max_dc_kw]
+    zones = {c.zone for c in config.connectors}
     horizon = scenario.duration_hours * 60
     peak = (19 * 60 - (start.hour * 60 + start.minute)) % (24 * 60)
     bookings: list[Booking] = []
     for i in range(scenario.n_vehicles):
-        dc = bool(dc_vehicles) and rng.random() < 0.35
+        dc = "DC" in zones and bool(dc_vehicles) and ("AC" not in zones or rng.random() < 0.35)
         vehicle = rng.choice(dc_vehicles if dc else vehicles)
         dwell = rng.uniform(60, 150) if dc else rng.uniform(9 * 60, 13 * 60)
         latest = max(horizon - dwell - 1, 0)
@@ -105,7 +107,7 @@ def generate_bookings(scenario: Scenario, config: StationConfig, start: datetime
                 resident_id=f"sim-res-{i:03d}",
                 request=request,
                 status=BookingStatus.CONFIRMED,
-                energy=estimate_energy(vehicle, soc_now, soc_target),
+                energy=estimate_energy(vehicle, soc_now, soc_target, config=config),
                 max_charge_power_kw=vehicle_power_cap(config, request, vehicle),
                 consent=ConsentScope(max_start_delay_minutes=int(dwell)),
                 planned_start=arrival,
@@ -220,10 +222,16 @@ async def _run(
     trace_observer: TraceObserver | None = None,
     station_config: StationConfig | None = None,
     workload: tuple[Booking, ...] | None = None,
+    station_profile_id: str | None = None,
+    scenario_purpose: ScenarioPurpose | None = None,
+    tariff: Tariff | None = None,
 ) -> SimulationRunResult:
     started_at = datetime.now(UTC)
-    config = station_config if station_config is not None else catalog.load_station_config()
-    tariff = catalog.load_tariff()
+    if station_config is None:
+        station_profile_id = catalog.station_profile_id(station_profile_id)
+        station_config = catalog.load_station_config(station_profile_id)
+    config = station_config
+    tariff = tariff if tariff is not None else catalog.load_tariff()
     tz = ZoneInfo(config.timezone)
     start = datetime.combine(SIM_DATE, scenario.start_time, tzinfo=tz)
     if strict_incidents:
@@ -247,6 +255,14 @@ async def _run(
     by_id = {b.booking_id: b for b in bookings}
     if workload is not None and len(by_id) != len(bookings):
         raise ValueError("Workload chứa booking_id trùng lặp")
+    inputs = RunInputs(
+        station_id=config.station_id,
+        station_profile_id=station_profile_id,
+        scenario_purpose=scenario_purpose,
+        scenario_sha256=canonical_sha256(scenario.model_dump(mode="json")),
+        workload_sha256=canonical_sha256([by_id[key].model_dump(mode="json") for key in sorted(by_id)]),
+        seed=scenario.seed,
+    )
     rt: StationRuntime = build_sim_runtime(scenario, strategy, config, tariff, start)
     sim = rt.simulator
     pending = sorted(bookings, key=lambda b: (b.created_at, b.booking_id))
@@ -310,6 +326,7 @@ async def _run(
         started_at=started_at,
         finished_at=datetime.now(UTC),
         notes=notes,
+        inputs=inputs,
         incidents=IncidentCounts(
             planned=len(scenario.incidents),
             applied=applied,
@@ -347,6 +364,9 @@ def run_scenario(
     trace_observer: TraceObserver | None = None,
     station_config: StationConfig | None = None,
     workload: tuple[Booking, ...] | None = None,
+    station_profile_id: str | None = None,
+    scenario_purpose: ScenarioPurpose | None = None,
+    tariff: Tariff | None = None,
 ) -> SimulationRunResult:
     """Chạy trọn một kịch bản với một policy (StrategyName hoặc id registry), trả KPI (compute_kpis).
 
@@ -363,11 +383,14 @@ def run_scenario(
             trace_observer=trace_observer,
             station_config=station_config,
             workload=workload,
+            station_profile_id=station_profile_id,
+            scenario_purpose=scenario_purpose,
+            tariff=tariff,
         )
     )
 
 
-def list_policies() -> list[PolicyInfo]:
+def list_policies(primary_policy_id: str | None = None) -> list[PolicyInfo]:
     """Policy hợp lệ cho backend — đọc từ registry (`src/optimizer/registry.py`), cùng nguồn với runtime."""
     from src.optimizer import registry
 
@@ -384,6 +407,7 @@ def list_policies() -> list[PolicyInfo]:
                 coordinator=spec.coordinator,
                 description=spec.description,
                 frozen=spec.frozen,
+                primary=spec.id == primary_policy_id,
                 legacy_strategy=legacy if isinstance(legacy, StrategyName) else None,
             )
         )
@@ -396,6 +420,9 @@ def run_benchmark(
     seeds: list[int] | None = None,
     *,
     strict_incidents: bool = False,
+    station_config: StationConfig | None = None,
+    station_profile_id: str | None = None,
+    scenario_purpose: ScenarioPurpose | None = None,
 ) -> BenchmarkReport:
     """Mọi chiến lược chạy trên CÙNG tập kịch bản (cùng seed → cùng tập phiên, cùng biểu giá).
 
@@ -403,12 +430,30 @@ def run_benchmark(
     mỗi seed (PRD §8 "chạy nhiều ngày mô phỏng"); báo cáo ghi trung bình ± độ lệch chuẩn ở `notes`.
     `strict_incidents`: như `run_scenario` — benchmark nghiên cứu dừng ngay ở kịch bản có sự cố không hợp lệ.
     """
+    if station_config is None:
+        station_profile_id = catalog.station_profile_id(station_profile_id)
+        station_config = catalog.load_station_config(station_profile_id)
+    tariff = catalog.load_tariff()
+    timezone = ZoneInfo(station_config.timezone)
     runs: list[SimulationRunResult] = []
     for scenario in scenarios:
         for seed in seeds or [scenario.seed]:
             seeded = scenario.model_copy(update={"seed": seed})
+            start = datetime.combine(SIM_DATE, seeded.start_time, tzinfo=timezone)
+            workload = tuple(generate_bookings(seeded, station_config, start))
             for strategy in strategies:
-                runs.append(run_scenario(seeded, strategy, strict_incidents=strict_incidents))
+                runs.append(
+                    run_scenario(
+                        seeded,
+                        strategy,
+                        strict_incidents=strict_incidents,
+                        station_config=station_config,
+                        workload=workload,
+                        station_profile_id=station_profile_id,
+                        scenario_purpose=scenario_purpose,
+                        tariff=tariff,
+                    )
+                )
     notes = [
         f"Trạm: {_engine_label(None)} — kịch bản và KPI của backend; so với số MVP-2/3 R&D phải cùng fixture (ADR-018).",
         "Phiên sạc tổng hợp; tham số phân bố là [GIẢ ĐỊNH] (src/services/simulation_service.py).",
@@ -428,7 +473,10 @@ def run_benchmark(
                     )
     experiments, conflicts = run_experiments(runs)
     notes += [f"Cấu hình đã resolve KHÁC NHAU giữa các run của {pid} (fingerprint lệch)." for pid in conflicts]
-    source = benchmark_source(scenarios, strategies, seeds or sorted({s.seed for s in scenarios}))
+    source = benchmark_source(
+        station_config, scenarios, strategies, seeds or sorted({s.seed for s in scenarios}),
+        station_profile_id=station_profile_id, scenario_purpose=scenario_purpose,
+    )
     source.experiments = experiments
     return BenchmarkReport(generated_at=datetime.now(UTC), runs=runs, notes=notes, source=source)
 
@@ -480,6 +528,9 @@ def latest_benchmark() -> BenchmarkReport:
         raise DomainError(ErrorCode.NOT_FOUND, f"Chưa có baseline benchmark có version ở {_repo_path(data_file)}")
     manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
     report = BenchmarkReport.model_validate(json.loads(data_file.read_text(encoding="utf-8")))
+    experiments = manifest.get("experiments", {})
+    station_hashes = {row["station_config_sha256"] for row in experiments.values()}
+    frozen_4port = manifest["baseline_id"] == "backend-unified-core-frozen"
     source = BenchmarkSource(
         kind=BenchmarkSourceKind.VERSIONED_BASELINE,
         baseline_id=manifest["baseline_id"],
@@ -492,21 +543,32 @@ def latest_benchmark() -> BenchmarkReport:
         seeds=manifest.get("seeds", []),
         time_config=manifest.get("time_config", {}),
         libraries=manifest.get("libraries", {}),
+        station_id=manifest.get("station_id") or ("CP-01" if frozen_4port else None),
+        station_profile_id=manifest.get("station_profile_id") or ("hybrid_4port" if frozen_4port else None),
+        station_config_sha256=manifest.get("station_config_sha256")
+        or (next(iter(station_hashes)) if len(station_hashes) == 1 else None),
+        scenario_purpose=manifest.get("scenario_purpose"),
         note=manifest.get("status_note", ""),
-        experiments=manifest.get("experiments", {}),  # baseline cũ không có khoá này ⇒ rỗng
+        experiments=experiments,
     )
     head = (
         f"Nguồn: baseline {source.baseline_id} version {source.version} ({source.status or 'không rõ trạng thái'}), "
-        f"code {(source.code_commit or '?')[:7]}, seed {', '.join(map(str, source.seeds))} — {source.path}."
+        f"trạm {source.station_profile_id or source.station_id or '?'}, code {(source.code_commit or '?')[:7]}, "
+        f"seed {', '.join(map(str, source.seeds))} — {source.path}."
     )
     return report.model_copy(update={"source": source, "notes": [head, *report.notes]})
 
 
 def benchmark_source(
-    scenarios: list[Scenario], strategies: list[StrategyName | str], seeds: list[int]
+    config: StationConfig,
+    scenarios: list[Scenario],
+    strategies: list[StrategyName | str],
+    seeds: list[int],
+    *,
+    station_profile_id: str | None,
+    scenario_purpose: ScenarioPurpose | None,
 ) -> BenchmarkSource:
     """`source` cho bảng VỪA SINH (eval/run_benchmark.py): điều kiện đo để sau này chép thành baseline có version."""
-    config = catalog.load_station_config()
     station = make_station(config, datetime.combine(SIM_DATE, time(0), tzinfo=ZoneInfo(config.timezone)))
     libraries = {"python": platform.python_version(), "os": f"{platform.system()} {platform.release()}"}
     for package in ("ev2gym", "numpy", "scipy"):
@@ -516,6 +578,10 @@ def benchmark_source(
             libraries[package] = "không cài"
     return BenchmarkSource(
         kind=BenchmarkSourceKind.GENERATED,
+        station_id=config.station_id,
+        station_profile_id=station_profile_id,
+        station_config_sha256=canonical_sha256(config.model_dump(mode="json")),
+        scenario_purpose=scenario_purpose,
         scenarios=[s.scenario_id for s in scenarios],
         policies=[policy_key(s) for s in strategies],
         seeds=seeds,

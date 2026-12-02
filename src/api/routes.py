@@ -48,7 +48,7 @@ from src.models.schemas import ChatRequest, ChatResponse, PendingChatAction, Tra
 from src.services import catalog, charging_service, speech
 from src.services.errors import DomainError
 from src.services.llm import describe_provider
-from src.services.runtime import get_runtime
+from src.services.runtime import get_runtime, primary_station_config
 
 logger = logging.getLogger("chargepilot.api.chat")
 
@@ -77,7 +77,7 @@ def _config(context: ChatContext) -> dict:
 
 def _turn_context(context: ChatContext) -> dict:
     user = context.user
-    tz_name = catalog.load_station_config().timezone
+    tz_name = primary_station_config().timezone
     return {
         "now": datetime.now(ZoneInfo(tz_name)).isoformat(),
         "station_now": get_runtime().simulator.now.isoformat() if context.copilot else None,

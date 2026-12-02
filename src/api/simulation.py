@@ -7,34 +7,45 @@ from fastapi import APIRouter, HTTPException, status
 
 from src.api.deps import OperatorUser
 from src.models.api import SimulationRunRequest
-from src.models.simulation import BenchmarkReport, Incident, PolicyInfo, Scenario, SimulationRunResult
+from src.models.simulation import BenchmarkReport, Incident, PolicyInfo, Scenario, ScenarioPurpose, SimulationRunResult
 from src.services import catalog, simulation_service
+from src.services.runtime import primary_policy_id, primary_station_config, primary_station_profile_id
 
 router = APIRouter(prefix="/simulation", tags=["simulation"])
 
 
 @router.get("/scenarios", response_model=list[Scenario])
 async def scenarios(user: OperatorUser) -> list[Scenario]:
-    """Dropdown "Kịch bản" ở S8 — nạp từ config/scenarios/*.yaml (chạy thật)."""
-    return catalog.list_scenarios()
+    """Kịch bản đối chứng của profile đang dùng."""
+    return catalog.list_scenarios(primary_station_profile_id(), ScenarioPurpose.BATTLE)
 
 
 @router.post("/runs", response_model=SimulationRunResult, status_code=status.HTTP_201_CREATED)
 async def run(body: SimulationRunRequest, user: OperatorUser) -> SimulationRunResult:
     """S8 nút "▶ Chạy" — một kịch bản × một chiến lược → bảng KPI."""
+    profile = primary_station_profile_id()
+    config = primary_station_config()
     try:
-        scenario = catalog.load_scenario(body.scenario_id)
+        scenario = catalog.load_scenario(body.scenario_id, profile, ScenarioPurpose.BATTLE)
     except catalog.UnknownScenarioError:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Không có kịch bản {body.scenario_id!r}") from None
     overrides = body.model_dump(include={"n_vehicles", "power_limit_kw", "seed"}, exclude_none=True)
+    try:
+        scenario = Scenario.model_validate({**scenario.model_dump(), **overrides})
+        catalog.validate_scenario(scenario, config)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     # Mô phỏng 24 h mất vài giây (LP mỗi bước) — chạy ở thread riêng để không chặn event loop / WebSocket.
     # policy_id luôn có sau validate (client cũ gửi strategy ⇒ policy_id = strategy.value).
     return await asyncio.to_thread(
         functools.partial(
             simulation_service.run_scenario,
-            scenario.model_copy(update=overrides),
+            scenario,
             body.strategy or body.policy_id,
             strict_incidents=bool(body.strict_incidents),
+            station_config=config,
+            station_profile_id=profile,
+            scenario_purpose=ScenarioPurpose.BATTLE,
         )
     )
 
@@ -42,7 +53,7 @@ async def run(body: SimulationRunRequest, user: OperatorUser) -> SimulationRunRe
 @router.get("/policies", response_model=list[PolicyInfo])
 async def policies(user: OperatorUser) -> list[PolicyInfo]:
     """Policy hợp lệ của Planning Core — đọc từ registry (cùng nguồn với runtime / benchmark), không chép tay."""
-    return simulation_service.list_policies()
+    return simulation_service.list_policies(primary_policy_id())
 
 
 @router.post("/incidents", status_code=202)

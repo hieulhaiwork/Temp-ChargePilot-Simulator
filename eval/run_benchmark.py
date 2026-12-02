@@ -32,17 +32,15 @@ from pathlib import Path
 # Bootstrap import từ repo root khi chạy `python eval/run_benchmark.py`
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.models.charging import StrategyName  # noqa: E402
-from src.models.simulation import BenchmarkReport  # noqa: E402
+from src.models.simulation import BenchmarkReport, ScenarioPurpose  # noqa: E402
 from src.services import catalog, simulation_service  # noqa: E402
 
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
-ALL_STRATEGIES = ",".join(s.value for s in StrategyName)  # B0, M2b, M3a, M3b
 
 
 def render_markdown(report: BenchmarkReport) -> str:
     lines = [
-        "# Benchmark B0 / M2b / M3a / M3b — ChargePilot",
+        "# Benchmark policy — ChargePilot",
         "",
         f"> Sinh bởi `eval/run_benchmark.py` lúc {report.generated_at:%Y-%m-%d %H:%M %Z}. Chạy lại: `make benchmark`.",
         "",
@@ -65,16 +63,20 @@ def render_markdown(report: BenchmarkReport) -> str:
         src = report.source
         lines += [
             "",
-            f"Nguồn: `{src.kind.value}` · commit `{src.code_commit or '?'}` · seed {src.seeds} · "
+            f"Nguồn: `{src.kind.value}` · trạm `{src.station_profile_id or src.station_id}` · "
+            f"commit `{src.code_commit or '?'}` · seed {src.seeds} · "
             f"TimeConfig {src.time_config} · thư viện {src.libraries}. {src.note}",
         ]
     return "\n".join(lines) + "\n"
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Benchmark B0 / M2b / M3a / M3b trên cùng kịch bản (AC7)")
+    parser = argparse.ArgumentParser(description="Benchmark các policy đã đăng ký trên cùng kịch bản (AC7)")
+    parser.add_argument("--station-profile", help="Profile trong config/stations (mặc định: STATION_PROFILE)")
+    parser.add_argument("--scenario-purpose", choices=list(ScenarioPurpose), default=ScenarioPurpose.BATTLE)
+    parser.add_argument("--out", type=Path, default=RESULTS_DIR, help="Thư mục xuất kết quả tạm")
     parser.add_argument("--scenarios", default="", help="scenario_id, phân cách bằng dấu phẩy (mặc định: tất cả)")
-    parser.add_argument("--strategies", default=ALL_STRATEGIES, help=f"Mặc định: {ALL_STRATEGIES}")
+    parser.add_argument("--strategies", default="", help="Policy ID, phân cách bằng dấu phẩy (mặc định: cả registry)")
     parser.add_argument("--seeds", default="", help="Danh sách seed, vd 1,2,3,4,5 (mặc định: seed của từng kịch bản)")
     parser.add_argument(
         "--strict-incidents",
@@ -90,34 +92,50 @@ def main(argv: list[str] | None = None) -> int:
 
     args = _parse_args(argv)
     ids = [s for s in args.scenarios.split(",") if s]
-    scenarios = [catalog.load_scenario(i) for i in ids] if ids else catalog.list_scenarios()
-    # Id policy tra thẳng registry: B0 / M2b / M3a / M3b (StrategyName) hoặc policy đăng ký mới.
-    unknown = [s for s in args.strategies.split(",") if s and s not in registry.POLICIES]
+    policies = [s for s in args.strategies.split(",") if s] if args.strategies else list(registry.POLICIES)
+    unknown = [s for s in policies if s not in registry.POLICIES]
     if unknown:
         print(
             f"Policy không có trong registry: {', '.join(unknown)} (có: {', '.join(registry.POLICIES)})",
             file=sys.stderr,
         )
         return 2
-    strategies = [as_policy_ref(s) for s in args.strategies.split(",") if s]
-    seeds = [int(s) for s in args.seeds.split(",") if s] or None
+    strategies = [as_policy_ref(s) for s in policies]
     try:
-        report = simulation_service.run_benchmark(scenarios, strategies, seeds, strict_incidents=args.strict_incidents)
+        if not strategies:
+            raise ValueError("Cần ít nhất một policy")
+        seeds = [int(s) for s in args.seeds.split(",") if s] or None
+        profile = catalog.station_profile_id(args.station_profile)
+        purpose = ScenarioPurpose(args.scenario_purpose)
+        config = catalog.load_station_config(profile)
+        scenarios = (
+            [catalog.load_scenario(i, profile, purpose) for i in ids] if ids else catalog.list_scenarios(profile, purpose)
+        )
+        if not scenarios:
+            raise ValueError(f"Không có kịch bản {purpose} cho {profile}")
+        report = simulation_service.run_benchmark(
+            scenarios, strategies, seeds, strict_incidents=args.strict_incidents,
+            station_config=config, station_profile_id=profile, scenario_purpose=purpose,
+        )
     except NotImplementedError as exc:
         print(f"Chưa chạy được benchmark — phần còn thiếu: {exc}", file=sys.stderr)
         return 2
     except simulation_service.InvalidIncidentError as exc:
         print(f"Benchmark nghiên cứu dừng (--strict-incidents): {exc.detail}", file=sys.stderr)
         return 3
+    except (KeyError, ValueError) as exc:
+        print(f"Không chạy được benchmark: {exc}", file=sys.stderr)
+        return 2
     if report.source is not None:
         report.source.code_commit = _git_commit()
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    output = args.out
+    output.mkdir(parents=True, exist_ok=True)
     data = report.model_dump_json(indent=2)
-    (RESULTS_DIR / "benchmark.json").write_text(data, encoding="utf-8")
-    (RESULTS_DIR / "benchmark.md").write_text(render_markdown(report), encoding="utf-8")
+    (output / "benchmark.json").write_text(data, encoding="utf-8")
+    (output / "benchmark.md").write_text(render_markdown(report), encoding="utf-8")
     manifest = build_manifest(report, data, argv if argv is not None else sys.argv[1:])
-    (RESULTS_DIR / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"==> Đã ghi {RESULTS_DIR / 'benchmark.md'} (+ benchmark.json, manifest.json)")
+    (output / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"==> Đã ghi {output / 'benchmark.md'} (+ benchmark.json, manifest.json)")
     return 0
 
 
@@ -136,6 +154,10 @@ def build_manifest(report: BenchmarkReport, benchmark_json: str, argv: list[str]
         "generated_at": report.generated_at.isoformat(),
         "command": " ".join(["eval/run_benchmark.py", *argv]),
         "benchmark_sha256": hashlib.sha256(benchmark_json.encode("utf-8")).hexdigest(),
+        "station_id": src.station_id if src else None,
+        "station_profile_id": src.station_profile_id if src else None,
+        "station_config_sha256": src.station_config_sha256 if src else None,
+        "scenario_purpose": src.scenario_purpose if src else None,
         "scenarios": src.scenarios if src else [],
         "policies": src.policies if src else [],
         "seeds": src.seeds if src else [],

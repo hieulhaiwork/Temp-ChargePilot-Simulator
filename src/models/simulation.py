@@ -49,8 +49,13 @@ class SessionSource(StrEnum):
     ACN = "acn"  # ACN-Data (Caltech), khớp ACN-Sim
 
 
+class ScenarioPurpose(StrEnum):
+    INTERACTIVE = "interactive"
+    BATTLE = "battle"
+
+
 class Scenario(BaseModel):
-    """Một kịch bản mô phỏng — config/scenarios/<scenario_id>.yaml."""
+    """Một kịch bản mô phỏng, độc lập với cấu hình phần cứng."""
 
     scenario_id: str = Field(min_length=1)
     name: str
@@ -176,6 +181,17 @@ class ViolationCounts(BaseModel):
     rejected_allocation_count: int = Field(default=0, ge=0, description="Đề xuất bị Physical Guard từ chối trước áp")
 
 
+class RunInputs(BaseModel):
+    """Danh tính kịch bản và workload của lần chạy, bổ sung cho ResolvedExperiment."""
+
+    station_id: str
+    station_profile_id: str | None = None
+    scenario_purpose: ScenarioPurpose | None = None
+    scenario_sha256: str
+    workload_sha256: str
+    seed: int
+
+
 class SimulationRunResult(BaseModel):
     run_id: str
     scenario_id: str
@@ -188,6 +204,7 @@ class SimulationRunResult(BaseModel):
     started_at: AwareDatetime
     finished_at: AwareDatetime
     notes: str = ""
+    inputs: RunInputs | None = Field(default=None, description="Inputs used for this run, when recorded")
     incidents: IncidentCounts | None = Field(default=None, description="Số sự cố dự kiến / thực thi / bỏ qua")
     experiment: ResolvedExperiment | None = Field(
         default=None, description="Cấu hình thí nghiệm đã resolve + fingerprint (Final Acceptance §3.2)"
@@ -215,6 +232,7 @@ class PolicyInfo(BaseModel):
     coordinator: str
     description: str = ""
     frozen: bool = Field(description="B0 / M2b / M3a / M3b đóng băng để tái lập số MVP-2/3")
+    primary: bool = Field(default=False, description="Policy đã chọn cho Primary Runtime")
     legacy_strategy: StrategyName | None = Field(
         default=None, description="Giá trị enum StrategyName tương ứng (nếu có) — client cũ gửi giá trị này"
     )
@@ -234,6 +252,10 @@ class BenchmarkSource(BaseModel):
     status: str | None = Field(default=None, description="provisional = baseline tạm; final = baseline nghiệm thu")
     code_commit: str | None = None
     path: str | None = Field(default=None, description="Đường dẫn trong repo của dữ liệu")
+    station_id: str | None = None
+    station_profile_id: str | None = None
+    station_config_sha256: str | None = None
+    scenario_purpose: ScenarioPurpose | None = None
     scenarios: list[str] = Field(default_factory=list)
     policies: list[str] = Field(default_factory=list)
     seeds: list[int] = Field(default_factory=list)

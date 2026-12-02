@@ -1,0 +1,10 @@
+# Hero metadata for the transitional S9 Replay.
+station_profile: hybrid_9port
+hero:
+  display_name: Nguyễn Minh Anh
+  vehicle_model: VF8_NEW_2026
+  zone: AC
+  soc_now: 52
+  soc_target: 85
+  arrival_minute: 480
+  deadline_minute: 1110

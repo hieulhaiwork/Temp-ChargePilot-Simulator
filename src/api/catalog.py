@@ -13,6 +13,7 @@ from src.models.charging import EnergyEstimate, VehicleSpec
 from src.models.station import StationConfig, Tariff
 from src.services import catalog
 from src.services.energy import estimate_energy
+from src.services.runtime import primary_station_config
 
 router = APIRouter(tags=["catalog"])
 
@@ -35,8 +36,8 @@ async def estimate(query: Annotated[EnergyEstimateRequest, Query()]) -> EnergyEs
 
 @router.get("/station/config", response_model=StationConfig)
 async def station_config() -> StationConfig:
-    """Tham số bãi sạc mô phỏng — topology hybrid AC/DC lấy từ config/station.yaml (ADR-010)."""
-    return catalog.load_station_config()
+    """Cấu hình đã resolve của trạm sản phẩm đang dùng."""
+    return primary_station_config()
 
 
 @router.get("/tariff", response_model=Tariff)

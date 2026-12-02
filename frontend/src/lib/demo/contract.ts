@@ -83,6 +83,7 @@ export interface DemoWorldSnapshot {
   readonly gridInputKw: number;
   readonly gridOutputKw?: number;
   readonly gridInputLimitKw: number;
+  readonly stationGridInputLimitKw?: number;
   readonly tariffBand?: string;
   readonly tariffPriceVndPerKwh?: number;
   readonly cumulativeCostVnd?: number | null;

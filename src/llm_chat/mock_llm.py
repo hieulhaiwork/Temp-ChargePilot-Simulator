@@ -19,6 +19,7 @@ from src.llm_chat.schemas import AgentDecision, FinalAnswer
 from src.llm_chat.state import AgentState
 from src.models.charging import ChargeRequest
 from src.services import catalog
+from src.services.runtime import primary_station_config
 
 _PCT_RE = re.compile(r"(\d{1,3})\s*%")
 _TIME_RE = re.compile(r"(\d{1,2})\s*(?:h|giờ|:)\s*(\d{1,2})?", re.I)
@@ -27,7 +28,7 @@ _VEHICLE_RE = re.compile(r"\b(DEMO-\d+|VF\s*-?\s*\d+)\b", re.I)
 
 def _now_local(state: AgentState) -> datetime:
     ctx = state.get("turn_context") or {}
-    tz_name = ctx.get("timezone") or catalog.load_station_config().timezone
+    tz_name = ctx.get("timezone") or primary_station_config().timezone
     tz = ZoneInfo(tz_name)
     raw_now = ctx.get("now")
     if raw_now:
@@ -49,7 +50,7 @@ def _resolve_time(
     force_next_day: bool = False,
     allow_same_day_if_future: bool = True,
 ) -> str:
-    tz = base.tzinfo or ZoneInfo(catalog.load_station_config().timezone)
+    tz = base.tzinfo or ZoneInfo(primary_station_config().timezone)
     base_local = base.astimezone(tz) if base.tzinfo is not None else base.replace(tzinfo=tz)
     target_date = base_local.date() + timedelta(days=1 if force_next_day else 0)
     candidate = datetime(target_date.year, target_date.month, target_date.day, hour, minute, 0, 0, tzinfo=tz)

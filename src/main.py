@@ -63,6 +63,7 @@ async def _initialize_negotiation_startup(
 async def lifespan(app: FastAPI):
     settings = get_settings()
     logger.info("Starting %s in %s mode", settings.app_name, settings.app_env)
+    _load_config()
     # T1.7: seed tài khoản demo từ SEED_USERS_JSON (Render free không có shell). Lỗi DB không chặn app lên —
     # /ready sẽ báo database lỗi.
     try:
@@ -245,7 +246,7 @@ def _check(probe) -> str:
 
 
 def _load_config() -> None:
-    catalog_service.load_station_config()
+    runtime.live_policy(runtime.primary_station_config())
     catalog_service.load_tariff()
     catalog_service.load_vehicle_catalog()
 

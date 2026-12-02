@@ -8,11 +8,10 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.models.charging import Booking, BookingStatus, ChargeMode, ChargeRequest, ConsentScope
-from src.models.simulation import IncidentType, Scenario, ScheduledIncident
+from src.models.simulation import Scenario, ScheduledIncident
 from src.models.station import StationConfig
 from src.services import catalog, simulation_service
 from src.services.charging_service import vehicle_power_cap
@@ -72,57 +71,27 @@ class DemoReplaySpec(BaseModel):
 
 
 @lru_cache(maxsize=1)
-def _profile():
-    data = yaml.safe_load((Path(__file__).parent / "demo_profiles" / "s9.yaml").read_text(encoding="utf-8"))
-    base = catalog.load_station_config().model_dump(mode="python")
-    config = StationConfig.model_validate({**base, **data["station"]})
-    incidents = tuple(ScheduledIncident.model_validate(row) for row in data["power_drop"])
-    return config, incidents, DemoVehicleSpec.model_validate(data["hero"])
+def _profile() -> tuple[str, DemoVehicleSpec]:
+    data = catalog.read_demo_replay_config()
+    return catalog.station_profile_id(data["station_profile"]), DemoVehicleSpec.model_validate(data["hero"])
 
 
 def demo_station_config() -> StationConfig:
-    return _profile()[0].model_copy(deep=True)
+    return catalog.load_station_config(_profile()[0])
 
 
 def _scenario(spec: DemoReplaySpec, config: StationConfig) -> Scenario:
-    base = catalog.load_scenario(spec.scenario_id)
-    incidents = spec.incidents
-    if incidents is None:
-        incidents = _profile()[1] if spec.scenario_id == "hybrid_power_drop" else ()
-    connector_ids = {c.connector_id for c in config.connectors}
-    keys = set()
-    for incident in incidents:
-        is_power_limit = incident.type == IncidentType.POWER_LIMIT_CHANGE
-        key = (incident.at_minute, None if is_power_limit else incident.connector_id)
-        if (
-            key in keys
-            or incident.at_minute >= HORIZON_MINUTES
-            or (
-                is_power_limit
-                and (incident.connector_id is not None or incident.new_power_limit_kw > config.grid_input_limit_kw)
-            )
-            or (
-                not is_power_limit
-                and (incident.connector_id not in connector_ids or incident.new_power_limit_kw is not None)
-            )
-        ):
-            raise ValueError("Sự cố trùng, vượt giới hạn nguồn hoặc nằm ngoài profile demo")
-        keys.add(key)
-    description = (
-        "16 xe nền + 1 xe Hero trên bãi S9 (3 cổng AC 11 kW + 6 cổng DC 60 kW, trần lưới 260 kW), "
-        "mô phỏng 24 giờ từ 12:00."
-        if spec.scenario_id == "hybrid_evening"
-        else "Bãi S9 (9 cổng · 260 kW) kèm sự cố sụt nguồn còn 150 kW (19:00–21:00) và lỗi cổng DC-01-2 (20:00–22:00)."
+    base = catalog.load_scenario(spec.scenario_id, _profile()[0])
+    incidents = base.incidents if spec.incidents is None else spec.incidents
+    scenario = Scenario.model_validate(
+        {
+            **base.model_dump(),
+            "seed": spec.seed,
+            "incidents": sorted(incidents, key=lambda event: (event.at_minute, event.type.value, event.connector_id or "")),
+        }
     )
-    payload = {
-        **base.model_dump(mode="python"),
-        "name": "Cao điểm tối · S9" if spec.scenario_id == "hybrid_evening" else "Sụt nguồn và lỗi đầu nối · S9",
-        "description": description,
-        "power_limit_kw": config.grid_input_limit_kw,
-        "seed": spec.seed,
-        "incidents": sorted(incidents, key=lambda event: (event.at_minute, event.type.value, event.connector_id or "")),
-    }
-    return Scenario.model_validate(payload)
+    catalog.validate_scenario(scenario, config)
+    return scenario
 
 
 def _booking(spec: DemoVehicleSpec, booking_id: str, start: datetime, config: StationConfig) -> Booking:
@@ -147,7 +116,7 @@ def _booking(spec: DemoVehicleSpec, booking_id: str, start: datetime, config: St
         resident_id=booking_id,
         request=request,
         status=BookingStatus.CONFIRMED,
-        energy=estimate_energy(vehicle, request.soc_now, request.soc_target),
+        energy=estimate_energy(vehicle, request.soc_now, request.soc_target, config=config),
         max_charge_power_kw=vehicle_power_cap(config, request, vehicle),
         consent=ConsentScope(
             max_start_delay_minutes=max_delay,
@@ -190,7 +159,7 @@ def run_demo_battle(
     tariff = catalog.load_tariff()
     scenario = _scenario(spec, config)
     start = datetime.combine(simulation_service.SIM_DATE, scenario.start_time, tzinfo=ZoneInfo(config.timezone))
-    hero = spec.hero_override or _profile()[2]
+    hero = spec.hero_override or _profile()[1]
     extras = [_booking(hero, HERO_ID, start, config)]
     for minute in sorted(spec.urgent_minutes):
         urgent = DemoVehicleSpec(

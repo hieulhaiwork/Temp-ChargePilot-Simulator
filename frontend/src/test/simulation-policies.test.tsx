@@ -14,7 +14,7 @@ const calls = vi.hoisted(() => ({ posts: [] as { path: string; body: unknown }[]
 
 const POLICIES: PolicyInfo[] = [
   { policy_id: "B0", version: "1", dispatch_dc: "fcfs", optimizer_ac: "equal_share", optimizer_dc: "equal_share", coordinator: "fixed_share", description: "FCFS + Equal Share AC/DC + Fixed Share", frozen: true, legacy_strategy: "B0" },
-  { policy_id: "M3a", version: "1", dispatch_dc: "llf", optimizer_ac: "ac_rolling_lp", optimizer_dc: "rolling_lp", coordinator: "fixed_share", description: "LLF + AC/DC LP + Fixed Share", frozen: true, legacy_strategy: "M3a" },
+  { policy_id: "M3a", version: "1", dispatch_dc: "llf", optimizer_ac: "ac_rolling_lp", optimizer_dc: "rolling_lp", coordinator: "fixed_share", description: "LLF + AC/DC LP + Fixed Share", frozen: true, primary: true, legacy_strategy: "M3a" },
   { policy_id: "T41-edf", version: "test-2", dispatch_dc: "edf", optimizer_ac: "equal_share", optimizer_dc: "deadline_first", coordinator: "fixed_share", description: "policy mới", frozen: false, legacy_strategy: null },
 ];
 

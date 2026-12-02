@@ -1,7 +1,6 @@
 """Dựng nhanh Booking / StationState / PlanningContext và nạp fixture kịch bản cho test.
 
-Dùng chung cho nhiều file test để mọi test cùng một cách dựng dữ liệu trên topology thật của
-config/station.yaml (ADR-010): AC-01-1, AC-02-1 (11 kW), DC-01-1, DC-01-2 (60 kW).
+Các helper state/context mô tả topology hồi quy 4 cổng (ADR-010).
 """
 
 from datetime import datetime, timedelta, timezone
@@ -12,12 +11,18 @@ import yaml
 from src.models.charging import Booking, BookingStatus, ChargeMode, ChargeRequest, ConsentScope, EnergyEstimate
 from src.models.planning import PlanningContext
 from src.models.simulation import Scenario
-from src.models.station import ConnectorState, ConnectorStatus, SessionProgress, StationState
+from src.models.station import ConnectorState, ConnectorStatus, SessionProgress, StationConfig, StationState
 from src.services import catalog
 
 VN = timezone(timedelta(hours=7))
 NOW = datetime(2026, 11, 23, 20, 0, tzinfo=VN)
 SCENARIO_FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "scenarios"
+STATION_FIXTURE_DIR = SCENARIO_FIXTURE_DIR.parent / "stations"
+
+
+def load_4port_fixture() -> StationConfig:
+    with (STATION_FIXTURE_DIR / "hybrid_4port.yaml").open(encoding="utf-8") as file:
+        return StationConfig.model_validate(yaml.safe_load(file))
 
 
 def load_scenario_fixture(scenario_id: str) -> Scenario:
@@ -80,7 +85,7 @@ def state(
     plugged = plugged or {}
     delivered = delivered or {}
     connectors = []
-    for spec in catalog.load_station_config().connectors:
+    for spec in load_4port_fixture().connectors:
         bid = plugged.get(spec.connector_id)
         status = ConnectorStatus.IDLE if bid is None else ConnectorStatus.THROTTLED
         if spec.connector_id in fault:
@@ -117,7 +122,7 @@ def context(bookings, st: StationState | None = None, **kw) -> PlanningContext:
         now=(st.timestamp if st else NOW),
         state=st or state(),
         bookings=tuple(bookings),
-        config=catalog.load_station_config(),
+        config=load_4port_fixture(),
         tariff=catalog.load_tariff(),
         **kw,
     )

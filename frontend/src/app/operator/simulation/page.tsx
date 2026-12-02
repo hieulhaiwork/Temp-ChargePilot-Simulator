@@ -28,8 +28,8 @@ type IncidentType = components["schemas"]["IncidentType"];
 
 /** Tiêu đề cột: id policy + seed (baseline có 5 seed / policy, đọc từ ghi chú của run). */
 const column = (r: Run) => {
-  const seed = /seed (\d+)/.exec(r.notes ?? "")?.[1];
-  return seed ? `${policyOf(r)} · seed ${seed}` : policyOf(r);
+  const seed = r.inputs?.seed ?? /seed (\d+)/.exec(r.notes ?? "")?.[1];
+  return seed != null ? `${policyOf(r)} · seed ${seed}` : policyOf(r);
 };
 
 /** Hàng của bảng đối chứng: [tên, mục tiêu, giá trị, kiểm đạt (null = chỉ theo dõi)]. */
@@ -53,18 +53,16 @@ function MutationError({ error, endpoint }: { error: unknown; endpoint: string }
   );
 }
 
-function BenchTable({ runs }: { runs: Run[] }) {
+function BenchTable({ runs, station }: { runs: Run[]; station?: string | null }) {
   if (!runs.length) {
     return (
-      <EmptyState icon="chart" title="Chưa có bảng đối chứng cho kịch bản này">
-        Bấm Chạy để tạo cột đầu tiên.
-      </EmptyState>
+      <EmptyState icon="chart" title="Chưa có kết quả cho kịch bản này" />
     );
   }
   return (
     <div className="tbl-wrap">
       <table className="tbl">
-        <caption>Cùng tập phiên, cùng biểu giá · {runs[0].scenario_id}</caption>
+        <caption>{station ?? runs[0].inputs?.station_id ?? "Trạm mô phỏng"} · {runs[0].scenario_id}</caption>
         <thead>
           <tr>
             <th>Chỉ số</th>
@@ -111,7 +109,6 @@ function downloadCsv(runs: Run[]) {
 export default function OperatorSimulationPage() {
   const queryClient = useQueryClient();
   const scenarios = useQuery(queries.scenarios());
-  const benchmark = useQuery(queries.benchmark());
   const policies = useQuery(queries.policies());
   const [scenario, setScenario] = useState("");
   const [chosenPolicy, setChosenPolicy] = useState("");
@@ -119,7 +116,7 @@ export default function OperatorSimulationPage() {
   const [seed, setSeed] = useState(42);
   const [extraRuns, setExtraRuns] = useState<Run[]>([]);
   const [incType, setIncType] = useState<IncidentType>("connector_fault");
-  const [incConnector, setIncConnector] = useState("A03");
+  const [incConnector, setIncConnector] = useState("");
   const [incKw, setIncKw] = useState(20);
   const [asking, setAsking] = useState(false);
 
@@ -144,13 +141,13 @@ export default function OperatorSimulationPage() {
       void queryClient.invalidateQueries({ queryKey: ["operator"] });
     },
   });
-  const runs = [...(benchmark.data?.runs.filter((r) => r.scenario_id === scenarioId) ?? []), ...extraRuns.filter((r) => r.scenario_id === scenarioId)];
+  const runs = extraRuns.filter((r) => r.scenario_id === scenarioId);
 
   return (
     <>
       <PageHead
         title="Mô phỏng kịch bản"
-        sub="Chạy lại kịch bản, bơm sự cố và so các policy của registry (B0 / M2b / M3a / M3b và policy mới đăng ký). Kết quả là mô phỏng, không phải số đo của trạm thật."
+        sub="Chạy kịch bản với policy đã đăng ký và bơm sự cố vào trạm mô phỏng."
         actions={
           <button type="button" className="btn btn-secondary" disabled={!runs.length} onClick={() => downloadCsv(runs)}>
             <Icon name="download" />
@@ -273,29 +270,36 @@ export default function OperatorSimulationPage() {
           </div>
         </Panel>
       </div>
-      <Panel label="Bảng đối chứng">
-        <SectionHead title="Bảng đối chứng B0 / M2b / M3a / M3b" icon="chart" sub="✓ đạt mục tiêu · ✕ chưa đạt" />
+      <Panel label="Kết quả lần chạy">
+        <SectionHead title="Kết quả lần chạy" icon="chart" />
+        <BenchTable runs={runs} />
+        {runs.some((r) => r.kpis.on_time_rate < 0.95) ? (
+          <div style={{ marginTop: 12 }}>
+            <Notice title="Có lần chạy chưa đạt MT1" tone="gold" icon="alert">
+              Tỉ lệ đúng hạn dưới 95%.
+            </Notice>
+          </div>
+        ) : null}
+      </Panel>
+      <Panel label="Benchmark lịch sử">
+        <SectionHead title="Benchmark lịch sử" icon="chart" />
         <DataBlock endpoint="GET /api/v1/simulation/benchmark" query={queries.benchmark()} loadingLines={6}>
           {(report) => (
             <>
               {report.source ? (
                 <p className="hint" style={{ margin: "0 0 10px" }} data-testid="bench-source">
-                  Nguồn: {report.source.kind === "versioned_baseline" ? "baseline có version" : "số vừa sinh"} {report.source.baseline_id ?? ""} · version {report.source.version ?? "—"}
+                  Trạm {report.source.station_profile_id ?? report.source.station_id ?? "—"} · {report.source.baseline_id ?? ""} · version {report.source.version ?? "—"}
                   {report.source.status === "provisional" ? " (tạm)" : ""} · code {report.source.code_commit?.slice(0, 7) ?? "—"} · seed {report.source.seeds?.join(", ") || "—"} · vật lý{" "}
                   {report.source.time_config?.physics_step_minutes ?? "—"}′, quyết định ≤ {report.source.time_config?.decision_interval_minutes ?? "—"}′. Chỉ so các cột cùng điều kiện đo.
                 </p>
               ) : null}
-              <BenchTable runs={runs} />
+              <BenchTable
+                runs={report.runs.filter((r) => r.scenario_id === scenarioId)}
+                station={report.source?.station_profile_id ?? report.source?.station_id}
+              />
             </>
           )}
         </DataBlock>
-        {runs.some((r) => r.kpis.on_time_rate < 0.95) ? (
-          <div style={{ marginTop: 12 }}>
-            <Notice title="Có lần chạy chưa đạt MT1" tone="gold" icon="alert">
-              Tỉ lệ đúng hạn dưới 95%. Xem ghi chú và nguồn của bảng ở trên.
-            </Notice>
-          </div>
-        ) : null}
       </Panel>
     </>
   );

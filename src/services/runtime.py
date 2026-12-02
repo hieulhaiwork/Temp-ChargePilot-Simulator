@@ -105,6 +105,7 @@ class StationRuntime:
     rejected_booking_ids: set[str] = field(default_factory=set)  # AC4 — hard_consent_booking_ids
     recorder: SimRecorder = field(default_factory=SimRecorder)
     live: bool = True
+    station_profile_id: str | None = None
     # Final Acceptance §1.2 — sự kiện trạm phát sinh khi tiến đồng hồ (bất kỳ consumer nào gọi sync_clock) nằm ở đây tới
     # khi control_loop nhận (on_event / run_forever / deliver_pending) — không consumer nào được bỏ sự kiện.
     _outbox: deque[StationEvent] = field(default_factory=lambda: deque(maxlen=OUTBOX_MAX))
@@ -303,27 +304,29 @@ def make_scheduler(
     return SimulatorScheduler(strategy, station, algorithms=algorithms, parameters=parameters)
 
 
-def live_policy(config: StationConfig) -> tuple[str, dict]:
-    """Policy của runtime live: `planning.policy_id` của station.yaml nếu có, không thì env LIVE_STRATEGY (như cũ).
-
-    `planning.version` (nếu có) phải khớp version đăng ký trong registry — config không âm thầm chạy bản khác.
-    """
+def live_policy(config: StationConfig, policy_id: str | None = None) -> tuple[str, dict]:
+    """Ưu tiên policy tường minh, rồi planning.policy_id, rồi LIVE_STRATEGY."""
     from src.optimizer import registry
 
     planning = config.planning
-    policy_id = planning.policy_id if planning is not None and planning.policy_id else get_settings().live_strategy
-    if planning is not None and planning.version is not None and policy_id in registry.POLICIES:
-        registered = registry.policy_spec(policy_id).version
-        if planning.version != registered:
-            raise ValueError(
-                f"planning.version={planning.version!r} không khớp version đăng ký của {policy_id}: {registered!r}"
-            )
-    return policy_id, dict(planning.parameters) if planning is not None else {}
+    configured_id = (planning and planning.policy_id) or get_settings().live_strategy
+    selected = configured_id if policy_id is None else policy_id
+    try:
+        spec = registry.policy_spec(selected)
+    except registry.UnknownPolicyError as exc:
+        raise ValueError(f"Policy {selected!r} không có trong registry") from exc
+    if planning is None or selected != configured_id:
+        return selected, {}
+    if planning.version is not None and planning.version != spec.version:
+        raise ValueError(
+            f"planning.version={planning.version!r} không khớp version đăng ký của {selected}: {spec.version!r}"
+        )
+    return selected, deepcopy(planning.parameters)
 
 
-def live_scheduler(config: StationConfig, station) -> Scheduler:
+def live_scheduler(config: StationConfig, station, *, policy_id: str | None = None) -> Scheduler:
     """Scheduler của runtime live (`get_runtime`): policy + tham số theo `live_policy(config)`."""
-    policy_id, parameters = live_policy(config)
+    policy_id, parameters = live_policy(config, policy_id)
     return make_scheduler(policy_id, lambda: station, parameters=parameters or None)
 
 
@@ -394,6 +397,28 @@ def _live_clock(config: StationConfig) -> Callable[[], datetime]:
     return clock
 
 
+def primary_station_profile_id() -> str:
+    from src.services import catalog
+
+    if _live is not None and _live.station_profile_id is not None:
+        return _live.station_profile_id
+    return catalog.station_profile_id()
+
+
+def primary_station_config() -> StationConfig:
+    from src.services import catalog
+
+    if _live is not None:
+        return _live.config.model_copy(deep=True)
+    return catalog.load_station_config()
+
+
+def primary_policy_id() -> str:
+    if _live is not None and hasattr(_live.scheduler, "policy_id"):
+        return _live.scheduler.policy_id
+    return live_policy(primary_station_config())[0]
+
+
 def get_runtime() -> StationRuntime:
     """Runtime của chế độ chạy thật — dựng LƯỜI ở lần gọi đầu, giữ lại cho các lần sau.
 
@@ -406,7 +431,8 @@ def get_runtime() -> StationRuntime:
         return _live
     from src.services import catalog, control_loop, decision_trace, event_bus, realtime, repository
 
-    config = catalog.load_station_config()
+    profile = catalog.station_profile_id()
+    config = catalog.load_station_config(profile)
     clock = _live_clock(config)
     station = make_station(config, clock())
     rt_ref: list[StationRuntime] = []
@@ -455,7 +481,7 @@ def get_runtime() -> StationRuntime:
     )
     rt = StationRuntime(
         config=config,
-        tariff=catalog.load_tariff(),
+        tariff=catalog.load_tariff().model_copy(deep=True),
         simulator=station,
         scheduler=live_scheduler(config, station),
         forecaster=None,
@@ -463,6 +489,7 @@ def get_runtime() -> StationRuntime:
         sinks=DispatchSinks(log_decision=log_decision, save_approval=repository.save_approval, notify=notify),
         store=store,
         plan=repository.latest_plan(),
+        station_profile_id=profile,
     )
     rt_ref.append(rt)
     rt.deliver = control_loop.deliver_pending  # Final Acceptance §1.2: sự kiện của sync_clock → control_loop
@@ -513,11 +540,12 @@ def build_sim_runtime(
     `parameters`: None ⇒ như runtime live (`policy_parameters(config, strategy)`, Final Acceptance §3.1); dict ⇒ tường
     minh (thí nghiệm), `{}` = tham số mặc định của registry.
     """
+    config = config.model_copy(deep=True)
     simulator = make_station(config, start, engine)
     simulator.reset(scenario)
     params = policy_parameters(config, strategy) if parameters is None else dict(parameters)
     scheduler = make_scheduler(strategy, lambda: simulator, parameters=params or None)
-    return _memory_runtime(simulator, scheduler, config, tariff)
+    return _memory_runtime(simulator, scheduler, config, tariff.model_copy(deep=True))
 
 
 def fork_runtime(rt: StationRuntime, bookings: list[Booking]) -> StationRuntime:
@@ -553,6 +581,7 @@ def fork_runtime(rt: StationRuntime, bookings: list[Booking]) -> StationRuntime:
         approvals=[a.model_copy(deep=True) for a in rt.store.pending_approvals()],
     )
     frt.plan = rt.plan.model_copy(deep=True) if rt.plan is not None else None
+    frt.station_profile_id = rt.station_profile_id
     frt.recent_commands.extend(c.model_copy(deep=True) for c in rt.recent_commands)
     frt.rejected_booking_ids.update(rt.rejected_booking_ids)
     frt.safety_hold_booking_ids.update(rt.safety_hold_booking_ids)

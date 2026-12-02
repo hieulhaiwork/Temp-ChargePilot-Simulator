@@ -15,15 +15,19 @@ import {
 import { getDemoConnection } from "@/lib/demo/demoConnection";
 import type { SocketLike } from "@/lib/ws/client";
 
+import { s9IdleConnectors, s9StationConfig } from "./s9-station-fixture";
+
 type StationOverview = components["schemas"]["StationOverview"];
+const config = s9StationConfig as components["schemas"]["StationConfig"];
+
 type Booking = components["schemas"]["Booking"];
 type StationEvent = components["schemas"]["StationEvent"];
 
-function makeCanonicalOverview(overrides: Partial<StationOverview> = {}): StationOverview {
+function makeS9Overview(overrides: Partial<StationOverview> = {}): StationOverview {
   return {
-    power_limit_kw: 106,
+    power_limit_kw: 260,
     grid_input_kw: 41.2,
-    grid_input_limit_kw: 106,
+    grid_input_limit_kw: 260,
     at_risk_booking_ids: ["BK-DC-PAUSED"],
     state: {
       timestamp: "2026-11-23T20:00:00+07:00",
@@ -34,6 +38,7 @@ function makeCanonicalOverview(overrides: Partial<StationOverview> = {}): Statio
         { connector_id: "AC-02-1", zone: "AC", status: "idle", max_power_kw: 11, booking_id: null, power_kw: 0 },
         { connector_id: "DC-01-1", zone: "DC", status: "throttled", max_power_kw: 60, booking_id: "BK-DC-PAUSED", power_kw: 0 },
         { connector_id: "DC-01-2", zone: "DC", status: "fault", max_power_kw: 60, booking_id: null, power_kw: 0 },
+        ...s9IdleConnectors(["AC-01-1", "AC-02-1", "DC-01-1", "DC-01-2"]),
       ],
       sessions: [
         { booking_id: "BK-AC-1", connector_id: "AC-01-1", delivered_grid_kwh: 10, target_energy_kwh: 20, status: "charging" },
@@ -152,16 +157,24 @@ describe("Demo LiveAdapter (G5)", () => {
     expect(getDemoConnection("not-a-url", "ws://localhost:8000")).toBeNull();
   });
 
-  it("maps canonical StationOverview into snapshot & 3D layout and rejects unknown connectors", () => {
-    const { snapshot, layout } = mapLiveOverviewToSnapshot(makeCanonicalOverview(), makeBookings(), makeEvents(), {
-      socketStatus: "open",
+  it("maps the S9 StationOverview into snapshot & 3D layout and rejects unknown connectors", () => {
+    const { snapshot, layout } = mapLiveOverviewToSnapshot(makeS9Overview(), makeBookings(), makeEvents(), {
+      socketStatus: "open", config,
     });
 
     expect(snapshot.sourceKind).toBe("live");
     expect(snapshot.sourceLabel).toBe("LIVE · Trạm demo biệt lập");
-    expect(snapshot.profileId).toBe("CANONICAL");
-    expect(layout.placements).toHaveLength(3);
-    expect(layout.byConnector.size).toBe(4);
+    expect(snapshot.profileId).toBe("CP-S9-DEMO");
+    expect(layout.placements).toHaveLength(6);
+    expect(layout.byConnector.size).toBe(9);
+    expect(snapshot.stationGridInputLimitKw).toBe(260);
+    expect(() => mapLiveOverviewToSnapshot(makeS9Overview(), makeBookings(), [], {
+      socketStatus: "open",
+      config: { ...config, connectors: config.connectors.map((spec) => (
+        spec.connector_id === "AC-01-1" ? { ...spec, bay_id: "UNMAPPED" } : spec
+      )) },
+    })).toThrow(/UNMAPPED/);
+
 
     const pausedBay = snapshot.bays.find((b) => b.connectorId === "DC-01-1");
     expect(pausedBay?.status).toBe("paused");
@@ -178,10 +191,10 @@ describe("Demo LiveAdapter (G5)", () => {
     expect(vDc?.atRisk).toBe(true);
     expect(vDc?.socNowPct).toBeCloseTo(35, 5);
 
-    const badOverview = makeCanonicalOverview();
+    const badOverview = makeS9Overview();
     badOverview.state.connectors[0].connector_id = "UNKNOWN-99";
     expect(() =>
-      mapLiveOverviewToSnapshot(badOverview, [], [], { socketStatus: "open" }),
+      mapLiveOverviewToSnapshot(badOverview, [], [], { socketStatus: "open", config }),
     ).toThrow(/UNKNOWN-99/);
   });
 
@@ -206,7 +219,7 @@ describe("Demo LiveAdapter (G5)", () => {
         const url = input instanceof Request ? input.url : String(input);
         requested.push(url);
         if (url.endsWith("/demo/capability")) return capable
-          ? Response.json({ protocol: "chargepilot-demo-v1", live_profile: "CANONICAL" })
+          ? Response.json({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" })
           : Response.json({}, { status: 404 });
         return Response.json({ detail: "unavailable" }, { status: 503 });
       }));
@@ -223,10 +236,11 @@ describe("Demo LiveAdapter (G5)", () => {
 
   it("ignores an older snapshot and an expired socket from a replaced Operator generation", async () => {
     setDemoRoleSession({ token: "old", role: "operator", userId: "op-old", displayName: "Old" });
-    const first = makeCanonicalOverview();
+    const first = makeS9Overview();
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = input instanceof Request ? input.url : String(input);
-      if (url.endsWith("/demo/capability")) return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "CANONICAL" });
+      if (url.endsWith("/demo/capability")) return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
+      if (url.endsWith("/station/config")) return Response.json(config);
       if (url.endsWith("/station")) return Response.json(first);
       return Response.json([]);
     }));
@@ -256,8 +270,8 @@ describe("Demo LiveAdapter (G5)", () => {
       displayName: "Operator Demo",
     });
 
-    const overview1 = makeCanonicalOverview();
-    const overview2 = makeCanonicalOverview({ power_limit_kw: 70, grid_input_limit_kw: 70 });
+    const overview1 = makeS9Overview();
+    const overview2 = makeS9Overview({ power_limit_kw: 70, grid_input_limit_kw: 70 });
     let stationCalls = 0;
 
     const jsonOk = (payload: unknown) =>
@@ -268,7 +282,8 @@ describe("Demo LiveAdapter (G5)", () => {
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof Request ? input.url : input.toString();
-      if (url.endsWith("/api/v1/demo/capability")) return jsonOk({ protocol: "chargepilot-demo-v1", live_profile: "CANONICAL" });
+      if (url.endsWith("/api/v1/demo/capability")) return jsonOk({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
+      if (url.endsWith("/station/config")) return jsonOk(config);
       if (url.includes("/api/v1/operator/station")) {
         stationCalls += 1;
         return jsonOk(stationCalls === 1 ? overview1 : overview2);
@@ -366,16 +381,16 @@ describe("Demo LiveAdapter (G5)", () => {
       userId: "op-ready",
       displayName: "Operator Ready",
     });
-    const initial = makeCanonicalOverview();
-    const stale = makeCanonicalOverview({
+    const initial = makeS9Overview();
+    const stale = makeS9Overview({
       grid_input_limit_kw: 55,
       state: { ...initial.state, timestamp: "2026-11-23T19:59:00+07:00" },
     });
-    const freshValid = makeCanonicalOverview({
+    const freshValid = makeS9Overview({
       grid_input_limit_kw: 88,
       state: { ...initial.state, timestamp: "2026-11-23T20:01:00+07:00", schedule_version: 8 },
     });
-    const invalidNewer = makeCanonicalOverview({
+    const invalidNewer = makeS9Overview({
       grid_input_limit_kw: 44,
       state: {
         ...freshValid.state,
@@ -386,8 +401,8 @@ describe("Demo LiveAdapter (G5)", () => {
         ],
       },
     });
-    const reconnectFresh = makeCanonicalOverview({
-      grid_input_limit_kw: 106,
+    const reconnectFresh = makeS9Overview({
+      grid_input_limit_kw: 260,
       state: { ...initial.state, timestamp: "2026-11-23T20:03:00+07:00", schedule_version: 9 },
     });
 
@@ -396,8 +411,9 @@ describe("Demo LiveAdapter (G5)", () => {
       vi.fn(async (input: RequestInfo | URL) => {
         const url = typeof input === "string" ? input : input instanceof Request ? input.url : input.toString();
         if (url.endsWith("/api/v1/demo/capability")) {
-          return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "CANONICAL" });
+          return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
         }
+        if (url.endsWith("/station/config")) return Response.json(config);
         if (url.includes("/api/v1/operator/station")) return Response.json(initial);
         return Response.json([]);
       }),
@@ -466,24 +482,24 @@ describe("Demo LiveAdapter (G5)", () => {
       userId: "op-r1r2",
       displayName: "Operator R1R2",
     });
-    const base = makeCanonicalOverview();
-    const wsFresh1 = makeCanonicalOverview({
+    const base = makeS9Overview();
+    const wsFresh1 = makeS9Overview({
       grid_input_limit_kw: 88,
       state: { ...base.state, timestamp: "2026-11-23T20:01:00+07:00", schedule_version: 8 },
     });
-    const wsStaleOlderTs = makeCanonicalOverview({
+    const wsStaleOlderTs = makeS9Overview({
       grid_input_limit_kw: 55,
       state: { ...base.state, timestamp: "2026-11-23T20:00:00+07:00", schedule_version: 7 },
     });
-    const wsFresh2 = makeCanonicalOverview({
+    const wsFresh2 = makeS9Overview({
       grid_input_limit_kw: 92,
       state: { ...base.state, timestamp: "2026-11-23T20:02:00+07:00", schedule_version: 9 },
     });
-    const wsStaleLowerVersion = makeCanonicalOverview({
+    const wsStaleLowerVersion = makeS9Overview({
       grid_input_limit_kw: 60,
       state: { ...base.state, timestamp: "2026-11-23T20:02:00+07:00", schedule_version: 8 },
     });
-    const wsFresh3 = makeCanonicalOverview({
+    const wsFresh3 = makeS9Overview({
       grid_input_limit_kw: 96,
       state: { ...base.state, timestamp: "2026-11-23T20:02:00+07:00", schedule_version: 10 },
     });
@@ -494,8 +510,9 @@ describe("Demo LiveAdapter (G5)", () => {
       vi.fn(async (input: RequestInfo | URL) => {
         const url = typeof input === "string" ? input : input instanceof Request ? input.url : input.toString();
         if (url.endsWith("/api/v1/demo/capability")) {
-          return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "CANONICAL" });
+          return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
         }
+        if (url.endsWith("/station/config")) return Response.json(config);
         if (url.includes("/api/v1/operator/station")) return Response.json(restStationPayload);
         return Response.json([]);
       }),

@@ -53,7 +53,7 @@ async def test_resident_site_map_privacy_and_mine(client, as_role):
     res = await client.get("/api/v1/resident/site-map")
     assert res.status_code == 200
     body = res.json()
-    assert len(body["bays"]) == 4
+    assert len(body["bays"]) == 9
     for bay in body["bays"]:
         assert bay["public_status"] in ("busy", "idle", "fault")
         assert "vehicle_model" not in bay

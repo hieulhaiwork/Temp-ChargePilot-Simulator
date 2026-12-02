@@ -88,6 +88,8 @@ vẫn ghi nhận trạng thái của lượt 25/11.
 
 ### 1.2 Kế hoạch và phạm vi đã được duyệt
 
+**02/12 — Product Finalization G1.** Chủ dự án xác nhận Phase 0.1 và G0 PASS, giao chuyển trạm sản phẩm sang cấu hình 9 cổng độc lập, tổ chức catalog kịch bản theo trạm và mục đích, kết nối chọn policy qua registry, bảo toàn bằng chứng và kiểm hồi quy S9. Phạm vi kết thúc sau bàn giao G1.
+
 **01/12 — Hotfix V2 Final Patch (AI-1 G3 P1).** Theo quyết định **CONDITIONAL GO** của Tech Lead trên Hotfix V2 (toàn bộ P0 và AI-4/Unified Core/Simulator/Optimizer/AI-1 G0–G2, G4 đã chấp nhận; còn duy nhất 1 lỗi P1 phạm vi phủ định trong AI-1 G3): chỉ sửa `src/services/copilot/negotiation_nl.py`, bổ sung regression tests trong `tests/test_services/test_ai1_g3_negotiation_nl.py`, chạy đủ Gate 1–4, viết báo cáo `docs/handoff/HOTFIX_V2_FINAL_PATCH_REPORT.md` và cập nhật `HANDOFF.md` về `HANDOFF_READY` (không sửa ngoài phạm vi, không tự commit/push/merge).
 
 **01/12 — Hotfix V2.** Project Owner giao thực thi các Gate A–D trong [chỉ thị Hotfix V2](CHARGEPILOT_CODEX_HOTFIX_V2_PROMPT.md) theo [review Tech Lead](CHARGEPILOT_HOTFIX_REACCEPTANCE.md). Phạm vi gồm xác nhận đặt lịch, idempotency, TTL và NL AI-1, lỗi và grounding chat, receipt Guard, quota, profile demo và kiểm chứng. Bảo toàn H1/H2, optimizer, vật lý, G4 và mặc định G5.
@@ -142,7 +144,7 @@ tạo tài liệu song song thay vì sửa tài liệu cũ.
 
 ### 1.3 Task Phase 1
 
-**Product Finalization G0 (02/12, Codex) — READY_FOR_REVIEW · HANDOFF_READY.** Danh mục hiện hành gồm `hybrid_evening` và `hybrid_power_drop`. Hai kịch bản `peak_evening`, `connector_failure` được chuyển nguyên byte sang `tests/fixtures/scenarios/` để giữ hồi quy M3b seed 2 và xử lý cổng A05. Đã bỏ cấu hình sản phẩm `power_drop` sau khi đối chiếu các nơi sử dụng.
+**Product Finalization G0 (02/12, Codex) — READY_FOR_REVIEW · HANDOFF_READY.** Danh mục hiện hành gồm `hybrid_evening` và `hybrid_power_drop`. Hai kịch bản `peak_evening`, `connector_failure` được chuyển nguyên byte sang `tests/fixtures/scenarios/` để giữ hồi quy M3b seed 2 và xử lý cổng A05. Đã bỏ cấu hình sản phẩm `power_drop` sau khi đối chiếu các nơi sử dụng. Đã chuyển sang nhánh demo và đối chiếu thay đổi trước/sau ở §1.8.
 
 **Hotfix V2 Final Patch (01/12, Antigravity — tiếp quản phần còn lại từ Codex + đóng finding P1 option-selection từ review V3 của Tech Lead): HANDOFF_READY.** Tech Lead đã chấp nhận V3 đóng lỗi deadline/SOC và chỉ ra 1 finding P1 hẹp ở phủ định lựa chọn option (`negotiation_nl.py` section 4). Đã tái sử dụng cùng cơ chế clause-scoped negation cho `_OPT_ID_RE`/`_OPT_INDEX_RE`/`_OPT_FIRST_RE`/`_OPT_SECOND_RE`, bổ sung tổng cộng 35 regression tests (RED `14 failed` deadline/SOC + `10 failed` option-selection → GREEN `67 passed`), hoàn thành đủ Gate 1–4 (`1.268 passed, 8 skipped`, G4 `48/48` & blind holdout `40/40` SHA-256 `ee252ceb...`, ruff/format/OpenAPI/docs PASS) và cập nhật báo cáo [HOTFIX_V2_FINAL_PATCH_REPORT.md](HOTFIX_V2_FINAL_PATCH_REPORT.md). Dừng chờ Tech Lead nghiệm thu cuối cùng & CI xanh trên nhánh tích hợp để đóng Hotfix V2.
 
@@ -390,7 +392,7 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.8 Trạng thái Git
 
-**Product Finalization G0 (02/12)** — Repo `P-019` ở `develop` tại `16bf89c9a00e49ebbf531e67c51e29af93021bdf`. Ref `feature/demo-showcase` cùng commit. Chủ dự án chọn giữ checkout hiện tại và các thay đổi Phase 0.1 có sẵn. Thay đổi G0 gồm danh mục kịch bản, test/fixture liên quan, ví dụ CLI benchmark, checkpoint này và `docs/handoff/g0-station-snapshots.json`.
+**Product Finalization G0 (02/12)** — Theo yêu cầu của Chủ dự án, checkout `P-019` đã chuyển từ `develop` sang `feature/demo-showcase`. Hai ref cùng ở `16bf89c9a00e49ebbf531e67c51e29af93021bdf`. Đối chiếu SHA-256 trước và sau chuyển nhánh cho thấy Git status, diff staged/unstaged, các mục trong index và nội dung 5 tệp untracked đều khớp trước khi cập nhật checkpoint. G0 và Phase 0.1 đều còn trong working tree/index dưới dạng thay đổi chưa commit. Thay đổi G0 gồm danh mục kịch bản, test/fixture liên quan, ví dụ CLI benchmark, checkpoint này và `docs/handoff/g0-station-snapshots.json`.
 
 **Hotfix V2 Final Patch (01/12, Antigravity):** Nhánh `review/develop-fix-bug-ai` tại base `4ef837044ddbe496a97ad02d15c11d66f8b9fb5c` (`4ef8370`) trong worktree `/home/lehieu/Projects/P-019-after-Lam-fix-bug` (không commit/push/merge/rebase, bảo toàn toàn bộ working tree Hotfix V2 trước đó của Codex). Phạm vi bổ sung của bản vá cuối chỉ gồm 4 tệp: `src/services/copilot/negotiation_nl.py`, `tests/test_services/test_ai1_g3_negotiation_nl.py`, `docs/handoff/HOTFIX_V2_FINAL_PATCH_REPORT.md` (tạo mới), và `docs/handoff/HANDOFF.md`. Raw output G4 lưu tại vùng gitignored `eval/results/ai1/g4_final_hotfix/g4_summary.json`. Frozen blind holdout giữ nguyên byte-for-byte (`ee252ceb0a783609a7ea9d22e8733d04896ff55a6e9bc999de3945a5184b6c47`, `text eol=lf`).
 
@@ -461,6 +463,10 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.9 Agent và khoá chỉnh sửa
 
+**Product Finalization G1 (02/12, Codex, `437bbb2`)** — Giữ khoá triển khai và cập nhật checkpoint G1 trên `feature/demo-showcase`. Checkout sạch, chứa G0 đã nghiệm thu.
+
+**Chuyển nhánh Product Finalization G0 (02/12, Codex, `16bf89c`)** — Đã cập nhật checkpoint trên `feature/demo-showcase` và nhả khoá nhận lúc 21:34 +07.
+
 **Product Finalization G0 (02/12, Codex, `16bf89c`)** — Đã nhả khoá chỉnh sửa danh mục kịch bản, fixture hồi quy và các tham chiếu trực tiếp sau khi hoàn tất kiểm chứng.
 
 **Hotfix V2 Final Patch — Option-Negation Follow-up (01/12, Antigravity — Senior AI/Software Engineer):** Nhận lại khoá sửa lúc 2026-12-01T22:32+07:00 trên `review/develop-fix-bug-ai` (`4ef8370` + working tree Hotfix V2 V3) để đóng hẹp finding P1 duy nhất còn lại từ review độc lập V3 của Tech Lead (phủ định lựa chọn option theo phạm vi mệnh đề). Đã tái sử dụng cùng cơ chế clause-scoped negation trong `src/services/copilot/negotiation_nl.py` cho `_OPT_ID_RE`/`_OPT_INDEX_RE`/`_OPT_FIRST_RE`/`_OPT_SECOND_RE`, thêm 11 regression tests mới (RED `10 failed` → GREEN `67 passed`), chạy lại trọn bộ Gate 1–4 (`1.268 passed, 8 skipped`, G4 `48/48`, blind holdout `40/40` SHA-256 bất biến, ruff/format/OpenAPI/docs PASS), cập nhật [HOTFIX_V2_FINAL_PATCH_REPORT.md](HOTFIX_V2_FINAL_PATCH_REPORT.md), và **đã nhả khoá** ở trạng thái `HANDOFF_READY` (2026-12-01T22:45+07:00). Không tự commit/push/merge/rebase.
@@ -524,7 +530,7 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.10 Việc Agent tiếp theo cần làm
 
-**Product Finalization G0** — Chủ dự án review phạm vi và kết quả G0. Bản snapshot StationConfig ở §1.4 là đầu vào đối chiếu cho lượt G1 khi được giao riêng.
+**Product Finalization G0** — Chủ dự án review phạm vi và kết quả G0 trên `feature/demo-showcase`. Bản snapshot StationConfig ở §1.4 là đầu vào đối chiếu cho lượt G1 khi được giao riêng.
 
 **Hotfix V2 Final Patch (01/12, sau đóng nốt finding P1 option-selection):** Antigravity đã đóng cả lỗi deadline/SOC lẫn finding P1 option-selection từ review V3 của Tech Lead, hoàn tất đủ Gate 1–4 (`1.268 passed, 8 skipped`, G4 `48/48`, holdout `40/40`), cập nhật [HOTFIX_V2_FINAL_PATCH_REPORT.md](HOTFIX_V2_FINAL_PATCH_REPORT.md), nhả khoá (`HANDOFF_READY`) và dừng lại. **Bước tiếp theo:** Tech Lead kiểm chứng lại nhanh finding option-selection + chạy CI xanh trên nhánh tích hợp thật (và smoke live LLM / DB thật trước showcase nếu yêu cầu) để ký đóng Hotfix V2 và tiến hành commit/PR/merge theo chỉ thị Project Owner. Không mở thêm vòng phát triển AI mới hay bật G5/auto-trigger mặc định.
 
@@ -560,6 +566,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
    (chỉ kế hoạch, implementation chưa duyệt).
 
 ### 1.11 Nhật ký checkpoint
+
+- **02/12, Codex, `16bf89c`, chuyển nhánh G0.** Chuyển sang `feature/demo-showcase` theo yêu cầu của Chủ dự án, đối chiếu thay đổi chưa commit theo §1.8 và nhả khoá checkpoint.
 
 - **02/12, Codex, `16bf89c`, Product Finalization G0.** Đã thu hẹp danh mục về hai kịch bản hybrid, kiểm hồi quy legacy bằng fixture riêng, lưu `docs/handoff/g0-station-snapshots.json` và đối chiếu benchmark trước/sau. Kiểm backend, simulator và phạm vi diff đã chạy. Nhả khoá và bàn giao G0 để review.
 

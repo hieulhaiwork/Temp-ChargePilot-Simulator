@@ -81,9 +81,9 @@ async def test_energy_estimate_rejects_bad_input(client):
 
 async def test_station_config_endpoint(client):
     data = (await client.get("/api/v1/station/config")).json()
-    # Fixture mvp1 (ADR-010, T1.10): thay 8 × 7 kW / 35 kW của PRD v0.2.
-    assert len(data["connectors"]) == 4 and data["power_limit_kw"] == 106
-    assert data["grid_input_limit_kw"] == 106 and data["zone_budgets_kw"] == {"AC": 22.0, "DC": 78.0}
+    assert data["station_id"] == "CP-S9-DEMO"
+    assert len(data["connectors"]) == 9 and data["power_limit_kw"] == 260
+    assert data["grid_input_limit_kw"] == 260 and data["zone_budgets_kw"] == {"AC": 33.0, "DC": 214.0}
 
 
 async def test_resident_endpoint_requires_token(client):

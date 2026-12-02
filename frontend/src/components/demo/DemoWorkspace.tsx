@@ -507,6 +507,8 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
 
   const activeSnap: DemoWorldSnapshot | null =
     effectiveSourceMode === "live" ? displayLiveSnapshot : (currentFrames?.right ?? null);
+  const liveNominalKw = displayLiveSnapshot?.stationGridInputLimitKw;
+  const liveFaultConnector = displayLiveSnapshot?.bays.find((bay) => bay.sceneBayId === "DC-01-B")?.connectorId;
   const effectiveNight =
     nightOverride ?? (activeSnap ? isStationNightHour(activeSnap.stationNowIso, activeSnap.timezone) : false);
 
@@ -799,7 +801,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
                   {activeSnap ? activeSnap.sourceLabel : effectiveSourceMode === "live" ? "Đang xác thực và đồng bộ LIVE…" : loadingInitial ? "Đang nạp…" : "Chưa có dữ liệu"}
                 </span>
                 <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10.5px] text-slate-200">
-                  {activeSnap ? `${activeSnap.profileId} · ${activeSnap.bays.length} cổng` : effectiveSourceMode === "live" ? "CANONICAL" : "S9 · 9 cổng"}
+                  {activeSnap ? `${activeSnap.profileId} · ${activeSnap.bays.length} cổng` : effectiveSourceMode === "live" ? "Trạm LIVE" : "S9 · 9 cổng"}
                 </span>
                 {effectiveSourceMode === "replay" && bundle && !bundle.right.tariff.verified && (
                   <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200">
@@ -808,7 +810,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
                 )}
               </div>
               <p className="text-[11px] text-slate-300">
-                {effectiveSourceMode === "live" ? "Trạm LIVE canonical" : bundle ? (
+                {effectiveSourceMode === "live" ? "Trạm LIVE" : bundle ? (
                   <>
                     {bundle.scenarioName} · seed {bundle.seed} · rev {bundle.revision} · hash{" "}
                     <code className="text-sky-300">{bundle.left.provenance.workloadHash.slice(0, 12)}</code>
@@ -1228,7 +1230,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
                 )}
                 <button
                   type="button"
-                  disabled={triggerBusy || !liveActionReady}
+                  disabled={triggerBusy || !liveActionReady || (liveNominalKw ?? 0) < 40}
                   onClick={() =>
                     void handleLiveIncident({ type: "power_limit_change", new_power_limit_kw: 40 }, "giảm lưới 40 kW")
                   }
@@ -1238,33 +1240,36 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
                 </button>
                 <button
                   type="button"
-                  disabled={triggerBusy || !liveActionReady}
+                  disabled={triggerBusy || !liveActionReady || liveNominalKw === undefined}
                   onClick={() =>
-                    void handleLiveIncident({ type: "power_limit_change", new_power_limit_kw: 106 }, "khôi phục 106 kW")
+                    liveNominalKw !== undefined &&
+                    void handleLiveIncident({ type: "power_limit_change", new_power_limit_kw: liveNominalKw }, `khôi phục ${liveNominalKw} kW`)
                   }
                   className="rounded-lg bg-emerald-500/25 px-2.5 py-1 font-semibold text-emerald-200 hover:bg-emerald-500/40 disabled:opacity-45"
                 >
-                  ✅ Khôi phục 106 kW
+                  ✅ Khôi phục {liveNominalKw === undefined ? "nguồn" : `${liveNominalKw} kW`}
                 </button>
                 <button
                   type="button"
-                  disabled={triggerBusy || !liveActionReady}
+                  disabled={triggerBusy || !liveActionReady || !liveFaultConnector}
                   onClick={() =>
-                    void handleLiveIncident({ type: "connector_fault", connector_id: "DC-01-2" }, "lỗi DC-01-2")
+                    liveFaultConnector &&
+                    void handleLiveIncident({ type: "connector_fault", connector_id: liveFaultConnector }, `lỗi ${liveFaultConnector}`)
                   }
                   className="rounded-lg bg-rose-500/25 px-2.5 py-1 font-semibold text-rose-200 hover:bg-rose-500/40 disabled:opacity-45"
                 >
-                  🚨 Lỗi DC-01-2
+                  🚨 Lỗi {liveFaultConnector ?? "cổng DC"}
                 </button>
                 <button
                   type="button"
-                  disabled={triggerBusy || !liveActionReady}
+                  disabled={triggerBusy || !liveActionReady || !liveFaultConnector}
                   onClick={() =>
-                    void handleLiveIncident({ type: "connector_restored", connector_id: "DC-01-2" }, "khôi phục DC-01-2")
+                    liveFaultConnector &&
+                    void handleLiveIncident({ type: "connector_restored", connector_id: liveFaultConnector }, `khôi phục ${liveFaultConnector}`)
                   }
                   className="rounded-lg bg-sky-500/25 px-2.5 py-1 font-semibold text-sky-200 hover:bg-sky-500/40 disabled:opacity-45"
                 >
-                  🔧 Khôi phục DC-01-2
+                  🔧 Khôi phục {liveFaultConnector ?? "cổng DC"}
                 </button>
               </div>
             ) : (
