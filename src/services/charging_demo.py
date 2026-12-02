@@ -23,7 +23,7 @@ from src.models.charging import (
     ConsentScope,
     ScheduleProposal,
 )
-from src.services import catalog, charging_service
+from src.services import catalog
 from src.services.energy import estimate_energy
 from src.services.errors import DomainError
 
@@ -114,8 +114,6 @@ async def book(
     resident_id: str,
     consent: ConsentScope | None = None,
     idempotency_key: str | None = None,
-    *,
-    accepted_quote: charging_service.AcceptedQuote | None = None,
 ) -> Booking:
     if idempotency_key and idempotency_key in _by_idempotency_key:
         existing = _by_idempotency_key[idempotency_key]
@@ -129,9 +127,6 @@ async def book(
     proposal = quote(request, resident_id)
     if not proposal.feasible:
         raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Phương án không còn kịp hạn — hãy chọn phương án thay thế.")
-
-    if accepted_quote is not None:
-        accepted_quote.verify(proposal)
 
     _, power_kw, _, _ = _plan(request, proposal.energy.grid_energy_kwh)
     booking = Booking(
@@ -161,12 +156,8 @@ def queue_status(resident_id: str) -> QueueStatus:
     return QueueStatus(booking_id=booking.booking_id if booking else None, queue_length=0)
 
 
-def current_booking(resident_id: str) -> Booking | None:
-    return _bookings.get(resident_id)
-
-
 def explain(resident_id: str) -> list[str]:
-    booking = current_booking(resident_id)
+    booking = _bookings.get(resident_id)
     if booking is None:
         return ["Bạn chưa có lịch sạc nào."]
     start, end = (t.astimezone(booking.request.deadline.tzinfo) for t in (booking.planned_start, booking.planned_end))

@@ -62,31 +62,20 @@ def test_confirm_booking_is_risky():
     assert "confirm_booking" in RISKY_TOOL_NAMES
 
 
-async def test_confirm_booking_interrupts_for_resident_confirmation(monkeypatch):
+async def test_confirm_booking_interrupts_for_resident_confirmation():
     """AC1/S3: chốt lịch qua chat phải DỪNG graph chờ cư dân bấm "Xác nhận"."""
-    monkeypatch.setenv("AGENT_DEMO_SERVICES", "true")
-    from src.config import get_settings
-
-    get_settings.cache_clear()
-    try:
-        ChargeRequest.model_validate(REQUEST)  # payload mẫu phải hợp lệ
-        reasoner = ScriptedReasoner(
-            [
-                AgentDecision(
-                    thought="báo giá", action="tool", tool_name="propose_charging_plan", tool_args={"request": REQUEST}
-                ),
-                AgentDecision(
-                    thought="chốt lịch", action="tool", tool_name="confirm_booking", tool_args={"request": REQUEST}
-                ),
-            ]
-        )
-        graph = make_test_graph(reasoner)
-        result = await graph.ainvoke(
-            {"query": "chốt giúp mình lịch này"},
-            config={"configurable": {"thread_id": "confirm-booking", "resident_id": "res-tool"}},
-        )
-        assert "__interrupt__" in result
-        payload = result["__interrupt__"][0].value
-        assert payload["tool"] == "confirm_booking"
-    finally:
-        get_settings.cache_clear()
+    ChargeRequest.model_validate(REQUEST)  # payload mẫu phải hợp lệ
+    reasoner = ScriptedReasoner(
+        [
+            AgentDecision(
+                thought="chốt lịch", action="tool", tool_name="confirm_booking", tool_args={"request": REQUEST}
+            ),
+        ]
+    )
+    graph = make_test_graph(reasoner)
+    result = await graph.ainvoke(
+        {"query": "chốt giúp mình lịch này"}, config={"configurable": {"thread_id": "confirm-booking"}}
+    )
+    assert "__interrupt__" in result
+    payload = result["__interrupt__"][0].value
+    assert payload["tool"] == "confirm_booking"

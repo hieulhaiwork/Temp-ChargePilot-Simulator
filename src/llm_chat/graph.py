@@ -33,7 +33,7 @@ from src.llm_chat.guardrails import GuardrailViolation, guardrails
 from src.llm_chat.nodes.act_node import TOOL_ERROR_PREFIX, act_node
 from src.llm_chat.nodes.assess_node import assess_node
 from src.llm_chat.nodes.finalize_node import GenerateFn, _make_finalize, llm_generate
-from src.llm_chat.nodes.human_review_node import BLOCKED_BY_HUMAN, check_booking_confirmation, human_review_node
+from src.llm_chat.nodes.human_review_node import BLOCKED_BY_HUMAN, human_review_node
 from src.llm_chat.nodes.reason_node import ReasonFn, llm_reason, make_reason_node
 from src.llm_chat.state import (
     HISTORY_LIMIT,
@@ -51,11 +51,9 @@ logger = logging.getLogger("ai20k.graph")
 __all__ = [
     "BLOCKED_BY_HUMAN",
     "CONFIRM_TOOL_NAME",
-    "GuardrailViolation",
     "TOOL_ERROR_PREFIX",
     "Command",
     "ChatContext",
-    "check_booking_confirmation",
     "build_graph",
     "agent",
 ]
@@ -124,7 +122,6 @@ def make_entry_node(max_iterations: int):
             "turn_in_progress": True,
             "last_decision": {},
             "pending_action": None,
-            "booking_error": None,
             "human_decisions": [],
             "response": "",
             "suggestions": [],

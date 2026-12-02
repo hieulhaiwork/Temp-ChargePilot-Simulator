@@ -13,7 +13,7 @@ from src.models.charging import Booking, ChargeMode, ChargeRequest, EnergyEstima
 from src.models.control import Role
 from src.models.copilot import ActorContext, OutcomeLedger, SandboxBranchResult, VehicleOutcomeRecord
 from src.models.events import EventType, StationEvent
-from src.models.station import StationConfig, SupplyMode
+from src.models.station import SupplyMode
 from src.models.what_if import (
     PATCH_ADAPTER,
     CommitmentOutcome,
@@ -71,49 +71,6 @@ class PreparedWhatIf:
     hypothetical_infrastructure: bool = False
 
 
-def validate_patch_inputs(config: StationConfig, patch: WhatIfPatch, now: datetime, horizon_end: datetime) -> bool:
-    """Validate fields that require only station configuration and a minute anchor.
-
-    The return value records whether a site limit assumes hypothetical infrastructure.
-    """
-    if isinstance(patch, ReviseVehicle):
-        if patch.deadline is not None and (patch.deadline.astimezone(UTC) - now.astimezone(UTC)) % timedelta(minutes=1):
-            raise ValidationError.from_exception_data(
-                "ReviseVehicle",
-                [
-                    {
-                        "type": PydanticCustomError(
-                            "deadline_not_on_simulator_minute",
-                            "Revised deadline must align with a simulator minute relative to snapshot time",
-                        ),
-                        "loc": ("deadline",),
-                        "input": patch.deadline,
-                    }
-                ],
-            )
-        if patch.deadline is not None and patch.deadline <= now:
-            raise ValueError("Revised deadline must follow snapshot time and vehicle arrival")
-        return False
-    if isinstance(patch, SiteLimit):
-        if config.supply_mode != SupplyMode.SHARED:
-            raise ValueError("site_limit requires shared supply")
-        installed = config.grid_input_limit_kw or config.power_limit_kw
-        above_installed = patch.grid_input_kw > installed
-        if above_installed and not patch.hypothetical_infrastructure:
-            raise ValueError("Above-installed grid input requires hypothetical_infrastructure")
-        supported_max = max(installed, config.nameplate_power_kw / config.power_conversion_efficiency)
-        if patch.grid_input_kw > supported_max:
-            raise ValueError("Grid input exceeds the supported station power envelope")
-        return above_installed
-    if not any(port.connector_id == patch.connector_id for port in config.connectors):
-        raise ValueError("Unknown connector")
-    starts_at = (patch.starts_at or now).astimezone(UTC)
-    since_capture = starts_at - now.astimezone(UTC)
-    if since_capture.total_seconds() < 0 or since_capture % timedelta(minutes=1) or starts_at >= horizon_end:
-        raise ValueError("Outage must start on a simulator minute within the planned horizon")
-    return False
-
-
 def _prepare_patch(
     snapshot: CapturedSnapshot, actor: ActorContext, patch: WhatIfPatch | dict[str, Any]
 ) -> PreparedWhatIf:
@@ -133,7 +90,20 @@ def _prepare_patch(
         if session is None or session["state"] == "DEPARTED":
             raise ValueError("Booking must have an active or prospective physical session")
         deadline = original.request.deadline if patch.deadline is None else patch.deadline.astimezone(UTC)
-        validate_patch_inputs(snapshot.station_config, patch, now, snapshot.event_manifest.horizon_end)
+        if patch.deadline is not None and (deadline - now.astimezone(UTC)) % timedelta(minutes=1):
+            raise ValidationError.from_exception_data(
+                "ReviseVehicle",
+                [
+                    {
+                        "type": PydanticCustomError(
+                            "deadline_not_on_simulator_minute",
+                            "Revised deadline must align with a simulator minute relative to snapshot time",
+                        ),
+                        "loc": ("deadline",),
+                        "input": patch.deadline,
+                    }
+                ],
+            )
         arrival_at = datetime.fromisoformat(session["arrival_at"])
         if deadline <= max(now, arrival_at):
             raise ValueError("Revised deadline must follow snapshot time and vehicle arrival")
@@ -171,12 +141,25 @@ def _prepare_patch(
 
     if actor.role != Role.OPERATOR:
         raise WhatIfForbiddenError("WHAT-IF operation not allowed")
-    hypothetical = validate_patch_inputs(snapshot.station_config, patch, now, snapshot.event_manifest.horizon_end)
+    config = snapshot.station_config
     if isinstance(patch, SiteLimit):
-        return PreparedWhatIf(patch, minute, hypothetical_infrastructure=hypothetical)
+        if config.supply_mode != SupplyMode.SHARED:
+            raise ValueError("site_limit requires shared supply")
+        installed = config.grid_input_limit_kw or config.power_limit_kw
+        above_installed = patch.grid_input_kw > installed
+        if above_installed and not patch.hypothetical_infrastructure:
+            raise ValueError("Above-installed grid input requires hypothetical_infrastructure")
+        supported_max = max(installed, config.nameplate_power_kw / config.power_conversion_efficiency)
+        if patch.grid_input_kw > supported_max:
+            raise ValueError("Grid input exceeds the supported station power envelope")
+        return PreparedWhatIf(patch, minute, hypothetical_infrastructure=above_installed)
 
+    if not any(port.connector_id == patch.connector_id for port in config.connectors):
+        raise ValueError("Unknown connector")
     starts_at = (patch.starts_at or now).astimezone(UTC)
     seconds = (starts_at - now.astimezone(UTC)).total_seconds()
+    if seconds < 0 or seconds % 60 != 0 or starts_at >= snapshot.event_manifest.horizon_end:
+        raise ValueError("Outage must start on a simulator minute within the planned horizon")
     start = minute + int(seconds // 60)
     return PreparedWhatIf(
         Outage.model_validate({**data, "starts_at": starts_at}),

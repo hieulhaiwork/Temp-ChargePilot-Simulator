@@ -495,7 +495,7 @@ class NegotiationReply(NegotiationModel):
 
     kind: Literal["negotiation"] = "negotiation"
     action: Literal["inspect", "counter_offer"]
-    status: CounterOfferStatus | Literal["listed", "none_active", "not_found"]
+    status: CounterOfferStatus | Literal["listed", "none_active"]
     proposal: ResidentProposal | None = None
     proposals: tuple[ResidentProposal, ...] = ()
     counter_offer: ResidentCounterOfferResult | None = None

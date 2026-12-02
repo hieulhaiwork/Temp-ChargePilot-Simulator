@@ -92,15 +92,6 @@ def _fresh_runtime():
     runtime.reset_runtime()
 
 
-@pytest.fixture(autouse=True)
-def _isolate_login_rate_limits():
-    from src.api.auth import reset_login_rate_limits
-
-    reset_login_rate_limits()
-    yield
-    reset_login_rate_limits()
-
-
 @pytest.fixture
 def clean_db():
     """Xoá sạch dữ liệu nghiệp vụ trước test (schema giữ nguyên) — test repository / luồng cần DB trống."""

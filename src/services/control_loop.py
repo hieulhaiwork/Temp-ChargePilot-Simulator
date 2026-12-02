@@ -404,15 +404,11 @@ async def _emergency(
 ) -> list[DecisionLogEntry]:
     """AC5: hạ công suất NGAY, độc lập optimizer; báo cư dân SAU. Trả nhật ký lệnh (cho DecisionTrace)."""
     state = rt.simulator.state()
-    # Align GuardContext.now with state.timestamp (matching _failsafe) for internal load-reduction emergency
-    # commands so clock lag / pending_safety pauses never block AC5 curtailment via stale_state.
-    now = state.timestamp
-    commands = emergency.curtail_to_limit(state, new_limit_kw, now, rt.config.power_conversion_efficiency)
+    commands = emergency.curtail_to_limit(state, new_limit_kw, rt.clock(), rt.config.power_conversion_efficiency)
     if not commands:
         return []
     commands = [c.model_copy(update={"correlation_id": correlation_id}) for c in commands]
-    ctx = dataclasses.replace(build_guard_context(rt, None), now=now)
-    entries = await dispatcher.submit(commands, ctx, rt.simulator, rt.sinks)
+    entries = await dispatcher.submit(commands, build_guard_context(rt, None), rt.simulator, rt.sinks)
     await _notify_curtailed(rt, entries)
     return entries
 
@@ -523,12 +519,6 @@ async def _deliver_safety(rt: StationRuntime, events: list[StationEvent], correl
                 attempt,
                 SAFETY_ATTEMPT_LIMIT,
                 dispatch,
-            )
-        elif not resolved and attempt is None:
-            logger.error(
-                "safety_retry_exhausted degraded=true clock_paused=true correlation_id=%s retry_limit=%d",
-                correlation_id,
-                SAFETY_ATTEMPT_LIMIT,
             )
     if resolved:
         rt.acknowledge_safety(events)

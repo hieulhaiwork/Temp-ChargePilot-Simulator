@@ -88,11 +88,7 @@ async def test_mock_agent_multi_turn_propose_confirm_queue_and_explain(client, m
     assert assigned_connector
 
     # Lượt 4: cư dân bấm "Xác nhận" ở màn S3 → resume="approve" → đặt lịch thành công
-    t4 = (
-        await client.patch(
-            f"/api/v1/chat/sessions/{sid}", json={"resume": "approve", "quote_id": t3["pending"]["quote_id"]}
-        )
-    ).json()
+    t4 = (await client.patch(f"/api/v1/chat/sessions/{sid}", json={"resume": "approve"})).json()
     assert t4["status"] == "answer"
     assert t4["analysis"] == "confirm_booking"
     assert "confirmed" in t4["response"]

@@ -54,7 +54,7 @@ async def _initialize_negotiation_startup(
         return False
     if live_rt.negotiation_recovery_blocked or live_rt.unresolved_negotiation_applies:
         return False
-    if get_settings().negotiation_profile == "demo" and catalog_service.load_negotiation_config().auto_trigger_enabled:
+    if catalog_service.load_negotiation_config().auto_trigger_enabled:
         live_rt.negotiation_hook = negotiation.on_replan_completed
     return True
 
@@ -124,30 +124,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=[REQUEST_ID_HEADER, "Location", "Retry-After"],
+    expose_headers=[REQUEST_ID_HEADER, "Location"],
 )
-
-
-MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024
-
-
-@app.middleware("http")
-async def body_size_limit_middleware(request: Request, call_next) -> Response:
-    """Reject oversized request bodies (both Content-Length and chunked) before full buffering."""
-    cl = request.headers.get("content-length")
-    if cl is not None and cl.isdigit() and int(cl) > MAX_REQUEST_BODY_BYTES:
-        return Response(status_code=413, content="Request body too large")
-
-    chunks: list[bytes] = []
-    total = 0
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > MAX_REQUEST_BODY_BYTES:
-            return Response(status_code=413, content="Request body too large")
-        chunks.append(chunk)
-
-    request._body = b"".join(chunks)
-    return await call_next(request)
 
 
 @app.middleware("http")
@@ -191,8 +169,7 @@ async def not_implemented_handler(request: Request, exc: NotImplementedError) ->
 
 @app.exception_handler(DomainError)
 async def domain_error_handler(request: Request, exc: DomainError) -> JSONResponse:
-    headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after is not None else None
-    return _error(request, exc.http_status, exc.code, exc.detail, headers=headers)
+    return _error(request, exc.http_status, exc.code, exc.detail)
 
 
 @app.exception_handler(StarletteHTTPException)

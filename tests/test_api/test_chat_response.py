@@ -57,7 +57,7 @@ def test_interrupt_for_unrelated_risky_tool_does_not_carry_stale_proposal():
 
 
 def test_interrupt_for_confirm_booking_carries_its_proposal():
-    payload = {"tool": CONFIRM_TOOL_NAME, "args": {}, "proposal": _stale_proposal(), "quote_id": "a" * 32}
+    payload = {"tool": CONFIRM_TOOL_NAME, "args": {}, "proposal": _stale_proposal()}
     result = {"__interrupt__": [SimpleNamespace(value=payload)]}
     assert _to_chat_response(result, "s1").proposal is not None
 

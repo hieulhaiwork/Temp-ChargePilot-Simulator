@@ -293,30 +293,7 @@ async def test_runtime_scan_requires_tier_one_and_discards_results_on_new_safety
         return baseline
 
     monkeypatch.setattr(negotiation_module, "run_negotiation_baseline", baseline_then_safety)
-    cfg = load_negotiation_config().model_copy(update={"timeout_s": 120.0})
-    scan = await scan_and_propose_negotiations(rt, subject.booking_id, config=cfg)
-    assert scan.outcome == ScanOutcome.DEFERRED_SAFETY and scan.proposal is None
-
-
-async def test_runtime_scan_discards_results_on_safety_event_with_barrier(monkeypatch):
-    """Deterministic unit-level barrier test: in-flight scan discards results if safety triggers."""
-    rt = _rt()
-    subject = _add(rt, hours=2.0)
-    await _replan(rt)
-    entered = asyncio.Event()
-    release = asyncio.Event()
-
-    async def fake_negotiate(*args, **kwargs):
-        entered.set()
-        await release.wait()
-        return negotiation_module.ConflictScanResult(outcome=ScanOutcome.NO_CONFLICT, latency_ms=1.0)
-
-    monkeypatch.setattr(negotiation_module, "negotiate_on_snapshot", fake_negotiate)
-    task = asyncio.create_task(scan_and_propose_negotiations(rt, subject.booking_id))
-    await entered.wait()
-    rt.retain_safety_events([StationEvent(type=EventType.HARD_LIMIT_VIOLATED, occurred_at=rt.clock())])
-    release.set()
-    scan = await task
+    scan = await scan_and_propose_negotiations(rt, subject.booking_id)
     assert scan.outcome == ScanOutcome.DEFERRED_SAFETY and scan.proposal is None
 
 

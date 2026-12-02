@@ -15,8 +15,6 @@ from __future__ import annotations
 
 import json
 import logging
-import time
-from uuid import uuid4
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
@@ -24,7 +22,7 @@ from pydantic import ValidationError
 
 from src.llm_chat.state import AgentState
 from src.llm_chat.tools import RISKY_TOOL_NAMES, TEMPLATE_DEMO_TOOL_NAMES, TOOL_REGISTRY
-from src.llm_chat.tools.charging import CONFIRM_TOOL_NAME, PROPOSAL_TOOL_NAME
+from src.llm_chat.tools.charging import PROPOSAL_TOOL_NAME
 from src.llm_chat.tools.copilot import (
     COPILOT_TOOLS,
     MAX_COPILOT_TOOL_CALLS,
@@ -33,27 +31,15 @@ from src.llm_chat.tools.copilot import (
     ChatContext,
     invoke_copilot_tool,
 )
-from src.models.charging import ChargeRequest, ScheduleProposal
+from src.models.charging import ScheduleProposal
 from src.models.control import Role
 from src.models.copilot_integration import CopilotNotice, JobReply, WhyReply
 from src.models.negotiation import NegotiationReply
 from src.services.errors import DomainError
-from src.services.experiment import canonical_sha256
 
 logger = logging.getLogger("ai20k.act")
 
 TOOL_ERROR_PREFIX = "TOOL_ERROR"
-QUOTE_TTL_SECONDS = 900.0
-
-
-def _booking_tool_request(args: dict) -> ChargeRequest | None:
-    raw = args.get("request")
-    if set(args) != {"request"} or not isinstance(raw, dict) or raw.keys() - ChargeRequest.model_fields.keys():
-        return None
-    try:
-        return ChargeRequest.model_validate(raw)
-    except ValidationError:
-        return None
 
 
 def _parse_proposal(output: str) -> dict | None:
@@ -155,50 +141,10 @@ async def act_node(state: AgentState, config: RunnableConfig, runtime: Runtime[C
         return await _advisory(state, context, tool_name, {}, mixed=True)
 
     if tool_name in RISKY_TOOL_NAMES:
-        if tool_name == CONFIRM_TOOL_NAME:
-            configurable = config.get("configurable") or {}
-            resident_id = configurable.get("resident_id")
-            thread_id = configurable.get("thread_id")
-            quote = state.get("proposal_quote")
-            request = _booking_tool_request(tool_args)
-            valid_quote = (
-                request is not None
-                and isinstance(quote, dict)
-                and quote.get("action") == CONFIRM_TOOL_NAME
-                and quote.get("quote_id")
-                and quote.get("resident_id") == resident_id
-                and quote.get("thread_id") == thread_id
-                and time.time() < quote["expires_at"]
-                and canonical_sha256(request.model_dump(mode="json")) == quote.get("request_hash")
-            )
-            if not valid_quote:
-                err = (
-                    f"{TOOL_ERROR_PREFIX}: Yêu cầu xác nhận không khớp với phương án đã đề xuất "
-                    "(hoặc phương án đã hết hạn). Hãy gọi lại propose_charging_plan để báo giá mới."
-                )
-                trace.append({"tool": tool_name, "args": tool_args, "output": err})
-                return {
-                    "tool_trace": trace,
-                    "pending_action": None,
-                    "pending_copilot_clarification": None,
-                    "stage": "act",
-                }
-            pending_payload = {
-                "tool": tool_name,
-                "args": {"request": quote["request"]},
-                "quote_id": quote["quote_id"],
-                "request_hash": quote["request_hash"],
-                "resident_id": resident_id,
-                "thread_id": thread_id,
-                "expires_at": quote["expires_at"],
-                "proposal": state["proposal"],
-            }
-        else:
-            pending_payload = {"tool": tool_name, "args": tool_args}
         # KHÔNG chạy — đẩy sang human_review chờ interrupt()/phê duyệt.
         logger.warning("act — tool rủi ro %s hoãn sang human_review", tool_name)
         return {
-            "pending_action": pending_payload,
+            "pending_action": {"tool": tool_name, "args": tool_args},
             "pending_copilot_clarification": None,
             "stage": "human_review",
         }
@@ -210,14 +156,10 @@ async def act_node(state: AgentState, config: RunnableConfig, runtime: Runtime[C
 
     tool = TOOL_REGISTRY[tool_name]
     try:
-        if tool_name == PROPOSAL_TOOL_NAME and _booking_tool_request(tool_args) is None:
-            raise ValueError("Yêu cầu báo giá không hợp lệ.")
         output = await tool.ainvoke(tool_args, config)
-    except DomainError as exc:
-        output = f"{TOOL_ERROR_PREFIX}: {exc.detail}"
-    except Exception as exc:  # keep expected tool failures available as a bounded observation
-        logger.error("FAILED act — tool %s lỗi: %s", tool_name, type(exc).__name__)
-        output = f"{TOOL_ERROR_PREFIX}: Không xử lý được yêu cầu của công cụ."
+    except Exception as exc:  # lỗi tool là DỮ KIỆN cho vòng reason sau
+        logger.error("FAILED act — tool %s lỗi: %s", tool_name, exc)
+        output = f"{TOOL_ERROR_PREFIX}: {exc}"
     trace.append({"tool": tool_name, "args": tool_args, "output": str(output)})
     logger.info("act — %s(%s) -> %s", tool_name, tool_args, str(output)[:80])
 
@@ -227,23 +169,6 @@ async def act_node(state: AgentState, config: RunnableConfig, runtime: Runtime[C
         "pending_copilot_clarification": None,
         "stage": "act",
     }
-    if tool_name == PROPOSAL_TOOL_NAME:
-        parsed = None if str(output).startswith(TOOL_ERROR_PREFIX) else _parse_proposal(str(output))
-        update["proposal"] = parsed
-        update["proposal_quote"] = None
-        request = _booking_tool_request(tool_args)
-        if parsed and parsed["feasible"] and request is not None:
-            normalized = request.model_dump(mode="json")
-            configurable = config.get("configurable") or {}
-            now_ts = time.time()
-            update["proposal_quote"] = {
-                "quote_id": uuid4().hex,
-                "request": normalized,
-                "request_hash": canonical_sha256(normalized),
-                "resident_id": configurable.get("resident_id"),
-                "thread_id": configurable.get("thread_id"),
-                "action": CONFIRM_TOOL_NAME,
-                "created_at": now_ts,
-                "expires_at": now_ts + QUOTE_TTL_SECONDS,
-            }
+    if tool_name == PROPOSAL_TOOL_NAME and not str(output).startswith(TOOL_ERROR_PREFIX):
+        update["proposal"] = _parse_proposal(str(output))
     return update

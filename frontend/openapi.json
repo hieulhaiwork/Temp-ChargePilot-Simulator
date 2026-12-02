@@ -951,13 +951,15 @@
           "pending": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PendingChatAction"
+                "additionalProperties": true,
+                "type": "object"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Hành động đang chờ xác nhận"
+            "description": "Hành động đang chờ xác nhận: {tool, args}",
+            "title": "Pending"
           },
           "proposal": {
             "anyOf": [
@@ -1020,19 +1022,6 @@
       },
       "ChatSessionResumeRequest": {
         "properties": {
-          "quote_id": {
-            "anyOf": [
-              {
-                "pattern": "^[a-f0-9]{32}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Required for booking confirmation",
-            "title": "Quote Id"
-          },
           "resume": {
             "enum": [
               "approve",
@@ -1809,6 +1798,56 @@
         "title": "CounterOfferStatus",
         "type": "string"
       },
+      "CustomHeroBookingSpec": {
+        "description": "Đơn đặt lịch thật của cư dân vừa book qua AI Agent để đưa trực tiếp vào bãi 3D Battle Mode.",
+        "properties": {
+          "arrival_minute": {
+            "default": 720,
+            "maximum": 1380.0,
+            "minimum": 0.0,
+            "title": "Arrival Minute",
+            "type": "integer"
+          },
+          "deadline_minute": {
+            "default": 960,
+            "maximum": 1440.0,
+            "minimum": 30.0,
+            "title": "Deadline Minute",
+            "type": "integer"
+          },
+          "display_name": {
+            "default": "Xe của bạn",
+            "title": "Display Name",
+            "type": "string"
+          },
+          "soc_now": {
+            "default": 30,
+            "maximum": 95.0,
+            "minimum": 5.0,
+            "title": "Soc Now",
+            "type": "integer"
+          },
+          "soc_target": {
+            "default": 80,
+            "maximum": 100.0,
+            "minimum": 10.0,
+            "title": "Soc Target",
+            "type": "integer"
+          },
+          "vehicle_model": {
+            "default": "VF8_NEW_2026",
+            "title": "Vehicle Model",
+            "type": "string"
+          },
+          "zone": {
+            "default": "AC",
+            "title": "Zone",
+            "type": "string"
+          }
+        },
+        "title": "CustomHeroBookingSpec",
+        "type": "object"
+      },
       "DeadlineOutcome": {
         "additionalProperties": false,
         "properties": {
@@ -2003,6 +2042,78 @@
           "code"
         ],
         "title": "DeltaUnavailableReason",
+        "type": "object"
+      },
+      "DemoBattleTraceRequest": {
+        "description": "Yêu cầu chạy mô phỏng Battle Mode biệt lập (S9 · 9 cổng) cho nút Trigger sự cố & sang ngày mới trên `/demo`.",
+        "properties": {
+          "add_urgent_dc_at_minute": {
+            "anyOf": [
+              {
+                "maximum": 1350.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Add Urgent Dc At Minute"
+          },
+          "custom_hero": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomHeroBookingSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "extra_incidents": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduledIncident"
+            },
+            "title": "Extra Incidents",
+            "type": "array"
+          },
+          "left_policy": {
+            "default": "B0",
+            "title": "Left Policy",
+            "type": "string"
+          },
+          "n_vehicles": {
+            "default": 36,
+            "maximum": 60.0,
+            "minimum": 8.0,
+            "title": "N Vehicles",
+            "type": "integer"
+          },
+          "right_policy": {
+            "default": "M3b",
+            "title": "Right Policy",
+            "type": "string"
+          },
+          "scenario_id": {
+            "default": "hybrid_evening",
+            "title": "Scenario Id",
+            "type": "string"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "maximum": 999999.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed"
+          }
+        },
+        "title": "DemoBattleTraceRequest",
         "type": "object"
       },
       "DerivationOp": {
@@ -2690,7 +2801,6 @@
             "anyOf": [
               {
                 "exclusiveMinimum": 0.0,
-                "maximum": 5000.0,
                 "type": "number"
               },
               {
@@ -3233,8 +3343,7 @@
               {
                 "enum": [
                   "listed",
-                  "none_active",
-                  "not_found"
+                  "none_active"
                 ],
                 "type": "string"
               }
@@ -3488,37 +3597,6 @@
           "duration_minutes"
         ],
         "title": "Outage",
-        "type": "object"
-      },
-      "PendingChatAction": {
-        "properties": {
-          "args": {
-            "additionalProperties": true,
-            "title": "Args",
-            "type": "object"
-          },
-          "quote_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Opaque booking approval ID bound to this card",
-            "title": "Quote Id"
-          },
-          "tool": {
-            "title": "Tool",
-            "type": "string"
-          }
-        },
-        "required": [
-          "tool",
-          "args"
-        ],
-        "title": "PendingChatAction",
         "type": "object"
       },
       "PlanningPolicyConfig": {
@@ -5283,7 +5361,6 @@
             "anyOf": [
               {
                 "exclusiveMinimum": 0.0,
-                "maximum": 5000.0,
                 "type": "number"
               },
               {
@@ -5414,7 +5491,6 @@
             "anyOf": [
               {
                 "exclusiveMinimum": 0.0,
-                "maximum": 500.0,
                 "type": "integer"
               },
               {
@@ -9344,15 +9420,7 @@
                 }
               }
             },
-            "description": "Copilot workload is at capacity",
-            "headers": {
-              "Retry-After": {
-                "description": "Seconds before retrying",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            }
+            "description": "Copilot workload is at capacity"
           },
           "501": {
             "content": {
@@ -9477,15 +9545,7 @@
                 }
               }
             },
-            "description": "Copilot workload is at capacity",
-            "headers": {
-              "Retry-After": {
-                "description": "Seconds before retrying",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            }
+            "description": "Copilot workload is at capacity"
           },
           "501": {
             "content": {
@@ -13913,6 +13973,115 @@
         "summary": "Site Map",
         "tags": [
           "resident"
+        ]
+      }
+    },
+    "/api/v1/simulation/battle-trace": {
+      "post": {
+        "description": "Chạy cặp policy trên runtime mô phỏng biệt lập (không tác động live runtime) để trigger sự cố trực tiếp.",
+        "operationId": "demo_battle_trace_api_v1_simulation_battle_trace_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DemoBattleTraceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Demo Battle Trace Api V1 Simulation Battle Trace Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Demo Battle Trace",
+        "tags": [
+          "simulation"
         ]
       }
     },

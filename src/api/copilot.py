@@ -21,11 +21,7 @@ from src.services.copilot.integration import CopilotIntegration
 router = APIRouter(prefix="/copilot", tags=["copilot"])
 _SUBMIT_ERRORS = {
     422: {"model": ErrorResponse | CopilotRequestValidation, "description": "Invalid hypothetical operation or fields"},
-    429: {
-        "model": ErrorResponse,
-        "description": "Copilot workload is at capacity",
-        "headers": {"Retry-After": {"schema": {"type": "integer"}, "description": "Seconds before retrying"}},
-    },
+    429: {"model": ErrorResponse, "description": "Copilot workload is at capacity"},
 }
 
 

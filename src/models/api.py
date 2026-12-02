@@ -163,7 +163,7 @@ class SimulationRunRequest(BaseModel):
         max_length=64,
         description="Id policy trong registry (GET /simulation/policies) — chọn được policy mới không có trong enum",
     )
-    n_vehicles: int | None = Field(default=None, gt=0, le=500)
+    n_vehicles: int | None = Field(default=None, gt=0)
     power_limit_kw: float | None = Field(default=None, gt=0)
     seed: int | None = None
     strict_incidents: bool | None = Field(

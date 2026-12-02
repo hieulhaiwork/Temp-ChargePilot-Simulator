@@ -48,8 +48,8 @@ from src.models.recommendation import MinTestedSiteLimitForSla, RecommendationGo
 from src.models.what_if import Outage, ReviseVehicle, SiteLimit, WhatIfPatch
 from src.services import runtime
 from src.services.copilot.jobs import SimulationJobView, WhatIfCapacityError, WhatIfJobs
-from src.services.copilot.snapshot import SnapshotNotReadyError, capture_atomic_snapshot
-from src.services.copilot.what_if import WhatIfForbiddenError, validate_patch_inputs
+from src.services.copilot.snapshot import CapturedSnapshot, SnapshotNotReadyError, capture_atomic_snapshot
+from src.services.copilot.what_if import WhatIfForbiddenError
 from src.services.copilot.why import explain_why
 from src.services.errors import DomainError
 from src.services.runtime import StationRuntime
@@ -66,22 +66,6 @@ _CLARIFICATIONS: dict[ClarifyField, str] = {
     "sacrifices": "Bạn có đồng ý giảm mục tiêu, dời hạn hoặc chấp nhận mất cam kết gốc không? Hãy ghi rõ thay đổi nào được phép.",
     "infrastructure": "Mức này cần xác nhận giả định nâng cấp hạ tầng.",
 }
-
-
-def _invalid_patch(exc: ValueError) -> DomainError:
-    if isinstance(exc, ValidationError) and any(
-        issue["type"] == "deadline_not_on_simulator_minute" for issue in exc.errors()
-    ):
-        return DomainError(
-            ErrorCode.COPILOT_INVALID_PATCH, "Hạn mới phải nằm đúng lưới phút của thời điểm chụp trạng thái trạm."
-        )
-    detail = {
-        "Above-installed grid input requires hypothetical_infrastructure": _CLARIFICATIONS["infrastructure"],
-        "Revised deadline must follow snapshot time and vehicle arrival": "Hạn mới phải sau thời điểm chụp và lúc xe đến.",
-        "Unknown connector": "Đầu nối không hợp lệ.",
-        "Outage must start on a simulator minute within the planned horizon": "Sự cố phải bắt đầu đúng lưới phút trong cửa sổ mô phỏng.",
-    }.get(str(exc), "Thông số mô phỏng không hợp lệ ở trạng thái hiện tại.")
-    return DomainError(ErrorCode.COPILOT_INVALID_PATCH, detail)
 
 
 class _ClarificationError(ValueError):
@@ -163,16 +147,13 @@ class CopilotIntegration:
         rt = self._get_runtime()
         actor = ActorContext.from_user(user, rt.config.station_id)
         # Explain authorizes the subject before accessing DecisionTrace.
-        try:
-            result = await asyncio.to_thread(
-                explain_why,
-                query,
-                actor,
-                station_id=actor.station_id,
-                live_physics_clock=rt.simulator.now,
-            )
-        except ValueError as exc:
-            raise DomainError(ErrorCode.COPILOT_INVALID_PATCH, f"Tham số hoặc cursor không hợp lệ: {exc}") from exc
+        result = await asyncio.to_thread(
+            explain_why,
+            query,
+            actor,
+            station_id=actor.station_id,
+            live_physics_clock=rt.simulator.now,
+        )
         if result.status == WhyStatus.FORBIDDEN:
             raise _forbidden()
         try:
@@ -221,26 +202,20 @@ class CopilotIntegration:
         rt: StationRuntime,
         actor: ActorContext,
         horizon: int,
-        workload_at: Callable[[datetime], WhatIfPatch | RecommendationGoal],
+        workload_at_snapshot: Callable[[CapturedSnapshot], WhatIfPatch | RecommendationGoal],
         *,
         session: str | None = None,
     ) -> JobReply:
+        if self._capture.locked():
+            raise DomainError(
+                ErrorCode.COPILOT_CAPACITY, "Đang chụp trạng thái cho một yêu cầu khác. Vui lòng thử lại."
+            )
         try:
-            now = rt.simulator.now
-            submitted = workload_at(now)
-            if isinstance(submitted, (ReviseVehicle, SiteLimit, Outage)):
-                validate_patch_inputs(rt.config, submitted, now, now + timedelta(minutes=horizon))
-            if self._capture.locked():
-                raise DomainError(
-                    ErrorCode.COPILOT_CAPACITY,
-                    "Đang chụp trạng thái cho một yêu cầu khác. Vui lòng thử lại.",
-                    retry_after=1,
-                )
             async with self._capture:
                 self._jobs.check_admission(actor, session=session)
                 async with asyncio.timeout(5):
                     snapshot = await capture_atomic_snapshot(rt, horizon_minutes=horizon)
-                workload = submitted if snapshot.envelope.as_of == now else workload_at(snapshot.envelope.as_of)
+                workload = workload_at_snapshot(snapshot)
                 if isinstance(workload, (ReviseVehicle, SiteLimit, Outage)):
                     view = self._jobs.submit(actor, snapshot, workload, session=session)
                 else:
@@ -259,15 +234,22 @@ class CopilotIntegration:
         except WhatIfForbiddenError as exc:
             raise _forbidden() from exc
         except WhatIfCapacityError as exc:
-            raise DomainError(
-                ErrorCode.COPILOT_CAPACITY,
-                "Chưa thể chạy thêm mô phỏng. Vui lòng thử lại.",
-                retry_after=exc.retry_after,
-            ) from exc
+            raise DomainError(ErrorCode.COPILOT_CAPACITY, "Hàng đợi mô phỏng đã đầy. Vui lòng thử lại.") from exc
+        except ValidationError as exc:
+            detail = "Thông số mô phỏng không hợp lệ."
+            if any(issue["type"] == "deadline_not_on_simulator_minute" for issue in exc.errors()):
+                detail = "Hạn mới phải nằm đúng lưới phút của thời điểm chụp trạng thái trạm."
+            raise DomainError(ErrorCode.COPILOT_INVALID_PATCH, detail) from exc
         except _ClarificationError:
             raise
         except ValueError as exc:
-            raise _invalid_patch(exc) from exc
+            message = {
+                "Above-installed grid input requires hypothetical_infrastructure": _CLARIFICATIONS["infrastructure"],
+                "Revised deadline must follow snapshot time and vehicle arrival": "Hạn mới phải sau thời điểm chụp và lúc xe đến.",
+                "Unknown connector": "Đầu nối không hợp lệ.",
+                "Outage must start on a simulator minute within the planned horizon": "Sự cố phải bắt đầu đúng lưới phút trong cửa sổ mô phỏng.",
+            }.get(str(exc), "Thông số mô phỏng không hợp lệ ở trạng thái hiện tại.")
+            raise DomainError(ErrorCode.COPILOT_INVALID_PATCH, message) from exc
         return self._job_reply(view, actor)
 
     async def what_if(self, user: UserProfile, request: WhatIfRequest) -> JobReply:
@@ -515,8 +497,8 @@ class CopilotIntegration:
         elif isinstance(change, ConnectorOutage):
             connector_id = self._connector(rt, change, request.selected_connector_id if request else None)
 
-        def patch(now: datetime) -> WhatIfPatch:
-            tz = rt.config.timezone
+        def patch(snapshot: CapturedSnapshot) -> WhatIfPatch:
+            now, tz = snapshot.envelope.as_of, rt.config.timezone
             if isinstance(change, VehicleChange):
                 assert booking_id is not None
                 return ReviseVehicle(

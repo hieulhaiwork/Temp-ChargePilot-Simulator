@@ -160,16 +160,11 @@ def check_connector_power(cmd: Command, ctx: GuardContext) -> Violation | None:
     if current is None or not any(c.connector_id == cmd.connector_id for c in ctx.config.connectors):
         return Violation(rule=GuardRule.CONNECTOR_POWER, detail=f"Không có đầu nối {cmd.connector_id}")
     occupant = _occupant_after(cmd, ctx, current)
+    booking_id = cmd.booking_id or occupant
+    booking = ctx.bookings.get(booking_id) if booking_id else None
     if cmd.type == CommandType.ASSIGN_CONNECTOR:
-        booking = ctx.bookings.get(cmd.booking_id) if cmd.booking_id else None
         detail = physical.check_dispatch(ctx.config, ctx.state, cmd.connector_id, cmd.booking_id or "", booking)
     else:
-        if cmd.booking_id and occupant != cmd.booking_id:
-            return Violation(
-                rule=GuardRule.CONNECTOR_POWER,
-                detail=f"Đầu nối {cmd.connector_id} đang phục vụ {occupant or 'trống'}, không phải {cmd.booking_id}",
-            )
-        booking = ctx.bookings.get(occupant) if occupant else None
         target = target_power_kw(cmd, current)
         detail = physical.check_connector_allocation(ctx.config, current, occupant, target, booking)
     return Violation(rule=GuardRule.CONNECTOR_POWER, detail=detail) if detail else None

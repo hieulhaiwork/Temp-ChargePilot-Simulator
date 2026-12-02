@@ -23,9 +23,12 @@ import math
 import platform
 import random
 import statistics
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, time, timedelta
 from importlib import metadata
 from pathlib import Path
+from types import MappingProxyType
+from typing import Protocol
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -47,7 +50,7 @@ from src.models.simulation import (
     SimulationRunResult,
     ViolationCounts,
 )
-from src.models.station import StationConfig, Tariff
+from src.models.station import StationConfig, StationState, Tariff
 from src.services import catalog, control_loop, event_bus
 from src.services.admission import run_sync
 from src.services.charging_service import vehicle_power_cap
@@ -171,11 +174,35 @@ class InvalidIncidentError(DomainError):
         super().__init__(ErrorCode.NOT_FOUND, detail)
 
 
+class SimulationTraceObserver(Protocol):
+    """Observer chỉ đọc cho xuất trace 3D/Battle Mode (không có quyền thay đổi quyết định hay KPI)."""
+
+    def on_frame(
+        self,
+        minute: int,
+        state: StationState,
+        events: tuple[StationEvent, ...],
+        bookings: Mapping[str, Booking],
+    ) -> None: ...
+
+    def on_complete(
+        self,
+        outcomes: tuple[SessionOutcome, ...],
+        bookings: Mapping[str, Booking],
+    ) -> None: ...
+
+
 async def _run(
-    scenario: Scenario, strategy: StrategyName | str, *, strict_incidents: bool = False
+    scenario: Scenario,
+    strategy: StrategyName | str,
+    *,
+    strict_incidents: bool = False,
+    trace_observer: SimulationTraceObserver | None = None,
+    station_config: StationConfig | None = None,
+    extra_bookings: list[Booking] | None = None,
 ) -> SimulationRunResult:
     started_at = datetime.now(UTC)
-    config = catalog.load_station_config()
+    config = station_config or catalog.load_station_config()
     tariff = catalog.load_tariff()
     tz = ZoneInfo(config.timezone)
     start = datetime.combine(SIM_DATE, scenario.start_time, tzinfo=tz)
@@ -193,6 +220,12 @@ async def _run(
                 f"{', '.join(invalid)} (strict_incidents)"
             )
     bookings = generate_bookings(scenario, config, start)
+    if extra_bookings:
+        bookings = [*bookings, *extra_bookings]
+    by_id = {b.booking_id: b for b in bookings}
+    readonly_bookings: Mapping[str, Booking] | None = (
+        MappingProxyType({k: v.model_copy(deep=True) for k, v in by_id.items()}) if trace_observer is not None else None
+    )
     rt: StationRuntime = build_sim_runtime(scenario, strategy, config, tariff, start)
     sim = rt.simulator
     pending = sorted(bookings, key=lambda b: (b.created_at, b.booking_id))
@@ -225,9 +258,28 @@ async def _run(
         await control_loop.on_minute(rt, events)
         state = sim.state()
         minute_load.append((now, state.total_power_kw, state.available_power_kw))
+        if trace_observer is not None and readonly_bookings is not None:
+            trace_observer.on_frame(
+                minute,
+                state.model_copy(deep=True),
+                tuple(e.model_copy(deep=True) for e in events),
+                readonly_bookings,
+            )
         carried = sim.step(1)
-    by_id = {b.booking_id: b for b in bookings}
+    if trace_observer is not None and readonly_bookings is not None:
+        # Frame kết thúc (1.441 cho kịch bản 24h) phản ánh trạng thái sau bước sim.step(1) cuối cùng.
+        trace_observer.on_frame(
+            scenario.duration_hours * 60,
+            sim.state().model_copy(deep=True),
+            tuple(e.model_copy(deep=True) for e in carried),
+            readonly_bookings,
+        )
     outcomes = [o.model_copy(update={"feasible": _is_feasible(o, by_id[o.booking_id])}) for o in sim.outcomes()]
+    if trace_observer is not None and readonly_bookings is not None:
+        trace_observer.on_complete(
+            tuple(o.model_copy(deep=True) for o in outcomes),
+            readonly_bookings,
+        )
     arrived = {o.booking_id for o in outcomes}
     kpis = compute_kpis(
         outcomes,
@@ -280,14 +332,31 @@ def _incident_label(inc) -> str:
 
 
 def run_scenario(
-    scenario: Scenario, strategy: StrategyName | str, *, strict_incidents: bool = False
+    scenario: Scenario,
+    strategy: StrategyName | str,
+    *,
+    strict_incidents: bool = False,
+    trace_observer: SimulationTraceObserver | None = None,
+    station_config: StationConfig | None = None,
+    extra_bookings: list[Booking] | None = None,
 ) -> SimulationRunResult:
     """Chạy trọn một kịch bản với một policy (StrategyName hoặc id registry), trả KPI (compute_kpis).
 
     `strict_incidents=True` (benchmark nghiên cứu): sự cố không áp được ⇒ `InvalidIncidentError` ngay; mặc định giữ
     hành vi cũ (bỏ qua + ghi note). Mọi chế độ ghi số sự cố dự kiến / thực thi / bỏ qua ở `incidents`.
+    `trace_observer`: callback chỉ đọc phục vụ xuất trace 3D/Battle Mode; mặc định `None` giữ nguyên hành vi cũ.
+    `station_config`: tuỳ chọn cấu hình trạm riêng (vd S9 9 cổng cho `/demo`), mặc định đọc `config/station.yaml`.
     """
-    return run_sync(_run(scenario, strategy, strict_incidents=strict_incidents))
+    return run_sync(
+        _run(
+            scenario,
+            strategy,
+            strict_incidents=strict_incidents,
+            trace_observer=trace_observer,
+            station_config=station_config,
+            extra_bookings=extra_bookings,
+        )
+    )
 
 
 def list_policies() -> list[PolicyInfo]:

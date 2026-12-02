@@ -60,6 +60,7 @@ from src.models.station import LoadPoint
 from src.services.errors import DomainError
 
 PLAN_HISTORY_LIMIT = 200  # NFR: giữ 200 phiên bản lịch gần nhất
+IDEMPOTENCY_TTL = timedelta(hours=24)  # ADR-008
 ACTIVE_STATUSES = (BookingStatus.CONFIRMED, BookingStatus.QUEUED, BookingStatus.CHARGING)
 
 # ---- Vòng đời ---------------------------------------------------------------------------
@@ -162,7 +163,7 @@ def save_booking(booking: Booking, *, idempotency_key: str | None = None, reques
             s.merge(mappers.booking_to_row(booking))
             s.flush()
             if idempotency_key:
-                s.add(
+                s.merge(
                     IdempotencyKeyRow(
                         key=idempotency_key,
                         resident_id=booking.resident_id,
@@ -221,20 +222,22 @@ def active_booking(resident_id: str) -> Booking | None:
 
 
 def find_idempotent(key: str, resident_id: str, request_hash: str) -> Booking | None:
-    """Tra biên nhận đã ghi cho khoá này. Khoá đã sử dụng được giữ sau khi huỷ lịch."""
+    """Booking đã tạo với khoá này. Cùng key khác request_hash → DomainError IDEMPOTENCY_MISMATCH.
+
+    Khoá cũ hơn IDEMPOTENCY_TTL bị xoá và coi như chưa dùng.
+    """
     _ensure()
     with db_session.session_scope() as s:
         row = s.get(IdempotencyKeyRow, key)
         if row is None or row.resident_id != resident_id:
             return None
+        if row.created_at < datetime.now(UTC) - IDEMPOTENCY_TTL:
+            s.delete(row)
+            return None
         if row.request_hash != request_hash:
             raise DomainError(ErrorCode.IDEMPOTENCY_MISMATCH, "Idempotency-Key đã dùng cho một yêu cầu khác")
         booking = s.get(BookingRow, row.booking_id)
-        if booking is None or booking.status == BookingStatus.CANCELLED.value:
-            raise DomainError(
-                ErrorCode.BOOKING_CONFLICT, "Yêu cầu này đã được xử lý. Hãy dùng yêu cầu mới để đặt lại lịch."
-            )
-        return mappers.row_to_booking(booking)
+        return mappers.row_to_booking(booking) if booking else None
 
 
 # ---- Lịch (NFR khả dụng) ----------------------------------------------------------------
@@ -762,39 +765,6 @@ def expire_overdue_negotiation_proposals(now: datetime, *, booking_id: str | Non
     _ensure()
     with db_session.session_scope() as s:
         return _expire_overdue_in_session(s, now, booking_id=booking_id)
-
-
-def invalidate_open_negotiation_proposals(
-    booking_id: str, *, now: datetime, reason: str = "booking_changed"
-) -> list[ProposalRecord]:
-    """Supersede open PROPOSED negotiation proposals for a booking after FR8 change/cancel."""
-    _ensure()
-    with db_session.session_scope() as s:
-        q = (
-            select(NegotiationProposalRow)
-            .where(NegotiationProposalRow.booking_id == booking_id)
-            .where(NegotiationProposalRow.status == ProposalStatus.PROPOSED.value)
-        )
-        updated: list[ProposalRecord] = []
-        for row in s.scalars(q).all():
-            existing = mappers.row_to_negotiation_proposal(row)
-            record = existing.model_copy(
-                update={"status": ProposalStatus.SUPERSEDED, "updated_at": now, "status_reason": reason}
-            )
-            cols = mappers.negotiation_proposal_columns(record)
-            update_values = {k: v for k, v in cols.items() if k != "proposal_id"}
-            res = s.execute(
-                update(NegotiationProposalRow)
-                .where(NegotiationProposalRow.proposal_id == existing.proposal_id)
-                .where(NegotiationProposalRow.version == existing.version)
-                .where(NegotiationProposalRow.status == ProposalStatus.PROPOSED.value)
-                .values(**update_values)
-            )
-            if res.rowcount == 1:
-                updated.append(record)
-        if updated:
-            s.flush()
-        return updated
 
 
 def persist_negotiation_proposal(

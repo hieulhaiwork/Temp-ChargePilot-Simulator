@@ -935,6 +935,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/simulation/battle-trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Demo Battle Trace
+         * @description Chạy cặp policy trên runtime mô phỏng biệt lập (không tác động live runtime) để trigger sự cố trực tiếp.
+         */
+        post: operations["demo_battle_trace_api_v1_simulation_battle_trace_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/simulation/benchmark": {
         parameters: {
             query?: never;
@@ -1541,8 +1561,13 @@ export interface components {
             draft?: {
                 [key: string]: unknown;
             } | null;
-            /** @description Hành động đang chờ xác nhận */
-            pending?: components["schemas"]["PendingChatAction"] | null;
+            /**
+             * Pending
+             * @description Hành động đang chờ xác nhận: {tool, args}
+             */
+            pending?: {
+                [key: string]: unknown;
+            } | null;
             /** @description Phương án hiện ở S3 — số liệu do CODE tính */
             proposal?: components["schemas"]["ScheduleProposal"] | null;
             /** @description Yêu cầu đã chỉnh sẵn khi chờ xác nhận (G3) */
@@ -1573,11 +1598,6 @@ export interface components {
         };
         /** ChatSessionResumeRequest */
         ChatSessionResumeRequest: {
-            /**
-             * Quote Id
-             * @description Required for booking confirmation
-             */
-            quote_id?: string | null;
             /**
              * Resume
              * @enum {string}
@@ -1894,6 +1914,47 @@ export interface components {
          * @enum {string}
          */
         CounterOfferStatus: "option_verified" | "option_selected" | "clarification_needed" | "reject_requested" | "infeasible" | "llm_fallback" | "refused";
+        /**
+         * CustomHeroBookingSpec
+         * @description Đơn đặt lịch thật của cư dân vừa book qua AI Agent để đưa trực tiếp vào bãi 3D Battle Mode.
+         */
+        CustomHeroBookingSpec: {
+            /**
+             * Arrival Minute
+             * @default 720
+             */
+            arrival_minute: number;
+            /**
+             * Deadline Minute
+             * @default 960
+             */
+            deadline_minute: number;
+            /**
+             * Display Name
+             * @default Xe của bạn
+             */
+            display_name: string;
+            /**
+             * Soc Now
+             * @default 30
+             */
+            soc_now: number;
+            /**
+             * Soc Target
+             * @default 80
+             */
+            soc_target: number;
+            /**
+             * Vehicle Model
+             * @default VF8_NEW_2026
+             */
+            vehicle_model: string;
+            /**
+             * Zone
+             * @default AC
+             */
+            zone: string;
+        };
         /** DeadlineOutcome */
         DeadlineOutcome: {
             /** Crossing At */
@@ -1968,6 +2029,39 @@ export interface components {
              * @enum {string}
              */
             code: "missing_data" | "non_comparable_sample";
+        };
+        /**
+         * DemoBattleTraceRequest
+         * @description Yêu cầu chạy mô phỏng Battle Mode biệt lập (S9 · 9 cổng) cho nút Trigger sự cố & sang ngày mới trên `/demo`.
+         */
+        DemoBattleTraceRequest: {
+            /** Add Urgent Dc At Minute */
+            add_urgent_dc_at_minute?: number | null;
+            custom_hero?: components["schemas"]["CustomHeroBookingSpec"] | null;
+            /** Extra Incidents */
+            extra_incidents?: components["schemas"]["ScheduledIncident"][];
+            /**
+             * Left Policy
+             * @default B0
+             */
+            left_policy: string;
+            /**
+             * N Vehicles
+             * @default 36
+             */
+            n_vehicles: number;
+            /**
+             * Right Policy
+             * @default M3b
+             */
+            right_policy: string;
+            /**
+             * Scenario Id
+             * @default hybrid_evening
+             */
+            scenario_id: string;
+            /** Seed */
+            seed?: number | null;
         };
         /**
          * DerivationOp
@@ -2487,7 +2581,7 @@ export interface components {
              */
             proposals: components["schemas"]["ResidentProposal"][];
             /** Status */
-            status: components["schemas"]["CounterOfferStatus"] | ("listed" | "none_active" | "not_found");
+            status: components["schemas"]["CounterOfferStatus"] | ("listed" | "none_active");
             /** Summary */
             summary: string;
         };
@@ -2604,20 +2698,6 @@ export interface components {
             op: "outage";
             /** Starts At */
             starts_at?: string | null;
-        };
-        /** PendingChatAction */
-        PendingChatAction: {
-            /** Args */
-            args: {
-                [key: string]: unknown;
-            };
-            /**
-             * Quote Id
-             * @description Opaque booking approval ID bound to this card
-             */
-            quote_id?: string | null;
-            /** Tool */
-            tool: string;
         };
         /**
          * PlanningPolicyConfig
@@ -5447,8 +5527,6 @@ export interface operations {
             /** @description Copilot workload is at capacity */
             429: {
                 headers: {
-                    /** @description Seconds before retrying */
-                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5545,8 +5623,6 @@ export interface operations {
             /** @description Copilot workload is at capacity */
             429: {
                 headers: {
-                    /** @description Seconds before retrying */
-                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -8901,6 +8977,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    demo_battle_trace_api_v1_simulation_battle_trace_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DemoBattleTraceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
             /** @description Not Implemented */
