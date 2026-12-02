@@ -89,6 +89,7 @@ class Settings(BaseSettings):
     # gian, không cần request. Mặc định TẮT cho local / test (đồng hồ thật làm test không tất định); deploy BẬT
     # (render*.yaml, docs/plan/56). Sự kiện vẫn luôn được xử lý ngay trong request dù bật hay tắt.
     control_loop_enabled: bool = False
+    negotiation_profile: Literal["default", "demo"] = "default"
     # Trạm mô phỏng của backend (ADR-018, ADR-019 Phase 3): chỉ còn "hybrid" = HybridStation trên kernel dùng chung
     # với simulator (cần ev2gym). LiveStation đã xoá (docs/refactor/DELETION_MANIFEST.md).
     station_engine: Literal["hybrid"] = "hybrid"
@@ -121,6 +122,8 @@ class Settings(BaseSettings):
             raise ValueError("LLM_PROVIDER=mock is for dev/test only — not allowed when APP_ENV=production")
         if self.asr_provider == "mock" or self.asr_fallback_provider == "mock":
             raise ValueError("ASR_PROVIDER=mock is for dev/test only — not allowed when APP_ENV=production")
+        if self.negotiation_profile == "demo":
+            raise ValueError("NEGOTIATION_PROFILE=demo is for isolated dev/test only")
         if self.agent_demo_services:
             raise ValueError("AGENT_DEMO_SERVICES is dev-only — turn it off in production")
         if len(self.jwt_secret) < 32:

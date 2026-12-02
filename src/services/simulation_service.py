@@ -23,11 +23,10 @@ import math
 import platform
 import random
 import statistics
-from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from importlib import metadata
 from pathlib import Path
-from types import MappingProxyType
 from typing import Protocol
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -174,22 +173,43 @@ class InvalidIncidentError(DomainError):
         super().__init__(ErrorCode.NOT_FOUND, detail)
 
 
-class SimulationTraceObserver(Protocol):
-    """Observer chỉ đọc cho xuất trace 3D/Battle Mode (không có quyền thay đổi quyết định hay KPI)."""
+@dataclass(frozen=True)
+class ScenarioTraceFrame:
+    """Detached readback at a minute boundary of an isolated run."""
 
-    def on_frame(
-        self,
-        minute: int,
-        state: StationState,
-        events: tuple[StationEvent, ...],
-        bookings: Mapping[str, Booking],
-    ) -> None: ...
+    minute: int
+    station: StationState
+    events: tuple[StationEvent, ...]
+    bookings: dict[str, Booking]
+    soc_pct_by_booking: dict[str, float]
 
-    def on_complete(
-        self,
-        outcomes: tuple[SessionOutcome, ...],
-        bookings: Mapping[str, Booking],
-    ) -> None: ...
+
+class TraceObserver(Protocol):
+    def on_frame(self, frame: ScenarioTraceFrame) -> None: ...
+
+    def on_complete(self, result: SimulationRunResult, outcomes: tuple[SessionOutcome, ...]) -> None: ...
+
+
+def _observe_frame(
+    observer: TraceObserver,
+    minute: int,
+    sim,
+    state: StationState,
+    events: list[StationEvent],
+    bookings: dict[str, Booking],
+) -> None:
+    physics_sessions = sim.snapshot_physics_state()["sessions"]
+    observer.on_frame(
+        ScenarioTraceFrame(
+            minute=minute,
+            station=state.model_copy(deep=True),
+            events=tuple(event.model_copy(deep=True) for event in events),
+            bookings={key: booking.model_copy(deep=True) for key, booking in bookings.items()},
+            soc_pct_by_booking={
+                s.booking_id: physics_sessions[s.booking_id]["current_soc"] * 100 for s in state.sessions
+            },
+        )
+    )
 
 
 async def _run(
@@ -197,12 +217,12 @@ async def _run(
     strategy: StrategyName | str,
     *,
     strict_incidents: bool = False,
-    trace_observer: SimulationTraceObserver | None = None,
+    trace_observer: TraceObserver | None = None,
     station_config: StationConfig | None = None,
-    extra_bookings: list[Booking] | None = None,
+    workload: tuple[Booking, ...] | None = None,
 ) -> SimulationRunResult:
     started_at = datetime.now(UTC)
-    config = station_config or catalog.load_station_config()
+    config = station_config if station_config is not None else catalog.load_station_config()
     tariff = catalog.load_tariff()
     tz = ZoneInfo(config.timezone)
     start = datetime.combine(SIM_DATE, scenario.start_time, tzinfo=tz)
@@ -219,13 +239,14 @@ async def _run(
                 f"Kịch bản {scenario.scenario_id}: sự cố trỏ đầu nối không có trong topology hiện hành: "
                 f"{', '.join(invalid)} (strict_incidents)"
             )
-    bookings = generate_bookings(scenario, config, start)
-    if extra_bookings:
-        bookings = [*bookings, *extra_bookings]
-    by_id = {b.booking_id: b for b in bookings}
-    readonly_bookings: Mapping[str, Booking] | None = (
-        MappingProxyType({k: v.model_copy(deep=True) for k, v in by_id.items()}) if trace_observer is not None else None
+    bookings = (
+        generate_bookings(scenario, config, start)
+        if workload is None
+        else [booking.model_copy(deep=True) for booking in workload]
     )
+    by_id = {b.booking_id: b for b in bookings}
+    if workload is not None and len(by_id) != len(bookings):
+        raise ValueError("Workload chứa booking_id trùng lặp")
     rt: StationRuntime = build_sim_runtime(scenario, strategy, config, tariff, start)
     sim = rt.simulator
     pending = sorted(bookings, key=lambda b: (b.created_at, b.booking_id))
@@ -258,28 +279,12 @@ async def _run(
         await control_loop.on_minute(rt, events)
         state = sim.state()
         minute_load.append((now, state.total_power_kw, state.available_power_kw))
-        if trace_observer is not None and readonly_bookings is not None:
-            trace_observer.on_frame(
-                minute,
-                state.model_copy(deep=True),
-                tuple(e.model_copy(deep=True) for e in events),
-                readonly_bookings,
-            )
+        if trace_observer is not None:
+            _observe_frame(trace_observer, minute, sim, state, events, by_id)
         carried = sim.step(1)
-    if trace_observer is not None and readonly_bookings is not None:
-        # Frame kết thúc (1.441 cho kịch bản 24h) phản ánh trạng thái sau bước sim.step(1) cuối cùng.
-        trace_observer.on_frame(
-            scenario.duration_hours * 60,
-            sim.state().model_copy(deep=True),
-            tuple(e.model_copy(deep=True) for e in carried),
-            readonly_bookings,
-        )
+    if trace_observer is not None:
+        _observe_frame(trace_observer, scenario.duration_hours * 60, sim, sim.state(), carried, by_id)
     outcomes = [o.model_copy(update={"feasible": _is_feasible(o, by_id[o.booking_id])}) for o in sim.outcomes()]
-    if trace_observer is not None and readonly_bookings is not None:
-        trace_observer.on_complete(
-            tuple(o.model_copy(deep=True) for o in outcomes),
-            readonly_bookings,
-        )
     arrived = {o.booking_id for o in outcomes}
     kpis = compute_kpis(
         outcomes,
@@ -296,7 +301,7 @@ async def _run(
     if skipped:
         notes += f" Bỏ qua sự cố không khớp topology: {', '.join(skipped)}."
     policy_id = getattr(rt.scheduler, "policy_id", None) or policy_key(strategy)
-    return SimulationRunResult(
+    result = SimulationRunResult(
         run_id=uuid4().hex[:12],
         scenario_id=scenario.scenario_id,
         policy_id=policy_id,  # strategy (enum cũ) tự điền khi id là B0 / M2b / M3a / M3b
@@ -315,6 +320,9 @@ async def _run(
         experiment=try_resolve_experiment(rt),
         violations=violation_counts(kpis, sim),
     )
+    if trace_observer is not None:
+        trace_observer.on_complete(result.model_copy(deep=True), tuple(o.model_copy(deep=True) for o in outcomes))
+    return result
 
 
 def violation_counts(kpis: KpiReport, station) -> ViolationCounts:
@@ -336,16 +344,16 @@ def run_scenario(
     strategy: StrategyName | str,
     *,
     strict_incidents: bool = False,
-    trace_observer: SimulationTraceObserver | None = None,
+    trace_observer: TraceObserver | None = None,
     station_config: StationConfig | None = None,
-    extra_bookings: list[Booking] | None = None,
+    workload: tuple[Booking, ...] | None = None,
 ) -> SimulationRunResult:
     """Chạy trọn một kịch bản với một policy (StrategyName hoặc id registry), trả KPI (compute_kpis).
 
     `strict_incidents=True` (benchmark nghiên cứu): sự cố không áp được ⇒ `InvalidIncidentError` ngay; mặc định giữ
     hành vi cũ (bỏ qua + ghi note). Mọi chế độ ghi số sự cố dự kiến / thực thi / bỏ qua ở `incidents`.
-    `trace_observer`: callback chỉ đọc phục vụ xuất trace 3D/Battle Mode; mặc định `None` giữ nguyên hành vi cũ.
-    `station_config`: tuỳ chọn cấu hình trạm riêng (vd S9 9 cổng cho `/demo`), mặc định đọc `config/station.yaml`.
+    Observer nhận bản sao tại phút 0 đến hết horizon và kết cục dùng cho KPI. Nếu truyền cấu hình trạm hoặc workload
+    riêng, chúng chỉ được dùng trong runtime mô phỏng của lần chạy này.
     """
     return run_sync(
         _run(
@@ -354,7 +362,7 @@ def run_scenario(
             strict_incidents=strict_incidents,
             trace_observer=trace_observer,
             station_config=station_config,
-            extra_bookings=extra_bookings,
+            workload=workload,
         )
     )
 

@@ -34,10 +34,11 @@ HTTP_STATUS: dict[ErrorCode, int] = {
 class DomainError(Exception):
     """Lỗi nghiệp vụ có mã ổn định. `detail` là câu cho người dùng — không chứa thông tin nội bộ."""
 
-    def __init__(self, code: ErrorCode, detail: str) -> None:
+    def __init__(self, code: ErrorCode, detail: str, *, retry_after: int | None = None) -> None:
         super().__init__(detail)
         self.code = code
         self.detail = detail
+        self.retry_after = retry_after
 
     @property
     def http_status(self) -> int:

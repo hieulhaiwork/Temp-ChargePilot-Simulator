@@ -19,6 +19,7 @@ import hmac
 import json
 import logging
 import secrets
+import threading
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from uuid import uuid4
@@ -36,8 +37,9 @@ from src.services.errors import DomainError
 logger = logging.getLogger(__name__)
 
 _ALGORITHM = "HS256"
-# scrypt: N=2^14, r=8, p=1 (~16 MB RAM) — mức khuyến nghị cho đăng nhập tương tác, vừa gói free.
+# scrypt: N=2^14, r=8, p=1 (~16 MB RAM) — bound concurrent scrypt calls to protect single-worker RAM.
 _SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2**14, 8, 1
+_SCRYPT_SEMAPHORE = threading.Semaphore(4)
 _BAD_CREDENTIALS = "Email hoặc mật khẩu không đúng"
 # Hash giả để email không tồn tại vẫn tốn đúng một lần scrypt (không lộ email nào có thật qua thời gian phản hồi).
 _DUMMY_HASH: str | None = None
@@ -64,9 +66,10 @@ def verify_password(password: str, password_hash: str) -> bool:
         if scheme != "scrypt":
             return False
         expected_raw = _unb64(expected)
-        digest = hashlib.scrypt(
-            password.encode("utf-8"), salt=_unb64(salt), n=int(n), r=int(r), p=int(p), dklen=len(expected_raw)
-        )
+        with _SCRYPT_SEMAPHORE:
+            digest = hashlib.scrypt(
+                password.encode("utf-8"), salt=_unb64(salt), n=int(n), r=int(r), p=int(p), dklen=len(expected_raw)
+            )
     except (ValueError, TypeError):
         return False
     return hmac.compare_digest(digest, expected_raw)

@@ -54,6 +54,7 @@ class AgentState(TypedDict, total=False):
     history: list[dict]  # [{"role": "user" | "assistant", "content": str}], giữ HISTORY_LIMIT lượt gần nhất
     draft_request: dict  # các trường ChargeRequest đã thu được (FR2: thiếu thì hỏi lại, không đoán)
     proposal: dict | None  # ScheduleProposal gần nhất (model_dump) — payload cho màn S3
+    proposal_quote: dict | None  # Server-bound quote metadata (quote_id, request_hash, normalized request, TTL)
 
     # Vòng lặp ReAct
     iteration_count: int
@@ -68,6 +69,7 @@ class AgentState(TypedDict, total=False):
 
     # HITL: tool rủi ro chờ human phê duyệt
     pending_action: dict | None  # {"tool": ..., "args": ...}
+    booking_error: dict | None
     human_decisions: list[dict]  # [{"tool":..., "decision": "approve"|"reject"}]
 
     # Authorized advisory payloads and execution budget for this turn.

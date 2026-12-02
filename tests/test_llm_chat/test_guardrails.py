@@ -102,3 +102,62 @@ def test_validate_output_returns_instance_not_copy_of_default():
         {"answer": "ok", "confidence": 0.5, "used_tools": ["calculate"]}, FinalAnswer, source="unit"
     )
     assert final.answer == "ok"
+
+
+def test_check_grounded_numbers_ignores_request_args_and_catches_real_connector_ids():
+    """whatif-03 Tier 1 (Unit): numbers in tool_args do not ground kWh; real connector format DC-01-99 is checked."""
+    trace = [{"tool": "propose_charging_plan", "args": {"soc_target": 95}, "output": '{"feasible": true}'}]
+    with pytest.raises(GuardrailViolation):
+        guardrails.check_grounded_numbers("Cần nạp 95 kWh.", trace)
+
+    trace_conn = [{"tool": "propose_charging_plan", "args": {}, "output": '{"connector_id": "DC-01-2"}'}]
+    guardrails.check_grounded_numbers("Sạc tại DC-01-2.", trace_conn)
+    with pytest.raises(GuardrailViolation):
+        guardrails.check_grounded_numbers("Sạc tại DC-01-99.", trace_conn)
+
+
+@pytest.mark.asyncio
+async def test_finalize_node_rejects_ungrounded_kwh_from_args_without_proposal():
+    """whatif-03 Tier 2 (Integration): finalize_node does not let args numbers pass grounding."""
+    from src.llm_chat.nodes.finalize_node import _make_finalize
+
+    async def fake_finalize(state, *, partial=False):
+        return FinalAnswer(answer="Bạn cần nạp 95 kWh.", confidence=0.9, used_tools=["propose_charging_plan"])
+
+    node = _make_finalize(fake_finalize, partial=False)
+    state = {
+        "query": "xem kWh",
+        "tool_trace": [{"tool": "propose_charging_plan", "args": {"soc_target": 95}, "output": '{"feasible": true}'}],
+        "proposal": None,
+        "history": [],
+    }
+    with pytest.raises(GuardrailViolation):
+        await node(state)
+
+
+@pytest.mark.parametrize(
+    ("answer", "tool", "output"),
+    [
+        ("Nạp 95 kWh", "lookup_vehicle", '{"max_charge_power_kw": 95, "connector_id": "DC-01-20"}'),
+        ("Dùng cổng DC-01-2", "propose_charging_plan", '{"connector_id": "DC-01-20"}'),
+        ("Nạp 95 kWh", "estimate_charging_energy", "TOOL_ERROR: battery_energy_kwh=95"),
+        ("Nạp 95 kWh", "estimate_charging_energy", '{"error": "failed", "battery_energy_kwh": 95}'),
+        ("Nạp 95 kWh", "copilot_why", '{"battery_energy_kwh": 95}'),
+        ("Nạp 95 kWh", "estimate_charging_energy", '{"advisory_text": "Dùng 95 kWh"}'),
+    ],
+)
+def test_operational_claims_require_typed_tool_fields(answer, tool, output):
+    with pytest.raises(GuardrailViolation):
+        guardrails.check_grounded_numbers(answer, [{"tool": tool, "output": output}])
+
+
+def test_typed_energy_and_exact_connector_ground_resident_claims():
+    guardrails.check_grounded_numbers(
+        "Sạc tại DC-01-20, nạp 28,8 kWh.",
+        [
+            {
+                "tool": "confirm_booking",
+                "output": '{"connector_id": "DC-01-20", "energy": {"battery_energy_kwh": 28.77}}',
+            }
+        ],
+    )

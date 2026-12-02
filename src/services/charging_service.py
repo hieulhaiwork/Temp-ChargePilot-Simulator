@@ -20,6 +20,8 @@ Owner: TV3. Task: T2.2 (gán đầu nối, hàng đợi, idempotency), T2.5 (Age
 import hashlib
 import math
 import secrets
+import time
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -91,6 +93,15 @@ def _local(dt: datetime, rt: StationRuntime) -> str:
 
 def _request_hash(request: ChargeRequest) -> str:
     return hashlib.sha256(request.model_dump_json().encode()).hexdigest()
+
+
+def chat_booking_key(thread_id: str, quote_id: str) -> str:
+    """Opaque key within the existing 80-character idempotency column."""
+    return f"chat:{hashlib.sha256(f'{thread_id}:{quote_id}'.encode()).hexdigest()}"
+
+
+def chat_booking_receipt(request: ChargeRequest, resident_id: str, thread_id: str, quote_id: str) -> Booking | None:
+    return repository.find_idempotent(chat_booking_key(thread_id, quote_id), resident_id, _request_hash(request))
 
 
 def _hypothetical(rt: StationRuntime, request: ChargeRequest, resident_id: str, booking_id: str) -> Booking:
@@ -275,17 +286,51 @@ def quote_change(booking_id: str, patch: BookingChangeRequest, resident_id: str)
     return admission.run_sync(_what_if(rt, candidate, exclude=booking.booking_id, assume_consent=False))
 
 
+@dataclass(frozen=True)
+class AcceptedQuote:
+    proposal: ScheduleProposal
+    expires_at: float
+
+    def verify(self, fresh: ScheduleProposal) -> None:
+        """S3 estimates allow up to 5 minutes and max(5%, 5,000 VND) of drift."""
+        shown = self.proposal
+        time_changed = any(
+            (old != new) if old is None or new is None else abs(new - old) > timedelta(minutes=5)
+            for old, new in ((shown.planned_start, fresh.planned_start), (shown.planned_end, fresh.planned_end))
+        )
+        old_cost, new_cost = shown.estimated_cost_vnd, fresh.estimated_cost_vnd
+        cost_changed = (
+            (old_cost != new_cost)
+            if old_cost is None or new_cost is None
+            else abs(new_cost - old_cost) > max(5_000, old_cost * 0.05)
+        )
+        if (
+            time.time() >= self.expires_at
+            or not shown.feasible
+            or not fresh.feasible
+            or shown.connector_id != fresh.connector_id
+            or shown.energy != fresh.energy
+            or bool(shown.queue_position) != bool(fresh.queue_position)
+            or shown.certainty != fresh.certainty
+            or time_changed
+            or cost_changed
+        ):
+            raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Phương án đã thay đổi hoặc hết hạn. Hãy lấy thẻ mới.")
+
+
 async def book(
     request: ChargeRequest,
     resident_id: str,
     consent: ConsentScope | None = None,
     idempotency_key: str | None = None,
+    *,
+    accepted_quote: AcceptedQuote | None = None,
 ) -> Booking:
     """Chốt lịch (sau khi cư dân bấm "Xác nhận" ở S3). Phát BOOKING_CREATED → control_loop tính lại ngay.
 
     - consent=None → lấy ConsentScope mặc định trong hồ sơ cư dân (F8, FR13).
     - idempotency_key: cùng key + cùng request trả lại booking cũ; khác request → DomainError
-      IDEMPOTENCY_MISMATCH. Luồng chat dùng key "chat:{session_id}" (ADR-008).
+      IDEMPOTENCY_MISMATCH. Lịch đã huỷ trả xung đột. Luồng chat dùng khoá theo từng báo giá (ADR-008).
     - Cư dân đã có booking đang hiệu lực → DomainError BOOKING_CONFLICT (mặc định Q6).
     - Tính lại mà không còn khả thi (trạm đã đổi từ lúc quote) → DomainError PROPOSAL_EXPIRED.
 
@@ -324,6 +369,8 @@ async def book(
             _ensure_no_active_booking(resident_id)
             if rt.admission_fingerprint() != seen:
                 continue  # booking khác / nguồn / cổng đổi trong lúc tính: admission của mình dựa trên trạng thái cũ
+            if accepted_quote is not None:
+                accepted_quote.verify(proposal)
             booking = candidate.model_copy(
                 update={
                     "status": BookingStatus.QUEUED if proposal.queue_position else BookingStatus.CONFIRMED,
@@ -369,6 +416,7 @@ async def cancel(booking_id: str, resident_id: str) -> Booking:
             rt.sync_clock()
             event = StationEvent(type=EventType.BOOKING_CANCELLED, occurred_at=rt.simulator.now, booking_id=booking_id)
             rt.queue_events([*rt.simulator.remove_vehicle(booking_id), event])
+        repository.invalidate_open_negotiation_proposals(booking_id, now=rt.simulator.now, reason="booking_cancelled")
     await event_bus.publish(event)
     return cancelled
 
@@ -427,6 +475,7 @@ async def change(booking_id: str, patch: BookingChangeRequest, resident_id: str)
                     type=EventType.BOOKING_CHANGED, occurred_at=rt.simulator.now, booking_id=booking_id
                 )
                 rt.queue_events([*rt.simulator.upsert_vehicle(visit_of(updated, rt.simulator.now)), event])
+            repository.invalidate_open_negotiation_proposals(booking_id, now=rt.simulator.now, reason="booking_changed")
         break
     if updated is None or event is None:
         raise DomainError(

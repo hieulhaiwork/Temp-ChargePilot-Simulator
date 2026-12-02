@@ -164,7 +164,8 @@ async def test_confirm_books_once_with_server_identity_and_clears_draft(monkeypa
 
     calls = []
 
-    async def _book(request, resident_id, consent=None, idempotency_key=None) -> Booking:
+    async def _book(request, resident_id, consent=None, idempotency_key=None, *, accepted_quote) -> Booking:
+        assert accepted_quote.proposal == PROPOSAL
         calls.append({"resident_id": resident_id, "idempotency_key": idempotency_key})
         return Booking(
             booking_id="b1",
@@ -181,9 +182,14 @@ async def test_confirm_books_once_with_server_identity_and_clears_draft(monkeypa
             created_at=datetime(2026, 11, 16, 19, 30, tzinfo=TZ),
         )
 
+    monkeypatch.setattr(charging_service, "quote", lambda req, rid: PROPOSAL)
     monkeypatch.setattr(charging_service, "book", _book)
     reasoner = ScriptedReasoner(
-        [_tool("confirm_booking", {"request": REQUEST}, draft_request={"soc_now": 32}), _final("Đã chốt.")]
+        [
+            _tool("propose_charging_plan", {"request": REQUEST}, draft_request={"soc_now": 32}),
+            _tool("confirm_booking", {"request": REQUEST}, draft_request={"soc_now": 32}),
+            _final("Đã chốt."),
+        ]
     )
     graph = make_test_graph(reasoner)
     config = _config("res-9", "book")
@@ -192,7 +198,10 @@ async def test_confirm_books_once_with_server_identity_and_clears_draft(monkeypa
     assert calls == []  # chưa xác nhận thì CHƯA đặt
     done = await graph.ainvoke(Command(resume="approve"), config=config)
 
-    assert calls == [{"resident_id": "res-9", "idempotency_key": "chat:book"}]
+    assert len(calls) == 1
+    assert calls[0]["resident_id"] == "res-9"
+    assert calls[0]["idempotency_key"].startswith("chat:")
+    assert len(calls[0]["idempotency_key"]) == 69
     assert done["draft_request"] == {} and done["proposal"] is None
     receipt = json.loads(done["tool_trace"][-1]["output"])
     assert receipt == {
@@ -212,8 +221,17 @@ async def test_rejected_confirmation_never_books(monkeypatch):
     async def _book(*args, **kwargs):
         raise AssertionError("book không được gọi khi cư dân bấm Đổi phương án")
 
+    monkeypatch.setattr(charging_service, "quote", lambda req, rid: PROPOSAL)
     monkeypatch.setattr(charging_service, "book", _book)
-    graph = make_test_graph(ScriptedReasoner([_tool("confirm_booking", {"request": REQUEST}), _final("Ok")]))
+    graph = make_test_graph(
+        ScriptedReasoner(
+            [
+                _tool("propose_charging_plan", {"request": REQUEST}),
+                _tool("confirm_booking", {"request": REQUEST}),
+                _final("Ok"),
+            ]
+        )
+    )
     config = _config(thread_id="reject")
     await graph.ainvoke({"query": "chốt"}, config=config)
     done = await graph.ainvoke(Command(resume="reject"), config=config)

@@ -77,7 +77,7 @@ class BookingRow(Base):
 
 
 class IdempotencyKeyRow(Base):
-    """ADR-008 — chống tạo hai booking khi bấm "Xác nhận" hai lần. Xoá bản ghi cũ hơn 24 giờ."""
+    """ADR-008 — chống tạo hai booking khi bấm "Xác nhận" hai lần. Giữ khoá của yêu cầu đã xử lý."""
 
     __tablename__ = "idempotency_keys"
 

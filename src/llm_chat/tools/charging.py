@@ -27,7 +27,7 @@ from langchain_core.tools import tool
 
 from src.config import get_settings
 from src.models.api import ErrorCode
-from src.models.charging import ChargeRequest
+from src.models.charging import ChargeRequest, ScheduleProposal
 from src.services import catalog, charging_demo, charging_service
 from src.services.energy import estimate_energy
 from src.services.errors import DomainError
@@ -56,9 +56,13 @@ def _current_resident_id(config: RunnableConfig) -> str:
 
 
 def _chat_idempotency_key(config: RunnableConfig) -> str | None:
-    """Khoá idempotency của luồng chat (ADR-008): resume hai lần không tạo hai booking."""
-    thread_id = (config.get("configurable") or {}).get("thread_id")
-    return f"chat:{thread_id}" if thread_id else None
+    """Khoá idempotency của luồng chat (ADR-008): gắn theo từng proposal/quote, không khoá cả phiên 24h."""
+    configurable = config.get("configurable") or {}
+    thread_id = configurable.get("thread_id")
+    quote_id = configurable.get("quote_id")
+    if thread_id and quote_id:
+        return charging_service.chat_booking_key(thread_id, quote_id)
+    return None
 
 
 @tool
@@ -122,7 +126,15 @@ async def confirm_booking(request: ChargeRequest, config: RunnableConfig) -> str
     Returns:
         JSON biên nhận gồm mã và trạng thái đặt lịch, đầu nối, khung giờ, điện năng và chi phí ước tính.
     """
-    booking = await _svc().book(request, _current_resident_id(config), idempotency_key=_chat_idempotency_key(config))
+    configurable = config.get("configurable") or {}
+    key = _chat_idempotency_key(config)
+    if key is None or not configurable.get("accepted_proposal"):
+        raise DomainError(ErrorCode.NO_PENDING_CONFIRMATION, "Cần xác nhận thẻ phương án trước khi đặt lịch.")
+    accepted = charging_service.AcceptedQuote(
+        ScheduleProposal.model_validate(configurable["accepted_proposal"]),
+        configurable["quote_expires_at"],
+    )
+    booking = await _svc().book(request, _current_resident_id(config), idempotency_key=key, accepted_quote=accepted)
     return booking.model_dump_json(
         include={
             "booking_id": True,
@@ -145,7 +157,18 @@ def get_queue_status(config: RunnableConfig) -> str:
 @tool
 def explain_schedule(config: RunnableConfig) -> str:
     """Lý do lịch sạc hiện tại của cư dân được xếp hoặc bị thay đổi — lấy từ nhật ký quyết định, không suy diễn."""
-    return json.dumps(_svc().explain(_current_resident_id(config)), ensure_ascii=False)
+    resident_id = _current_resident_id(config)
+    service = _svc()
+    reasons = service.explain(resident_id)
+    booking = service.current_booking(resident_id)
+    return json.dumps(
+        {
+            "reasons": reasons,
+            "connector_id": booking.connector_id if booking else None,
+            "energy": booking.energy.model_dump() if booking else None,
+        },
+        ensure_ascii=False,
+    )
 
 
 @tool

@@ -74,9 +74,9 @@ def _decode_audio(audio_base64: str) -> bytes:
 
 async def _transcribe_gemini(audio_bytes: bytes, mime_type: str, settings: Settings) -> str:
     """Gọi trực tiếp Gemini generateContent với inline_data audio — truyền key qua header, chỉ thử model gemini-*."""
-    api_key = (settings.google_api_key or settings.openai_api_key or "").strip()
+    api_key = (settings.google_api_key or "").strip()
     if not api_key:
-        raise RuntimeError("Thiếu API key để gọi Gemini Audio-in.")
+        raise RuntimeError("Thiếu GOOGLE_API_KEY để gọi Gemini Audio-in.")
     if api_key.startswith("sk-"):
         raise RuntimeError("OPENAI_API_KEY (sk-...) không dùng được cho Gemini Audio-in; cần đặt GOOGLE_API_KEY.")
 

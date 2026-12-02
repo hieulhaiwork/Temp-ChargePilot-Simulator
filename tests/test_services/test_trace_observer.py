@@ -1,110 +1,97 @@
-"""Regression test cho SimulationTraceObserver (G2):
-- Có vs không có observer cho KPI nghiệp vụ giống hệt nhau (không thay đổi quyết định hay Guard).
-- Ghi đủ `duration_hours * 60 + 1` frame (gồm cả frame kết thúc sau sim.step(1) cuối cùng).
-- Observer chỉ nhận bản sao đọc-chỉ, không thể làm sai lệch trạng thái simulator.
-"""
+from datetime import timedelta
 
-from collections.abc import Mapping
-
-import pytest
-
-from src.models.charging import Booking
-from src.models.control import Role
-from src.models.events import StationEvent
-from src.models.simulation import SessionOutcome
-from src.models.station import StationState
+from src.models.charging import StrategyName
+from src.models.events import EventType
+from src.models.simulation import IncidentType
 from src.services import catalog, simulation_service
 
 
-class _RecordingObserver:
-    def __init__(self) -> None:
-        self.frames: list[tuple[int, StationState, tuple[StationEvent, ...]]] = []
-        self.outcomes: tuple[SessionOutcome, ...] = ()
+def test_observer_matches_runtime_at_each_boundary_and_cannot_change_run(monkeypatch):
+    scenario = catalog.load_scenario("hybrid_power_drop")
+    runtimes = []
+    kpi_outcomes = []
+    build_sim_runtime = simulation_service.build_sim_runtime
+    compute_kpis = simulation_service.compute_kpis
 
-    def on_frame(
-        self,
-        minute: int,
-        state: StationState,
-        events: tuple[StationEvent, ...],
-        bookings: Mapping[str, Booking],
-    ) -> None:
-        # Thử sửa bản sao local để đảm bảo không ảnh hưởng tới simulator
-        state.available_power_kw = 0.0
-        self.frames.append((minute, state, events))
+    def build(*args, **kwargs):
+        runtime = build_sim_runtime(*args, **kwargs)
+        runtimes.append(runtime)
+        return runtime
 
-    def on_complete(
-        self,
-        outcomes: tuple[SessionOutcome, ...],
-        bookings: Mapping[str, Booking],
-    ) -> None:
-        self.outcomes = outcomes
+    def compute(outcomes, *args):
+        kpi_outcomes.append(tuple(row.model_copy(deep=True) for row in outcomes))
+        return compute_kpis(outcomes, *args)
 
+    monkeypatch.setattr(simulation_service, "build_sim_runtime", build)
+    monkeypatch.setattr(simulation_service, "compute_kpis", compute)
 
-def test_trace_observer_preserves_kpis_and_captures_final_frame() -> None:
-    scenario = catalog.load_scenario("hybrid_evening").model_copy(update={"duration_hours": 4, "n_vehicles": 8})
+    class Observer:
+        def __init__(self):
+            self.times = []
+            self.events = []
+            self.result = None
+            self.outcomes = None
 
-    baseline = simulation_service.run_scenario(scenario, "M3b", strict_incidents=True)
-    observer = _RecordingObserver()
-    observed = simulation_service.run_scenario(scenario, "M3b", strict_incidents=True, trace_observer=observer)
+        def on_frame(self, frame):
+            simulator = runtimes[-1].simulator
+            assert frame.minute == simulator.minute == len(self.times)
+            assert frame.station == simulator.state()
+            assert frame.station.timestamp == simulator.now
+            for session in frame.station.sessions:
+                assert session.booking_id in frame.bookings
+                assert (
+                    frame.soc_pct_by_booking[session.booking_id]
+                    == round(simulator.adapter.soc(session.booking_id), 9) * 100
+                )
+            self.times.append(frame.station.timestamp)
+            self.events.extend((frame.minute, event.model_copy(deep=True)) for event in frame.events)
 
-    assert len(observer.frames) == scenario.duration_hours * 60 + 1
-    assert observer.frames[0][0] == 0
-    assert observer.frames[-1][0] == scenario.duration_hours * 60
-    assert len(observer.outcomes) > 0
+            frame.station.connectors.clear()
+            frame.station.sessions.clear()
+            frame.soc_pct_by_booking.clear()
+            for event in frame.events:
+                event.booking_id = "observer-mutation"
+                event.violation_booking_ids.append("observer-mutation")
+            for booking in frame.bookings.values():
+                booking.request.soc_target = 10
+            frame.bookings.clear()
 
-    # KPI nghiệp vụ phải trùng khớp tuyệt đối (bỏ qua replan_p95_seconds là số đo thời gian CPU)
-    assert observed.kpis.on_time_rate == baseline.kpis.on_time_rate
-    assert observed.kpis.wait_mean_minutes == baseline.kpis.wait_mean_minutes
-    assert observed.kpis.wait_p90_minutes == baseline.kpis.wait_p90_minutes
-    assert observed.kpis.energy_cost_vnd == baseline.kpis.energy_cost_vnd
-    assert observed.kpis.delivered_energy_kwh == baseline.kpis.delivered_energy_kwh
-    assert observed.kpis.unmet_energy_kwh == baseline.kpis.unmet_energy_kwh
-    assert observed.kpis.peak_load_kw == baseline.kpis.peak_load_kw
-    assert observed.kpis.power_limit_violations == baseline.kpis.power_limit_violations
-    assert observed.kpis.blocked_commands == baseline.kpis.blocked_commands
-    assert observed.violations == baseline.violations
+        def on_complete(self, result, outcomes):
+            self.result = result.model_copy(deep=True)
+            self.outcomes = tuple(row.model_copy(deep=True) for row in outcomes)
+            result.kpis.energy_cost_vnd = 0
+            for row in outcomes:
+                row.feasible = False
 
-
-@pytest.mark.asyncio
-async def test_battle_trace_endpoint_enforces_operator_auth(client, as_role) -> None:
-    payload = {"scenario_id": "hybrid_evening", "left_policy": "B0", "right_policy": "M3b", "n_vehicles": 8}
-
-    unauth = await client.post("/api/v1/simulation/battle-trace", json=payload)
-    assert unauth.status_code == 401
-
-    as_role(Role.RESIDENT)
-    forbidden = await client.post("/api/v1/simulation/battle-trace", json=payload)
-    assert forbidden.status_code == 403
-
-
-@pytest.mark.asyncio
-async def test_battle_trace_endpoint_returns_s9_bundle_for_operator(client, as_role) -> None:
-    as_role(Role.OPERATOR)
-    resp = await client.post(
-        "/api/v1/simulation/battle-trace",
-        json={
-            "scenario_id": "hybrid_evening",
-            "left_policy": "B0",
-            "right_policy": "M3b",
-            "n_vehicles": 8,
-            "extra_incidents": [
-                {"at_minute": 60, "type": "power_limit_change", "new_power_limit_kw": 150.0},
-            ],
-        },
+    control = simulation_service.run_scenario(scenario, StrategyName.SIM_B0, strict_incidents=True)
+    observer = Observer()
+    observed = simulation_service.run_scenario(
+        scenario, StrategyName.SIM_B0, strict_incidents=True, trace_observer=observer
     )
-    assert resp.status_code == 200
-    data = resp.json()
-    left = data["left"]
-    right = data["right"]
 
-    assert left["provenance"]["workloadHash"] == right["provenance"]["workloadHash"]
-    assert left["provenance"]["scenarioHash"] == right["provenance"]["scenarioHash"]
-    assert left["provenance"]["incidents"] == {"planned": 1, "applied": 1, "skipped": 0}
-    assert right["provenance"]["incidents"] == {"planned": 1, "applied": 1, "skipped": 0}
-    assert len(left["frames"]) == 1441
-    assert len(right["frames"]) == 1441
-    assert len(left["frames"][0]["bays"]) == 9
-    assert len(right["frames"][0]["bays"]) == 9
-    assert "servedCount" in right["finalKpis"]
-    assert "onTimeCount" in right["finalKpis"]
-    assert "totalFeasibleCount" in right["finalKpis"]
+    assert observer.result == observed
+    assert kpi_outcomes[0] == kpi_outcomes[1] == observer.outcomes
+    assert control.kpis.model_dump(exclude={"replan_p95_seconds"}) == observed.kpis.model_dump(
+        exclude={"replan_p95_seconds"}
+    )
+    assert control.incidents == observed.incidents
+    assert control.violations == observed.violations
+    assert len(observer.times) == 1_441
+    assert observer.times == [observer.times[0] + timedelta(minutes=minute) for minute in range(1_441)]
+    assert observer.times[-1] == runtimes[-1].simulator.now
+    event_times = [event.occurred_at for _, event in observer.events]
+    assert event_times == sorted(event_times)
+    assert len({event.event_id for _, event in observer.events}) == len(observer.events)
+    incident_events = {
+        IncidentType.POWER_LIMIT_CHANGE: EventType.POWER_LIMIT_CHANGED,
+        IncidentType.CONNECTOR_FAULT: EventType.CONNECTOR_FAULT,
+        IncidentType.CONNECTOR_RESTORED: EventType.CONNECTOR_RESTORED,
+    }
+    assert [
+        (minute, event.type, event.connector_id, event.new_power_limit_kw)
+        for minute, event in observer.events
+        if event.type in incident_events.values()
+    ] == [
+        (row.at_minute, incident_events[row.type], row.connector_id, row.new_power_limit_kw)
+        for row in scenario.incidents
+    ]

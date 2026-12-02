@@ -650,6 +650,7 @@ class StationKernel:
                 if soc >= s.vehicle.target - SOC_TOL:
                     s.state = "FINISHED"
                     s.completed_at = end
+                    self.setpoints.pop(vid, None)
                     completed.append(vid)
                     self.emit(end, "CHARGE_COMPLETED", s.vehicle, connector=s.connector, effective_time=clock(end))
             hard_kw = assigned_kw if self.strict and assigned_kw is not None else step_limits.zone_output_kw

@@ -24,7 +24,17 @@ router lẫn tool của Agent nên không thể ném `HTTPException`. Người d
   sang HTTP qua một handler chung; tool của Agent map sang JSON `{"error": code}`.
 - **`X-Request-ID`**: middleware nhận hoặc sinh, trả lại trong header và trong envelope.
 - **Idempotency**: `POST /resident/bookings` nhận header `Idempotency-Key`. Cùng key + cùng body trả booking cũ; cùng
-  key khác body trả 409 `idempotency_mismatch`. Luồng chat dùng key `chat:{session_id}`.
+  key khác body trả 409 `idempotency_mismatch`. Khoá đã dùng được lưu cùng booking. Khi booking đã hủy hoặc không còn
+  biên nhận, replay cùng key trả 409 `booking_conflict`. Đặt lịch mới dùng key mới. Chat sinh key theo cặp phiên đã băm
+  và `quote_id`, với độ dài phù hợp cột lưu hiện tại.
+- **Xác nhận đặt lịch qua chat.** Cả JSON và SSE trả `pending.quote_id` cho thẻ đặt lịch. Client gửi mã của thẻ đang hiển
+  thị khi PATCH approve hoặc reject. Thiếu mã, sai mã hoặc phiên không còn yêu cầu chờ trả 409
+  `no_pending_confirmation`. Mã hết hạn sau 15 phút, trả 409 `proposal_expired`. Server giữ yêu cầu đã chuẩn hoá,
+  đối chiếu mã, chủ phiên và nội dung trước khi tiếp tục. Client yêu cầu thẻ mới khi nhận 409.
+- **Ước tính trên thẻ đặt lịch.** Admission tính lại bằng consent thực tế trước khi ghi booking. Yêu cầu lấy thẻ mới
+  nếu không còn khả thi, đổi đầu nối, thông số điện năng, trạng thái chờ hoặc mức phụ thuộc phê duyệt, đổi giờ bắt đầu
+  hay kết thúc quá 5 phút, hoặc đổi chi phí quá giá trị lớn hơn giữa 5% và 5.000 VND. Thay đổi từ có sang thiếu
+  ước tính giờ hoặc giá và chiều ngược lại cũng yêu cầu thẻ mới.
 - **Versioning**: trong `/api/v1` chỉ thêm. Hợp đồng được chụp vào `frontend/openapi.json`;
   `tests/test_api/test_openapi_snapshot.py` fail khi code và bản chụp lệch nhau.
 - **`GET /ready`**: readiness (config, database); `GET /health` giữ là liveness không đụng DB.

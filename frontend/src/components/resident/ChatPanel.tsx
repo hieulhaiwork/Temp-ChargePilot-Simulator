@@ -24,7 +24,7 @@ import { ApiError, toApiError, type ApiErrorCode } from "@/lib/api/errors";
 import type { components } from "@/lib/api/schema";
 import { clearSessionIfCurrent, getSession, useSession, type Role } from "@/lib/auth/session";
 import { API_URL } from "@/lib/env";
-import { formatKwh, formatTime, formatVnd } from "@/lib/format";
+import { formatDate, formatKwh, formatTime, formatVnd } from "@/lib/format";
 
 type ChatResponse = components["schemas"]["ChatResponse"];
 type DraftSlots = {
@@ -37,6 +37,10 @@ type DraftSlots = {
   deadline?: string;
 };
 type Line = { id: string; who: "me" | "bot"; text: string; reply?: ChatResponse };
+
+function formatDateTime(iso: string | null | undefined): string {
+  return iso ? `${formatDate(iso)} ${formatTime(iso)}` : "—";
+}
 
 const MAX_LEN = 5000;
 const MAX_RECORD_SECONDS = 45;
@@ -75,7 +79,6 @@ function blobToBase64(blob: Blob, onReader?: (reader: FileReader | null) => void
 }
 
 interface ChatPanelProps {
-  initialConfirmingSession?: string;
   role?: Role;
 }
 
@@ -84,7 +87,7 @@ export function ChatPanel(props: ChatPanelProps = {}) {
   return <ChatConversation key={session?.generation ?? "anonymous"} {...props} />;
 }
 
-function ChatConversation({ initialConfirmingSession, role = "resident" }: ChatPanelProps) {
+function ChatConversation({ role = "resident" }: ChatPanelProps) {
   const resident = role === "resident";
   const mountedRef = useRef(true);
   const streamAbort = useRef<AbortController | null>(null);
@@ -92,26 +95,9 @@ function ChatConversation({ initialConfirmingSession, role = "resident" }: ChatP
   const transcribeAbortRef = useRef<AbortController | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const fileReaderRef = useRef<FileReader | null>(null);
-  const [lines, setLines] = useState<Line[]>(() =>
-    initialConfirmingSession
-      ? [
-          {
-            id: "initial-confirm",
-            who: "bot",
-            text: "Vui lòng xác nhận lịch sạc đề xuất.",
-            reply: {
-              response: "Vui lòng xác nhận lịch sạc đề xuất.",
-              analysis: "",
-              session_id: initialConfirmingSession,
-              status: "needs_confirmation",
-              suggestions: [],
-            },
-          },
-        ]
-      : [],
-  );
+  const [lines, setLines] = useState<Line[]>([]);
   const [text, setText] = useState("");
-  const [sessionId, setSessionId] = useState<string | undefined>(initialConfirmingSession);
+  const [sessionId, setSessionId] = useState<string>();
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamStatus, setStreamStatus] = useState("Trợ lý đang trả lời…");
   const [streamError, setStreamError] = useState<Error | null>(null);
@@ -256,6 +242,7 @@ function ChatConversation({ initialConfirmingSession, role = "resident" }: ChatP
             text?: string;
             data?: ChatResponse;
             code?: string;
+            status?: number;
             detail?: string;
           };
           if (evt.type === "status" && evt.label) {
@@ -275,7 +262,7 @@ function ChatConversation({ initialConfirmingSession, role = "resident" }: ChatP
           } else if (evt.type === "error") {
             setLines((prev) => prev.filter((l) => l.id !== botLineId || l.text !== ""));
             throw new ApiError({
-              status: 503,
+              status: evt.status ?? 503,
               code: (evt.code as ApiErrorCode | undefined) ?? "llm_unavailable",
               detail: evt.detail ?? "Trợ lý tạm thời không dùng được.",
             });
@@ -298,12 +285,12 @@ function ChatConversation({ initialConfirmingSession, role = "resident" }: ChatP
   });
 
   const resume = useMutation({
-    mutationFn: async (decision: "approve" | "reject") => {
+    mutationFn: async ({ decision, card }: { decision: "approve" | "reject"; card: ChatResponse }) => {
       const requestGeneration = getSession()?.generation;
       const reply = await unwrap(
         api.PATCH("/api/v1/chat/sessions/{session_id}", {
-          params: { path: { session_id: sessionId ?? "" } },
-          body: { resume: decision },
+          params: { path: { session_id: card.session_id ?? "" } },
+          body: { resume: decision, quote_id: card.pending?.quote_id ?? undefined },
         }),
       );
       return { reply, requestGeneration };
@@ -311,6 +298,13 @@ function ChatConversation({ initialConfirmingSession, role = "resident" }: ChatP
     onSuccess: ({ reply, requestGeneration }) => {
       if (!mountedRef.current || getSession()?.generation !== requestGeneration) return;
       setLines((prev) => [...prev, { id: crypto.randomUUID(), who: "bot", text: reply.response, reply }]);
+    },
+    onError: (err, { card }) => {
+      if (!(err instanceof ApiError) || err.status !== 409) return;
+      setLines((prev) => prev.map((line) => line.reply === card
+        ? { ...line, reply: { ...card, pending: null } }
+        : line));
+      setSessionId((current) => current === card.session_id ? undefined : current);
     },
   });
 
@@ -499,7 +493,8 @@ function ChatConversation({ initialConfirmingSession, role = "resident" }: ChatP
 
   function submit(message: string) {
     const m = message.trim();
-    if (!m || m.length > MAX_LEN || send.isPending || isStreaming) return;
+    if (!m || m.length > MAX_LEN || send.isPending || isStreaming || resume.isPending) return;
+    resume.reset();
     const turnId = crypto.randomUUID();
     const botLineId = `${turnId}:bot`;
     setLines((prev) => [
@@ -517,7 +512,9 @@ function ChatConversation({ initialConfirmingSession, role = "resident" }: ChatP
   }
 
   const lastBot = [...lines].reverse().find((l) => l.who === "bot");
-  const waitingConfirm = resident && lastBot?.reply?.status === "needs_confirmation" && !resume.isSuccess;
+  const card = lastBot?.reply;
+  const waitingConfirm = resident && card?.status === "needs_confirmation" && card.pending
+    && (card.pending.tool !== "confirm_booking" || Boolean(card.pending.quote_id));
   const effectiveError = streamError ?? send.error ?? resume.error;
   const llmDown = effectiveError instanceof ApiError && effectiveError.code === "llm_unavailable";
   const error = effectiveError;
@@ -582,7 +579,10 @@ function ChatConversation({ initialConfirmingSession, role = "resident" }: ChatP
               ) : null}
               {l.reply?.request ? (
                 <p className="hint" style={{ marginTop: 4 }}>
-                  Mục tiêu {l.reply.request.soc_target}% · lấy xe {formatTime(l.reply.request.deadline)}
+                  {l.reply.request.vehicle_model} · Pin {l.reply.request.soc_now}% → {l.reply.request.soc_target}% · {l.reply.request.zone}
+                  {" · "}{l.reply.request.mode === "reservation" ? "Đặt trước" : "Sạc ngay"}
+                  {" · Đến "}{l.reply.request.arrival_time ? formatDateTime(l.reply.request.arrival_time) : "ngay"}
+                  {" · Lấy xe "}{formatDateTime(l.reply.request.deadline)}
                 </p>
               ) : null}
               {l.reply?.booking ? (
@@ -604,6 +604,17 @@ function ChatConversation({ initialConfirmingSession, role = "resident" }: ChatP
                       : undefined
                   }
                 />
+              ) : null}
+              {waitingConfirm && card && l.id === lastBot?.id ? (
+                <div className="actions">
+                  <button type="button" className="btn btn-primary" disabled={resume.isPending} onClick={() => resume.mutate({ decision: "approve", card })}>
+                    <Icon name="check" />
+                    Xác nhận lịch
+                  </button>
+                  <button type="button" className="btn btn-secondary" disabled={resume.isPending} onClick={() => resume.mutate({ decision: "reject", card })}>
+                    Đổi phương án
+                  </button>
+                </div>
               ) : null}
             </div>
           ),
@@ -627,22 +638,11 @@ function ChatConversation({ initialConfirmingSession, role = "resident" }: ChatP
         />
       ) : null}
 
-      {waitingConfirm ? (
-        <div className="actions">
-          <button type="button" className="btn btn-primary" disabled={resume.isPending} onClick={() => resume.mutate("approve")}>
-            <Icon name="check" />
-            Xác nhận lịch
-          </button>
-          <button type="button" className="btn btn-secondary" disabled={resume.isPending} onClick={() => resume.mutate("reject")}>
-            Đổi phương án
-          </button>
-        </div>
-      ) : null}
       {resume.error instanceof ApiError && resume.error.status === 409 ? (
         <div style={{ marginTop: 12 }}>
           <Notice title="Chưa đặt được lịch qua Trợ lý" tone="gold" icon="alert">
             <span>
-              {resume.error.detail || "Phiên chat không còn yêu cầu nào đang chờ xác nhận."}
+              {resume.error.detail} Gửi lại yêu cầu sạc để lấy thẻ mới.
               <br />
               <Link href="/resident/book" className="btn btn-primary small" style={{ display: "inline-flex", marginTop: 8 }}>
                 Đặt lịch bằng biểu mẫu
@@ -1024,7 +1024,7 @@ function ProposalSummary({
         <dd>{proposal.connector_id ?? "Trong hàng chờ"}</dd>
         <dt>Khung sạc</dt>
         <dd>
-          {formatTime(proposal.planned_start)}–{formatTime(proposal.planned_end)}
+          {formatDateTime(proposal.planned_start)} – {formatDateTime(proposal.planned_end)}
         </dd>
         <dt>Điện lấy từ lưới</dt>
         <dd>{formatKwh(proposal.energy.grid_energy_kwh)}</dd>

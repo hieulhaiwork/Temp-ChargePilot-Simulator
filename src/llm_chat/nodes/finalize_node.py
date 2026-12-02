@@ -15,6 +15,7 @@ from time import monotonic
 from src.config import get_settings
 from src.llm_chat.guardrails import GuardrailViolation, guardrails
 from src.llm_chat.mock_llm import mock_generate
+from src.llm_chat.nodes.act_node import _parse_proposal
 from src.llm_chat.prompts import SHARED_RULES, render
 from src.llm_chat.schemas import FinalAnswer
 from src.llm_chat.state import (
@@ -24,6 +25,7 @@ from src.llm_chat.state import (
     AgentState,
     PendingCopilotClarification,
 )
+from src.llm_chat.tools.charging import PROPOSAL_TOOL_NAME
 from src.models.control import Role
 from src.models.copilot_integration import CopilotNotice
 from src.services.copilot.integration import CopilotIntegration
@@ -211,6 +213,14 @@ def _make_finalize(generate_fn: GenerateFn | None, partial: bool):
                 "history": _with_reply(state, refusal.answer),
             }
 
+        if error := state.get("booking_error"):
+            return {
+                "response": error["detail"],
+                "stage": "finalize",
+                "turn_in_progress": False,
+                "history": _with_reply(state, error["detail"]),
+            }
+
         advisory = _finalize_advisory(state, partial)
         if advisory is not None:
             return advisory
@@ -218,11 +228,19 @@ def _make_finalize(generate_fn: GenerateFn | None, partial: bool):
         raw = await fn(state, partial=partial)
         final = guardrails.validate_output(raw, FinalAnswer, source="finalize")
         guardrails.check_output_text(final.answer)  # leak system prompt/key -> raise
+        trace = state.get("tool_trace", [])
         try:
-            guardrails.check_grounded_numbers(final.answer, state.get("tool_trace", []))
+            guardrails.check_grounded_numbers(final.answer, trace)
         except GuardrailViolation:
             proposal = state.get("proposal")
-            if not isinstance(proposal, dict) or not proposal.get("energy"):
+            if (
+                not isinstance(proposal, dict)
+                or not proposal.get("energy")
+                or not any(
+                    item.get("tool") == PROPOSAL_TOOL_NAME and _parse_proposal(item["output"]) == proposal
+                    for item in trace
+                )
+            ):
                 raise
             energy = proposal["energy"]
             conn = proposal.get("connector_id") or "hàng chờ"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 export interface TourStep {
   id: string;
@@ -14,7 +14,6 @@ interface DemoSpotlightTourProps {
   open: boolean;
   steps: readonly TourStep[];
   onClose: () => void;
-  onBeforeStep?: (step: TourStep) => void;
 }
 
 interface Rect {
@@ -24,26 +23,27 @@ interface Rect {
   height: number;
 }
 
-export function DemoSpotlightTour({ open, steps, onClose, onBeforeStep }: DemoSpotlightTourProps) {
+export function DemoSpotlightTour({ open, steps, onClose }: DemoSpotlightTourProps) {
   if (!open || steps.length === 0) return null;
-  return <DemoSpotlightTourInner steps={steps} onClose={onClose} onBeforeStep={onBeforeStep} />;
+  return <DemoSpotlightTourInner steps={steps} onClose={onClose} />;
 }
 
 function DemoSpotlightTourInner({
   steps,
   onClose,
-  onBeforeStep,
 }: Omit<DemoSpotlightTourProps, "open">) {
+  const dialog = useRef<HTMLDialogElement>(null);
   const [idx, setIdx] = useState(0);
   const [rect, setRect] = useState<Rect | null>(null);
   const [viewport, setViewport] = useState({ w: 1280, h: 720 });
 
   const step = steps[idx] ?? null;
 
-  useEffect(() => {
-    if (!step) return;
-    onBeforeStep?.(step);
-  }, [step, onBeforeStep]);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => { element?.close(); };
+  }, []);
 
   useLayoutEffect(() => {
     if (!step) return;
@@ -74,23 +74,6 @@ function DemoSpotlightTourInner({
     };
   }, [step, idx]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      } else if (e.key === "ArrowRight" || e.key === "Enter") {
-        e.preventDefault();
-        if (idx >= steps.length - 1) onClose();
-        else setIdx((i) => i + 1);
-      } else if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        setIdx((i) => Math.max(0, i - 1));
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [idx, steps.length, onClose]);
-
   if (!step) return null;
 
   const pad = 6;
@@ -117,7 +100,16 @@ function DemoSpotlightTourInner({
   }
 
   return (
-    <div className="fixed inset-0 z-50 select-none" role="dialog" aria-modal="true" aria-label={step.title}>
+    <dialog
+      ref={dialog}
+      className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none select-none bg-transparent"
+      aria-label={step.title}
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onKeyDown={(event) => {
+        if (event.key === "ArrowRight" && !isLast) setIdx(idx + 1);
+        if (event.key === "ArrowLeft" && idx > 0) setIdx(idx - 1);
+      }}
+    >
       {/* Lớp chặn click nền */}
       <div
         className="fixed inset-0"
@@ -217,6 +209,6 @@ function DemoSpotlightTourInner({
           </div>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

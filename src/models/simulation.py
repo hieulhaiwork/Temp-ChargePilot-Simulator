@@ -25,7 +25,7 @@ class Incident(BaseModel):
 
     type: IncidentType
     connector_id: str | None = None
-    new_power_limit_kw: float | None = Field(default=None, gt=0)
+    new_power_limit_kw: float | None = Field(default=None, gt=0, le=5000.0)
 
     @model_validator(mode="after")
     def _check_payload(self) -> "Incident":

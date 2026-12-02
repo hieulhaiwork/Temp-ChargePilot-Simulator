@@ -76,7 +76,9 @@ class StationReader(Protocol):
 class StationActuator(Protocol):
     """Phần GHI — áp lệnh lên trạm. CHỈ guard/dispatcher.py được dùng."""
 
-    def apply_commands(self, commands: Sequence[Command]) -> None: ...
+    def apply_commands(self, commands: Sequence[Command]) -> list[bool]:
+        """Return one receipt per command in input order. True means applied."""
+        ...
 
 
 class StationSimulator(StationReader, StationActuator, Protocol):

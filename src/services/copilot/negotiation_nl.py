@@ -65,10 +65,14 @@ from src.services.copilot.negotiation import (
     run_negotiation_baseline,
 )
 from src.services.copilot.negotiation_lifecycle import (
+    _check_expiry,
+    _decision_now,
     _ensure_reconciled,
     _proposal_not_found,
+    _snapshot_is_current,
+    _sync_runtime_clock,
 )
-from src.services.copilot.snapshot import SnapshotNotReadyError, capture_atomic_snapshot
+from src.services.copilot.snapshot import CapturedSnapshot, SnapshotNotReadyError, capture_atomic_snapshot
 from src.services.errors import DomainError
 from src.services.llm import get_structured_llm
 from src.services.runtime import StationRuntime, get_runtime
@@ -113,11 +117,11 @@ _MAX_RELATIVE_EXTENSION_MINUTES = 7 * 24 * 60
 
 # Relative duration extensions: "+20 phút", "thêm 30 phút", "lùi 15 phút", "chờ thêm 30 phút", "trễ thêm 1.5 tiếng"
 _REL_MIN_RE = re.compile(
-    r"(?:(?:chờ|đợi|lùi|dời|trễ|muộn)\s+(?:thêm\s+)?|thêm\s+|\+)\s*(\d+)\s*(phút|p\b|min|minutes?)",
+    r"(?:(?:chờ|đợi|lùi|dời|trễ|muộn)\s+(?:thêm\s+|tối\s*đa\s+|không\s*quá\s+)?|thêm\s+|\+)\s*(\d+)\s*(phút|p\b|min|minutes?)",
     re.I,
 )
 _REL_HOUR_RE = re.compile(
-    r"(?:(?:chờ|đợi|lùi|dời|trễ|muộn)\s+(?:thêm\s+)?|thêm\s+|\+)\s*(\d+(?:[.,]\d+)?)\s*(tiếng|giờ|h\b|hours?)",
+    r"(?:(?:chờ|đợi|lùi|dời|trễ|muộn)\s+(?:thêm\s+|tối\s*đa\s+|không\s*quá\s+)?|thêm\s+|\+)\s*(\d+(?:[.,]\d+)?)\s*(tiếng|giờ|h\b|hours?)",
     re.I,
 )
 
@@ -133,6 +137,84 @@ _CLAUSE_QUESTION_RE = re.compile(
     re.I,
 )
 
+# A refusal must govern a concession verb/value in the same clause.
+# Valid negative bounds (e.g. "không quá 15 phút", "không dưới 75%", "no later than 07:30")
+# and non-refusal idioms are masked first so clause-level negation never blanket-rejects "không".
+_VALID_NEGATIVE_BOUND_PREFIX_RE = re.compile(
+    r"\b(?:"
+    r"(?:không\s*(?:dưới|thấp\s*hơn|ít\s*hơn|nhỏ\s*hơn)|no\s+less\s+than|not\s+(?:below|under|lower\s+than|less\s+than))"
+    r"(?=\s*\d+(?:[.,]\d+)?\s*(?:%|phần\s*trăm))"
+    r"|(?:không\s*(?:quá|hơn)|no\s+more\s+than|not\s+more\s+than)"
+    r"(?=\s*\d+(?:[.,]\d+)?\s*(?:phút|p\b|min|minutes?|tiếng|giờ|h\b|hours?))"
+    r"|(?:không\s*(?:(?:muộn|trễ|chậm)\s*hơn|quá)|no\s+later\s+than|not\s+later\s+than)"
+    r"(?=\s*(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s*(?::|h|giờ)|\d{1,2}\s*rưỡi))"
+    r"|không\s+nhất\s*thiết\s*(?:đầy|đủ)"
+    r"|không\s+(?:sao|vấn\s*đề(?:\s*gì)?)"
+    r"|no\s+(?:problem|issue|worries)"
+    r"|no\.(?=\s*\d)"
+    r")\b",
+    re.I,
+)
+_INTERROGATIVE_TAIL_KHONG_RE = re.compile(
+    r"\b(được|khả\s*thi|ổn|kịp)(\s+không)(?=\s*(?:\?|$))",
+    re.I,
+)
+_CLAUSE_NEGATION_CUE_RE = re.compile(
+    r"\b(?:"
+    r"không|chưa|đừng|chớ|tránh|cấm|từ\s*chối"
+    r"|reject(?:ing|ed)?|decline(?:d|ing)?|refuse(?:d|ing)?"
+    r"|don['’]?t|do\s+not|doesn['’]?t|does\s+not"
+    r"|won['’]?t|will\s+not|wouldn['’]?t|would\s+not"
+    r"|cannot|can['’]?t|couldn['’]?t|could\s+not"
+    r"|shouldn['’]?t|should\s+not|mustn['’]?t|must\s+not"
+    r"|not|never|no"
+    r")\b",
+    re.I,
+)
+_POSTPOSED_NEGATION_RE = re.compile(
+    r"\b(?:"
+    r"(?:(?:là|thì)\s+)?(?:không|chưa)\s*(?:thể|được|ổn|ok\b|chấp\s*nhận|đồng\s*ý|đổi|muốn|đủ)"
+    r"|is\s+not\s+(?:ok|okay|acceptable|possible|allowed|fine)"
+    r"|won['’]?t\s+work|not\s+(?:ok|okay|acceptable|possible|allowed|working)"
+    r")\b",
+    re.I,
+)
+_CLAUSE_DEADLINE_CUE_RE = re.compile(
+    r"(?:"
+    r"\b(?:dời|lùi|trễ|muộn|chậm|gia\s*hạn|kéo\s*dài|chờ\s*(?:thêm|lâu)|đợi\s*(?:thêm|lâu)"
+    r"|đổi\s*(?:giờ|hạn)|(?:giờ|hạn)\s*(?:lấy|nhận)\s*xe"
+    r"|deadline|extend(?:ing|ed)?|extension|delay(?:ing|ed)?|postpon(?:e|ing|ed)"
+    r"|push(?:ing|ed)?(?:\s+(?:back|out))?|later|wait(?:ing)?\s+(?:longer|more|extra))\b"
+    r"|(?:(?<!\d)(?:[01]?\d|2[0-3])\s*(?::|h|giờ)\s*(?:[0-5]\d)?(?!\s*%)(?!\d))"
+    r"|(?:(?<!\d)(?:[01]?\d|2[0-3])\s*rưỡi(?!\d))"
+    r"|(?:\b\d+(?:[.,]\d+)?\s*(?:phút|tiếng|minutes?|hours?)\b)"
+    r")",
+    re.I,
+)
+_CLAUSE_SOC_REDUCTION_CUE_RE = re.compile(
+    r"\b(?:"
+    r"giảm|hạ|bớt|cắt\s*giảm"
+    r"|reduce(?:d|ing)?|reduction|lower(?:ing|ed)?|drop(?:ping|ped)?|decrease(?:d|ing)?|cut(?:ting)?"
+    r"|(?:mức\s*)?pin|soc|target(?:\s+soc)?"
+    r")\b",
+    re.I,
+)
+_CLAUSE_OPTION_CUE_RE = re.compile(
+    r"(?:"
+    r"\bopt-[0-9a-f]{8,64}\b"
+    r"|\b(?:phương\s*án|lựa\s*chọn|option|gói|mục)\s*(?:(?:số\s*|#)?\d+\b|đầu(?:\s*tiên)?|thứ\s*nhất|thứ\s*hai|sau)"
+    r"|\bcái\s*(?:đầu(?:\s*tiên)?|thứ\s*nhất|thứ\s*hai|sau)"
+    r"|\b(?:chọn|đồng\s*ý|duyệt|lấy|dùng|áp\s*dụng|chốt|select|choose|pick|approve|accept)\s*(?:cái\s*)?(?:số\s*|#)\d+\b"
+    r")",
+    re.I,
+)
+_REFUSAL_PREFIX = (
+    r"(?:\b(?:không|chưa|đừng|từ\s*chối|reject|decline|refuse|don['’]?t|do\s+not|won['’]?t|will\s+not|cannot|can['’]?t|not|never)\s*"
+    r"(?:(?:thể|muốn|phải|bị|được(?:\s+phép)?|cho\s*phép|đồng\s*ý|chấp\s*nhận|"
+    r"agree|consent|accept|allow(?:ed)?|permit(?:ted)?|want|have)\s+){0,3}"
+    r"(?:(?:cho|với|việc|to|with)\s+){0,2})"
+)
+
 # Percentage expressions (C02/C02a: distinguish state observations, negated reductions, negated acceptance, min floor, and desired target).
 _STATE_OBSERVATION_SOC_RE = re.compile(
     r"(?:pin\s*(?:hiện\s*tại|hiện\s*giờ|đang(?:\s*ở|\s*còn)?|còn)|hiện\s*(?:tại|giờ)\s*(?:pin\s*)?(?:đang\s*)?(?:là|ở|còn)?|xe\s*đang\s*(?:ở|còn)?|current(?:ly)?\s*(?:at|soc)?)"
@@ -140,13 +222,14 @@ _STATE_OBSERVATION_SOC_RE = re.compile(
     re.I,
 )
 _NEGATED_SOC_REFUSE_RE = re.compile(
-    r"không\s*(?:thể\s*|muốn\s*)?(?:giảm|hạ|bớt)(?:\s*(?:mức\s*)?(?:pin|soc))?"
-    r"\s*(?:xuống|còn|về|tới|đến)?\s*(\d+(?:[.,]\d+)?)\s*(?:%|phần\s*trăm)",
+    _REFUSAL_PREFIX
+    + r"(?:(?:soc|target)\s+)?(?:giảm|hạ|bớt|reduce|reduction|lower|drop)(?:\s*(?:mức\s*)?(?:pin|soc|target))?"
+    r"\s*(?:xuống|còn|về|tới|đến|to)?\s*(\d+(?:[.,]\d+)?)\s*(?:%|phần\s*trăm)",
     re.I,
 )
 _NEGATED_SOC_ACCEPT_RE = re.compile(
-    r"(?:(?:không|chưa|đừng|từ\s*chối|reject|decline|not|don'?t)\s*(?!dưới|thấp\s*hơn|ít\s*hơn|nhỏ\s*hơn|below|lower\s*than|less\s*than)"
-    r"(?:thể\s*|muốn\s*)?(?:chấp\s*nhận|đồng\s*ý|chọn|lấy|dùng|sạc|cần|đạt|được)(?:\s*(?:mức\s*)?(?:pin|soc))?"
+    r"(?:(?:không|chưa|đừng|từ\s*chối|reject|decline|not|don'?t)\s*(?!dưới|thấp\s*hơn|ít\s*hơn|nhỏ\s*hơn|below|lower\s*than|less\s*than|quá|hơn)"
+    r"(?:thể\s*|muốn\s*|được\s*)?(?:chấp\s*nhận|đồng\s*ý|chọn|lấy|dùng|sạc|cần|đạt|được(?:\s*phép)?|accept|agree|allow)\s*(?:(?:cho|với|to|with)\s*)?(?:\s*(?:giảm|hạ|bớt))?(?:\s*(?:mức\s*)?(?:pin|soc))?"
     r"\s*(?:xuống|còn|về|tới|đến|ở|là)?\s*(\d+(?:[.,]\d+)?)\s*(?:%|phần\s*trăm)"
     r"|(\d+(?:[.,]\d+)?)\s*(?:%|phần\s*trăm)\s*(?:là\s*)?(?:không\s*(?:được|chấp\s*nhận|đủ|ổn|ok)|thấp\s*quá|ít\s*quá|quá\s*(?:thấp|ít)))",
     re.I,
@@ -197,7 +280,9 @@ _OPT_SECOND_RE = re.compile(
 
 # Permission / refusal / time-role keywords
 _DEADLINE_REFUSE_RE = re.compile(
-    r"(?:không\s*(?:thể\s*|muốn\s*)?(?:đổi|dời|lùi|trễ|muộn|gia\s*hạn)(?:\s*(?:giờ|hạn|thời\s*gian|lịch\s*lấy\s*xe))?"
+    r"(?:" + _REFUSAL_PREFIX + r"(?:(?:a|the)\s+)?(?:(?:deadline|time)\s+)?"
+    r"(?:đổi|dời|lùi|trễ|muộn|chậm|gia\s*hạn|kéo\s*dài|chờ\s*thêm|đợi\s*thêm|"
+    r"extend(?:ing)?|extension|delay(?:ing)?|postpone|later)\b"
     r"|giữ\s*(?:nguyên\s*)?(?:giờ|hạn)(?:\s*lấy\s*xe)?"
     r"|(?:đúng|cố\s*định)\s*\d{1,2}\s*(?::|h|giờ)"
     r"|\d{1,2}\s*(?::|h|giờ)(?:\s*\d{2})?\s*(?:không\s*đổi|cố\s*định|là\s*cứng|phải\s*lấy)"
@@ -212,7 +297,7 @@ _DEADLINE_CONFIRMED_CUE_RE = re.compile(
     re.I,
 )
 _DEADLINE_EXPLICIT_LATEST_CUE_RE = re.compile(
-    r"(?:muộn\s*nhất|trễ\s*nhất|chậm\s*nhất|tối\s*đa|latest|at\s*most)",
+    r"(?:muộn\s*nhất|trễ\s*nhất|chậm\s*nhất|tối\s*đa|không\s*(?:(?:muộn|trễ|chậm)\s*hơn|quá)|latest|at\s*most|no\s+later\s+than|not\s+later\s+than)",
     re.I,
 )
 _DEADLINE_SOFT_PREF_RE = re.compile(
@@ -220,7 +305,10 @@ _DEADLINE_SOFT_PREF_RE = re.compile(
     re.I,
 )
 _SOC_REFUSE_RE = re.compile(
-    r"(?:không\s*(?:thể\s*|muốn\s*)?(?:giảm|hạ|bớt)(?:\s*(?:mức\s*)?(?:pin|soc|%))?"
+    r"(?:"
+    + _REFUSAL_PREFIX
+    + r"(?:(?:a|the)\s+)?(?:(?:soc|target)\s+)?(?:giảm|hạ|bớt|reduce|reduction|lower|drop|decrease)\b"
+    r"(?!\s*(?:than|hơn|dưới|below))"
     r"|giữ\s*(?:nguyên\s*)?(?:mức\s*pin|\d+\s*%)"
     r"|phải\s*(?:đủ|đạt)\s*\d+\s*%"
     r"|không\s*(?:thay\s*)?đổi\s*(?:bất\s*cứ|mọi|gì|cam\s*kết)"
@@ -361,6 +449,65 @@ def _clause_at(text: str, start: int, end: int) -> str:
     """Return the local clause containing [start:end], split on punctuation and contrast conjunctions."""
     left, right = _clause_bounds(text, start, end)
     return text[left:right].strip()
+
+
+def _iter_clause_spans(text: str) -> list[tuple[int, int, str]]:
+    """Split text into non-empty local clauses with their [start, end) character spans."""
+    spans: list[tuple[int, int, str]] = []
+    pos = 0
+    for m in _CLAUSE_SPLIT_RE.finditer(text):
+        seg = text[pos : m.start()]
+        if seg.strip():
+            spans.append((pos, m.start(), seg.strip()))
+        pos = m.end()
+    tail = text[pos:]
+    if tail.strip():
+        spans.append((pos, len(text), tail.strip()))
+    return spans
+
+
+def _mask_non_refusal_negatives(clause: str) -> str:
+    """Mask negative-bound operators and non-refusal idioms while preserving numeric/time tokens."""
+    masked = _VALID_NEGATIVE_BOUND_PREFIX_RE.sub(lambda m: " " * len(m.group(0)), clause)
+    return _INTERROGATIVE_TAIL_KHONG_RE.sub(lambda m: m.group(1) + (" " * len(m.group(2))), masked)
+
+
+def _has_scoped_negation(scoped: str, target_re: re.Pattern[str]) -> bool:
+    """Return True when a negation cue governs a target cue within the same clause (pre- or post-posed)."""
+    targets = list(target_re.finditer(scoped))
+    if not targets:
+        return False
+    neg_match = _CLAUSE_NEGATION_CUE_RE.search(scoped)
+    if neg_match is not None and any(neg_match.start() < t.start() for t in targets):
+        return True
+    post_matches = list(_POSTPOSED_NEGATION_RE.finditer(scoped))
+    if post_matches and any(t.end() <= p.start() for t in targets for p in post_matches):
+        return True
+    return False
+
+
+def _clause_has_deadline_refusal(clause: str) -> bool:
+    """Detect deadline-extension refusal in a single clause without blanket-blocking valid negative bounds."""
+    scoped = _mask_non_refusal_negatives(clause)
+    return bool(_DEADLINE_REFUSE_RE.search(scoped)) or _has_scoped_negation(scoped, _CLAUSE_DEADLINE_CUE_RE)
+
+
+def _clause_has_soc_refusal(clause: str) -> bool:
+    """Detect SOC-reduction refusal in a single clause without blanket-blocking valid minimum floors."""
+    scoped = _mask_non_refusal_negatives(clause)
+    return bool(_SOC_REFUSE_RE.search(scoped)) or _has_scoped_negation(scoped, _CLAUSE_SOC_REDUCTION_CUE_RE)
+
+
+def _clause_has_rejected_soc_value(clause: str) -> bool:
+    """Detect negation of a bare SOC percentage value in a single clause (e.g. 'không chấp nhận 50%')."""
+    scoped = _mask_non_refusal_negatives(clause)
+    return bool(_NEGATED_SOC_ACCEPT_RE.search(scoped)) or _has_scoped_negation(scoped, _ANY_SOC_RE)
+
+
+def _clause_has_option_refusal(clause: str) -> bool:
+    """Detect negation of an option reference (ID, index, or ordinal) within a single clause."""
+    scoped = _mask_non_refusal_negatives(clause)
+    return bool(_NEGATED_OPT_RE.search(scoped)) or _has_scoped_negation(scoped, _CLAUSE_OPTION_CUE_RE)
 
 
 def _option_satisfies_constraints(
@@ -528,7 +675,7 @@ def _classify_deadline_role(
     clause: str,
     relation: Literal["equal", "later", "earlier"],
 ) -> Literal["fixed_or_negated", "explicit_latest", "confirmed", "preferred", "bare"]:
-    if _DEADLINE_REFUSE_RE.search(clause):
+    if _clause_has_deadline_refusal(clause):
         return "fixed_or_negated"
     if _DEADLINE_EXPLICIT_LATEST_CUE_RE.search(clause):
         return "explicit_latest"
@@ -612,7 +759,7 @@ def _extract_raw_evidence(
             except (ValueError, OverflowError):
                 has_malformed_date = True
                 continue
-            role = "fixed_or_negated" if _DEADLINE_REFUSE_RE.search(clause) else "confirmed"
+            role = "fixed_or_negated" if _clause_has_deadline_refusal(clause) else "confirmed"
             deadline_mentions.append(_DeadlineMention(dt=dt_val, relation="later", role=role, span=m.span()))
         for m in _REL_HOUR_RE.finditer(text):
             if _overlaps(m.span(), rel_spans):
@@ -632,7 +779,7 @@ def _extract_raw_evidence(
             except (ValueError, OverflowError):
                 has_malformed_date = True
                 continue
-            role = "fixed_or_negated" if _DEADLINE_REFUSE_RE.search(clause) else "confirmed"
+            role = "fixed_or_negated" if _clause_has_deadline_refusal(clause) else "confirmed"
             deadline_mentions.append(_DeadlineMention(dt=dt_val, relation="later", role=role, span=m.span()))
 
         blocked_for_clock = [*date_spans, *rel_spans]
@@ -676,8 +823,8 @@ def _extract_raw_evidence(
             has_malformed_date = True
 
     # 2. Deadline refusal & contradiction detection (NEVER allow positive cue to silently override refusal).
-    clauses = [c.strip() for c in _CLAUSE_SPLIT_RE.split(text) if c.strip()]
-    explicit_deadline_refusal = any(_DEADLINE_REFUSE_RE.search(c) for c in clauses)
+    clause_spans = _iter_clause_spans(text)
+    explicit_deadline_refusal = any(_clause_has_deadline_refusal(c) for _, _, c in clause_spans)
     has_non_negated_later_deadline = any(
         m.relation == "later" and m.role in ("explicit_latest", "confirmed") for m in deadline_mentions
     )
@@ -691,16 +838,20 @@ def _extract_raw_evidence(
     state_obs_soc_spans: list[tuple[int, int]] = [m.span() for m in _STATE_OBSERVATION_SOC_RE.finditer(text)]
     negated_refuse_soc_spans: list[tuple[int, int]] = [m.span() for m in _NEGATED_SOC_REFUSE_RE.finditer(text)]
     negated_accept_soc_spans: list[tuple[int, int]] = [m.span() for m in _NEGATED_SOC_ACCEPT_RE.finditer(text)]
-    has_rejected_soc_value = bool(negated_accept_soc_spans)
 
-    # Mask refused SOC clauses like "giữ nguyên 85%", "phải đủ 85%" so they are not treated as positive reductions.
-    refused_soc_clause_spans: list[tuple[int, int]] = [m.span() for m in _SOC_REFUSE_RE.finditer(text)]
+    # Mask refused SOC clauses and negated bare-% clauses so they are NEVER treated as positive reductions.
+    refused_soc_clause_spans = [(s, e) for s, e, c in clause_spans if _clause_has_soc_refusal(c)]
+    rejected_soc_value_clause_spans = [
+        (s, e) for s, e, c in clause_spans if not _clause_has_soc_refusal(c) and _clause_has_rejected_soc_value(c)
+    ]
+    has_rejected_soc_value = bool(negated_accept_soc_spans) or bool(rejected_soc_value_clause_spans)
 
     blocked_soc_spans = [
         *state_obs_soc_spans,
         *negated_refuse_soc_spans,
         *negated_accept_soc_spans,
         *refused_soc_clause_spans,
+        *rejected_soc_value_clause_spans,
     ]
     positive_min_soc: float | None = None
     positive_desired_soc: float | None = None
@@ -748,36 +899,45 @@ def _extract_raw_evidence(
 
     out_of_range_soc = any(not (10.0 <= v <= 100.0) for v in (positive_desired_soc, positive_min_soc) if v is not None)
 
-    explicit_soc_refusal = bool(negated_refuse_soc_spans) or any(_SOC_REFUSE_RE.search(c) for c in clauses)
+    explicit_soc_refusal = bool(negated_refuse_soc_spans) or bool(refused_soc_clause_spans)
     has_positive_lower_soc = any(
         v < current_soc for v in (positive_desired_soc, positive_min_soc) if v is not None and 10.0 <= v <= 100.0
     )
     has_soc_contradiction = explicit_soc_refusal and has_positive_lower_soc
 
     # 4. Option selection vs negated option selection vs questions (C02/C02a & C01a).
-    negated_opt_spans: list[tuple[int, int]] = [m.span() for m in _NEGATED_OPT_RE.finditer(text)]
+    raw_negated_opt_spans: list[tuple[int, int]] = [m.span() for m in _NEGATED_OPT_RE.finditer(text)]
+    negated_opt_clause_spans: list[tuple[int, int]] = [
+        (s, e) for s, e, c in clause_spans if _clause_has_option_refusal(c)
+    ]
+    negated_opt_spans = [*raw_negated_opt_spans, *negated_opt_clause_spans]
     has_negated_option = bool(negated_opt_spans)
     positive_option_ids: set[str] = set()
+    negated_option_ids: set[str] = set()
     invalid_option_ref: str | None = None
     invalid_option_ordinal = False
 
     for m in _OPT_ID_RE.finditer(text):
+        ref_id = m.group(1)
         if _overlaps(m.span(), negated_opt_spans):
+            if any(o.option_id == ref_id for o in valid_opts):
+                negated_option_ids.add(ref_id)
             continue
         if _CLAUSE_QUESTION_RE.search(_clause_at(text, m.start(), m.end())):
             continue
-        ref_id = m.group(1)
         if any(o.option_id == ref_id for o in valid_opts):
             positive_option_ids.add(ref_id)
         else:
             invalid_option_ref = ref_id
 
     for m in _OPT_INDEX_RE.finditer(text):
+        idx = int(m.group(1))
         if _overlaps(m.span(), negated_opt_spans):
+            if 1 <= idx <= len(valid_opts):
+                negated_option_ids.add(valid_opts[idx - 1].option_id)
             continue
         if _CLAUSE_QUESTION_RE.search(_clause_at(text, m.start(), m.end())):
             continue
-        idx = int(m.group(1))
         if 1 <= idx <= len(valid_opts):
             positive_option_ids.add(valid_opts[idx - 1].option_id)
         else:
@@ -785,6 +945,8 @@ def _extract_raw_evidence(
 
     for m in _OPT_FIRST_RE.finditer(text):
         if _overlaps(m.span(), negated_opt_spans):
+            if valid_opts:
+                negated_option_ids.add(valid_opts[0].option_id)
             continue
         if _CLAUSE_QUESTION_RE.search(_clause_at(text, m.start(), m.end())):
             continue
@@ -793,11 +955,16 @@ def _extract_raw_evidence(
 
     for m in _OPT_SECOND_RE.finditer(text):
         if _overlaps(m.span(), negated_opt_spans):
+            if len(valid_opts) >= 2:
+                negated_option_ids.add(valid_opts[1].option_id)
             continue
         if _CLAUSE_QUESTION_RE.search(_clause_at(text, m.start(), m.end())):
             continue
         if len(valid_opts) >= 2:
             positive_option_ids.add(valid_opts[1].option_id)
+
+    # Contradictory negation and selection of the SAME option must fail closed.
+    positive_option_ids -= negated_option_ids
 
     # 5. Power actuation, reject-all, vague-only, question flags.
     has_power_actuation_only = (
@@ -811,8 +978,9 @@ def _extract_raw_evidence(
         )
     )
     has_reject_all = bool(_REJECT_ALL_RE.search(text)) and not (
-        # Do not treat single-option rejection ("không đồng ý phương án 1") or single-value rejection ("không chấp nhận 50%") as reject-all!
-        (has_negated_option or has_rejected_soc_value) and not has_explicit_reject_all_phrase
+        # Do not treat single-option, single-value, or single-dimension refusal as reject-all without an explicit reject-all phrase!
+        (has_negated_option or has_rejected_soc_value or (explicit_deadline_refusal ^ explicit_soc_refusal))
+        and not has_explicit_reject_all_phrase
     )
     positive_soc_union = desired_soc_values | minimum_soc_values
     is_vague_only = (
@@ -1306,6 +1474,14 @@ def _validate_and_harden_parsed(
                     return _ungrounded_clarify(
                         "Chưa xác định rõ bạn có muốn giữ nguyên mức pin hay không. Vui lòng xác nhận lại."
                     )
+            if ev.explicit_soc_refusal and parsed.allow_target_soc_reduction is None:
+                parsed = parsed.model_copy(
+                    update={
+                        "allow_target_soc_reduction": False,
+                        "desired_target_soc_pct": None,
+                        "minimum_target_soc_pct": None,
+                    }
+                )
 
         # 5b. Deadline grounding
         if parsed.allow_deadline_extension is True:
@@ -1336,6 +1512,24 @@ def _validate_and_harden_parsed(
                     return _ungrounded_clarify(
                         "Chưa xác định rõ bạn có muốn giữ nguyên giờ lấy xe hay không. Vui lòng xác nhận lại."
                     )
+            if ev.explicit_deadline_refusal and parsed.allow_deadline_extension is None:
+                parsed = parsed.model_copy(
+                    update={"allow_deadline_extension": False, "latest_deadline": current_deadline}
+                )
+
+        # Pure refusal without any positive concession must always ask for clarification (never trigger rollout).
+        if (
+            not parsed.requires_clarification
+            and parsed.allow_deadline_extension is not True
+            and parsed.allow_target_soc_reduction is not True
+        ):
+            parsed = parsed.model_copy(
+                update={
+                    "requires_clarification": True,
+                    "question": parsed.question
+                    or "Đã ghi nhận ràng buộc của bạn. Vui lòng nêu rõ mức pin (%) hoặc giờ lấy xe (HH:MM) bạn chấp nhận điều chỉnh.",
+                }
+            )
 
     return parsed
 
@@ -1478,6 +1672,43 @@ def _persist_proposal_update(
     return saved
 
 
+async def _refresh_counter_offer(
+    rt: StationRuntime,
+    proposal: ProposalRecord,
+    *,
+    snapshot: CapturedSnapshot | None = None,
+    options: tuple[ConcessionOption, ...] | None = None,
+    reason: str = "",
+) -> tuple[ProposalRecord, datetime]:
+    """Revalidate the proposal after asynchronous work and persist options under the same locks."""
+    _sync_runtime_clock(rt, for_decision=True)
+    async with rt.booking_lock, rt.decision_lock():
+        now = _decision_now(rt)
+        latest = repository.get_negotiation_proposal(proposal.proposal_id)
+        if latest is None:
+            raise _proposal_not_found()
+        _check_expiry(latest, now)
+        if latest.status != ProposalStatus.PROPOSED or latest.version != proposal.version:
+            raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Đề xuất đã thay đổi trạng thái — vui lòng tải lại")
+        if (
+            now != rt.simulator.now
+            or rt.has_pending_safety()
+            or latest.conflict.booking_id in rt.safety_hold_booking_ids
+            or rt.negotiation_recovery_blocked
+            or rt.unresolved_negotiation_applies
+        ):
+            raise DomainError(ErrorCode.COPILOT_NOT_READY, "Trạm chưa sẵn sàng để cập nhật đề xuất")
+        if snapshot is not None and not _snapshot_is_current(rt, snapshot, now):
+            raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Trạng thái trạm đã thay đổi — vui lòng kiểm chứng lại")
+        if options is not None:
+            commit_now = _decision_now(rt)
+            _check_expiry(latest, commit_now)
+            if commit_now != now:
+                raise DomainError(ErrorCode.COPILOT_NOT_READY, "Đồng hồ trạm đã tiến trước khi cập nhật đề xuất")
+            latest = _persist_proposal_update(latest, options=options, now=now, reason=reason)
+        return latest, now
+
+
 async def submit_counter_offer(
     proposal_id: str,
     request: NegotiationCounterOfferRequest,
@@ -1497,16 +1728,14 @@ async def submit_counter_offer(
     actor = ActorContext(actor_id=resident_id, station_id=station_id, role=Role.RESIDENT)
 
     await _ensure_reconciled(rt, station_id=station_id)
+    now = _sync_runtime_clock(rt, for_decision=True)
 
     proposal = repository.get_negotiation_proposal(proposal_id)
     if proposal is None or proposal.conflict.owner_id != resident_id or proposal.conflict.station_id != station_id:
         raise _proposal_not_found()
 
     booking_id = proposal.conflict.booking_id
-    now = rt.simulator.now
-    if proposal.status == ProposalStatus.PROPOSED and now >= proposal.expires_at:
-        repository.expire_overdue_negotiation_proposals(now, booking_id=booking_id)
-        raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Đề xuất thương lượng đã hết hạn")
+    _check_expiry(proposal, now)
     if proposal.status in (ProposalStatus.EXPIRED, ProposalStatus.SUPERSEDED):
         raise DomainError(ErrorCode.PROPOSAL_EXPIRED, f"Đề xuất đã ở trạng thái {proposal.status.value}")
     if proposal.status != ProposalStatus.PROPOSED:
@@ -1514,7 +1743,7 @@ async def submit_counter_offer(
     if proposal.version != request.proposal_version:
         raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Phiên bản đề xuất không khớp — vui lòng tải lại")
 
-    if rt.has_pending_safety() or booking_id in rt.safety_hold_booking_ids:
+    if now != rt.simulator.now or rt.has_pending_safety() or booking_id in rt.safety_hold_booking_ids:
         raise DomainError(
             ErrorCode.COPILOT_NOT_READY, "Trạm đang xử lý sự kiện an toàn — chưa thể mô phỏng phương án mới"
         )
@@ -1547,6 +1776,7 @@ async def submit_counter_offer(
                 llm_parser=llm_parser,
             )
         except _LlmParserUnavailableError:
+            proposal, now = await _refresh_counter_offer(rt, proposal)
             card = _project_card(proposal, actor, now)
             fallback_parsed = _ungrounded_clarify(
                 "Trợ lý ngôn ngữ tạm thời không khả dụng. Vui lòng chọn phương án có sẵn hoặc nhập biểu mẫu có cấu trúc."
@@ -1565,6 +1795,8 @@ async def submit_counter_offer(
         parsed = _validate_and_harden_parsed(
             request.structured, proposal, timezone=timezone_name, raw_message=None, station_now=now
         )
+
+    proposal, now = await _refresh_counter_offer(rt, proposal)
 
     # 2. Apply preference invalidation ONLY from grounded binding preferences (C06/C01).
     invalidated_options, invalidated_ids = _apply_preference_invalidation(proposal.options, parsed)
@@ -1618,8 +1850,8 @@ async def submit_counter_offer(
     ):
         active_prop = proposal
         if invalidated_ids:
-            active_prop = _persist_proposal_update(
-                proposal, options=invalidated_options, now=now, reason="preferences_invalidated_options"
+            active_prop, now = await _refresh_counter_offer(
+                rt, proposal, options=invalidated_options, reason="preferences_invalidated_options"
             )
         card = _project_card(active_prop, actor, now)
         question = parsed.question or "Vui lòng nêu rõ mức pin (%) hoặc giờ lấy xe (HH:MM) bạn mong muốn."
@@ -1643,8 +1875,8 @@ async def submit_counter_offer(
     if required_h > cfg.horizon_limit_minutes:
         active_prop = proposal
         if invalidated_ids:
-            active_prop = _persist_proposal_update(
-                proposal, options=invalidated_options, now=now, reason="preferences_invalidated_options"
+            active_prop, now = await _refresh_counter_offer(
+                rt, proposal, options=invalidated_options, reason="preferences_invalidated_options"
             )
         card = _project_card(active_prop, actor, now)
         return ResidentCounterOfferResult(
@@ -1664,6 +1896,11 @@ async def submit_counter_offer(
         raise DomainError(
             ErrorCode.COPILOT_NOT_READY, f"Trạm chưa sẵn sàng để mô phỏng phương án đề xuất ({exc.reason.value})"
         ) from exc
+
+    now = _decision_now(rt)
+    _check_expiry(proposal, now)
+    if now != fresh_snap.envelope.as_of:
+        raise DomainError(ErrorCode.COPILOT_NOT_READY, "Đồng hồ trạm đã tiến trong lúc chụp dữ liệu")
 
     def _live_busy() -> bool:
         return rt.lock.locked() or rt.has_pending_safety()
@@ -1685,14 +1922,15 @@ async def submit_counter_offer(
         raise DomainError(ErrorCode.COPILOT_CAPACITY, "Hệ thống mô phỏng đang bận — vui lòng thử lại") from exc
 
     rollouts = 1 if evaluation.simulated else 0
-    now_after = rt.simulator.now
 
     if evaluation.option is None:
-        active_prop = proposal
-        if invalidated_ids:
-            active_prop = _persist_proposal_update(
-                proposal, options=invalidated_options, now=now_after, reason="preferences_invalidated_options"
-            )
+        active_prop, now_after = await _refresh_counter_offer(
+            rt,
+            proposal,
+            snapshot=fresh_snap,
+            options=invalidated_options if invalidated_ids else None,
+            reason="preferences_invalidated_options",
+        )
         card = _project_card(active_prop, actor, now_after)
         reason = evaluation.rejection or CandidateRejection.SUBJECT_MISS
         return ResidentCounterOfferResult(
@@ -1709,10 +1947,11 @@ async def submit_counter_offer(
     # Verified counter-offer option -> merge into proposal.options, bump version via atomic CAS!
     new_opt = evaluation.option
     merged_options = (*(opt for opt in invalidated_options if opt.option_id != new_opt.option_id), new_opt)
-    saved_prop = _persist_proposal_update(
+    saved_prop, now_after = await _refresh_counter_offer(
+        rt,
         proposal,
+        snapshot=fresh_snap,
         options=merged_options,
-        now=now_after,
         reason="counter_offer_verified",
     )
     card = _project_card(saved_prop, actor, now_after)

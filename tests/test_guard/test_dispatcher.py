@@ -26,8 +26,9 @@ class RecordingActuator:
     def __init__(self) -> None:
         self.applied: list[list[Command]] = []
 
-    def apply_commands(self, commands: Sequence[Command]) -> None:
+    def apply_commands(self, commands: Sequence[Command]) -> list[bool]:
         self.applied.append(list(commands))
+        return [True] * len(commands)
 
 
 class Sinks:
@@ -184,3 +185,100 @@ async def test_emergency_commands_pass_guard_and_are_applied():
     entries = await dispatcher.submit(cmds, _ctx(state), actuator, Sinks().build())
     assert all(e.executed for e in entries)
     assert len(actuator.applied) == 1
+
+
+def test_check_connector_power_rejects_occupant_mismatch():
+    """be-core-ai2-04 Tier 1 (Unit): SET_POWER for booking b1 is blocked when b2 occupies connector."""
+    from src.guard.rules import check_connector_power
+    from src.models.control import GuardRule
+
+    state = _state(AC_01_1=5.0)
+    cmd = _cmd("AC-01-1", CommandType.SET_POWER, power_kw=5.0, booking_id="other-booking")
+    ctx = replace(
+        _ctx(state),
+        bookings={
+            **_ctx(state).bookings,
+            "other-booking": _booking(11.0).model_copy(update={"booking_id": "other-booking"}),
+        },
+    )
+    v = check_connector_power(cmd, ctx)
+    assert v is not None and v.rule == GuardRule.CONNECTOR_POWER
+
+
+async def test_dispatcher_records_actuator_skip_as_not_executed_and_drops_dependent_set_power():
+    """be-core-ai2-09 Tier 2 (Integration): actuator skip -> executed=False; partial batch drops dependent SET_POWER."""
+    state = _state(AC_01_1=5.0)
+
+    class SkipActuator:
+        def apply_commands(self, commands):
+            return [False for _ in commands]
+
+    cmd = _cmd("AC-01-1", CommandType.SET_POWER, power_kw=4.0)
+    entries = await dispatcher.submit([cmd], _ctx(state), SkipActuator(), Sinks().build())
+    assert len(entries) == 1
+    assert entries[0].executed is False
+
+
+async def test_hybrid_station_apply_commands_returns_per_command_receipts():
+    """be-core-ai2-09 Tier 3 (Regression): HybridStation.apply_commands returns False for unoccupied port."""
+    from datetime import datetime
+
+    from src.models.charging import StrategyName
+    from src.services import catalog
+    from src.services.runtime import build_sim_runtime
+    from tests.factories import VN
+
+    config, tariff = catalog.load_station_config(), catalog.load_tariff()
+    scenario = catalog.load_scenario("hybrid_evening")
+    start = datetime.combine(datetime(2026, 11, 23).date(), scenario.start_time, tzinfo=VN)
+    rt = build_sim_runtime(scenario, StrategyName.SIM_M3A, config, tariff, start)
+    cmd = _cmd("AC-01-1", CommandType.SET_POWER, power_kw=5.0, booking_id="missing")
+    result = rt.simulator.apply_commands([cmd])
+    assert result == [False]
+
+
+@pytest.mark.parametrize("receipt", [None, [], [True, False], [1], ["false"], (True,)])
+async def test_missing_or_malformed_receipts_are_never_reported_as_executed(receipt, caplog):
+    class MalformedActuator:
+        def apply_commands(self, commands):
+            return receipt
+
+    sinks = Sinks()
+    [entry] = await dispatcher.submit([_cmd()], _ctx(), MalformedActuator(), sinks.build())
+    assert not entry.executed and "invalid" in entry.note
+    approved = approval.decide(_pending(), "approve", "res-1", Role.RESIDENT, NOW)
+    after_approval = await dispatcher.execute_approved(approved, _ctx(), MalformedActuator(), sinks.build())
+    assert not after_approval.executed and "invalid" in after_approval.note
+    assert sinks.decisions == [entry, after_approval]
+    assert "malformed receipts" in caplog.text
+
+
+async def test_approved_power_command_fails_when_occupant_has_changed():
+    cmd = _cmd("DC-01-1", 20, booking_id="b-dc1")
+    pending = approval.open_approval(cmd, check(cmd, _ctx()), ApprovalKind.RESIDENT_CONSENT, booking=_booking())
+    decided = approval.decide(pending, "approve", "res-1", Role.RESIDENT, NOW)
+    old_state = _state()
+    changed = [
+        c.model_copy(update={"booking_id": "new-occupant"}) if c.connector_id == cmd.connector_id else c
+        for c in old_state.connectors
+    ]
+    fresh = _ctx(old_state.model_copy(update={"connectors": changed}))
+    actuator = RecordingActuator()
+    result = await dispatcher.execute_approved(decided, fresh, actuator, Sinks().build())
+    assert not result.executed and actuator.applied == []
+
+
+async def test_pending_assignment_blocks_dependent_power_in_same_batch():
+    state = _state(empty=("DC-01-2",))
+    ctx = _ctx(state)
+    waiting = _booking().model_copy(update={"booking_id": "b-new", "connector_id": None})
+    ctx = replace(ctx, bookings={**ctx.bookings, waiting.booking_id: waiting})
+    assign = _cmd(
+        "DC-01-2", None, ctype=CommandType.ASSIGN_CONNECTOR, source=CommandSource.AGENT, booking_id=waiting.booking_id
+    )
+    power = _cmd("DC-01-2", 7, booking_id=waiting.booking_id)
+    actuator, sinks = RecordingActuator(), Sinks()
+    held, blocked = await dispatcher.submit([assign, power], ctx, actuator, sinks.build())
+    assert held.approval_id is not None and not held.executed
+    assert not blocked.verdict.passed and not blocked.executed
+    assert not actuator.applied

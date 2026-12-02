@@ -1,44 +1,37 @@
-"""Xuất JSON trace thật (S9 · 9 cổng: 3 AC + 6 DC · 260 kW) cho `/demo` Battle Mode.
+"""Export both S9 demo scenarios through the target runner, with no live station or DB."""
 
-Chạy từ thư mục gốc repo:
-    .\\.venv\\Scripts\\python.exe scripts/export_demo_traces.py
-"""
-
-from __future__ import annotations
-
+import argparse
 import gzip
 import json
 import sys
+from hashlib import sha256
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
-from src.services.demo_trace_service import build_battle_comparison_bundle  # noqa: E402
-
-OUT_DIR = REPO_ROOT / "frontend" / "public" / "demo" / "traces"
+from src.services.demo_scenario import SCENARIOS, DemoReplaySpec, run_demo_battle, trace_revision  # noqa: E402
 
 
-def main() -> None:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    for scenario_id in ("hybrid_evening", "hybrid_power_drop"):
-        battle = build_battle_comparison_bundle(scenario_id, "B0", "M3b", n_vehicles=36)
-        raw_bytes = json.dumps(battle, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        out_path = OUT_DIR / f"{scenario_id}.battle.json.gz"
-        out_path.write_bytes(gzip.compress(raw_bytes, compresslevel=9))
-        legacy_path = OUT_DIR / f"{scenario_id}.battle.json"
-        if legacy_path.exists():
-            legacy_path.unlink()
-        size_kb = out_path.stat().st_size / 1024
-        lk = battle["left"]["finalKpis"]
-        rk = battle["right"]["finalKpis"]
-        print(
-            f"[OK] {out_path.name} ({size_kb:.1f} KB gzip, {len(battle['left']['frames'])} frames, 9 ports) | "
-            f"B0: MT1={lk['onTimeRate'] * 100:.1f}%, cost={lk['energyCostVnd']:,}đ | "
-            f"M3b: MT1={rk['onTimeRate'] * 100:.1f}%, cost={rk['energyCostVnd']:,}đ"
-        )
+def export(out: Path) -> None:
+    revision = trace_revision()
+    out.mkdir(parents=True, exist_ok=True)
+    for scenario_id in SCENARIOS:
+        bundle = run_demo_battle(DemoReplaySpec(scenario_id=scenario_id), revision, source_kind="replay")
+        data = json.dumps(bundle, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+        compressed = gzip.compress(data, compresslevel=9, mtime=0)
+        filename = out / f"{scenario_id}.battle.json.gz"
+        with NamedTemporaryFile(dir=out, delete=False) as temporary:
+            temporary.write(compressed)
+        Path(temporary.name).replace(filename)
+        print(f"{filename.name} {len(compressed):,} bytes sha256={sha256(compressed).hexdigest()}")
+        for side in ("left", "right"):
+            trace = bundle[side]
+            print(f"  {trace['provenance']['policyId']}: {json.dumps(trace['finalKpis'], ensure_ascii=False)}")
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, default=ROOT / "frontend" / "public" / "demo" / "traces")
+    export(parser.parse_args().out)

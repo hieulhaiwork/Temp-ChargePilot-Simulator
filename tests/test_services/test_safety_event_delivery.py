@@ -820,3 +820,58 @@ async def test_remediation_cancellation_during_dispatch_preserves_hard_event(liv
     assert hard in rt.outbox and rt.simulator.minute == 1
     await control_loop.deliver_pending(rt)
     assert rt.simulator.minute == 4 and hard not in rt.outbox
+
+
+async def test_emergency_curtailment_succeeds_when_runtime_clock_leads_snapshot(live):
+    """H2 Tier 1 (Unit): internal _emergency aligns GuardContext.now with state.timestamp."""
+    rt, clock = live
+    await _charging_live(rt)
+    clock["now"] += timedelta(minutes=5)
+    entries = await control_loop._emergency(rt, 10.0, correlation_id="h2-unit")
+    assert entries
+    assert all(e.executed for e in entries), f"Expected all executed, got {[e.verdict.violations for e in entries]}"
+
+
+async def test_normal_command_still_blocked_by_stale_state_when_clock_leads(live):
+    """H2 Tier 2 (Integration): normal/increase commands still hit stale_state when snapshot is old."""
+    from src.guard import dispatcher
+    from src.models.control import Command, CommandSource, CommandType, GuardRule
+
+    rt, clock = live
+    await _charging_live(rt)
+    state = rt.simulator.state()
+    conn = next(c for c in state.connectors if c.booking_id is not None)
+    clock["now"] += timedelta(minutes=5)
+    cmd = Command(
+        command_id="stale-normal-1",
+        type=CommandType.SET_POWER,
+        connector_id=conn.connector_id,
+        booking_id=conn.booking_id,
+        power_kw=conn.max_power_kw,
+        source=CommandSource.OPTIMIZER,
+        issued_by="optimizer",
+        based_on_schedule_version=0,
+        based_on_state_at=state.timestamp,
+        created_at=rt.clock(),
+    )
+    entries = await dispatcher.submit([cmd], control_loop.build_guard_context(rt, None), rt.simulator, rt.sinks)
+    assert len(entries) == 1
+    assert not entries[0].executed
+    assert any(v.rule == GuardRule.STALE_STATE for v in entries[0].verdict.violations)
+
+
+async def test_power_limit_changed_emergency_curtails_under_pending_safety_clock_lag(live):
+    """H2 Tier 3 (Regression): POWER_LIMIT_CHANGED during clock lag curtails power below new limit."""
+    rt, clock = live
+    await _charging_live(rt)
+    rt.simulator.available_power_kw = 10.0
+    clock["now"] += timedelta(minutes=5)
+    event = StationEvent(
+        type=EventType.POWER_LIMIT_CHANGED,
+        occurred_at=rt.clock(),
+        detail="grid drop to 10kW",
+        new_limit_kw=10.0,
+    )
+    await control_loop.on_event(event, rt)
+    setpoint_kw = sum(c.power_kw for c in rt.simulator.state().connectors) / rt.config.power_conversion_efficiency
+    assert setpoint_kw <= 10.0 + 1e-6

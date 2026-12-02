@@ -20,6 +20,7 @@ import {
   type GraphicsTier,
   type PickedObjectInfo,
 } from "./StationScene3D";
+import type { SceneLayout } from "./sceneLayout";
 
 export type ViewMode = "single" | "battle";
 export type CameraPresetKey = "aerial" | "top" | "ac" | "dc";
@@ -75,7 +76,7 @@ export class DualCanvasRenderer {
   private pointerDownPos: { x: number; y: number } | null = null;
   private disposed = false;
 
-  constructor(host: HTMLElement, initialMode: ViewMode, callbacks: DualCanvasCallbacks = {}) {
+  constructor(host: HTMLElement, initialMode: ViewMode, layout: SceneLayout, callbacks: DualCanvasCallbacks = {}) {
     this.host = host;
     this.mode = initialMode;
     this.callbacks = callbacks;
@@ -89,6 +90,7 @@ export class DualCanvasRenderer {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.84;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.info.autoReset = false;
     this.renderer.domElement.style.display = "block";
     this.renderer.domElement.style.width = "100%";
     this.renderer.domElement.style.height = "100%";
@@ -98,8 +100,8 @@ export class DualCanvasRenderer {
     const startTier: GraphicsTier = initialMode === "battle" ? "medium" : "high";
     this.effectiveTier = startTier;
     this.currentConfig = { ...GRAPHICS_PRESETS[startTier] };
-    this.leftScene = new StationScene3D(this.currentConfig);
-    this.rightScene = new StationScene3D(this.currentConfig);
+    this.leftScene = new StationScene3D(layout, this.currentConfig);
+    this.rightScene = new StationScene3D(layout, this.currentConfig);
 
     this.leftLabelRenderer = new CSS2DRenderer();
     Object.assign(this.leftLabelRenderer.domElement.style, {
@@ -158,7 +160,6 @@ export class DualCanvasRenderer {
     this.resizeObserver.observe(this.host);
 
     this.applyPreset("aerial");
-    this.applyConfigInternal(this.currentConfig, startTier);
     this.setMode(initialMode);
     this.lastTime = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
@@ -215,15 +216,20 @@ export class DualCanvasRenderer {
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     const targetAniso = Math.min(maxAniso, cfg.anisotropy);
-    this.leftScene.scene.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        const mat = obj.material;
-        if (mat instanceof THREE.MeshStandardMaterial && mat.map) {
-          mat.map.anisotropy = targetAniso;
-          mat.map.needsUpdate = true;
+    const visited = new Set<THREE.Texture>();
+    for (const { scene } of [this.leftScene, this.rightScene]) {
+      scene.traverse((obj) => {
+        const map = obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial
+          ? obj.material.map : null;
+        if (map && !visited.has(map)) {
+          visited.add(map);
+          if (map.anisotropy !== targetAniso) {
+            map.anisotropy = targetAniso;
+            map.needsUpdate = true;
+          }
         }
-      }
-    });
+      });
+    }
 
     this.leftScene.applyGraphicsConfig(cfg);
     this.rightScene.applyGraphicsConfig(cfg);
@@ -369,6 +375,7 @@ export class DualCanvasRenderer {
     const w = this.host.clientWidth;
     const h = this.host.clientHeight;
     if (w > 0 && h > 0) {
+      this.renderer.info.reset();
       if (this.mode === "single") {
         this.renderer.setScissorTest(false);
         this.renderer.setViewport(0, 0, w, h);
@@ -441,6 +448,7 @@ export class DualCanvasRenderer {
     this.leftScene.dispose();
     this.rightScene.dispose();
     this.renderer.dispose();
+    this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
     this.leftLabelRenderer.domElement.remove();
     this.rightLabelRenderer.domElement.remove();

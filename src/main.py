@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from src.api import auth, catalog, copilot, operations, resident, simulation, ws
+from src.api import auth, catalog, copilot, demo, operations, resident, simulation, ws
 from src.api.paths import API_PREFIX
 from src.api.routes import router
 from src.config import get_settings
@@ -54,7 +54,7 @@ async def _initialize_negotiation_startup(
         return False
     if live_rt.negotiation_recovery_blocked or live_rt.unresolved_negotiation_applies:
         return False
-    if catalog_service.load_negotiation_config().auto_trigger_enabled:
+    if get_settings().negotiation_profile == "demo" and catalog_service.load_negotiation_config().auto_trigger_enabled:
         live_rt.negotiation_hook = negotiation.on_replan_completed
     return True
 
@@ -124,8 +124,30 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=[REQUEST_ID_HEADER, "Location"],
+    expose_headers=[REQUEST_ID_HEADER, "Location", "Retry-After"],
 )
+
+
+MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024
+
+
+@app.middleware("http")
+async def body_size_limit_middleware(request: Request, call_next) -> Response:
+    """Reject oversized request bodies (both Content-Length and chunked) before full buffering."""
+    cl = request.headers.get("content-length")
+    if cl is not None and cl.isdigit() and int(cl) > MAX_REQUEST_BODY_BYTES:
+        return Response(status_code=413, content="Request body too large")
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_REQUEST_BODY_BYTES:
+            return Response(status_code=413, content="Request body too large")
+        chunks.append(chunk)
+
+    request._body = b"".join(chunks)
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -169,7 +191,8 @@ async def not_implemented_handler(request: Request, exc: NotImplementedError) ->
 
 @app.exception_handler(DomainError)
 async def domain_error_handler(request: Request, exc: DomainError) -> JSONResponse:
-    return _error(request, exc.http_status, exc.code, exc.detail)
+    headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after is not None else None
+    return _error(request, exc.http_status, exc.code, exc.detail, headers=headers)
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -196,6 +219,7 @@ for feature_router in (
     resident.router,
     operations.router,
     simulation.router,
+    demo.router,
     ws.router,
     copilot.router,
 ):

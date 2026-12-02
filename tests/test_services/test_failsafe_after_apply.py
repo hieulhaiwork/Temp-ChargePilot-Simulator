@@ -95,3 +95,71 @@ async def test_failsafe_is_opt_in_default_keeps_count_and_log_only(caplog):
     assert sim.applied_constraint_violation_count > before
     assert not [e for e in events if e.type == EventType.HARD_LIMIT_VIOLATED]
     assert any("physical constraint violated after apply" in r.getMessage() for r in caplog.records)
+
+
+async def test_finished_vehicle_releases_setpoint_but_keeps_occupancy():
+    """H1 Tier 1 (Unit): FINISHED vehicle releases kernel setpoint while keeping connector occupancy."""
+    rt = await _charging_runtime(failsafe=True)
+    sim = rt.simulator
+    # Force ac-a to attain target SOC on the next step
+    b = rt.store.get_booking("ac-a")
+    assert b is not None
+    ev = sim.adapter.models["ac-a"]
+    ev.current_capacity = (b.request.soc_target / 100.0) * ev.battery_capacity
+    events = sim.step(1)
+    assert any(e.type == EventType.CHARGE_COMPLETED and e.booking_id == "ac-a" for e in events)
+    assert "ac-a" not in sim.kernel.setpoints
+    assert "ac-a" in sim.queue.occupied.values()
+
+
+async def test_finished_vehicle_power_drop_does_not_freeze_clock_and_revive_replans():
+    """H1 Tier 2 (Integration): power drop after CHARGE_COMPLETED does not freeze clock; revive uses replan."""
+    rt = await _charging_runtime(failsafe=True)
+    sim = rt.simulator
+    b = rt.store.get_booking("ac-a")
+    assert b is not None
+    ev = sim.adapter.models["ac-a"]
+    ev.current_capacity = (b.request.soc_target / 100.0) * ev.battery_capacity
+    events = sim.step(1)
+    await control_loop.on_minute(rt, events)
+    assert "ac-a" not in sim.kernel.setpoints
+
+    # Silent grid drop below old setpoint
+    sim.available_power_kw = 25.0
+    events = sim.step(1)
+    await control_loop.on_minute(rt, events)
+    assert not rt.has_pending_safety()
+
+    # Revive ac-a by raising target SOC: must not restore stale held setpoint before replan
+    revised = b.model_copy(
+        update={"request": b.request.model_copy(update={"soc_target": min(100, b.request.soc_target + 10)})}
+    )
+    rt.store.save_booking(revised)
+    sim.upsert_vehicle(visit_of(revised, rt.clock()))
+    assert "ac-a" not in sim.kernel.setpoints
+
+
+async def test_safety_retry_exhausted_keeps_hold_alerts_and_recovers(caplog, monkeypatch):
+    """H1 Tier 3 (Regression): exhausted retries keep safety hold, log alert, and recover once safe."""
+    rt = await _charging_runtime(failsafe=True)
+    sim = rt.simulator
+
+    async def fail_curtail(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(control_loop, "_failsafe", fail_curtail)
+    sim.available_power_kw = 5.0
+    events = sim.step(1)
+    with caplog.at_level(logging.ERROR):
+        for _ in range(control_loop.SAFETY_ATTEMPT_LIMIT + 1):
+            await control_loop.on_minute(rt, events or list(rt.inspect_pending_safety()))
+            events = []
+    assert rt.has_pending_safety()
+    assert any("retry_exhausted" in r.getMessage() or "degraded" in r.getMessage() for r in caplog.records)
+
+    # Restore physical limit so _safety_resolved succeeds -> recovery clears pending safety
+    sim.available_power_kw = 200.0
+    for vid in list(sim.kernel.setpoints):
+        sim.kernel.setpoints[vid] = 0.0
+    await control_loop.on_minute(rt, list(rt.inspect_pending_safety()))
+    assert not rt.has_pending_safety()

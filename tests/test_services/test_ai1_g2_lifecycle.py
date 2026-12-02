@@ -2768,3 +2768,161 @@ async def test_b04_hash_recheck_under_lock_rejects_tampered_option(clean_db, mon
         )
     assert exc_tamper.value.code == ErrorCode.COPILOT_INVALID_PATCH
     assert repository.get_booking(subject.booking_id).request == subject.request
+
+
+async def test_ai1_02_lifecycle_ops_sync_clock_and_reject_expired_proposal(clean_db, monkeypatch):
+    """ai1-negotiation-02 Tier 1+2: approve/reject/get sync clock when rt.clock() > simulator.now."""
+    rt = _db_runtime(StrategyName.SIM_B0)
+    subject = _add_db_booking(rt, "sub-ttl", hours=200 / 60, target_soc=80.0)
+    await _replan(rt)
+    coord = NegotiationCoordinator()
+    try:
+        scan = await coord.run_scan(rt, subject.booking_id)
+    finally:
+        await coord.close()
+    prop = scan.proposal
+    assert prop is not None and prop.options
+    opt = prop.options[0]
+
+    # Simulate CONTROL_LOOP_ENABLED=false: runtime clock moves past TTL while simulator.now is still behind
+    orig_now = rt.simulator.now
+    ahead = orig_now + timedelta(minutes=load_negotiation_config().proposal_ttl_minutes + 1)
+    monkeypatch.setattr(rt, "clock", lambda: ahead)
+    assert rt.clock() > orig_now
+
+    with pytest.raises(DomainError) as exc:
+        await approve_proposal(
+            prop.proposal_id,
+            NegotiationApprovalRequest(
+                proposal_version=prop.version,
+                option_id=opt.option_id,
+                patch_sha256=opt.patch_sha256,
+                confirm=True,
+            ),
+            subject.resident_id,
+            rt=rt,
+        )
+    assert exc.value.code == ErrorCode.PROPOSAL_EXPIRED
+    assert repository.get_negotiation_proposal(prop.proposal_id).status == ProposalStatus.EXPIRED
+
+
+async def test_ai1_06_fr8_cancel_invalidates_open_negotiation_proposal(clean_db, monkeypatch):
+    """ai1-negotiation-06 Tier 3: FR8 cancel/change expires/invalidates open PROPOSED negotiation proposal."""
+    from src.services import charging_service
+
+    rt = _db_runtime(StrategyName.SIM_B0)
+    monkeypatch.setattr(charging_service, "get_runtime", lambda: rt)
+    subject = _add_db_booking(rt, "sub-fr8", hours=200 / 60, target_soc=80.0)
+    await _replan(rt)
+    coord = NegotiationCoordinator()
+    try:
+        scan = await coord.run_scan(rt, subject.booking_id)
+    finally:
+        await coord.close()
+    prop = scan.proposal
+    assert prop is not None and prop.status == ProposalStatus.PROPOSED
+
+    await charging_service.cancel(subject.booking_id, subject.resident_id)
+    updated = repository.get_negotiation_proposal(prop.proposal_id)
+    assert updated is not None and updated.status != ProposalStatus.PROPOSED
+
+
+@pytest.mark.parametrize("when", ["during_t2", "waiting_lock", "paused", "pending_safety"])
+async def test_approval_rechecks_authoritative_minute_at_commit(clean_db, monkeypatch, when):
+    rt = _db_runtime()
+    subject = _add_db_booking(rt, "ttl-commit", hours=200 / 60, target_soc=80)
+    await _replan(rt)
+    coordinator = NegotiationCoordinator()
+    try:
+        scan = await coordinator.run_scan(rt, subject.booking_id)
+    finally:
+        await coordinator.close()
+    proposal = scan.proposal
+    assert proposal is not None and proposal.options
+    option = proposal.options[0]
+    fake_now = rt.simulator.now
+    monkeypatch.setattr(rt, "clock", lambda: fake_now)
+    real_evaluate = negotiation_lifecycle.evaluate_candidate_patch
+
+    def expire():
+        nonlocal fake_now
+        fake_now = proposal.expires_at + timedelta(minutes=1)
+
+    async def finish_verification(*args, **kwargs):
+        result = await real_evaluate(*args, **kwargs)
+        assert result.option is not None
+        if when == "waiting_lock":
+            await rt.booking_lock.acquire()
+
+            def release_after_expiry():
+                expire()
+                rt.booking_lock.release()
+
+            asyncio.get_running_loop().call_soon(release_after_expiry)
+        elif when == "paused":
+            rt._read_clock_paused = True
+        elif when == "pending_safety":
+            rt.queue_events([StationEvent(type=EventType.HARD_LIMIT_VIOLATED, occurred_at=rt.simulator.now)])
+        else:
+            expire()
+        return result
+
+    monkeypatch.setattr(negotiation_lifecycle, "evaluate_candidate_patch", finish_verification)
+    with pytest.raises(DomainError) as exc:
+        await approve_proposal(
+            proposal.proposal_id,
+            NegotiationApprovalRequest(
+                proposal_version=proposal.version,
+                option_id=option.option_id,
+                patch_sha256=option.patch_sha256,
+                confirm=True,
+            ),
+            subject.resident_id,
+            rt=rt,
+        )
+    expired = when in ("during_t2", "waiting_lock")
+    assert exc.value.code == (ErrorCode.PROPOSAL_EXPIRED if expired else ErrorCode.COPILOT_NOT_READY)
+    saved = repository.get_negotiation_proposal(proposal.proposal_id)
+    assert saved.status == (ProposalStatus.EXPIRED if expired else ProposalStatus.PROPOSED)
+    assert repository.get_booking(subject.booking_id).request == subject.request
+    assert rt.has_pending_safety() == (when == "pending_safety")
+
+
+async def test_rejection_rechecks_expiry_after_booking_lock_wait(clean_db, monkeypatch):
+    rt = _db_runtime()
+    booking = _add_db_booking(rt, "ttl-reject-lock", hours=200 / 60, target_soc=80)
+    await _replan(rt)
+    coordinator = NegotiationCoordinator()
+    try:
+        scan = await coordinator.run_scan(rt, booking.booking_id)
+    finally:
+        await coordinator.close()
+    proposal = scan.proposal
+    assert proposal is not None
+    fake_now = rt.simulator.now
+    monkeypatch.setattr(rt, "clock", lambda: fake_now)
+    real_acquire = rt.booking_lock.acquire
+    waiting = asyncio.Event()
+
+    async def observe_acquire():
+        waiting.set()
+        return await real_acquire()
+
+    async with rt.booking_lock:
+        monkeypatch.setattr(rt.booking_lock, "acquire", observe_acquire)
+        attempt = asyncio.create_task(
+            reject_proposal(
+                proposal.proposal_id,
+                NegotiationRejectRequest(proposal_version=proposal.version),
+                booking.resident_id,
+                rt=rt,
+            )
+        )
+        await asyncio.wait_for(waiting.wait(), timeout=2)
+        fake_now = proposal.expires_at + timedelta(minutes=1)
+
+    with pytest.raises(DomainError) as exc:
+        await attempt
+    assert exc.value.code == ErrorCode.PROPOSAL_EXPIRED
+    assert repository.get_negotiation_proposal(proposal.proposal_id).status == ProposalStatus.EXPIRED
+    assert repository.get_booking(booking.booking_id).request == booking.request

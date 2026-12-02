@@ -16,7 +16,6 @@ import { CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 
 import type {
   ConnectorStatus,
-  DemoBayState,
   DemoVehicleState,
   DemoWorldSnapshot,
   LiveConnectorId,
@@ -24,8 +23,6 @@ import type {
 } from "@/lib/demo/contract";
 
 import {
-  ADR010_BAYS,
-  ADR010_CHARGERS,
   AMBIENT_PARKED_CARS,
   HEAD,
   LAYOUT,
@@ -33,10 +30,12 @@ import {
   WAITING_SLOTS,
   Y,
   acquireSharedAssets,
+  canvasTexture,
   releaseSharedAssets,
   type BaySpec,
   type SharedSceneAssets,
 } from "./sharedAssets";
+import { indexSnapshot, type MappedBay, type SceneLayout } from "./sceneLayout";
 
 export type GraphicsTier = "low" | "medium" | "high";
 
@@ -105,7 +104,7 @@ interface ConnectorVisual {
   handleGroup: THREE.Group | null;
   tagEl: HTMLDivElement;
   tagObj: CSS2DObject;
-  bay: BaySpec;
+  bay: MappedBay;
   lastCableKey: string;
 }
 
@@ -139,6 +138,7 @@ const LED_COLORS: Record<ConnectorStatus, number> = {
   idle: 0x39d98a,
   charging: 0x3aa6ff,
   throttled: 0xf59e0b,
+  paused: 0xf59e0b,
   finished: 0x2dd4bf,
   fault: 0xff4d4d,
 };
@@ -147,6 +147,7 @@ const STATUS_VI: Record<ConnectorStatus, string> = {
   idle: "Trống",
   charging: "Đang sạc",
   throttled: "Giảm tải",
+  paused: "Tạm dừng · Giữ cổng",
   finished: "Đầy · Chưa rút",
   fault: "LỖI TRỤ",
 };
@@ -198,6 +199,7 @@ export class StationScene3D {
   public readonly camera: THREE.PerspectiveCamera;
 
   private readonly assets: SharedSceneAssets;
+  private readonly environmentMaterials: Record<string, THREE.Material>;
   private readonly sun: THREE.DirectionalLight;
   private readonly hemi: THREE.HemisphereLight;
   private readonly sky: Sky;
@@ -210,6 +212,7 @@ export class StationScene3D {
   private readonly cableRoot = new THREE.Group();
   private readonly ownedMats: THREE.Material[] = [];
   private readonly ownedGeos: THREE.BufferGeometry[] = [];
+  private readonly ownedTextures: THREE.Texture[] = [];
   private readonly connectors = new Map<LiveConnectorId, ConnectorVisual>();
   private readonly vehicles = new Map<string, VehicleVisual>();
   private readonly departingVehicles: VehicleVisual[] = [];
@@ -227,7 +230,7 @@ export class StationScene3D {
   private labelsVisible = true;
   private disposed = false;
 
-  constructor(initialConfig: GraphicsConfig = GRAPHICS_PRESETS.medium) {
+  constructor(private readonly layout: SceneLayout, initialConfig: GraphicsConfig = GRAPHICS_PRESETS.medium) {
     this.config = { ...initialConfig };
     this.assets = acquireSharedAssets();
 
@@ -288,7 +291,13 @@ export class StationScene3D {
     this.scene.add(this.hemi);
 
     // Static environment (100% chi tiết từ index.html — không cắt bỏ ở bất kỳ mức cấu hình nào)
-    const sceneMats = { ...this.assets.materials, lampLens: this.lampLensMat };
+    const sceneMats: Record<string, THREE.Material> = { ...this.assets.materials, lampLens: this.lampLensMat };
+    for (const key of ["asphalt", "road", "paver", "paverWarm", "paverPink", "concrete"]) {
+      const material = sceneMats[key].clone();
+      sceneMats[key] = material;
+      this.ownedMats.push(material);
+    }
+    this.environmentMaterials = sceneMats;
     this.scene.add(buildStaticGroup(this.assets.groundGeos, sceneMats, { cast: false, receive: true }));
     this.scene.add(buildStaticGroup(this.assets.paintGeos, sceneMats, { cast: false, receive: true }));
     this.scene.add(buildStaticGroup(this.assets.propsGeos, sceneMats, { cast: true, receive: true }));
@@ -390,11 +399,19 @@ export class StationScene3D {
       this.scene.add(mesh);
     };
 
-    for (const bay of ADR010_BAYS) {
+    for (const bay of this.layout.byConnector.values()) {
       const r = LAYOUT[bay.row];
       const mouthX = bay.row === "innerWest" ? r.x0 + 1.05 : r.x1 - 1.05;
       const rot = bay.row === "innerWest" ? -Math.PI / 2 : Math.PI / 2;
-      addDecal(this.assets.bayDecalTextures[bay.connectorId], 2.0, 0.9, mouthX, bay.zc, rot);
+      const label = canvasTexture(256, 128, (ctx, width, height) => {
+        ctx.fillStyle = bay.kind === "ac" ? "#e9f7ee" : "#e6f2fc";
+        ctx.font = "700 58px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(bay.connectorId, width / 2, height / 2, width - 8);
+      });
+      this.ownedTextures.push(label);
+      addDecal(label, 2.0, 0.9, mouthX, bay.zc, rot);
       addDecal(bay.kind === "ac" ? this.assets.evAcTex : this.assets.evDcTex, 1.2, 1.2, bay.xc, bay.zc, rot);
     }
     for (const slot of WAITING_SLOTS) {
@@ -478,7 +495,7 @@ export class StationScene3D {
       s.target.position.set(sp.tx, 0, sp.tz);
       this.nightLights.add(s, s.target);
     }
-    for (const c of ADR010_CHARGERS) {
+    for (const c of this.layout.placements) {
       const p = c.pos.clone().add(new THREE.Vector3(c.kind === "dc" ? 0.9 : -0.8, 1.6, 0));
       const l = new THREE.PointLight(c.kind === "dc" ? 0xbfe2ff : 0xc9f2d8, 4, 7, 2);
       l.position.copy(p);
@@ -487,38 +504,26 @@ export class StationScene3D {
   }
 
   private buildChargers(): void {
-    for (const c of ADR010_CHARGERS) {
+    const byBay = new Map([...this.layout.byConnector.values()].map((bay) => [bay.sceneBayId, bay]));
+    for (const c of this.layout.placements) {
+      const bays = c.bays.flatMap((id) => {
+        const bay = byBay.get(id);
+        return bay ? [bay] : [];
+      });
+      const cabinetId = bays[0].cabinetId;
       const tpl = c.kind === "ac" ? this.assets.acTemplate : this.assets.dcTemplate;
       const group = buildStaticGroup(tpl.geos, this.assets.materials, { cast: true, receive: true });
       group.position.copy(c.pos);
       group.rotation.y = c.rotY;
-      group.name = c.id;
-      group.userData.pick = { kind: "charger", id: c.id };
+      group.name = cabinetId;
+      group.userData.pick = { kind: "charger", id: cabinetId };
       this.chargerRoot.add(group);
       group.updateMatrixWorld(true);
 
-      const outletPairs = c.connectors.map((cid, i) => ({
-        cid,
-        outletLocal: tpl.outlets[i].clone(),
-        holsterLocal: tpl.holsters[i].clone(),
-      }));
-
-      if (c.kind === "dc" && outletPairs.length === 2) {
-        const bayA = ADR010_BAYS.find((b) => b.connectorId === outletPairs[0].cid)!;
-        const w0 = group.localToWorld(outletPairs[0].outletLocal.clone());
-        const w1 = group.localToWorld(outletPairs[1].outletLocal.clone());
-        if (Math.abs(w0.z - bayA.zc) > Math.abs(w1.z - bayA.zc)) {
-          const tmpO = outletPairs[0].outletLocal;
-          const tmpH = outletPairs[0].holsterLocal;
-          outletPairs[0].outletLocal = outletPairs[1].outletLocal;
-          outletPairs[0].holsterLocal = outletPairs[1].holsterLocal;
-          outletPairs[1].outletLocal = tmpO;
-          outletPairs[1].holsterLocal = tmpH;
-        }
-      }
-
-      outletPairs.forEach((entry, idx) => {
-        const bay = ADR010_BAYS.find((b) => b.connectorId === entry.cid)!;
+      const outletWorldPositions = tpl.outlets.map((outlet) => group.localToWorld(outlet.clone()));
+      for (const bay of bays) {
+        const idx = outletWorldPositions.reduce((nearest, position, i) =>
+          Math.abs(position.z - bay.zc) < Math.abs(outletWorldPositions[nearest].z - bay.zc) ? i : nearest, 0);
         const ledMat = new THREE.MeshStandardMaterial({
           color: 0x111111,
           emissive: LED_COLORS.idle,
@@ -540,7 +545,7 @@ export class StationScene3D {
         const tagEl = document.createElement("div");
         tagEl.style.cssText =
           "font:600 9.5px/1.15 system-ui,sans-serif;padding:1.5px 5px;border-radius:4px;background:rgba(15,23,29,0.72);color:#cbd5e1;border:1px solid rgba(57,217,138,0.4);white-space:nowrap;opacity:0.65;";
-        tagEl.textContent = entry.cid;
+        tagEl.textContent = bay.connectorId;
         const tagObj = new CSS2DObject(tagEl);
         tagObj.position.set(bay.row === "innerWest" ? -2.2 : 2.2, 1.9, bay.zc);
         this.scene.add(tagObj);
@@ -554,18 +559,18 @@ export class StationScene3D {
         }
 
         const visual: ConnectorVisual = {
-          connectorId: entry.cid,
+          connectorId: bay.connectorId,
           chargerObj: group,
           kind: c.kind,
           ledMat,
-          outletLocal: entry.outletLocal,
-          holsterLocal: entry.holsterLocal,
+          outletLocal: tpl.outlets[idx].clone(),
+          holsterLocal: tpl.holsters[idx].clone(),
           cableMesh: null,
           cableCurve: null,
           pulseMeshes,
           pulsePhase: Math.random(),
           powerKw: 0,
-          maxPowerKw: c.kind === "dc" ? 60 : 11,
+          maxPowerKw: bay.maxPowerKw,
           status: "idle",
           handleGroup: null,
           tagEl,
@@ -573,9 +578,9 @@ export class StationScene3D {
           bay,
           lastCableKey: "",
         };
-        this.connectors.set(entry.cid, visual);
+        this.connectors.set(bay.connectorId, visual);
         this.holsterCable(visual);
-      });
+      }
     }
   }
 
@@ -600,7 +605,7 @@ export class StationScene3D {
       concrete: 0.5,
     };
     for (const [k, base] of Object.entries(baseBump)) {
-      const mat = this.assets.materials[k];
+      const mat = this.environmentMaterials[k];
       if (mat instanceof THREE.MeshStandardMaterial) {
         mat.bumpScale = base * bumpMul;
       }
@@ -808,7 +813,7 @@ export class StationScene3D {
    *  - Làn Đông (x = +9.5) chạy xuống Nam (+z)
    * Tuyệt đối KHÔNG cắt ngang qua dải phân cách & hàng xe AC.
    */
-  private buildWaypointPath(from: THREE.Vector3, to: THREE.Vector3, bay: BaySpec): WaypointAnim {
+  private buildWaypointPath(from: THREE.Vector3, to: THREE.Vector3, bay: MappedBay): WaypointAnim {
     const y = Y.paver - 0.004;
     const pts: THREE.Vector3[] = [from.clone()];
 
@@ -929,6 +934,7 @@ export class StationScene3D {
   /** Cập nhật toàn bộ cảnh 3D theo `DemoWorldSnapshot` từ bên ngoài. */
   public applySnapshot(snap: DemoWorldSnapshot): void {
     if (this.disposed) return;
+    const bayByConnector = indexSnapshot(snap, this.layout);
     const prevMinute = this.lastSnapshot?.minuteIndex ?? null;
     const isSmoothStep = prevMinute !== null && snap.minuteIndex > prevMinute && snap.minuteIndex - prevMinute <= 8;
     this.lastSnapshot = snap;
@@ -947,7 +953,6 @@ export class StationScene3D {
     }
 
     const activeIds = new Set<string>();
-    const bayByConnector = new Map<LiveConnectorId, DemoBayState>(snap.bays.map((b) => [b.connectorId, b]));
 
     for (const v of snap.vehicles) {
       const inVisibleQueue = v.connectorId === null && visibleQueueIds.includes(v.bookingId);
@@ -967,10 +972,10 @@ export class StationScene3D {
 
       let targetPos: THREE.Vector3;
       let targetHeading: number;
-      let targetBaySpec: BaySpec | null = null;
+      let targetBaySpec: MappedBay | null = null;
 
       if (v.connectorId) {
-        targetBaySpec = ADR010_BAYS.find((b) => b.connectorId === v.connectorId) ?? null;
+        targetBaySpec = this.layout.byConnector.get(v.connectorId) ?? null;
         if (!targetBaySpec) continue;
         const pose = bayParkPose(targetBaySpec, v.vehicleModel);
         targetPos = pose.pos;
@@ -1007,6 +1012,10 @@ export class StationScene3D {
           vis.root.position.copy(targetPos);
           vis.root.rotation.y = targetHeading;
         }
+      } else if (!isSmoothStep && snap.minuteIndex !== prevMinute) {
+        vis.anim = null;
+        vis.root.position.copy(targetPos);
+        vis.root.rotation.y = targetHeading;
       } else if (prevConnector === null && targetBaySpec !== null) {
         // Xe đi từ làn chờ vào cổng → chạy ngay theo waypoint một chiều
         vis.anim = this.buildWaypointPath(vis.root.position, targetPos, targetBaySpec);
@@ -1069,19 +1078,17 @@ export class StationScene3D {
       }
     }
 
-    // Xe rời trạm: nếu đang chạy mượt thì cho lái ra cổng EXIT kèm lý do (đủ pin hay hết hạn)
+    // Chỉ cho xe rời cổng EXIT khi snapshot đưa sự kiện rời bãi.
+    const departed = new Set(snap.events.filter((event) => event.type === "vehicle_departed").map((event) => event.bookingId));
     for (const [id, vis] of this.vehicles) {
       if (!activeIds.has(id)) {
         this.vehicles.delete(id);
-        if (isSmoothStep && this.departingVehicles.length < 6) {
-          const metTarget = vis.state.socNowPct >= vis.state.socTargetPct - 1.5;
+        if (isSmoothStep && departed.has(id) && this.departingVehicles.length < 6) {
           vis.anim = this.buildExitPath(vis.root.position);
           vis.targetPos.copy(vis.anim.points[vis.anim.points.length - 1]);
           vis.targetHeading = HEAD.S;
-          vis.tagEl.textContent = metTarget
-            ? `${vis.state.displayName} · ✅ Xong — rời bãi`
-            : `${vis.state.displayName} · ⚠️ Hết hạn (${Math.round(vis.state.socNowPct)}%) — rời bãi`;
-          vis.tagEl.style.borderColor = metTarget ? "#2dd4bf" : "#f59e0b";
+          vis.tagEl.textContent = `${vis.state.displayName} · Rời bãi`;
+          vis.tagEl.style.borderColor = "rgba(255,255,255,0.22)";
           vis.tagObj.visible = this.labelsVisible;
           this.departingVehicles.push(vis);
         } else {
@@ -1090,15 +1097,13 @@ export class StationScene3D {
       }
     }
 
-    // Cập nhật 9 cổng sạc S9 (3 AC + 6 DC)
+    // Công suất và chiếm dụng đều lấy từ snapshot đã kiểm tra.
     for (const [cid, con] of this.connectors) {
       const bayState = bayByConnector.get(cid);
       const status: ConnectorStatus = bayState?.status ?? "idle";
       const powerKw = bayState?.powerKw ?? 0;
-      const maxPowerKw = bayState?.maxPowerKw ?? (con.kind === "dc" ? 60 : 11);
       con.status = status;
       con.powerKw = powerKw;
-      con.maxPowerKw = maxPowerKw;
       con.ledMat.emissive.setHex(LED_COLORS[status]);
       con.ledMat.emissiveIntensity = this.isNight ? 3.5 : 2.1;
 
@@ -1258,7 +1263,7 @@ export class StationScene3D {
       const hasCar = Boolean(bay?.occupiedBookingId && this.vehicles.has(bay.occupiedBookingId));
       con.tagObj.visible = visible && (!hasCar || bay?.status === "fault");
     }
-    if (!visible) this.queueOverflowObj.visible = false;
+    this.queueOverflowObj.visible = visible && (this.lastSnapshot?.queueBookingIds.length ?? 0) > WAITING_SLOTS.length;
   }
 
   /** Lấy thông tin Inspect mới nhất theo `kind` + `id` (để thẻ Inspect tự cập nhật sống mỗi phút). */
@@ -1282,12 +1287,13 @@ export class StationScene3D {
       };
     }
 
-    const chargerBays = (this.lastSnapshot?.bays ?? []).filter((b) => b.sceneBayId.startsWith(id));
+    const chargerBays = (this.lastSnapshot?.bays ?? []).filter((b) => b.cabinetId === id);
+    if (chargerBays.length === 0) return null;
     return {
       kind: "charger",
       id,
       title: `Trụ sạc ${id}`,
-      subtitle: `${this.lastSnapshot?.policyId ?? ""} · S9 (9 cổng)`,
+      subtitle: this.lastSnapshot?.policyId ?? "",
       details: chargerBays.map(
         (b) => `${b.connectorId}: ${STATUS_VI[b.status]} (${b.powerKw}/${b.maxPowerKw} kW) · Xe: ${b.occupiedBookingId ?? "Trống"}`,
       ),
@@ -1319,6 +1325,8 @@ export class StationScene3D {
     this.departingVehicles.length = 0;
     for (const con of this.connectors.values()) {
       con.lastCableKey = "";
+      con.status = "idle";
+      con.powerKw = 0;
       this.holsterCable(con);
       con.ledMat.emissive.setHex(LED_COLORS.idle);
       con.tagEl.textContent = `${con.connectorId} · Trống`;
@@ -1338,8 +1346,13 @@ export class StationScene3D {
       con.tagEl.remove();
     }
     this.connectors.clear();
+    this.scene.traverse((object) => {
+      if (object instanceof THREE.InstancedMesh) object.dispose();
+    });
     for (const g of this.ownedGeos) g.dispose();
     for (const m of this.ownedMats) m.dispose();
+    for (const texture of this.ownedTextures) texture.dispose();
+    this.sun.shadow.dispose();
     this.sky.geometry.dispose();
     this.sky.material.dispose();
     this.queueOverflowEl.remove();

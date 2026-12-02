@@ -1266,17 +1266,21 @@ async def test_f01_v3_clarification_lifecycle_cleanup_on_timeout_sse_abort_hitl_
 
     # 3. Resident HITL confirm_booking clears pending Copilot clarification while preserving HITL interrupt/resume
     arrival = rt.clock() + timedelta(minutes=15)
-    deadline = rt.clock() + timedelta(hours=3)
+    deadline = rt.clock() + timedelta(hours=7)
     booking_req = {
-        "vehicle_model": "VF8_Eco",
+        "vehicle_model": "DEMO-60",
         "soc_now": 30,
         "soc_target": 80,
         "zone": "AC",
-        "mode": "normal",
+        "mode": "reservation",
         "arrival_time": arrival.isoformat(),
         "deadline": deadline.isoformat(),
     }
+    from src.config import get_settings
     from src.llm_chat.schemas import FinalAnswer
+
+    monkeypatch.setenv("AGENT_DEMO_SERVICES", "true")
+    get_settings.cache_clear()
 
     async def fixed_generate(_state, partial=False):
         return FinalAnswer(answer="Đã huỷ xác nhận đặt lịch theo yêu cầu.", confidence=0.9, used_tools=[])
@@ -1285,6 +1289,7 @@ async def test_f01_v3_clarification_lifecycle_cleanup_on_timeout_sse_abort_hitl_
     hitl_steps = iter(
         [
             {"thought": "missing bounds", "action": "clarify", "clarify_field": "bounds"},
+            decision("propose_charging_plan", {"request": booking_req}, done=False),
             decision("confirm_booking", {"request": booking_req}, done=False),
             {"thought": "rejected", "action": "final", "final_answer": "Đã huỷ xác nhận đặt lịch theo yêu cầu."},
         ]
@@ -1309,7 +1314,7 @@ async def test_f01_v3_clarification_lifecycle_cleanup_on_timeout_sse_abort_hitl_
     resumed = await client.patch(
         f"{CHAT}/sessions/lc-hitl",
         headers=resident,
-        json={"resume": "reject"},
+        json={"resume": "reject", "quote_id": h2["pending"]["quote_id"]},
     )
     assert resumed.status_code == 200 and resumed.json()["status"] == "answer"
 

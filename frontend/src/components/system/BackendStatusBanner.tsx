@@ -6,12 +6,24 @@
  * 5 phút khi tab đang hiển thị để backend không ngủ giữa buổi demo (docs/plan/20-frontend.md §7.1).
  */
 import { useQuery } from "@tanstack/react-query";
+import { usePathname } from "next/navigation";
+import { Suspense } from "react";
 
 import { queries } from "@/lib/api/queries";
 
 const KEEP_AWAKE_MS = 5 * 60 * 1000;
 
 export function BackendStatusBanner() {
+  return <Suspense fallback={null}><RoutedStatusCheck /></Suspense>;
+}
+
+function RoutedStatusCheck() {
+  const pathname = usePathname();
+  if (pathname === "/demo") return null;
+  return <BackendHealthCheck />;
+}
+
+function BackendHealthCheck() {
   const health = useQuery({
     ...queries.health(),
     refetchInterval: KEEP_AWAKE_MS,

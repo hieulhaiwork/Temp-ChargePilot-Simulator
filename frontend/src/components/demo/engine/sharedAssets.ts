@@ -4,7 +4,7 @@
  * Giữ ĐẦY ĐỦ mọi chi tiết tạo nên không gian từ prototype `index.html`:
  *  - 5 toà chung cư (ban công kính, cầu thang thép zic-zac, pin mặt trời mái, cửa sổ sáng đêm)
  *  - Phòng điện, trạm biến áp có hàng rào, tủ phân phối LV, biển cảnh báo & rãnh cáp
- *  - Đèn đường, biển phân khu AC/DC (S9: AC-01–03, DC-01–03), ENTRY/EXIT, Totem ChargePilot
+ *  - Đèn đường, biển phân khu AC/DC, ENTRY/EXIT, Totem ChargePilot
  *  - Mũi tên một chiều, vạch STOP, vạch sang đường, ghế đá, cây & bụi cỏ instanced
  *  - Mô hình xe VF3 / VF8 / VF9 (vòm bánh, lốp lathe, đèn, kính)
  *
@@ -17,7 +17,7 @@ import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
-import type { LiveConnectorId, SceneBayId, VehicleModelCode } from "@/lib/demo/contract";
+import type { SceneBayId, VehicleModelCode } from "@/lib/demo/contract";
 
 export const Y = {
   asphalt: 0.02,
@@ -47,7 +47,6 @@ export const LAYOUT = {
 } as const;
 
 export interface BaySpec {
-  connectorId: LiveConnectorId;
   sceneBayId: SceneBayId;
   kind: "ac" | "dc";
   row: "innerWest" | "innerEast";
@@ -63,7 +62,7 @@ export interface ChargerSpec {
   kind: "ac" | "dc";
   pos: THREE.Vector3;
   rotY: number;
-  connectors: LiveConnectorId[];
+  bays: readonly SceneBayId[];
 }
 
 export interface WaitingSlotSpec {
@@ -73,26 +72,26 @@ export interface WaitingSlotSpec {
   heading: number;
 }
 
-/** Đầy đủ 9 đầu nối hoạt động của cấu hình mở rộng S9 (3 AC + 6 DC, khớp hệt index.html). */
-export const ADR010_BAYS: readonly BaySpec[] = [
-  { connectorId: "AC-01-1", sceneBayId: "AC-01", kind: "ac", row: "innerWest", z0: -11, z1: -8.2, zc: -9.6, xc: -3.45, chargerId: "AC-01" },
-  { connectorId: "AC-02-1", sceneBayId: "AC-02", kind: "ac", row: "innerWest", z0: -8.2, z1: -5.4, zc: -6.8, xc: -3.45, chargerId: "AC-02" },
-  { connectorId: "AC-03-1", sceneBayId: "AC-03", kind: "ac", row: "innerWest", z0: -5.4, z1: -2.6, zc: -4.0, xc: -3.45, chargerId: "AC-03" },
-  { connectorId: "DC-01-1", sceneBayId: "DC-01-A", kind: "dc", row: "innerEast", z0: -11, z1: -8, zc: -9.5, xc: 3.45, chargerId: "DC-01" },
-  { connectorId: "DC-01-2", sceneBayId: "DC-01-B", kind: "dc", row: "innerEast", z0: -8, z1: -5, zc: -6.5, xc: 3.45, chargerId: "DC-01" },
-  { connectorId: "DC-02-1", sceneBayId: "DC-02-A", kind: "dc", row: "innerEast", z0: -5, z1: -2, zc: -3.5, xc: 3.45, chargerId: "DC-02" },
-  { connectorId: "DC-02-2", sceneBayId: "DC-02-B", kind: "dc", row: "innerEast", z0: -2, z1: 1, zc: -0.5, xc: 3.45, chargerId: "DC-02" },
-  { connectorId: "DC-03-1", sceneBayId: "DC-03-A", kind: "dc", row: "innerEast", z0: 1, z1: 4, zc: 2.5, xc: 3.45, chargerId: "DC-03" },
-  { connectorId: "DC-03-2", sceneBayId: "DC-03-B", kind: "dc", row: "innerEast", z0: 4, z1: 7, zc: 5.5, xc: 3.45, chargerId: "DC-03" },
+/** Các vị trí có thể đặt cổng trong mô hình 3D. */
+export const SCENE_BAYS: readonly BaySpec[] = [
+  { sceneBayId: "AC-01", kind: "ac", row: "innerWest", z0: -11, z1: -8.2, zc: -9.6, xc: -3.45, chargerId: "AC-01" },
+  { sceneBayId: "AC-02", kind: "ac", row: "innerWest", z0: -8.2, z1: -5.4, zc: -6.8, xc: -3.45, chargerId: "AC-02" },
+  { sceneBayId: "AC-03", kind: "ac", row: "innerWest", z0: -5.4, z1: -2.6, zc: -4.0, xc: -3.45, chargerId: "AC-03" },
+  { sceneBayId: "DC-01-A", kind: "dc", row: "innerEast", z0: -11, z1: -8, zc: -9.5, xc: 3.45, chargerId: "DC-01" },
+  { sceneBayId: "DC-01-B", kind: "dc", row: "innerEast", z0: -8, z1: -5, zc: -6.5, xc: 3.45, chargerId: "DC-01" },
+  { sceneBayId: "DC-02-A", kind: "dc", row: "innerEast", z0: -5, z1: -2, zc: -3.5, xc: 3.45, chargerId: "DC-02" },
+  { sceneBayId: "DC-02-B", kind: "dc", row: "innerEast", z0: -2, z1: 1, zc: -0.5, xc: 3.45, chargerId: "DC-02" },
+  { sceneBayId: "DC-03-A", kind: "dc", row: "innerEast", z0: 1, z1: 4, zc: 2.5, xc: 3.45, chargerId: "DC-03" },
+  { sceneBayId: "DC-03-B", kind: "dc", row: "innerEast", z0: 4, z1: 7, zc: 5.5, xc: 3.45, chargerId: "DC-03" },
 ];
 
-export const ADR010_CHARGERS: readonly ChargerSpec[] = [
-  { id: "AC-01", kind: "ac", pos: new THREE.Vector3(-0.42, Y.kerb, -9.6), rotY: -Math.PI / 2, connectors: ["AC-01-1"] },
-  { id: "AC-02", kind: "ac", pos: new THREE.Vector3(-0.42, Y.kerb, -6.8), rotY: -Math.PI / 2, connectors: ["AC-02-1"] },
-  { id: "AC-03", kind: "ac", pos: new THREE.Vector3(-0.42, Y.kerb, -4.0), rotY: -Math.PI / 2, connectors: ["AC-03-1"] },
-  { id: "DC-01", kind: "dc", pos: new THREE.Vector3(0.36, Y.kerb, -8.0), rotY: Math.PI / 2, connectors: ["DC-01-1", "DC-01-2"] },
-  { id: "DC-02", kind: "dc", pos: new THREE.Vector3(0.36, Y.kerb, -2.0), rotY: Math.PI / 2, connectors: ["DC-02-1", "DC-02-2"] },
-  { id: "DC-03", kind: "dc", pos: new THREE.Vector3(0.36, Y.kerb, 4.0), rotY: Math.PI / 2, connectors: ["DC-03-1", "DC-03-2"] },
+export const SCENE_CHARGERS: readonly ChargerSpec[] = [
+  { id: "AC-01", kind: "ac", pos: new THREE.Vector3(-0.42, Y.kerb, -9.6), rotY: -Math.PI / 2, bays: ["AC-01"] },
+  { id: "AC-02", kind: "ac", pos: new THREE.Vector3(-0.42, Y.kerb, -6.8), rotY: -Math.PI / 2, bays: ["AC-02"] },
+  { id: "AC-03", kind: "ac", pos: new THREE.Vector3(-0.42, Y.kerb, -4.0), rotY: -Math.PI / 2, bays: ["AC-03"] },
+  { id: "DC-01", kind: "dc", pos: new THREE.Vector3(0.36, Y.kerb, -8.0), rotY: Math.PI / 2, bays: ["DC-01-A", "DC-01-B"] },
+  { id: "DC-02", kind: "dc", pos: new THREE.Vector3(0.36, Y.kerb, -2.0), rotY: Math.PI / 2, bays: ["DC-02-A", "DC-02-B"] },
+  { id: "DC-03", kind: "dc", pos: new THREE.Vector3(0.36, Y.kerb, 4.0), rotY: Math.PI / 2, bays: ["DC-03-A", "DC-03-B"] },
 ];
 
 /** Xe đỗ thường tĩnh ở các ô viền cam (bối cảnh cư dân như index.html, không sạc). */
@@ -107,7 +106,7 @@ export const AMBIENT_PARKED_CARS: readonly { model: VehicleModelCode; color: num
   { model: "VF8_NEW_2026", color: 0xeceeee, x: 15.65, z: 0.85, heading: HEAD.E },
 ];
 
-/** 4 vị trí xe chờ vật lý ở làn phía tây; nếu > 4 xe hiển thị badge `+N xe khác đang chờ`. */
+/** Vị trí xe chờ ở làn phía tây. Cảnh hiện số xe còn lại khi hàng dài hơn. */
 export const WAITING_SLOTS: readonly WaitingSlotSpec[] = [
   { id: "WAIT-1", x: -15.6, z: 3.125, heading: HEAD.E },
   { id: "WAIT-2", x: -15.6, z: 5.875, heading: HEAD.E },
@@ -679,7 +678,6 @@ export interface SharedSceneAssets {
   shrubGeo: THREE.BufferGeometry;
   treePlacements: { kind: "round" | "tall" | "small"; x: number; z: number; s: number; y: number }[];
   shrubPlacements: [number, number, number, number][];
-  bayDecalTextures: Record<LiveConnectorId, THREE.CanvasTexture>;
   evAcTex: THREE.CanvasTexture;
   evDcTex: THREE.CanvasTexture;
   waitTex: THREE.CanvasTexture;
@@ -802,7 +800,7 @@ function createSharedAssets(): SharedSceneAssets {
       ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = "#1a2026";
       ctx.font = "700 40px system-ui, sans-serif";
-      ctx.fillText("ELECTRICAL ROOM · S9", 88, 60);
+      ctx.fillText("ELECTRICAL ROOM", 88, 60);
       ctx.font = "600 24px system-ui, sans-serif";
       ctx.fillStyle = "#56636c";
       ctx.fillText("Main distribution · charger feeders", 88, 102);
@@ -823,8 +821,8 @@ function createSharedAssets(): SharedSceneAssets {
       ctx.fillText("AC", w / 4, 112);
       ctx.fillText("DC", (3 * w) / 4, 112);
       ctx.font = "600 26px system-ui, sans-serif";
-      ctx.fillText("◀ AC-01 – 03", w / 4, 178);
-      ctx.fillText("DC-01 – 03 ▶", (3 * w) / 4, 178);
+      ctx.fillText("◀ KHU AC", w / 4, 178);
+      ctx.fillText("KHU DC ▶", (3 * w) / 4, 178);
     }),
     entry: canvasTexture(256, 80, (ctx, w, h) => {
       ctx.fillStyle = "#1f5f8f";
@@ -859,7 +857,7 @@ function createSharedAssets(): SharedSceneAssets {
       ctx.fillText("Pilot", w / 2, 348);
       ctx.font = "600 22px system-ui, sans-serif";
       ctx.fillStyle = "#a8b5bd";
-      ctx.fillText("S9 Demo · 260 kW", w / 2, 430);
+      ctx.fillText("AC · DC", w / 2, 430);
       ctx.fillStyle = "#58b97c";
       ctx.fillRect(48, 520, 160, 64);
       ctx.fillStyle = "#4a9ad6";
@@ -1003,7 +1001,7 @@ function createSharedAssets(): SharedSceneAssets {
   slab("concrete", -13, -6, 13, 15.5, -0.05, Y.asphalt + 0.006);
   slab("concrete", 6, 13, 13, 15.5, -0.05, Y.asphalt + 0.006);
 
-  // --- Markings (9 ô S9: 3 AC + 6 DC, mũi tên một chiều, STOP, vạch sang đường, rãnh cáp thép) ---
+  // --- Vạch ô đỗ, mũi tên một chiều, STOP, vạch sang đường và rãnh cáp thép ---
   const paint = new Bucket();
   const line = (key: string, x0: number, x1: number, z0: number, z1: number) => {
     const g = box(Math.abs(x1 - x0), Y.line - Y.asphalt, Math.abs(z1 - z0));
@@ -1034,9 +1032,9 @@ function createSharedAssets(): SharedSceneAssets {
     g.translate(x, Y.line - 0.002, z);
     paint.add("paintWhite", g);
   };
-  for (const b of ADR010_BAYS) {
+  for (const b of SCENE_BAYS) {
     const r = LAYOUT[b.row];
-    outline(b.kind === "ac" ? "paintGreen" : "paintBlue", r.x0, r.x1, b.z0, b.z1, b.row === "innerWest" ? "w" : "e");
+    outline("paintAmber", r.x0, r.x1, b.z0, b.z1, b.row === "innerWest" ? "w" : "e");
   }
   for (let i = 0; i < 4; i++) {
     const z0 = -1 + i * 2.75;
@@ -1087,7 +1085,7 @@ function createSharedAssets(): SharedSceneAssets {
     props.add("reflect", T(cyl(0.087, 0.087, 0.06, 12), x, y0 + 0.68, z));
     props.add("steel", T(cyl(0.13, 0.14, 0.03, 12), x, y0 + 0.015, z));
   };
-  for (const c of ADR010_CHARGERS) {
+  for (const c of SCENE_CHARGERS) {
     if (c.kind === "ac") {
       bollard(-0.74, c.pos.z - 0.48);
       bollard(-0.74, c.pos.z + 0.48);
@@ -1096,7 +1094,7 @@ function createSharedAssets(): SharedSceneAssets {
       bollard(0.76, c.pos.z + 0.66);
     }
   }
-  for (const b of ADR010_BAYS) {
+  for (const b of SCENE_BAYS) {
     props.add("concrete", T(rbox(0.16, 0.12, 1.7, 0.04), b.row === "innerWest" ? -1.32 : 1.32, Y.paver + 0.06, b.zc));
   }
   for (const z of [-1.0, 2.2, 5.4]) {
@@ -1376,18 +1374,6 @@ function createSharedAssets(): SharedSceneAssets {
   }
   const shrubGeo = blobGeo(0.6, 7);
 
-  const bayDecalTextures: Record<LiveConnectorId, THREE.CanvasTexture> = {
-    "AC-01-1": paintText("AC-01-1", "#e9f7ee", 58),
-    "AC-02-1": paintText("AC-02-1", "#e9f7ee", 58),
-    "AC-03-1": paintText("AC-03-1", "#e9f7ee", 58),
-    "DC-01-1": paintText("DC-01-1", "#e6f2fc", 58),
-    "DC-01-2": paintText("DC-01-2", "#e6f2fc", 58),
-    "DC-02-1": paintText("DC-02-1", "#e6f2fc", 58),
-    "DC-02-2": paintText("DC-02-2", "#e6f2fc", 58),
-    "DC-03-1": paintText("DC-03-1", "#e6f2fc", 58),
-    "DC-03-2": paintText("DC-03-2", "#e6f2fc", 58),
-  };
-
   return {
     textures,
     materials,
@@ -1420,7 +1406,6 @@ function createSharedAssets(): SharedSceneAssets {
     shrubGeo,
     treePlacements,
     shrubPlacements,
-    bayDecalTextures,
     evAcTex: evSymbol("#5cc07f"),
     evDcTex: evSymbol("#4d9be0"),
     waitTex: paintText("WAIT", "#f2c94a", 92),
@@ -1463,7 +1448,6 @@ export function releaseSharedAssets(): void {
     tg.trunk.dispose();
   }
   a.shrubGeo.dispose();
-  disposeMap(a.bayDecalTextures);
   a.evAcTex.dispose();
   a.evDcTex.dispose();
   a.waitTex.dispose();
