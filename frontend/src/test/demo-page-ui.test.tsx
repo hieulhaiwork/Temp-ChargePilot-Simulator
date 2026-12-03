@@ -394,15 +394,17 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
       const btnRestore = () => screen.getByRole("button", { name: /Khôi phục (nguồn|260 kW)/i }) as HTMLButtonElement;
       const btnFaultDc = () => screen.getByRole("button", { name: /Lỗi (cổng DC|DC-01-2)/i }) as HTMLButtonElement;
       const btnRestoreDc = () => screen.getByRole("button", { name: /Khôi phục (cổng DC|DC-01-2)/i }) as HTMLButtonElement;
+      const btnBattle = () => screen.getByRole("button", { name: /⚔️ Battle Mode/i }) as HTMLButtonElement;
 
-      // All 4 buttons disabled while REST-only (delayed WS auth), clicking triggers 0 POSTs
-      for (const btn of [btnDrop40(), btnRestore(), btnFaultDc(), btnRestoreDc()]) {
+      // All 4 buttons + Battle Mode disabled while REST-only (delayed WS auth), clicking triggers 0 POSTs and never opens Battle
+      for (const btn of [btnDrop40(), btnRestore(), btnFaultDc(), btnRestoreDc(), btnBattle()]) {
         expect(btn.disabled).toBe(true);
         fireEvent.click(btn);
       }
       expect(incidentPosts).toBe(0);
+      expect(screen.queryByRole("dialog", { name: /Battle Mode — Đối chứng thuật toán độc lập/i })).toBeNull();
 
-      // Invalid WS snapshot leaves buttons disabled and emits error without POST
+      // Invalid WS snapshot leaves buttons & Battle disabled and emits error without POST
       sockets[0].onopen?.();
       sockets[0].onmessage?.({
         data: JSON.stringify({
@@ -415,9 +417,10 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
       });
       await screen.findByRole("alert");
       expect(btnDrop40().disabled).toBe(true);
+      expect(btnBattle().disabled).toBe(true);
       expect(incidentPosts).toBe(0);
 
-      // Authenticated valid WS snapshot enables buttons; clicking sends POST /api/v1/demo/incidents
+      // Authenticated valid WS snapshot enables buttons & Battle; clicking sends POST /api/v1/demo/incidents
       sockets[0].onmessage?.({
         data: JSON.stringify({
           type: "station_snapshot",
@@ -428,12 +431,17 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
         }),
       });
       await waitFor(() => expect(btnDrop40().disabled).toBe(false));
+      expect(btnBattle().disabled).toBe(false);
       expect(screen.queryByText(/Đang chờ snapshot WS đã xác thực/)).toBeNull();
       expect(screen.getByText(/Ngày điển hình · S9 \(typical_day\).*480\/1440 phút/)).toBeTruthy();
       fireEvent.click(btnDrop40());
       await waitFor(() => expect(incidentPosts).toBe(1));
 
-      // R1: Stale WS snapshot (same timestamp, lower schedule_version) after ready disables ALL 4 buttons and blocks POST
+      // G4 v2 R1/R2: Open Battle while verified, then stale WS snapshot closes Battle & disables trigger
+      fireEvent.click(btnBattle());
+      await screen.findByRole("dialog", { name: /Battle Mode — Đối chứng thuật toán độc lập/i });
+
+      // R1: Stale WS snapshot (same timestamp, lower schedule_version) after ready disables ALL 4 buttons + Battle and closes modal
       sockets[0].onmessage?.({
         data: JSON.stringify({
           type: "station_snapshot",
@@ -445,10 +453,11 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
         }),
       });
       await waitFor(() => {
-        for (const btn of [btnDrop40(), btnRestore(), btnFaultDc(), btnRestoreDc()]) {
+        for (const btn of [btnDrop40(), btnRestore(), btnFaultDc(), btnRestoreDc(), btnBattle()]) {
           expect(btn.disabled).toBe(true);
         }
       });
+      expect(screen.queryByRole("dialog", { name: /Battle Mode — Đối chứng thuật toán độc lập/i })).toBeNull();
       expect(screen.getByText(/LIVE · Đang kết nối lại WS/)).toBeTruthy();
       expect(screen.getByText(/\/ 260 kW/)).toBeTruthy();
       expect(screen.queryByText(/\/ 50 kW/)).toBeNull();
@@ -457,7 +466,7 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
       }
       expect(incidentPosts).toBe(1);
 
-      // Fresh valid WS snapshot restores all 4 incident buttons
+      // Fresh valid WS snapshot restores all 4 incident buttons & Battle trigger WITHOUT auto-reopening Battle modal
       sockets[0].onmessage?.({
         data: JSON.stringify({
           type: "station_snapshot",
@@ -468,19 +477,24 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
         }),
       });
       await waitFor(() => {
-        for (const btn of [btnDrop40(), btnRestore(), btnFaultDc(), btnRestoreDc()]) {
+        for (const btn of [btnDrop40(), btnRestore(), btnFaultDc(), btnRestoreDc(), btnBattle()]) {
           expect(btn.disabled).toBe(false);
         }
       });
+      expect(screen.queryByRole("dialog", { name: /Battle Mode — Đối chứng thuật toán độc lập/i })).toBeNull();
 
-      // Unexpected WS close disables actions again while keeping last valid display visible
+      // Open Battle again, then unexpected WS close (1006) closes Battle modal & disables actions
+      fireEvent.click(btnBattle());
+      await screen.findByRole("dialog", { name: /Battle Mode — Đối chứng thuật toán độc lập/i });
       sockets[0].onclose?.({ code: 1006, reason: "dropped" });
       await waitFor(() => expect(btnDrop40().disabled).toBe(true));
+      expect(btnBattle().disabled).toBe(true);
+      expect(screen.queryByRole("dialog", { name: /Battle Mode — Đối chứng thuật toán độc lập/i })).toBeNull();
       expect(screen.getByText(/LIVE · Đang kết nối lại WS/)).toBeTruthy();
       fireEvent.click(btnDrop40());
       expect(incidentPosts).toBe(1);
 
-      // Reconnect timer creates sockets[1]; fresh valid WS snapshot re-enables actions
+      // Reconnect timer creates sockets[1]; fresh valid WS snapshot re-enables actions WITHOUT auto-reopening Battle
       await waitFor(() => expect(sockets).toHaveLength(2), { timeout: 2500 });
       sockets[1].onopen?.();
       sockets[1].onmessage?.({
@@ -493,10 +507,11 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
         }),
       });
       await waitFor(() => expect(btnDrop40().disabled).toBe(false));
+      expect(btnBattle().disabled).toBe(false);
+      expect(screen.queryByRole("dialog", { name: /Battle Mode — Đối chứng thuật toán độc lập/i })).toBeNull();
 
-      // G4: Operator Live shows Battle Mode trigger; opening & closing modal keeps Live WS & clock untouched
-      const battleTrigger = screen.getByRole("button", { name: /⚔️ Battle Mode/i });
-      fireEvent.click(battleTrigger);
+      // G4: Operator Live shows Battle Mode trigger; opening & switching to Resident ends Battle lifecycle without touching Live WS or clock
+      fireEvent.click(btnBattle());
       await screen.findByRole("dialog", { name: /Battle Mode — Đối chứng thuật toán độc lập/i });
       await screen.findByText("Kịch bản Battle đỉnh tối");
       expect(sockets[1].close).not.toHaveBeenCalled();
@@ -506,9 +521,12 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
       expect(sockets[1].close).not.toHaveBeenCalled();
       expect(screen.getByText("Sự cố trạm LIVE:")).toBeTruthy();
 
-      // P1-03: Switching to Resident stays in LIVE (same socket kept open), hides Operator-only incident bar & Battle trigger
+      // Re-open Battle then switch to Resident -> Battle closes and does NOT reopen when switching back later
+      fireEvent.click(btnBattle());
+      await screen.findByRole("dialog", { name: /Battle Mode — Đối chứng thuật toán độc lập/i });
       fireEvent.click(screen.getByRole("button", { name: /1\. Cư dân/i }));
       await waitFor(() => expect(screen.queryByText("Sự cố trạm LIVE:")).toBeNull());
+      expect(screen.queryByRole("dialog", { name: /Battle Mode — Đối chứng thuật toán độc lập/i })).toBeNull();
       expect(screen.queryByRole("button", { name: /⚔️ Battle Mode/i })).toBeNull();
       expect(sockets[1].close).not.toHaveBeenCalled();
       expect(screen.getByText(/Trạm LIVE \(Góc nhìn Cư dân\)/)).toBeTruthy();
@@ -574,13 +592,30 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
         sockets[3].onmessage?.({ data: JSON.stringify({ type: "station_snapshot", payload: s9Station }) });
       });
       await waitFor(() => expect(btnDrop40().disabled).toBe(false));
+
+      // Probe R2-A: Open Battle under verified Live, expire Operator via WS 4401 -> modal closes; re-login + verified WS MUST NOT auto-reopen
+      fireEvent.click(btnBattle());
+      await screen.findByRole("dialog", { name: /Battle Mode — Đối chứng thuật toán độc lập/i });
+      await act(async () => { sockets[3].onclose?.({ code: 4401, reason: "expired" }); });
+      expect(getDemoRoleSession("operator")).toBeNull();
+      expect(screen.queryByRole("dialog", { name: /Battle Mode — Đối chứng thuật toán độc lập/i })).toBeNull();
+      expect(screen.getByText("LIVE · Cần đăng nhập Operator")).toBeTruthy();
+      await loginOperator();
+      await waitFor(() => expect(sockets).toHaveLength(5));
+      await act(async () => {
+        sockets[4].onopen?.();
+        sockets[4].onmessage?.({ data: JSON.stringify({ type: "station_snapshot", payload: s9Station }) });
+      });
+      await waitFor(() => expect(btnBattle().disabled).toBe(false));
+      expect(screen.queryByRole("dialog", { name: /Battle Mode — Đối chứng thuật toán độc lập/i })).toBeNull();
+
       fireEvent.click(screen.getByRole("button", { name: /1\. Cư dân/i }));
       await screen.findByPlaceholderText("Nhập hoặc nói nhu cầu sạc…");
       expect(getDemoRoleSession("resident")?.token).toBe("res-f1-jwt");
 
       // Explicitly exit LIVE -> closes active socket and returns to Replay
       fireEvent.click(screen.getByRole("button", { name: /Live \(Thoát về Replay\)/i }));
-      await waitFor(() => expect(sockets[3].close).toHaveBeenCalled());
+      await waitFor(() => expect(sockets[4].close).toHaveBeenCalled());
       expect(screen.getByLabelText("Thanh tua thời gian mô phỏng")).toBeTruthy();
       expect(screen.queryByRole("complementary", { name: "Bảng trợ lý Demo 3D" })).toBeNull();
     },

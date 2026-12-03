@@ -10,6 +10,17 @@ interface BattleKpiModalProps {
 const fmtVnd = (n: number) => `${Math.round(n).toLocaleString("vi-VN")} ₫`;
 const fmtPct = (r: number) => `${(r * 100).toFixed(2).replace(/\.00$/, ".0")}%`;
 
+type KpiHighlight = "right" | "left" | "neutral";
+
+/** Symmetric lower-is-better Pareto comparison across two paired metrics (neutral on tie or trade-off). */
+function compareLowerBetterPair(leftA: number, leftB: number, rightA: number, rightB: number): KpiHighlight {
+  const leftBetter = leftA <= rightA && leftB <= rightB && (leftA < rightA || leftB < rightB);
+  const rightBetter = rightA <= leftA && rightB <= leftB && (rightA < leftA || rightB < leftB);
+  if (leftBetter) return "left";
+  if (rightBetter) return "right";
+  return "neutral";
+}
+
 export function BattleKpiModal({ bundle, onClose }: BattleKpiModalProps) {
   const L = bundle.left.finalKpis;
   const R = bundle.right.finalKpis;
@@ -18,19 +29,27 @@ export function BattleKpiModal({ bundle, onClose }: BattleKpiModalProps) {
   const tariffMeta = bundle.right.tariff;
 
   const costDiff = L.energyCostVnd - R.energyCostVnd;
-  const costSavePct = L.energyCostVnd > 0 ? (costDiff / L.energyCostVnd) * 100 : 0;
+  const costSavePct = L.energyCostVnd > 0 && costDiff !== 0 ? (costDiff / L.energyCostVnd) * 100 : null;
   const onTimeDiffPct = (R.onTimeRate - L.onTimeRate) * 100;
   const sourceLabel = bundle.right.frames[0]?.sourceLabel ?? "Replay Python";
   const commitTag = lp.workingTreeDirty
     ? `${lp.baseCommit.slice(0, 7)}+dirty(${lp.workingTreeFingerprint?.slice(0, 10) ?? "local"})`
     : lp.baseCommit.slice(0, 7);
 
+  const mt2Highlight = compareLowerBetterPair(L.waitMeanMinutes, L.waitP90Minutes, R.waitMeanMinutes, R.waitP90Minutes);
+  const mt4Highlight = compareLowerBetterPair(
+    L.powerLimitViolations,
+    L.appliedConstraintViolations,
+    R.powerLimitViolations,
+    R.appliedConstraintViolations,
+  );
+
   const rows: {
     code: string;
     label: string;
     leftVal: string;
     rightVal: string;
-    highlight?: "right" | "left" | "neutral";
+    highlight?: KpiHighlight;
   }[] = [
     {
       code: "MT1",
@@ -44,13 +63,13 @@ export function BattleKpiModal({ bundle, onClose }: BattleKpiModalProps) {
       label: "Thời gian chờ trung bình / P90",
       leftVal: `${L.waitMeanMinutes.toFixed(2)}p / ${L.waitP90Minutes.toFixed(0)}p`,
       rightVal: `${R.waitMeanMinutes.toFixed(2)}p / ${R.waitP90Minutes.toFixed(0)}p`,
-      highlight: R.waitMeanMinutes < L.waitMeanMinutes ? "right" : "neutral",
+      highlight: mt2Highlight,
     },
     {
       code: "MT3",
       label: "Tổng chi phí điện năng",
       leftVal: fmtVnd(L.energyCostVnd),
-      rightVal: `${fmtVnd(R.energyCostVnd)}${costDiff !== 0 ? ` (${costDiff > 0 ? "-" : "+"}${Math.abs(costSavePct).toFixed(2)}%)` : ""}`,
+      rightVal: `${fmtVnd(R.energyCostVnd)}${costSavePct !== null ? ` (${costDiff > 0 ? "-" : "+"}${Math.abs(costSavePct).toFixed(2)}%)` : ""}`,
       highlight: costDiff > 0 ? "right" : costDiff < 0 ? "left" : "neutral",
     },
     {
@@ -58,7 +77,7 @@ export function BattleKpiModal({ bundle, onClose }: BattleKpiModalProps) {
       label: "Vi phạm trần nguồn / trần cứng kernel",
       leftVal: `${L.powerLimitViolations} phút / ${L.appliedConstraintViolations} lần`,
       rightVal: `${R.powerLimitViolations} phút / ${R.appliedConstraintViolations} lần`,
-      highlight: R.powerLimitViolations === 0 && R.appliedConstraintViolations === 0 ? "right" : "neutral",
+      highlight: mt4Highlight,
     },
     {
       code: "MT5",
@@ -148,7 +167,7 @@ export function BattleKpiModal({ bundle, onClose }: BattleKpiModalProps) {
             </thead>
             <tbody className="divide-y divide-white/10">
               {rows.map((r) => (
-                <tr key={r.code} className="hover:bg-white/5">
+                <tr key={r.code} data-kpi-code={r.code} data-highlight={r.highlight ?? "neutral"} className="hover:bg-white/5">
                   <td className="py-2.5 pr-2 font-mono font-bold text-slate-300">{r.code}</td>
                   <td className="py-2.5 pr-3 text-slate-200">{r.label}</td>
                   <td
@@ -159,8 +178,8 @@ export function BattleKpiModal({ bundle, onClose }: BattleKpiModalProps) {
                     {r.leftVal}
                   </td>
                   <td
-                    className={`py-2.5 font-mono font-semibold ${
-                      r.highlight === "right" ? "text-emerald-300" : "text-slate-100"
+                    className={`py-2.5 font-mono ${
+                      r.highlight === "right" ? "font-semibold text-emerald-300" : "text-slate-100"
                     }`}
                   >
                     {r.rightVal}
@@ -174,18 +193,19 @@ export function BattleKpiModal({ bundle, onClose }: BattleKpiModalProps) {
             className={`mt-4 rounded-xl border px-4 py-3 text-xs ${
               onTimeDiffPct < 0
                 ? "border-amber-400/35 bg-amber-500/10 text-amber-100"
-                : "border-emerald-400/30 bg-emerald-500/10 text-emerald-100"
+                : "border-white/15 bg-white/5 text-slate-100"
             }`}
           >
             <b>Nhận xét trade-off thật từ Python runner:</b>{" "}
             {costDiff > 0 ? (
               <>
-                <b>{rp.policyId}</b> tiết kiệm <b>{fmtVnd(costDiff)}</b> ({costSavePct.toFixed(2)}%) so với{" "}
-                <b>{lp.policyId}</b>
+                <b>{rp.policyId}</b> tiết kiệm <b>{fmtVnd(costDiff)}</b>
+                {costSavePct !== null ? ` (${costSavePct.toFixed(2)}%)` : ""} so với <b>{lp.policyId}</b>
               </>
             ) : costDiff < 0 ? (
               <>
-                <b>{rp.policyId}</b> có chi phí cao hơn <b>{fmtVnd(-costDiff)}</b> so với <b>{lp.policyId}</b>
+                <b>{rp.policyId}</b> có chi phí cao hơn <b>{fmtVnd(-costDiff)}</b>
+                {costSavePct !== null ? ` (+${Math.abs(costSavePct).toFixed(2)}%)` : ""} so với <b>{lp.policyId}</b>
               </>
             ) : (
               <>Chi phí điện của hai policy bằng nhau ({fmtVnd(R.energyCostVnd)})</>

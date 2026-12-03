@@ -1,8 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { BattleKpiModal } from "@/components/demo/BattleKpiModal";
 import { BattleModeModal } from "@/components/demo/BattleModeModal";
-import { resetAllDemoSessions, setDemoRoleSession } from "@/lib/demo/demoSessionStore";
+import type { BattleKpiBundle } from "@/lib/demo/contract";
+import { getDemoRoleSession, resetAllDemoSessions, setDemoRoleSession } from "@/lib/demo/demoSessionStore";
 
 const viewportPropsSpy = vi.fn();
 
@@ -60,7 +62,7 @@ function makeFrame(policyId: string, minuteIndex: number, limitKw = 260) {
     gridInputLimitKw: limitKw,
     tariffBand: "peak",
     tariffPriceVndPerKwh: 3500,
-    cumulativeCostVnd: minuteIndex * 100,
+    cumulativeCostVnd: policyId === "M2b" ? minuteIndex * 1500 : minuteIndex * 1200,
     bays: [
       {
         connectorId: "AC-01-1",
@@ -72,8 +74,18 @@ function makeFrame(policyId: string, minuteIndex: number, limitKw = 260) {
         powerKw: 11,
         maxPowerKw: 11,
       },
+      {
+        connectorId: "AC-02-1",
+        cabinetId: "AC-02",
+        sceneBayId: "AC-02",
+        zone: "AC",
+        status: "paused",
+        occupiedBookingId: "bk-2",
+        powerKw: 0,
+        maxPowerKw: 11,
+      },
     ],
-    queueBookingIds: [],
+    queueBookingIds: ["bk-q1"],
     vehicles: [
       {
         bookingId: "bk-1",
@@ -88,6 +100,38 @@ function makeFrame(policyId: string, minuteIndex: number, limitKw = 260) {
         socNowPct: 40 + minuteIndex * 0.1,
         socTargetPct: 80,
         powerKw: 11,
+        deadlineIso: "2026-12-03T20:00:00+07:00",
+        atRisk: false,
+      },
+      {
+        bookingId: "bk-2",
+        isHero: false,
+        displayName: "Xe 2 (đang tạm dừng)",
+        sourceBookingId: null,
+        vehicleModel: "VF8_NEW_2026",
+        paintHex: 0x526b83,
+        zone: "AC",
+        connectorId: "AC-02-1",
+        physicalState: "plugged_paused",
+        socNowPct: 60,
+        socTargetPct: 80,
+        powerKw: 0,
+        deadlineIso: "2026-12-03T20:00:00+07:00",
+        atRisk: false,
+      },
+      {
+        bookingId: "bk-q1",
+        isHero: false,
+        displayName: "Xe 3 (đang xếp hàng)",
+        sourceBookingId: null,
+        vehicleModel: "VF8_NEW_2026",
+        paintHex: 0x526b83,
+        zone: "AC",
+        connectorId: null,
+        physicalState: "queued",
+        socNowPct: 35,
+        socTargetPct: 80,
+        powerKw: 0,
         deadlineIso: "2026-12-03T20:00:00+07:00",
         atRisk: false,
       },
@@ -171,6 +215,7 @@ describe("G4 BattleModeModal", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     cleanup();
     resetAllDemoSessions();
     vi.restoreAllMocks();
@@ -219,17 +264,30 @@ describe("G4 BattleModeModal", () => {
     expect(battlePosts).toBe(1);
     expect(screen.getByTestId("battle-viewport").textContent).toBe("battle:M2b@0|custom-policy-v2@0");
 
-    // Synchronized timeline slider uses dynamic horizon 120 (NOT hardcoded 1440)
+    // R3.1 & R3.4: Active charging counts only powerKw > 0 (1 charging, 2 connected, 1 queued) & frame cumulative cost
+    expect(screen.getByTestId("battle-left-metrics").textContent).toContain("Đang sạc: 1");
+    expect(screen.getByTestId("battle-left-metrics").textContent).toContain("Đang cắm: 2");
+    expect(screen.getByTestId("battle-left-metrics").textContent).toContain("Đang chờ: 1");
+    expect(screen.getByTestId("battle-left-metrics").textContent).toContain("Chi phí tích lũy: 0 ₫");
+    expect(screen.getByTestId("battle-right-metrics").textContent).toContain("Chi phí tích lũy: 0 ₫");
+
+    // Synchronized timeline slider uses dynamic horizon 120 (NOT hardcoded 1440) and updates frame cumulative cost
     const slider = screen.getByLabelText("Thanh tua thời gian Battle") as HTMLInputElement;
     expect(slider.max).toBe("120");
     fireEvent.change(slider, { target: { value: "45" } });
     expect(screen.getByTestId("battle-viewport").textContent).toBe("battle:M2b@45|custom-policy-v2@45");
+    expect(screen.getByTestId("battle-left-metrics").textContent).toContain("Chi phí tích lũy: 67.500 ₫");
+    expect(screen.getByTestId("battle-right-metrics").textContent).toContain("Chi phí tích lũy: 54.000 ₫");
 
-    // KPI modal shows real dynamic policy names and KPIs
+    // KPI modal shows real dynamic policy names, KPIs, and neutral highlight on tied MT2 & MT4 (0 vs 0)
     fireEvent.click(screen.getByRole("button", { name: /Bảng KPI MT1–MT6/i }));
     const kpiDialog = await screen.findByRole("dialog", { name: /Bảng đối chiếu KPI Battle Mode/i });
     expect(kpiDialog.textContent).toContain("M2b vs custom-policy-v2");
     expect(kpiDialog.textContent).toContain("185.000 ₫");
+    expect(kpiDialog.querySelector('tr[data-kpi-code="MT4"]')?.getAttribute("data-highlight")).toBe("neutral");
+    expect(kpiDialog.querySelector('tr[data-kpi-code="MT2"]')?.getAttribute("data-highlight")).toBe("neutral");
+    expect(kpiDialog.querySelector('tr[data-kpi-code="MT1"]')?.getAttribute("data-highlight")).toBe("right");
+    expect(kpiDialog.querySelector('tr[data-kpi-code="MT3"]')?.getAttribute("data-highlight")).toBe("right");
   });
 
   it("C & D: ignores late response after close, prevents double-click, and shows backend error without static fallback", async () => {
@@ -278,5 +336,151 @@ describe("G4 BattleModeModal", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     unmount();
     resolvePending(makeJson(makeBattleResponse("M2b", "custom-policy-v2", 120)));
+  });
+
+  it("R2-B & R3.3: ignores stale Operator generation A response when generation B supersedes it, and plays accurately at 60x", async () => {
+    const genA = setDemoRoleSession({ role: "operator", userId: "op-a", displayName: "Op A", token: "op-jwt-a" });
+    setDemoRoleSession({ role: "resident", userId: "res-1", displayName: "Res", token: "res-jwt-keep" });
+    let resolvePending!: (res: Response) => void;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+      if (url.includes("/api/v1/demo/capability")) {
+        return makeJson({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
+      }
+      if (url.includes("/api/v1/simulation/scenarios")) return makeJson(MOCK_SCENARIOS);
+      if (url.includes("/api/v1/simulation/policies")) return makeJson(MOCK_POLICIES);
+      if (url.includes("/api/v1/demo/battle") && method === "POST") {
+        return new Promise<Response>((resolve) => {
+          resolvePending = resolve;
+        });
+      }
+      return makeJson({ detail: "not found" }, 404);
+    });
+
+    const onClose = vi.fn();
+    const { unmount } = render(
+      <BattleModeModal stationProfileId="hybrid_9port" sessionGeneration={genA.generation} onClose={onClose} />,
+    );
+    const runBtn = (await screen.findByRole("button", { name: /Bắt đầu Battle/i })) as HTMLButtonElement;
+    await waitFor(() => expect(runBtn.disabled).toBe(false));
+
+    // Start Battle under generation A and hold response pending
+    fireEvent.click(runBtn);
+    await waitFor(() => expect(resolvePending).toBeTypeOf("function"));
+
+    // Supersede Operator session with generation B while modal stays mounted
+    const genB = setDemoRoleSession({ role: "operator", userId: "op-b", displayName: "Op B", token: "op-jwt-b" });
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+
+    // Resolve stale generation A response -> MUST NOT render viewport and MUST NOT clear generation B or Resident
+    await act(async () => {
+      resolvePending(makeJson(makeBattleResponse("M2b", "custom-policy-v2", 120)));
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId("battle-viewport")).toBeNull();
+    expect(getDemoRoleSession("operator")?.generation).toBe(genB.generation);
+    expect(getDemoRoleSession("resident")?.token).toBe("res-jwt-keep");
+    unmount();
+
+    // R3.3: Playback speed accuracy at 60x (60 simulation minutes / real second) & clamping at horizon 120
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+      if (url.includes("/api/v1/demo/capability")) return makeJson({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
+      if (url.includes("/api/v1/simulation/scenarios")) return makeJson(MOCK_SCENARIOS);
+      if (url.includes("/api/v1/simulation/policies")) return makeJson(MOCK_POLICIES);
+      if (url.includes("/api/v1/demo/battle") && method === "POST") return makeJson(makeBattleResponse("M2b", "custom-policy-v2", 120));
+      return makeJson({ detail: "not found" }, 404);
+    });
+
+    render(<BattleModeModal stationProfileId="hybrid_9port" sessionGeneration={genB.generation} onClose={vi.fn()} />);
+    const runBtnB = (await screen.findByRole("button", { name: /Bắt đầu Battle/i })) as HTMLButtonElement;
+    await waitFor(() => expect(runBtnB.disabled).toBe(false));
+    fireEvent.click(runBtnB);
+    await waitFor(() => expect(screen.getByTestId("battle-viewport")).toBeTruthy());
+
+    vi.useFakeTimers();
+    fireEvent.change(screen.getByLabelText("Tốc độ phát Battle"), { target: { value: "60" } });
+    fireEvent.click(screen.getByRole("button", { name: /Phát/i }));
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId("battle-viewport").textContent).toBe("battle:M2b@60|custom-policy-v2@60");
+    await act(async () => {
+      vi.advanceTimersByTime(1500);
+    });
+    // Clamped cleanly at horizon 120 and auto-paused
+    expect(screen.getByTestId("battle-viewport").textContent).toBe("battle:M2b@120|custom-policy-v2@120");
+    expect(screen.getByRole("button", { name: /▶ Phát/i })).toBeTruthy();
+  });
+
+  it("R3.2: BattleKpiModal highlights symmetrically across left/right swap, handles MT2/MT4 trade-offs, and avoids fake % on zero baseline cost", () => {
+    const raw = makeBattleResponse("PolicyA", "PolicyB", 10) as unknown as BattleKpiBundle;
+    // Left strictly better on MT1, MT2 (both mean & P90), MT3 (0 baseline cost), MT4 (0/0 vs 2/1)
+    const bundle: BattleKpiBundle = {
+      ...raw,
+      left: {
+        ...raw.left,
+        finalKpis: {
+          ...raw.left.finalKpis,
+          onTimeRate: 0.9,
+          waitMeanMinutes: 3.0,
+          waitP90Minutes: 8,
+          energyCostVnd: 0,
+          powerLimitViolations: 0,
+          appliedConstraintViolations: 0,
+        },
+      },
+      right: {
+        ...raw.right,
+        finalKpis: {
+          ...raw.right.finalKpis,
+          onTimeRate: 0.7,
+          waitMeanMinutes: 6.0,
+          waitP90Minutes: 15,
+          energyCostVnd: 50000,
+          powerLimitViolations: 2,
+          appliedConstraintViolations: 1,
+        },
+      },
+    };
+
+    const { rerender } = render(<BattleKpiModal bundle={bundle} onClose={vi.fn()} />);
+    const dialog = screen.getByRole("dialog", { name: /Bảng đối chiếu KPI Battle Mode/i });
+    expect(dialog.querySelector('tr[data-kpi-code="MT1"]')?.getAttribute("data-highlight")).toBe("left");
+    expect(dialog.querySelector('tr[data-kpi-code="MT2"]')?.getAttribute("data-highlight")).toBe("left");
+    expect(dialog.querySelector('tr[data-kpi-code="MT3"]')?.getAttribute("data-highlight")).toBe("left");
+    expect(dialog.querySelector('tr[data-kpi-code="MT4"]')?.getAttribute("data-highlight")).toBe("left");
+    // Baseline cost === 0 must NOT render fake percentage or NaN/Infinity
+    const mt3Text = dialog.querySelector('tr[data-kpi-code="MT3"]')?.textContent ?? "";
+    expect(mt3Text).not.toContain("%");
+    expect(mt3Text).not.toContain("NaN");
+    expect(mt3Text).not.toContain("Infinity");
+
+    // Swap left & right -> highlights flip symmetrically to "right"
+    const swapped: BattleKpiBundle = { ...bundle, left: bundle.right, right: bundle.left };
+    rerender(<BattleKpiModal bundle={swapped} onClose={vi.fn()} />);
+    expect(dialog.querySelector('tr[data-kpi-code="MT1"]')?.getAttribute("data-highlight")).toBe("right");
+    expect(dialog.querySelector('tr[data-kpi-code="MT2"]')?.getAttribute("data-highlight")).toBe("right");
+    expect(dialog.querySelector('tr[data-kpi-code="MT3"]')?.getAttribute("data-highlight")).toBe("right");
+    expect(dialog.querySelector('tr[data-kpi-code="MT4"]')?.getAttribute("data-highlight")).toBe("right");
+
+    // Trade-off on MT2 (left lower mean, right lower P90) & tie 0/0 on MT4 -> both MUST be neutral
+    const tradeoff: BattleKpiBundle = {
+      ...bundle,
+      left: {
+        ...bundle.left,
+        finalKpis: { ...bundle.left.finalKpis, waitMeanMinutes: 3.0, waitP90Minutes: 20, powerLimitViolations: 0, appliedConstraintViolations: 0 },
+      },
+      right: {
+        ...bundle.right,
+        finalKpis: { ...bundle.right.finalKpis, waitMeanMinutes: 5.0, waitP90Minutes: 10, powerLimitViolations: 0, appliedConstraintViolations: 0 },
+      },
+    };
+    rerender(<BattleKpiModal bundle={tradeoff} onClose={vi.fn()} />);
+    expect(dialog.querySelector('tr[data-kpi-code="MT2"]')?.getAttribute("data-highlight")).toBe("neutral");
+    expect(dialog.querySelector('tr[data-kpi-code="MT4"]')?.getAttribute("data-highlight")).toBe("neutral");
   });
 });

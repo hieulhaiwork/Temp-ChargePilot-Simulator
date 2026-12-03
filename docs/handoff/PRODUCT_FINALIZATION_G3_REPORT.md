@@ -81,3 +81,18 @@ Mở `http://localhost:3000/demo`, chọn **Kết nối Live**, đăng nhập Op
 | `tests/test_services/test_interactive_scenario.py`, `tests/fixtures/scenarios/interactive_boundaries.yaml`, `tests/__init__.py` | Kiểm thử tích hợp, fixture sự cố ngắn và ngăn env demo rò vào bộ hồi quy. |
 | `frontend/src/test/demo-live-adapter.test.ts`, `frontend/src/test/demo-page-ui.test.tsx` | Mở rộng kiểm thử snapshot và luồng workspace hiện có. |
 | `config/README.md`, `docs/FEATURE_REGISTRY.md`, ba tệp handoff G2/G3/checkpoint | Hướng dẫn vận hành, bằng chứng kỹ thuật, trạng thái nghiệm thu G2 và handoff G3. |
+
+## Kết quả nghiệm thu độc lập G3 v1 (Tech Lead)
+
+> **Ghi chú nguồn bằng chứng:** Toàn bộ kết quả dưới đây thuộc lượt **nghiệm thu độc lập G3 v1 của Tech Lead** trên mirror commit `a97b573` (đã được Project Owner chấp nhận đóng G3), được đồng bộ lại vào báo cáo này trong lượt G4 v2 do Codex hết quota ở bước chốt báo cáo — **không** phải bài chạy mới của Gemini.
+
+| Hạng mục kiểm chứng | Kết quả nghiệm thu độc lập (Tech Lead @ mirror `a97b573`) |
+|---|---|
+| Backend toàn phần (`tests/`) | **PASS** — `1120 passed` |
+| Backend tập trung G2/G3/architecture | **PASS** — `61 passed` |
+| Simulator minimal dependency (`src/simulator/tests/`) | **PASS** — `180 passed` |
+| Frontend Vitest | **PASS** — `112 passed` trên `26` tệp |
+| Frontend lint, typecheck & default Turbopack build | **PASS** |
+| Python Ruff/format, OpenAPI, docs, offline eval, `git diff --check` | **PASS** |
+| Chạy đầy đủ 24h `typical_day` (`M3a`) & smoke SQLite/WS/clock hold xuyên tầng | **PASS** — 16 yêu cầu nền (10 nhận, 6 từ chối), xác minh cô lập DB & clock hold xuyên tầng |
+| Trạng thái G3 | **ACCEPTED · CLOSED** |

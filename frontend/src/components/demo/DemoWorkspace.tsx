@@ -173,7 +173,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
   const [speedMode, setSpeedMode] = useState<"auto" | number>("auto");
   const [storyChapterIdx, setStoryChapterIdx] = useState<number | null>(null);
   const [showKpiModal, setShowKpiModal] = useState(false);
-  const [battleModalOpen, setBattleModalOpen] = useState(false);
+  const [battleModalOwner, setBattleModalOwner] = useState<{ generation: number; attemptId: number } | null>(null);
   const [showTour, setShowTour] = useState(false);
 
   const [presetMode, setPresetMode] = useState<GraphicsPresetMode>("auto");
@@ -206,8 +206,20 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
       currentLive.socketStatus === "open" &&
       currentLive.snapshot !== null,
   );
+  const canOpenBattle =
+    sourceMode === "live" &&
+    part === "operator" &&
+    operatorGeneration !== undefined &&
+    liveActionReady &&
+    !interactionBusy;
   const showBattleModal =
-    battleModalOpen && sourceMode === "live" && part === "operator" && operatorSession !== null;
+    battleModalOwner !== null &&
+    sourceMode === "live" &&
+    part === "operator" &&
+    operatorGeneration !== undefined &&
+    battleModalOwner.generation === operatorGeneration &&
+    battleModalOwner.attemptId === liveAttemptId &&
+    liveActionReady;
   const liveClock = useLiveClockStatus(liveActionReady, operatorGeneration);
   const liveNeedsAuth = operatorGeneration === undefined ||
     currentLive?.socketStatus === "unauthorized" || currentLive?.socketStatus === "forbidden";
@@ -262,7 +274,10 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
       onReady: (nextReady) => {
         if (!active) return;
         ready = nextReady;
-        if (!ready) liveIncidentAbortRef.current?.abort();
+        if (!ready) {
+          liveIncidentAbortRef.current?.abort();
+          setBattleModalOwner(null);
+        }
         if (ready) setTriggerError(null);
         publish();
       },
@@ -272,6 +287,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
         if (status !== "open") {
           ready = false;
           liveIncidentAbortRef.current?.abort();
+          setBattleModalOwner(null);
           setTriggerStatus(null);
         }
         publish();
@@ -288,6 +304,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
       }
       socketStatus = "closed";
       ready = false;
+      setBattleModalOwner(null);
       publish();
       adapter.stop();
     });
@@ -718,6 +735,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
   const handleExitLive = () => {
     if (interactionBusy) return;
     liveIncidentAbortRef.current?.abort();
+    setBattleModalOwner(null);
     setDrawerOpen(false);
     setSourceMode("replay");
     setLiveState(null);
@@ -730,6 +748,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
     setStoryChapterIdx(null);
     setPausedBanner(null);
     setShowKpiModal(false);
+    setBattleModalOwner(null);
     setPickedTarget(null);
     setTriggerError(null);
     setPart("operator");
@@ -740,6 +759,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
   const handleLiveRecovery = () => {
     if (interactionBusy) return;
     setTriggerError(null);
+    setBattleModalOwner(null);
     if (liveNeedsAuth) {
       clearDemoRoleIfCurrent("operator", operatorGeneration);
       setPart("operator");
@@ -752,10 +772,16 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
 
   const switchPart = (next: DemoPart) => {
     if (interactionBusy) return;
+    if (next !== "operator") setBattleModalOwner(null);
     setPart(next);
     if (sourceMode === "replay") {
       setBattleSplit(next === "operator");
     }
+  };
+
+  const handleOpenBattle = () => {
+    if (!canOpenBattle || operatorGeneration === undefined) return;
+    setBattleModalOwner({ generation: operatorGeneration, attemptId: liveAttemptId });
   };
 
   const handleLiveIncident = async (
@@ -926,8 +952,13 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
             {sourceMode === "live" && part === "operator" && operatorSession !== null && (
               <button
                 type="button"
-                disabled={interactionBusy}
-                onClick={() => setBattleModalOpen(true)}
+                disabled={!canOpenBattle}
+                title={
+                  canOpenBattle
+                    ? "Mở đối chứng Battle Mode độc lập"
+                    : "Cần kết nối Live WebSocket đã xác minh trước khi mở Battle Mode"
+                }
+                onClick={handleOpenBattle}
                 className="rounded-lg bg-amber-500/25 px-2.5 py-1.5 font-semibold text-amber-100 hover:bg-amber-500/40 disabled:opacity-50"
               >
                 ⚔️ Battle Mode
@@ -1590,10 +1621,12 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
       </div>
 
       {sourceMode === "replay" && showKpiModal && bundle && <BattleKpiModal bundle={bundle} onClose={() => setShowKpiModal(false)} />}
-      {showBattleModal && (
+      {showBattleModal && operatorGeneration !== undefined && (
         <BattleModeModal
+          key={`battle-${operatorGeneration}-${liveAttemptId}`}
           stationProfileId={displayLiveSnapshot?.profileId ?? activeSnap?.profileId ?? "hybrid_9port"}
-          onClose={() => setBattleModalOpen(false)}
+          sessionGeneration={operatorGeneration}
+          onClose={() => setBattleModalOwner(null)}
         />
       )}
       <DemoSpotlightTour open={showTour} steps={TOUR_STEPS} onClose={() => setShowTour(false)} />

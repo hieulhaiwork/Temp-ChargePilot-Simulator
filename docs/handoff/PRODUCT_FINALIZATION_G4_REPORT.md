@@ -235,8 +235,50 @@ Endpoint mới tại [`src/api/demo.py`](../../src/api/demo.py):
 
 ---
 
-## 14. Trạng thái bàn giao
+## 14. Trạng thái bàn giao (G4 v1)
 
-- **Trạng thái:** `G4_IMPLEMENTATION_COMPLETE` · `READY_FOR_INDEPENDENT_REVIEW` · `HANDOFF_READY`
-- **Khoá chỉnh sửa (`docs/handoff/HANDOFF.md` §1.9):** đã nhả khoá cho Tech Lead thực hiện nghiệm thu độc lập G4.
-- **Ràng buộc đã tuân thủ:** không tự commit, push, merge, reset hay chuyển nhánh; dừng tại G4, không bắt đầu G5.
+- **Trạng thái G4 v1:** Tech Lead nghiệm thu độc lập trên mirror `778457f`: **Backend Battle Architecture ACCEPTED**, verdict **CHANGES_REQUIRED** cho 3 nhóm finding phía frontend (`R1`–`R3`).
+
+---
+
+## 15. G4 v2 — Independent Review Remediation (R1–R3)
+
+- **Ngày:** 2026-12-03
+- **Baseline đối chiếu:** mirror G4 v1 `778457f` (Tech Lead đã nghiệm thu độc lập PASS toàn bộ backend `1123 passed`, focused `60 passed`, simulator `180 passed`, 2 lượt Battle thật trên Interactive Runtime + đảo vị trí `B0`/`M3a`, xác nhận **Backend Battle Architecture ACCEPTED**); local base HEAD `25e7f15` + working tree G4 v1.
+- **Trạng thái G4 v2:** `G4_V2_IMPLEMENTATION_COMPLETE` · `READY_FOR_INDEPENDENT_REVIEW` · `HANDOFF_READY` (dừng tại G4 v2, không bắt đầu G5, không commit/push/merge).
+
+### 15.1. Ma trận khắc phục R1–R3
+
+| Finding | Mức độ | Nguyên nhân gốc (G4 v1) | Khắc phục (G4 v2) | Tệp sửa | Bằng chứng hồi quy |
+|---|---|---|---|---|---|
+| **R1** — Battle phải yêu cầu phiên Live đã xác minh | P1 | Nút Battle chỉ kiểm tra `sourceMode === "live" && part === "operator" && operatorSession !== null`, bỏ qua `liveActionReady` (cho phép mở trước khi có verified WS snapshot hoặc khi WS rớt/stale). | Dùng `canOpenBattle = sourceMode === "live" && part === "operator" && operatorGeneration !== undefined && liveActionReady && !interactionBusy` để disable nút **và** guard trong `handleOpenBattle` và `showBattleModal`. | `DemoWorkspace.tsx` | `demo-page-ui.test.tsx`: disabled khi REST-only / invalid WS / stale WS / WS 1006 / 4401; mở lại chỉ khi có verified WS snapshot mới. |
+| **R2 (A)** — Modal tự mở lại sau khi mất phiên & đăng nhập lại | P1 | `battleModalOpen` là boolean trơn; khi Operator mất phiên, modal ẩn theo derived flag nhưng `battleModalOpen` vẫn `true` nên tự hiện lại khi re-login. | Thay bằng `battleModalOwner: { generation, attemptId } | null`, xoá về `null` khi `!ready`, `status !== "open"`, startup fail, `handleExitLive`, `handleLiveRecovery`, `switchPart("resident")`; gắn `key={\`battle-\${operatorGeneration}-\${liveAttemptId}\`}` và `sessionGeneration`. | `DemoWorkspace.tsx` | `demo-page-ui.test.tsx` (Probe R2-A): mở Battle -> WS 4401 / stale / 1006 / switch Resident -> đóng ngay; re-login / reconnect + verified snapshot không tự mở lại. |
+| **R2 (B)** — Response từ Operator generation cũ vẫn áp vào generation mới | P1 | `BattleModeModal` chỉ dựa vào `mountedRef` / `runEpochRef` / `AbortController`, chưa khoá chặt mỗi phiên modal vào đúng `ownerGeneration` và chưa kiểm `getDemoRoleSession("operator")?.generation` trước khi apply response/error/finalizer. | Khoá cố định `ownerGeneration` khi mount (`sessionValid = ownerGeneration !== undefined && operatorGeneration === ownerGeneration`); khi `!sessionValid` tự abort cả catalog & run, tăng epoch và gọi `onClose()`; kiểm tra `getDemoRoleSession("operator")?.generation === requestGeneration` trước mọi state mutation và chỉ xử lý 401/403 đúng generation hiện hành (không đụng generation mới hay phiên Resident). | `BattleModeModal.tsx` | `battle-mode-modal.test.tsx` (Probe R2-B): giữ POST generation A pending -> thay bằng generation B -> `onClose` được gọi, resolve response A bị bỏ qua hoàn toàn, session B & Resident nguyên vẹn. |
+| **R3.1** — Đếm số xe "Đang sạc" trung thực | P2 | Đếm `vehicles.filter(v => v.connectorId !== null).length` dưới nhãn `"Sạc"`, tính gộp cả xe đang cắm nhưng `powerKw === 0` (tạm dừng/xong). | Tách rõ `Đang sạc` (`connectorId !== null && powerKw > 0`), `Đang cắm` (`connectorId !== null`) và `Đang chờ` (`queueBookingIds.length`) cho cả hai bên. | `BattleModeModal.tsx` | `battle-mode-modal.test.tsx`: frame có 1 xe `powerKw=11`, 1 xe cắm `powerKw=0`, 1 xe chờ -> hiển thị đúng `Đang sạc: 1 · Đang cắm: 2 · Đang chờ: 1`. |
+| **R3.2** — Highlight KPI đối xứng & xử lý tie/trade-off/baseline 0 | P2 | `MT2` chỉ highlight phải khi `R.waitMean < L.waitMean`, `MT4` ưu tiên highlight phải khi `0/0` dù cả 2 bên đều `0/0`, cột phải hardcode `font-semibold`, `MT3` tính `%` khi `L.energyCostVnd === 0`. | Dùng `compareLowerBetterPair` Pareto đối xứng cho `MT2` (`mean`, `P90`) và `MT4` (`powerLimitViolations`, `appliedConstraintViolations`): bằng nhau hoặc trade-off trả `"neutral"`; đối xứng styling cả 2 cột (`data-highlight`); bỏ `%` khi `L.energyCostVnd <= 0`. | `BattleKpiModal.tsx` | `battle-mode-modal.test.tsx`: hoán đổi trái/phải đảo highlight đối xứng; `0/0 vs 0/0` và trade-off `MT2` trả `"neutral"`; `L.energyCostVnd === 0` không xuất `%`/`NaN`/`Infinity`. |
+| **R3.3** — Tốc độ playback chính xác theo thời gian thực | P2 | `Math.max(50, Math.round(1000 / speed))` cộng `+1` phút mỗi tick khiến `60x` bị trần ở ~20 phút/giây. | Dùng bộ tích luỹ theo `Date.now()` thực (`tickMs = 50ms`, `fracMinutes += (elapsedMs / 1000) * speed`, tăng `Math.floor(fracMinutes)` phút), ghi rõ đơn vị `Tốc độ (phút/giây)` (`1x (1p/s)` .. `60x (60p/s)`), dừng gọn tại `maxMinute` trên 1 timeline chung. | `BattleModeModal.tsx` | `battle-mode-modal.test.tsx`: chọn `60x`, giả lập `1000ms` tiến đúng từ phút `0` lên `60` ở cả 2 bên; `1500ms` kế tiếp dừng gọn tại `120` và tự pause. |
+| **R3.4** — Hiển thị chi phí điện tích lũy theo frame hiện hành | P2 | Chỉ hiện chi phí cuối lượt ở thanh đáy, chưa hiển thị `cumulativeCostVnd` từng frame trên hai thẻ policy. | Hiển thị `Chi phí tích lũy: <fmt(frame.cumulativeCostVnd)>` trực tiếp từ backend trace trên cả hai thẻ trái/phải và tách nhãn `Chi phí cuối lượt (MT3)` ở chân trang. | `BattleModeModal.tsx` | `battle-mode-modal.test.tsx`: phút `0` hiện `0 ₫`; tua tới phút `45` cập nhật đúng `67.500 ₫` (trái) và `54.000 ₫` (phải). |
+
+### 15.2. Tệp thay đổi trong G4 v2 (tính trên nền G4 v1)
+- **Production frontend (3 tệp):** `frontend/src/components/demo/DemoWorkspace.tsx`, `frontend/src/components/demo/BattleModeModal.tsx`, `frontend/src/components/demo/BattleKpiModal.tsx` (`battleClient.ts` giữ nguyên vì cơ chế generation-scoped client + `ApiError` sẵn có đã đủ).
+- **Test frontend (2 tệp):** `frontend/src/test/battle-mode-modal.test.tsx`, `frontend/src/test/demo-page-ui.test.tsx`.
+- **Tài liệu (3 tệp):** `docs/handoff/PRODUCT_FINALIZATION_G4_REPORT.md`, `docs/handoff/PRODUCT_FINALIZATION_G3_REPORT.md`, `docs/handoff/HANDOFF.md`.
+- **Xác nhận phạm vi cấm:** `0` thay đổi mới ngoài 8 tệp trên; toàn bộ backend (`src/services/battle_service.py`, `src/api/demo.py`, `src/services/demo_trace_service.py`), simulator, optimizer, safety guard, AI-1/AI-4, config, OpenAPI/TS schema, migrations, dependencies, CI/CD và benchmark evidence không thay đổi so với G4 v1 đã được Tech Lead nghiệm thu backend PASS.
+
+### 15.3. Kết quả kiểm chứng G4 v2
+
+| Hạng mục | Lệnh | Kết quả thực tế | Ai chạy? |
+|---|---|---|---|
+| Focused frontend G4 v2 | `cd frontend && npx vitest run src/test/battle-mode-modal.test.tsx src/test/demo-page-ui.test.tsx` | **PASS** — `2 files, 7 passed` (`4.55s`) | Gemini (G4 v2) |
+| Frontend lint & typecheck | `cd frontend && npm run lint && npm run typecheck` | **PASS** (`0` errors, `0` warnings) | Gemini (G4 v2) |
+| Full frontend regression | `cd frontend && npm run test` | **PASS** — **`27 files, 116 passed`** (`7.72s`) | Gemini (G4 v2) |
+| Frontend default Turbopack build | `cd frontend && npm run build` | **PASS** — Next.js 16.4.6 Turbopack, compiled `1544ms`, TS `3.7s`, `18/18` routes | Gemini (G4 v2) |
+| Documentation & Git hygiene | `.local/phase01-backend/bin/python scripts/check_docs.py && git diff --check` | **PASS** (chạy sau cập nhật tài liệu G4 v2) | Gemini (G4 v2) |
+| Backend full (`1123 passed`), focused (`60 passed`), Simulator (`180 passed`), Ruff, OpenAPI, Real-backend Battle smoke | `NOT_RERUN — backend unchanged` | Baseline G4 v1 PASS (Tech Lead nghiệm thu độc lập trên mirror `778457f`) | Tech Lead (G4 v1 baseline) |
+| PostgreSQL CI, Docker, Live LLM, Browser/Playwright E2E | — | `NOT_RUN` | — |
+
+### 15.4. Giới hạn còn lại
+- Khi đóng popup trong lúc `POST /api/v1/demo/battle` đang chạy, `AbortController` chỉ dừng chờ phía client; theo đúng thiết kế G4 v1/v2, backend vẫn hoàn tất tính toán và tự nhả `_run_slot` an toàn mà không ghi vào Primary Live Runtime.
+- UI chưa kiểm thử E2E trên trình duyệt thật với WebGL canvas (`NOT_RUN`); toàn bộ hành vi được kiểm chứng bằng Vitest + Testing Library + Turbopack production build.
+- Dừng tại **G4 v2** (`HANDOFF_READY`); không mở rộng sang G5, không dọn dẹp legacy Replay, không tự commit/push/merge.
+

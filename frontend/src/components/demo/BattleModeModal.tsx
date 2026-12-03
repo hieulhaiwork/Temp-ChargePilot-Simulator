@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { BattleKpiModal } from "@/components/demo/BattleKpiModal";
 import { DemoSceneViewport } from "@/components/demo/DemoSceneViewport";
+import { ApiError } from "@/lib/api/errors";
 import {
   chooseDefaultBattlePolicies,
   executeBattleRun,
@@ -12,19 +13,41 @@ import {
   type BattleScenarioItem,
   type ValidatedBattleResult,
 } from "@/lib/demo/battleClient";
-import { useDemoRoleSession } from "@/lib/demo/demoSessionStore";
+import type { DemoWorldSnapshot } from "@/lib/demo/contract";
+import {
+  clearDemoRoleIfCurrent,
+  getDemoRoleSession,
+  useDemoRoleSession,
+} from "@/lib/demo/demoSessionStore";
 import { formatStationClock, formatTariffBand } from "@/lib/demo/replayAdapter";
 
 export interface BattleModeModalProps {
   stationProfileId: string;
+  sessionGeneration?: number;
   onClose: () => void;
 }
 
 const SPEED_OPTIONS = [1, 4, 15, 60] as const;
+const PLAYBACK_TICK_MS = 50;
 
-export function BattleModeModal({ stationProfileId, onClose }: BattleModeModalProps) {
+const fmtVnd = (amount: number) => `${Math.round(amount).toLocaleString("vi-VN")} ₫`;
+const fmtFrameCost = (amount: number | null | undefined) => (amount != null ? fmtVnd(amount) : "—");
+
+function countActiveCharging(frame: DemoWorldSnapshot): number {
+  return frame.vehicles.filter((v) => v.connectorId !== null && v.powerKw > 0).length;
+}
+
+function countConnected(frame: DemoWorldSnapshot): number {
+  return frame.vehicles.filter((v) => v.connectorId !== null).length;
+}
+
+export function BattleModeModal({ stationProfileId, sessionGeneration, onClose }: BattleModeModalProps) {
   const operatorSession = useDemoRoleSession("operator");
   const operatorGeneration = operatorSession?.generation;
+  const [ownerGeneration] = useState<number | undefined>(
+    () => sessionGeneration ?? getDemoRoleSession("operator")?.generation,
+  );
+  const sessionValid = ownerGeneration !== undefined && operatorGeneration === ownerGeneration;
 
   const [scenarios, setScenarios] = useState<readonly BattleScenarioItem[]>([]);
   const [policies, setPolicies] = useState<readonly BattlePolicyItem[]>([]);
@@ -44,29 +67,61 @@ export function BattleModeModal({ stationProfileId, onClose }: BattleModeModalPr
   const [speed, setSpeed] = useState<(typeof SPEED_OPTIONS)[number]>(15);
   const [showKpiModal, setShowKpiModal] = useState(false);
 
+  const catalogAbortRef = useRef<AbortController | null>(null);
+  const catalogEpochRef = useRef(0);
   const runAbortRef = useRef<AbortController | null>(null);
   const runningRef = useRef(false);
   const mountedRef = useRef(true);
   const runEpochRef = useRef(0);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      catalogEpochRef.current += 1;
+      catalogAbortRef.current?.abort();
       runEpochRef.current += 1;
       runAbortRef.current?.abort();
       runningRef.current = false;
     };
   }, []);
 
+  // End Battle lifecycle immediately when Operator session is cleared or superseded by a newer generation.
+  useEffect(() => {
+    if (sessionValid) return;
+    catalogEpochRef.current += 1;
+    catalogAbortRef.current?.abort();
+    runEpochRef.current += 1;
+    runAbortRef.current?.abort();
+    runningRef.current = false;
+    onCloseRef.current();
+  }, [sessionValid]);
+
   // Load Battle scenarios and registry policies on open (catalog metadata ONLY — never executes Battle).
   useEffect(() => {
-    if (operatorGeneration === undefined) return;
+    if (!sessionValid || ownerGeneration === undefined) return;
+    const requestGeneration = ownerGeneration;
+    const epoch = ++catalogEpochRef.current;
+    catalogAbortRef.current?.abort();
     const controller = new AbortController();
+    catalogAbortRef.current = controller;
     let active = true;
+
+    const isCatalogOwned = () =>
+      active &&
+      mountedRef.current &&
+      !controller.signal.aborted &&
+      catalogEpochRef.current === epoch &&
+      getDemoRoleSession("operator")?.generation === requestGeneration;
+
     void fetchBattleCatalog(controller.signal)
       .then((data) => {
-        if (!active || controller.signal.aborted) return;
+        if (!isCatalogOwned()) return;
         setScenarios(data.scenarios);
         setPolicies(data.policies);
         setCatalogError(null);
@@ -82,39 +137,53 @@ export function BattleModeModal({ stationProfileId, onClose }: BattleModeModalPr
         );
       })
       .catch((err: unknown) => {
-        if (!active || controller.signal.aborted) return;
+        if (!isCatalogOwned()) return;
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          clearDemoRoleIfCurrent("operator", requestGeneration);
+          onCloseRef.current();
+          return;
+        }
         setCatalogError(err instanceof Error ? err.message : "Không tải được danh mục kịch bản và policy Battle.");
       })
       .finally(() => {
-        if (active && !controller.signal.aborted) setCatalogLoading(false);
+        if (isCatalogOwned()) setCatalogLoading(false);
       });
     return () => {
       active = false;
+      catalogEpochRef.current += 1;
       controller.abort();
     };
-  }, [operatorGeneration]);
+  }, [sessionValid, ownerGeneration]);
 
-  // Synchronized Battle timeline playback (affects ONLY Battle frames, never Primary Live Runtime).
+  // Synchronized Battle timeline playback using elapsed real time (1x = 1 simulation minute / real second).
   const maxMinute = result ? result.bundle.horizonMinutes : 0;
   useEffect(() => {
-    if (!playing || !result) return;
-    const tickMs = Math.max(50, Math.round(1000 / speed));
+    if (!playing || !result || !sessionValid) return;
+    let lastNow = Date.now();
+    let fracMinutes = 0;
     const timer = setInterval(() => {
+      const now = Date.now();
+      const elapsedMs = Math.max(0, now - lastNow);
+      lastNow = now;
+      fracMinutes += (elapsedMs / 1000) * speed;
+      const wholeMinutes = Math.floor(fracMinutes);
+      if (wholeMinutes <= 0) return;
+      fracMinutes -= wholeMinutes;
       setMinuteIndex((prev) => {
-        if (prev >= maxMinute) {
+        const next = Math.min(maxMinute, prev + wholeMinutes);
+        if (next >= maxMinute) {
           setPlaying(false);
-          return maxMinute;
         }
-        return prev + 1;
+        return next;
       });
-    }, tickMs);
+    }, PLAYBACK_TICK_MS);
     return () => clearInterval(timer);
-  }, [playing, result, speed, maxMinute]);
+  }, [playing, result, sessionValid, speed, maxMinute]);
 
   const selectedScenario = scenarios.find((s) => s.scenario_id === scenarioId) ?? null;
   const samePolicies = Boolean(leftPolicyId && rightPolicyId && leftPolicyId === rightPolicyId);
   const canRun =
-    Boolean(operatorSession) &&
+    sessionValid &&
     !catalogLoading &&
     !catalogError &&
     !running &&
@@ -124,12 +193,23 @@ export function BattleModeModal({ stationProfileId, onClose }: BattleModeModalPr
     !samePolicies;
 
   const handleStartBattle = async () => {
-    if (!canRun || runningRef.current) return;
+    if (!canRun || runningRef.current || ownerGeneration === undefined) return;
+    const requestGeneration = ownerGeneration;
+    if (getDemoRoleSession("operator")?.generation !== requestGeneration) {
+      onCloseRef.current();
+      return;
+    }
     runningRef.current = true;
     const epoch = ++runEpochRef.current;
     runAbortRef.current?.abort();
     const controller = new AbortController();
     runAbortRef.current = controller;
+
+    const isRunOwned = () =>
+      mountedRef.current &&
+      !controller.signal.aborted &&
+      runEpochRef.current === epoch &&
+      getDemoRoleSession("operator")?.generation === requestGeneration;
 
     setRunning(true);
     setRunError(null);
@@ -147,27 +227,38 @@ export function BattleModeModal({ stationProfileId, onClose }: BattleModeModalPr
         },
         controller.signal,
       );
-      if (!mountedRef.current || controller.signal.aborted || runEpochRef.current !== epoch) return;
+      if (!isRunOwned()) return;
       setResult(validated);
       setMinuteIndex(0);
       setPlaying(false);
     } catch (err: unknown) {
-      if (!mountedRef.current || controller.signal.aborted || runEpochRef.current !== epoch) return;
+      if (!isRunOwned()) return;
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        clearDemoRoleIfCurrent("operator", requestGeneration);
+        onCloseRef.current();
+        return;
+      }
       setRunError(err instanceof Error ? err.message : "Thực thi Battle thất bại.");
     } finally {
       if (runEpochRef.current === epoch) {
         runningRef.current = false;
-        if (mountedRef.current) setRunning(false);
+        if (mountedRef.current && getDemoRoleSession("operator")?.generation === requestGeneration) {
+          setRunning(false);
+        }
       }
     }
   };
 
   const handleClose = () => {
+    catalogEpochRef.current += 1;
+    catalogAbortRef.current?.abort();
     runEpochRef.current += 1;
     runAbortRef.current?.abort();
     runningRef.current = false;
     setPlaying(false);
     setShowKpiModal(false);
+    setResult(null);
+    setMinuteIndex(0);
     onClose();
   };
 
@@ -232,10 +323,10 @@ export function BattleModeModal({ stationProfileId, onClose }: BattleModeModalPr
         </div>
 
         {/* Body */}
-        {!operatorSession ? (
+        {!sessionValid ? (
           <div className="flex flex-1 items-center justify-center p-6">
             <div role="alert" className="max-w-md rounded-xl border border-rose-400/40 bg-rose-950/70 p-4 text-sm text-rose-100">
-              Phiên Ban quản lý (Operator) không còn hiệu lực. Hãy đóng popup và đăng nhập lại Operator để chạy Battle Mode.
+              Phiên Ban quản lý (Operator) không còn hiệu lực hoặc đã được thay thế. Hãy đóng popup và mở lại Battle Mode từ phiên Live đã xác minh.
             </div>
           </div>
         ) : !result ? (
@@ -371,10 +462,14 @@ export function BattleModeModal({ stationProfileId, onClose }: BattleModeModalPr
                   <span className="ml-2 text-[11px] text-slate-300">{result.bundle.left.provenance.policyDescription}</span>
                 </div>
                 {leftFrame && (
-                  <div className="font-mono text-[11px] text-slate-100">
-                    {leftFrame.gridInputKw.toFixed(1)}/{leftFrame.gridInputLimitKw} kW · Sạc:{" "}
-                    {leftFrame.vehicles.filter((v) => v.connectorId !== null).length} · Chờ:{" "}
-                    {leftFrame.queueBookingIds.length}
+                  <div data-testid="battle-left-metrics" className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-slate-100">
+                    <span>
+                      {leftFrame.gridInputKw.toFixed(1)}/{leftFrame.gridInputLimitKw} kW
+                    </span>
+                    <span>· Đang sạc: {countActiveCharging(leftFrame)}</span>
+                    <span>· Đang cắm: {countConnected(leftFrame)}</span>
+                    <span>· Đang chờ: {leftFrame.queueBookingIds.length}</span>
+                    <span>· Chi phí tích lũy: {fmtFrameCost(leftFrame.cumulativeCostVnd)}</span>
                   </div>
                 )}
               </div>
@@ -387,10 +482,14 @@ export function BattleModeModal({ stationProfileId, onClose }: BattleModeModalPr
                   <span className="ml-2 text-[11px] text-slate-300">{result.bundle.right.provenance.policyDescription}</span>
                 </div>
                 {rightFrame && (
-                  <div className="font-mono text-[11px] text-slate-100">
-                    {rightFrame.gridInputKw.toFixed(1)}/{rightFrame.gridInputLimitKw} kW · Sạc:{" "}
-                    {rightFrame.vehicles.filter((v) => v.connectorId !== null).length} · Chờ:{" "}
-                    {rightFrame.queueBookingIds.length}
+                  <div data-testid="battle-right-metrics" className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-slate-100">
+                    <span>
+                      {rightFrame.gridInputKw.toFixed(1)}/{rightFrame.gridInputLimitKw} kW
+                    </span>
+                    <span>· Đang sạc: {countActiveCharging(rightFrame)}</span>
+                    <span>· Đang cắm: {countConnected(rightFrame)}</span>
+                    <span>· Đang chờ: {rightFrame.queueBookingIds.length}</span>
+                    <span>· Chi phí tích lũy: {fmtFrameCost(rightFrame.cumulativeCostVnd)}</span>
                   </div>
                 )}
               </div>
@@ -433,8 +532,8 @@ export function BattleModeModal({ stationProfileId, onClose }: BattleModeModalPr
                   >
                     ⏮ Đầu
                   </button>
-                  <label className="flex items-center gap-1 text-[11px] text-slate-300">
-                    Tốc độ:
+                  <label className="flex items-center gap-1 text-[11px] text-slate-300" title="1x = 1 phút mô phỏng mỗi giây thực">
+                    Tốc độ (phút/giây):
                     <select
                       aria-label="Tốc độ phát Battle"
                       value={speed}
@@ -443,7 +542,7 @@ export function BattleModeModal({ stationProfileId, onClose }: BattleModeModalPr
                     >
                       {SPEED_OPTIONS.map((opt) => (
                         <option key={opt} value={opt}>
-                          {opt}x
+                          {opt}x ({opt}p/s)
                         </option>
                       ))}
                     </select>
@@ -488,10 +587,10 @@ export function BattleModeModal({ stationProfileId, onClose }: BattleModeModalPr
                   cố {result.bundle.left.provenance.incidents.applied}/{result.bundle.left.provenance.incidents.planned}
                 </span>
                 <span className="font-mono">
-                  MT1: {(result.bundle.left.finalKpis.onTimeRate * 100).toFixed(1)}% vs{" "}
-                  {(result.bundle.right.finalKpis.onTimeRate * 100).toFixed(1)}% · MT3:{" "}
-                  {Math.round(result.bundle.left.finalKpis.energyCostVnd).toLocaleString("vi-VN")} ₫ vs{" "}
-                  {Math.round(result.bundle.right.finalKpis.energyCostVnd).toLocaleString("vi-VN")} ₫ · Vi phạm:{" "}
+                  Cuối lượt — MT1: {(result.bundle.left.finalKpis.onTimeRate * 100).toFixed(1)}% vs{" "}
+                  {(result.bundle.right.finalKpis.onTimeRate * 100).toFixed(1)}% · Chi phí cuối lượt (MT3):{" "}
+                  {fmtVnd(result.bundle.left.finalKpis.energyCostVnd)} vs{" "}
+                  {fmtVnd(result.bundle.right.finalKpis.energyCostVnd)} · Vi phạm:{" "}
                   {result.bundle.left.finalKpis.powerLimitViolations} vs{" "}
                   {result.bundle.right.finalKpis.powerLimitViolations}
                 </span>
@@ -501,7 +600,9 @@ export function BattleModeModal({ stationProfileId, onClose }: BattleModeModalPr
         )}
       </div>
 
-      {showKpiModal && result && <BattleKpiModal bundle={result.bundle} onClose={() => setShowKpiModal(false)} />}
+      {showKpiModal && result && sessionValid && (
+        <BattleKpiModal bundle={result.bundle} onClose={() => setShowKpiModal(false)} />
+      )}
     </div>
   );
 }
