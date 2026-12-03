@@ -2,6 +2,8 @@
 index duy nhất Q6 (một booking hiệu lực / cư dân). Lỗi khoá ngoại hay lỗi dữ liệu khác KHÔNG được báo nhầm
 thành "lịch hiệu lực khác"."""
 
+import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 
 import pytest
@@ -30,8 +32,9 @@ def _make_resident(user_id: str) -> None:
 def test_missing_resident_is_not_reported_as_active_booking_conflict(clean_db):
     # Cư dân chưa tồn tại → vi phạm khoá ngoại, KHÔNG phải vi phạm "một booking hiệu lực".
     orphan = make_booking("bk-orphan")
-    with pytest.raises(IntegrityError):
+    with pytest.raises(IntegrityError) as exc:
         repository.save_booking(orphan)
+    assert not repository.is_unique_violation(exc.value)
 
 
 def test_second_active_booking_for_same_resident_is_booking_conflict(clean_db):
@@ -44,28 +47,33 @@ def test_second_active_booking_for_same_resident_is_booking_conflict(clean_db):
     assert exc.value.code == ErrorCode.BOOKING_CONFLICT
 
 
-def _fake_integrity(orig):
-    return IntegrityError("INSERT ...", {}, orig)
+def _sqlite_integrity_error(conn: sqlite3.Connection, sql: str, params: tuple = ()) -> IntegrityError:
+    with pytest.raises(sqlite3.IntegrityError) as exc:
+        conn.execute(sql, params)
+    return IntegrityError(sql, params, exc.value)
 
 
-class _PgError(Exception):
-    def __init__(self, sqlstate: str, message: str = "") -> None:
-        super().__init__(message)
-        self.sqlstate = sqlstate
+def test_is_unique_violation_uses_real_sqlite_constraint_error_codes():
+    with closing(sqlite3.connect(":memory:")) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("CREATE TABLE parents (id INTEGER PRIMARY KEY)")
+        conn.execute(
+            "CREATE TABLE items ("
+            "id INTEGER PRIMARY KEY, "
+            "code TEXT UNIQUE, "
+            "unique_parent_id INTEGER REFERENCES parents(id))"
+        )
+        conn.execute("INSERT INTO parents (id) VALUES (1)")
+        conn.execute("INSERT INTO items (id, code, unique_parent_id) VALUES (1, 'alpha', 1)")
 
+        unique_err = _sqlite_integrity_error(
+            conn, "INSERT INTO items (id, code, unique_parent_id) VALUES (2, 'alpha', 1)"
+        )
+        pk_err = _sqlite_integrity_error(conn, "INSERT INTO items (id, code, unique_parent_id) VALUES (1, 'beta', 1)")
+        fk_err = _sqlite_integrity_error(
+            conn, "INSERT INTO items (id, code, unique_parent_id) VALUES (3, 'gamma', 999)"
+        )
 
-def test_unique_violation_detected_by_sqlstate_not_message_text():
-    assert repository.is_unique_violation(_fake_integrity(_PgError("23505", "anything at all")))
-
-
-def test_foreign_key_violation_is_not_unique_even_if_message_mentions_unique():
-    assert not repository.is_unique_violation(_fake_integrity(_PgError("23503", "violates unique-looking constraint")))
-
-
-def test_sqlite_unique_violation_is_detected_when_no_sqlstate():
-    import sqlite3
-
-    assert repository.is_unique_violation(
-        _fake_integrity(sqlite3.IntegrityError("UNIQUE constraint failed: bookings.x"))
-    )
-    assert not repository.is_unique_violation(_fake_integrity(sqlite3.IntegrityError("FOREIGN KEY constraint failed")))
+    assert repository.is_unique_violation(unique_err)
+    assert repository.is_unique_violation(pk_err)
+    assert not repository.is_unique_violation(fk_err)

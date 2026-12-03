@@ -128,14 +128,27 @@ cp .env.example .env
 bash scripts/setup_hooks.sh                                       # Linux / macOS / Git Bash
 # powershell -ExecutionPolicy Bypass -File scripts\setup_hooks.ps1  # Windows PowerShell
 
-# 5. Chạy backend
-make migrate && make run           # = alembic upgrade head + uvicorn → http://localhost:8000/docs
+# 5. Chạy backend cho Interactive Showcase cục bộ (1 worker, bind loopback 127.0.0.1, SQLite run DB riêng)
+mkdir -p data/interactive-runs
+run_dir="$(mktemp -d data/interactive-runs/run-XXXXXXXX)"
+export INTERACTIVE_RUN_ID="${run_dir##*/}"
+export DATABASE_URL="sqlite:///$run_dir/station.db"
+export APP_ENV=development CHARGEPILOT_DEMO_ENABLED=1 APP_HOST=127.0.0.1
+export CORS_ORIGINS=http://localhost:3000
+export STATION_PROFILE=hybrid_9port INTERACTIVE_SCENARIO=typical_day LIVE_STRATEGY=M3a
+export SIM_TIME_SCALE=60 CONTROL_LOOP_ENABLED=true AGENT_DEMO_SERVICES=false
+export NEGOTIATION_PROFILE=default LLM_PROVIDER=mock LANGCHAIN_TRACING_V2=false
+make migrate
+python -m uvicorn src.main:app --host 127.0.0.1 --port 8000 --workers 1
 
-# 6. Chạy web
-cd frontend && npm ci && npm run dev   # → http://localhost:3000
+# 6. Chạy web ở terminal thứ hai (mở http://localhost:3000)
+cd frontend && npm ci
+NEXT_PUBLIC_API_URL=http://127.0.0.1:8000 NEXT_PUBLIC_WS_URL=ws://127.0.0.1:8000 npm run dev
 ```
 
-Tài khoản demo được seed từ `SEED_USERS_JSON` trong `.env` (xem `.env.example`). Docker: `docker compose up`.
+Trong luồng Interactive Showcase cục bộ chính, mở `http://localhost:3000` và chọn nhân vật **Resident** hoặc **Operator** từ danh mục [`config/demo_personas.yaml`](config/demo_personas.yaml) — không cần nhập email/mật khẩu hay seed `SEED_USERS_JSON`. Backend vẫn cấp JWT theo nhân vật đã chọn, giữ nguyên kiểm tra vai trò / quyền sở hữu và chạy trên SQLite run database riêng; `/api/v1/auth/login` vẫn tồn tại cho đường đăng nhập bằng tài khoản khi cần. API persona yêu cầu `APP_ENV != production`, `CHARGEPILOT_DEMO_ENABLED=1`, `APP_HOST` là loopback (`127.0.0.1`), request đi trực tiếp qua loopback và `Origin` thuộc `CORS_ORIGINS`.
+
+> **Trạng thái triển khai công khai:** Public Showcase deployment chưa được nghiệm thu. Đây là quyết định triển khai đang chờ xử lý, không phải lý do để mở lại Normal Operation và không mở persona API cho truy cập công khai không xác thực. Chi tiết chạy kịch bản `typical_day` xem [`config/README.md`](config/README.md).
 
 Kiểm tra: `make test` (product regression `tests/`) · `make eval-test` (research/tool verification `eval/tests/` khi cần) ·
 `make check` (ruff + format + pytest + docs) · `make check-all` (+ OpenAPI, eval Agent offline) ·
@@ -147,7 +160,7 @@ Chi tiết hướng dẫn đầy đủ tại [`config/README.md`](config/README.
 
 - **Trạm sản phẩm mặc định (`hybrid_9port`):** khai báo tại [`config/stations/hybrid_9port.yaml`](config/stations/hybrid_9port.yaml) (3 cổng AC 11 kW + 6 cổng DC 60 kW, lưới 260 kW, `station_id: CP-S9-DEMO`). Chọn qua biến môi trường `STATION_PROFILE` (mặc định `hybrid_9port`).
 - **Fixture 4 cổng lịch sử (`hybrid_4port`):** chỉ tồn tại trong `tests/fixtures/stations/hybrid_4port.yaml` và `tests/fixtures/scenarios/` cho hồi quy lịch sử và bằng chứng cũ, **không** nằm trong product catalog.
-- **Metadata Replay chuyển tiếp:** [`config/demo/s9.yaml`](config/demo/s9.yaml) chỉ giữ thông tin hero/trình chiếu cho Replay, không phải station profile vật lý độc lập.
+- **Danh mục nhân vật Showcase cục bộ:** [`config/demo_personas.yaml`](config/demo_personas.yaml) khai báo các persona Resident và Operator cho luồng trải nghiệm cục bộ qua `/api/v1/demo/personas` và `/api/v1/demo/session` (yêu cầu `APP_ENV != production`, `CHARGEPILOT_DEMO_ENABLED=1`, `APP_HOST=127.0.0.1`, request loopback trực tiếp và `Origin` hợp lệ).
 - **Thêm trạm mới bằng YAML:** tạo file `config/stations/<profile_id>.yaml` (không cần sửa code Python), kiểm tra bằng `STATION_PROFILE=<profile_id>`.
 - **Đồng hồ mô phỏng & Interaction Freeze (Live Demo, G2):** Primary Runtime dùng đồng hồ monotonic theo `SIM_TIME_SCALE` (`src/services/simulation_clock.py`). Khi bật demo local (`APP_ENV!=production` và `CHARGEPILOT_DEMO_ENABLED=1`), giao diện Live Demo tự động tạm dừng thời gian mô phỏng qua `/api/v1/demo/clock/holds` (lease TTL 120s thật, gia hạn 30s/lần) trong suốt lúc cư dân đặt lịch/chat hoặc Operator dùng Copilot; thời gian thực vẫn dùng cho JWT, LLM/API timeout, rate limit, quote TTL và lease TTL. Khi đóng giao diện hoặc hết lease, đồng hồ tiếp tục từ mốc đã đóng băng (không bù thời gian pause). Kiểm chứng nhanh: `pytest tests/test_services/test_simulation_clock.py tests/test_api/test_demo_clock.py`.
 - **Thêm kịch bản mới:** đặt theo `<station_profile>` và `<purpose>` tại `config/scenarios/<profile_id>/battle/<scenario_id>.yaml` hoặc `config/scenarios/<profile_id>/interactive/<scenario_id>.yaml`. Kịch bản `interactive` đã được catalog và kiểm tra hợp lệ ở G1 nhưng **chưa đưa vào live runtime cho đến G3**.

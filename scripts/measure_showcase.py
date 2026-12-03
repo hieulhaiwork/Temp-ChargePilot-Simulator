@@ -24,7 +24,7 @@ from uuid import uuid4
 import uvloop
 
 ROOT = Path(__file__).resolve().parents[1]
-MIRROR = "599050e9c6bd3b818719bf5d2442dd6554b151ac"
+LOCAL_ORIGIN = "http://localhost:3000"
 
 
 def summarize(samples):
@@ -36,7 +36,7 @@ def summarize(samples):
     }
 
 
-async def measure():
+async def measure(auth_mode: str = "persona"):
     from alembic import command
     from alembic.config import Config
     from httpx import ASGITransport, AsyncClient
@@ -89,7 +89,7 @@ async def measure():
     resident_user_id = ""
     mock_tool_counts = []
     for repetition in range(3):
-        run_id = f"g6-baseline-{repetition}"
+        run_id = f"g6-measure-{repetition}"
         database = Path("data/interactive-runs") / run_id / "station.db"
         settings = get_settings()
         settings.interactive_run_id = run_id
@@ -112,15 +112,39 @@ async def measure():
                 continue
             headers = {}
             for role in ("resident", "operator"):
-                response = (
-                    await call(
-                        client,
-                        "credential_login",
-                        "POST",
-                        "/api/v1/auth/login",
-                        json={"email": f"{role}@baseline.invalid", "password": "benchmark-fixture"},
-                    )
-                ).json()
+                if auth_mode == "credential":
+                    response = (
+                        await call(
+                            client,
+                            "credential_login",
+                            "POST",
+                            "/api/v1/auth/login",
+                            json={"email": f"{role}@baseline.invalid", "password": "benchmark-fixture"},
+                        )
+                    ).json()
+                else:
+                    origin_headers = {"Origin": LOCAL_ORIGIN}
+                    personas = (
+                        await call(
+                            client,
+                            "persona_list",
+                            "GET",
+                            "/api/v1/demo/personas",
+                            headers=origin_headers,
+                            params={"role": role},
+                        )
+                    ).json()
+                    assert personas, f"No local demo persona configured for role={role}"
+                    response = (
+                        await call(
+                            client,
+                            "persona_session",
+                            "POST",
+                            "/api/v1/demo/session",
+                            headers=origin_headers,
+                            json={"role": role, "persona_id": personas[0]["persona_id"]},
+                        )
+                    ).json()
                 if role == "resident":
                     resident_user_id = response["user_id"]
                 headers[role] = {"Authorization": f"Bearer {response['access_token']}"}
@@ -301,17 +325,51 @@ async def measure():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True, help="New output JSON file (must not exist)")
-    parser.add_argument("--reference", default=MIRROR, help="Commit or review reference for the measured source")
+    parser.add_argument(
+        "--reference",
+        required=True,
+        help="Commit, mirror SHA, or candidate label for the measured source (never defaults to G5 baseline)",
+    )
+    parser.add_argument(
+        "--auth-mode",
+        choices=("persona", "credential"),
+        default="persona",
+        help="Session acquisition mode: 'persona' (local Showcase persona API) or 'credential' (G5 /auth/login parity)",
+    )
     args = parser.parse_args()
     out = args.out.resolve()
     if out.exists():
         parser.error("Output already exists")
-    command = [sys.executable, "-m", "scripts.measure_showcase", "--out", str(args.out)]
-    if args.reference != MIRROR:
-        command += ["--reference", args.reference]
+    command = [
+        sys.executable,
+        "-m",
+        "scripts.measure_showcase",
+        "--out",
+        str(args.out),
+        "--reference",
+        args.reference,
+        "--auth-mode",
+        args.auth_mode,
+    ]
+    seed_users_json = (
+        json.dumps(
+            [
+                {
+                    "email": f"{role}@baseline.invalid",
+                    "password": "benchmark-fixture",
+                    "role": role,
+                    "display_name": role,
+                }
+                for role in ("resident", "operator")
+            ]
+        )
+        if args.auth_mode == "credential"
+        else ""
+    )
     environment = {
         "APP_ENV": "test",
         "APP_HOST": "127.0.0.1",
+        "CORS_ORIGINS": LOCAL_ORIGIN,
         "CHARGEPILOT_DEMO_ENABLED": "1",
         "CONTROL_LOOP_ENABLED": "true",
         "AGENT_DEMO_SERVICES": "false",
@@ -329,17 +387,7 @@ def main():
         "LANGSMITH_TRACING": "false",
         "DECISION_TRACE_DIR": "",
         "JWT_SECRET": "",
-        "SEED_USERS_JSON": json.dumps(
-            [
-                {
-                    "email": f"{role}@baseline.invalid",
-                    "password": "benchmark-fixture",
-                    "role": role,
-                    "display_name": role,
-                }
-                for role in ("resident", "operator")
-            ]
-        ),
+        "SEED_USERS_JSON": seed_users_json,
     }
 
     def git(*parts):
@@ -347,6 +395,7 @@ def main():
 
     meta = {
         "reference": args.reference,
+        "auth_mode": args.auth_mode,
         "local_head": git("rev-parse", "HEAD").decode().strip(),
         "tracked_diff_sha256": hashlib.sha256(git("diff", "--binary", "HEAD", "--")).hexdigest(),
         "python": sys.version,
@@ -372,7 +421,7 @@ def main():
         os.chdir(scratch)
         try:
             asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
-            results = asyncio.run(measure())
+            results = asyncio.run(measure(auth_mode=args.auth_mode))
         finally:
             os.chdir(ROOT)
     with out.open("x", encoding="utf-8") as handle:

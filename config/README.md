@@ -8,7 +8,7 @@ Tài liệu này mô tả cấu trúc cấu hình sản phẩm từ **Product Fi
 |---|---|---|
 | **Station profile sản phẩm** | `config/stations/<profile_id>.yaml` | Catalog trạm sản phẩm chính thức. Mặc định: [`stations/hybrid_9port.yaml`](stations/hybrid_9port.yaml) (`station_id: CP-S9-DEMO`, 3 AC 11 kW + 6 DC 60 kW, lưới 260 kW). |
 | **Kịch bản theo trạm & mục đích** | `config/scenarios/<profile_id>/<purpose>/<scenario_id>.yaml` | `battle` dành cho đối chứng và benchmark. `interactive` cung cấp nhu cầu và các mốc sự cố cho Primary Runtime khi khởi động Live. |
-| **Replay chuyển tiếp** | [`demo/s9.yaml`](demo/s9.yaml) | Chỉ giữ metadata trình chiếu cho S9 Replay (`hero`, `scenario_descriptions`), **không** phải station profile vật lý độc lập. |
+| **Nhân vật Showcase cục bộ** | [`demo_personas.yaml`](demo_personas.yaml) | Danh mục nhân vật Resident và Operator dùng cho luồng chọn persona cục bộ (`/api/v1/demo/personas`, `/api/v1/demo/session`). |
 | **Fixture kiểm thử 4 cổng** | `tests/fixtures/stations/hybrid_4port.yaml` & `tests/fixtures/scenarios/` | Topology `mvp1` (2 AC + 2 DC, 106 kW) chỉ dùng cho kiểm thử hồi quy lịch sử và đối chiếu evidence cũ, **không** nằm trong product catalog. |
 | **Danh mục xe & biểu giá** | [`vehicles.yaml`](vehicles.yaml), [`tariff.yaml`](tariff.yaml) | Danh mục xe và biểu giá mô phỏng dùng chung. |
 
@@ -76,37 +76,22 @@ Cùng cấu hình, seed và ngày bắt đầu tạo cùng danh sách yêu cầu
 
 Sự cố dùng phút tương đối từ lúc bắt đầu. Cùng phút, trạm nhận yêu cầu theo thứ tự ID sinh bởi bộ tạo tải, rồi xử lý sự cố theo thứ tự trong YAML. Vật lý dừng ở biên cho tới khi xử lý xong. Freeze Live dừng cả tiến độ kịch bản và vật lý. Hết thời lượng, trạm tiếp tục phục vụ lịch đang có và nhận lịch mới. Không tự lặp hay đổi kịch bản giữa lượt.
 
-### Khởi động một lượt `typical_day`
+### Khởi động một lượt `typical_day` (Showcase cục bộ)
 
 Chạy tại thư mục gốc với Python backend đã kích hoạt. Mỗi lượt dùng một DB SQLite riêng dưới `data/interactive-runs/`. Lượt đã nhận DB được đánh dấu một lần. Muốn chạy lại, tạo run ID và DB mới. Lệnh khởi động dùng đúng một worker và không bật reload.
+
+API chọn nhân vật cục bộ (`/api/v1/demo/personas`, `/api/v1/demo/session`) chỉ mở khi đồng thời thoả: `APP_ENV != production`, `CHARGEPILOT_DEMO_ENABLED=1`, `APP_HOST` là loopback (`127.0.0.1` / `localhost` / `::1`, mặc định của `Settings` là `0.0.0.0` nên cần đặt tường minh), request đi trực tiếp qua loopback (không qua proxy header) và `Origin` thuộc `CORS_ORIGINS` trên loopback.
 
 ```bash
 mkdir -p data/interactive-runs
 run_dir="$(mktemp -d data/interactive-runs/run-XXXXXXXX)"
 export INTERACTIVE_RUN_ID="${run_dir##*/}"
 export DATABASE_URL="sqlite:///$run_dir/station.db"
-export APP_ENV=development CHARGEPILOT_DEMO_ENABLED=1
+export APP_ENV=development CHARGEPILOT_DEMO_ENABLED=1 APP_HOST=127.0.0.1
 export CORS_ORIGINS=http://localhost:3000
 export STATION_PROFILE=hybrid_9port INTERACTIVE_SCENARIO=typical_day LIVE_STRATEGY=M3a
 export SIM_TIME_SCALE=60 CONTROL_LOOP_ENABLED=true AGENT_DEMO_SERVICES=false
 export NEGOTIATION_PROFILE=default LLM_PROVIDER=mock LANGCHAIN_TRACING_V2=false
-
-read -rsp 'Mật khẩu Resident: ' RUN_RESIDENT_PASSWORD; printf '\n'
-read -rsp 'Mật khẩu Operator: ' RUN_OPERATOR_PASSWORD; printf '\n'
-export RUN_RESIDENT_PASSWORD RUN_OPERATOR_PASSWORD
-export SEED_USERS_JSON="$(python - <<'PY'
-import json
-import os
-
-print(json.dumps([
-    {"email": "resident@example.invalid", "role": "resident", "display_name": "Cư dân demo",
-     "vehicle_model": "VF3", "password": os.environ["RUN_RESIDENT_PASSWORD"]},
-    {"email": "operator@example.invalid", "role": "operator", "display_name": "Vận hành demo",
-     "password": os.environ["RUN_OPERATOR_PASSWORD"]},
-]))
-PY
-)"
-unset RUN_RESIDENT_PASSWORD RUN_OPERATOR_PASSWORD
 
 make migrate
 python -m uvicorn src.main:app --host 127.0.0.1 --port 8000 --workers 1
@@ -119,7 +104,9 @@ cd frontend
 NEXT_PUBLIC_API_URL=http://127.0.0.1:8000 NEXT_PUBLIC_WS_URL=ws://127.0.0.1:8000 npm run dev
 ```
 
-Mở `http://localhost:3000/demo`, chọn **Kết nối Live**, rồi dùng tài khoản Operator vừa tạo. Sau khi snapshot WebSocket được xác minh, giao diện hiện kịch bản, thời điểm bắt đầu và số phút đã chạy. Chuyển sang Cư dân và dùng tài khoản Resident trong trợ lý Live để đặt lịch trên cùng trạm.
+Mở `http://localhost:3000`, chọn nhân vật **Resident** hoặc **Operator** từ danh mục [`demo_personas.yaml`](demo_personas.yaml) (không cần nhập email/mật khẩu hay seed `SEED_USERS_JSON` cho luồng Showcase cục bộ chính). Phiên chọn nhân vật vẫn cấp JWT và backend vẫn thực thi đầy đủ kiểm tra vai trò và quyền sở hữu trên SQLite run database; endpoint `/api/v1/auth/login` vẫn tồn tại khi cần dùng tài khoản đăng nhập.
+
+> **Lưu ý triển khai:** Public Showcase deployment chưa được nghiệm thu. Đây là quyết định triển khai đang chờ xử lý, không mở lại Normal Operation và không nới ranh giới loopback để cho phép truy cập công khai không xác thực.
 
 ## 6. Chạy Battle Mode độc lập (Product Finalization G4)
 

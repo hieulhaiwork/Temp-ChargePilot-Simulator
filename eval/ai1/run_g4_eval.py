@@ -504,7 +504,6 @@ def _build_db_runtime(
         tariff=tariff,
         simulator=station,
         scheduler=scheduler,
-        forecaster=None,
         clock=lambda: station.now,
         sinks=DispatchSinks(
             log_decision=lambda entry: repository.append_decision(entry),
