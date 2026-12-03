@@ -1,6 +1,8 @@
 # Plan 56 — Deploy backend lên Render bằng Docker image (không cần GitHub App)
 
-> Trạng thái: **bản test đã chạy thật 2026-11-22** (Render + Vercel + Neon). Production chưa dựng.
+> **Bối cảnh lịch sử (03/12/2026):** Tài liệu này ghi lại đợt deploy thử nghiệm ngày 22/11/2026 (Render + Vercel + Neon Postgres) trước khi nhánh `feature/demo-showcase` chuyển sang Interactive Showcase SQLite-only ([ADR-021](../adr/ADR-021-interactive-showcase-runtime.md), [ADR-022](../adr/ADR-022-sqlite-local-persona.md)). **Không** đại diện cho trạng thái public deployment hiện hành (chưa được nghiệm thu).
+>
+> Trạng thái lịch sử: bản test 2026-11-22 (Render + Vercel + Neon). Production chưa dựng.
 > Liên quan: [50-devops.md](50-devops.md), [55-ci-runner.md](55-ci-runner.md). Job CI: `deploy` trong
 > `.github/workflows/ci.yml`.
 

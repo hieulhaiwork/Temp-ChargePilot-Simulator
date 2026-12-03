@@ -1,345 +1,120 @@
-# Architecture Document — ChargePilot
+# ARCHITECTURE.md — Kiến trúc hệ thống ChargePilot (Interactive Showcase)
 
-> Điều phối lịch và công suất cho một bãi sạc EV hỗn hợp AC + DC — đề tài SC-16, nhóm T019. Hệ thống là
-> **simulation-only**.
-> **Nguồn hiện trạng (24/11):** chức năng nào đã làm, test và bằng chứng nào → [`docs/FEATURE_REGISTRY.md`](docs/FEATURE_REGISTRY.md).
-> Hiểu hệ thống theo 4 tầng (nghiệp vụ → kiến trúc → nguyên lý → kiểm chứng), sơ đồ hiện trạng và 3 luồng chính →
-> [`docs/architecture_diagram.md`](docs/architecture_diagram.md). File này giữ sườn thư mục, ranh giới module,
-> persistence, bảo mật. Một số đoạn dưới đây viết ngày 21–23/11; chỗ mâu thuẫn với registry hoặc code thì registry /
-> code đúng.
-> Quyết định kiến trúc + phân loại cần duyệt: [`docs/adr/`](docs/adr/README.md) (ADR-001 … ADR-019).
-> Plan chi tiết theo mảng: [`docs/plan/`](docs/plan/00-overview.md). Yêu cầu: PRD v0.4 [`docs/PRD.md`](docs/PRD.md).
-> Nguồn sự thật kỹ thuật là code trong `src/`; khi tài liệu mâu thuẫn với code, code thắng.
+> Mô tả kiến trúc thực tế của nhánh `feature/demo-showcase` theo source code hiện hành (`src/` và `frontend/src/`).
+> Khi tài liệu khác mâu thuẫn với code, **code luôn là nguồn sự thật**.
+> Sơ đồ trực quan ở [`docs/architecture_diagram.md`](docs/architecture_diagram.md); chỉ mục toàn bộ tài liệu ở [`docs/README.md`](docs/README.md).
 
-## System Overview
+---
 
-ChargePilot là web app hai vai trò (cư dân / vận hành) cho **một** bãi sạc mô phỏng hỗn hợp AC + DC.
-Từ Product Finalization G1, station profile sản phẩm mặc định là `hybrid_9port` (`config/stations/hybrid_9port.yaml`,
-`station_id: CP-S9-DEMO`): 3 tủ AC × 1 cổng 11 kW + 3 tủ DC × 2 cổng 60 kW (giới hạn tủ 120 kW), lưới 260 kW,
-ngân sách vùng AC 33 / DC 214 kW, trần vùng thiết bị AC 33 / DC 360 kW (η chuyển đổi 0,95, η sạc 0,98).
-Topology 4 cổng `mvp1` (`tests/fixtures/stations/hybrid_4port.yaml`: 2 AC 11 kW + 2 DC 60 kW, lưới 106 kW, [ADR-010](docs/adr/ADR-010-bai-hybrid-ac-dc.md))
-chỉ giữ làm fixture kiểm thử và hồi quy lịch sử, không nằm trong product catalog. Mọi số topology lấy từ `config/` / API, không hardcode.
+## 1. Tổng quan kiến trúc & Ranh giới sản phẩm
 
-> (cũ, thay bởi ADR-010) Bản 17/11 mô tả bãi 8 đầu nối × 7 kW, giới hạn tổng 35 kW. Từ 22/11 code và `config/`
-> đã theo fixture `mvp1` (4 đầu nối, lưới 106 kW).
->
-> **Hiện trạng 23/11 (ADR-018, ADR-019 — refactor Unified Core, Phase 4):** backend — chạy thật, mô phỏng S8,
-> `eval/run_benchmark.py`, admission (quote / booking trên bản fork) — chạy `HybridStation` trên **một kernel**
-> `StationKernel` dùng chung với `HybridSimulator`. `LiveStation` và LP backend A–D đã xoá
-> (`docs/refactor/DELETION_MANIFEST.md`); policy = B0 / M2b / M3a / M3b (`src/optimizer/registry.py`). Cây thư mục bên
-> dưới đã sửa các mục optimizer / simulator; bản đồ đầy đủ sau refactor sẽ ở `docs/refactor/FINAL_MAP.md`.
+ChargePilot Interactive Showcase chạy theo mô hình **một Primary Live Runtime trong một tiến trình backend duy nhất (`--workers 1`)** kết hợp ứng dụng web thống nhất tại route `/`:
 
-Kiến trúc 3 tầng: Frontend Next.js (`frontend/`) → Backend FastAPI (`src/`) → lõi tính toán, cộng tầng lưu trữ
-SQLAlchemy (`src/db/`). Hướng đích ([ADR-013](docs/adr/ADR-013-workflow-xac-dinh-llm-hai-dau.md)): **workflow xác
-định là xương sống** — Dispatch → AC/DC Optimizer → Global Coordinator → Guard. Đã chạy thật trên kernel chung
-([ADR-019](docs/adr/ADR-019-unified-core-hop-dong-dung-chung.md), thay [ADR-016](docs/adr/ADR-016-livestation-cho-backend.md)). LLM chỉ ở hai đầu: hiểu câu (intake,
-intent, patch có schema) và diễn đạt kết quả đã tính. LangGraph giữ cho hội thoại + HITL interrupt.
+- **Frontend (`frontend/`):** Next.js 16 (App Router + Turbopack, TypeScript, React, Three.js). Toàn bộ trải nghiệm sản phẩm nằm ở `frontend/src/components/interactive/InteractiveShowcase.tsx` (render tại `frontend/src/app/page.tsx`). Các route cũ (`/demo`, `/login`, `/resident/*`, `/operator/*`) chỉ còn lightweight `redirect("/")` để giữ deep link.
+- **Backend (`src/`):** FastAPI (`src/main.py`) phục vụ REST `/api/v1/*` và WebSocket `/api/v1/ws/{resident,operator}`. Toàn bộ trạng thái trạm Live, `SimulationClock` (kèm hold leases), event bus và checkpoint LangGraph nằm trong RAM tiến trình.
+- **Persistence (`src/db/`, `migrations/`):** SQLAlchemy 2 + Alembic trên **SQLite** (bật `PRAGMA foreign_keys=ON` và WAL cho DB file). Mỗi lần chạy Showcase cục bộ dùng một DB cô lập tại `data/interactive-runs/<run-id>/station.db`.
+- **Unified Core (`src/simulator/core/`, `src/optimizer/`, `src/guard/physical/`):** Một kernel duy nhất `StationKernel` (`src/simulator/core/kernel.py`) dùng chung cho cả backend Live (`HybridStation`) lẫn CLI nghiên cứu độc lập (`HybridSimulator`).
+- **Battle Mode (`src/services/battle_service.py`):** Chức năng chỉ dành cho Operator (`POST /api/v1/demo/battle`), khởi tạo hai runtime mô phỏng tách biệt hoàn toàn trong RAM với giới hạn một lượt chạy đồng thời, không chạm SQLite, Live WS, Live clock hay AI.
 
-Nguyên tắc 3 trụ của Brief vẫn giữ:
+---
 
-1. **AI hiểu yêu cầu và giải thích** (chat cư dân `src/llm_chat/`; AI-1 / Copilot WHY/WHAT-IF theo ADR-014 sẽ ở
-   `src/agents/`)
-2. **Bộ tối ưu tính phương án** (`src/optimizer/`; `src/forecast/` **HOÃN** theo ADR-015)
-3. **Bộ kiểm tra an toàn kiểm soát thực thi** (`src/guard/`): cửa duy nhất tới trạm giả lập (`src/simulator/`);
-   ADR-011 tách hai lớp vật lý + chính sách
-
-Quy ước contract-first (ADR-004) vẫn giữ: phần chưa làm `raise NotImplementedError("[Txx] …")` và API trả HTTP 501
-kèm `task_id`. Hiện chỉ còn dự báo (F12, "F6 cũ") dùng quy ước này. Simulator đã nằm trong `src/simulator/` (kernel
-chung với backend, ADR-019).
-
-## Sườn thư mục
-
-Ký hiệu: ✅ chạy thật · 🧩 stub có hợp đồng (API trả 501) · 📄 tài liệu/cấu hình · (giữ) = có từ template.
+## 2. Cấu trúc thư mục hiện hành
 
 ```text
-P-019/
-├── config/                         📄 THAM SỐ MÔ PHỎNG — đổi ở đây, không hardcode (ADR-003; chi tiết: config/README.md)
-│   ├── stations/hybrid_9port.yaml     station profile sản phẩm mặc định (9 cổng · 260 kW)
-│   ├── vehicles.yaml                  danh mục xe (FR2)
-│   ├── tariff.yaml                    biểu giá MÔ PHỎNG theo khung giờ (MT3)
-│   ├── demo/s9.yaml                   metadata hero/trình chiếu Replay chuyển tiếp (không phải station profile độc lập)
-│   └── scenarios/<profile>/           battle/ (đối chứng) · interactive/ (catalog ở G1, nối live runtime ở G3)
-├── prompts/                        📄 PROMPT của Agent — file .md, biến {{placeholder}} (không nhúng trong Python)
-│   ├── reason.md, finalize.md         prompt 2 node của vòng ReAct
-│   ├── charging_domain.md             kiến thức miền + quy tắc trích ChargeRequest
-│   ├── charging_safeguards.md         quy tắc an toàn của ChargePilot
-│   └── system_prompt.md, safeguards.md, citation_rules.md   (giữ) pipeline RAG của template — gỡ ở T2.5
-├── src/
-│   ├── main.py                     ✅ app FastAPI: router, CORS, X-Request-ID, envelope lỗi, /health, /ready
-│   ├── config.py                   ✅ Settings (env) — DB, JWT, LLM, control loop, CORS
-│   ├── models/                     ✅ HỢP ĐỒNG DỮ LIỆU — Pydantic thuần, không import tầng nào khác
-│   │   ├── schemas.py                 ChatRequest/ChatResponse (status, proposal, pending) + AgentDecision
-│   │   ├── identity.py                UserProfile (danh tính đã xác thực)
-│   │   ├── station.py                 StationConfig, ConnectorState, StationState, Tariff, LoadPoint
-│   │   ├── charging.py                VehicleSpec, ChargeRequest (FR2), EnergyEstimate (FR3), Booking,
-│   │   │                              ConsentScope, ScheduleProposal (FR4, certainty), SchedulePlan, StrategyName B0–M3b
-│   │   ├── control.py                 Role, Command, GuardRule (7 luật), GuardVerdict, Approval, DecisionLogEntry
-│   │   ├── events.py                  EventType (FR8), StationEvent, WsMessage + payload có kiểu (FR16)
-│   │   ├── simulation.py              Scenario, Incident, SimulationTrace, KpiReport (MT1–MT6), BenchmarkReport
-│   │   └── api.py                     DTO của API: Login, ErrorResponse/ErrorCode, ReadinessReport, QueueStatus, …
-│   ├── agents/                     dành cho AI-1 / AI-4 (ADR-019) — chỉ có __init__.py, chưa có code
-│   ├── llm_chat/                   TRỤ 1 — F1 chat cư dân (TV3)
-│   │   ├── graph.py                ✅ entry → guardrail_check → reason → act → (human_review) → assess → finalize
-│   │   ├── state.py                ✅ AgentState: vòng ReAct + turn_context, history, draft_request, proposal
-│   │   ├── prompts.py              ✅ load_prompt / render (fail khi thiếu biến)
-│   │   ├── schemas.py              ✅ AgentDecision / FinalAnswer / AgentAnswer (nội bộ, không ở OpenAPI)
-│   │   ├── guardrails.py           ✅ chặn injection (có mẫu tiếng Việt) · 🧩 check_grounded_numbers (T2.5)
-│   │   ├── nodes/                  ✅ reason, act, human_review, assess, finalize (nhận RunnableConfig)
-│   │   │                              (giữ) safety, validate — pipeline RAG template còn test dùng
-│   │   └── tools/
-│   │       ├── charging.py         ✅ 6 tool sạc; resident_id lấy từ config["configurable"] (ADR-006);
-│   │       │                          tool gọi src/services — service còn stub thì tool nổi 501
-│   │       ├── risky_tools.py         RISKY_TOOL_NAMES gồm confirm_booking → HITL
-│   │       └── knowledge.py, mcp_tool.py   (giữ) tool demo của template — gỡ ở T2.5
-│   ├── services/                   TẦNG ỨNG DỤNG — API và Agent cùng gọi vào đây
-│   │   ├── catalog.py              ✅ nạp + validate config/*.yaml
-│   │   ├── energy.py               ✅ FR3: kWh = dung lượng × Δ%pin; lưới = pin ÷ hiệu suất
-│   │   ├── llm.py                  ✅ cascade router (timeout, max_retries=1) — cần OPENAI_API_KEY thật
-│   │   ├── errors.py               ✅ DomainError + bảng mã lỗi → HTTP status (ADR-008)
-│   │   ├── repository.py           ✅ init / dispose / ping · 🧩 25 hàm CRUD (T1.6) — nơi DUY NHẤT ngoài src/db dùng ORM
-│   │   ├── auth.py                 🧩 JWT 2 vai trò, băm scrypt, seed tài khoản demo, hồ sơ (T1.7, T2.8)
-│   │   ├── charging_service.py     🧩 quote / book / cancel / change / queue_status / explain (T2.2, T2.5, T2.8)
-│   │   ├── station_service.py      🧩 overview / load_history / replan / manual_assign … (T2.6, T3.2, T3.6)
-│   │   ├── runtime.py              🧩 StationRuntime — composition root live vs benchmark (ADR-007; T2.6, T1.5)
-│   │   ├── control_loop.py         🧩 on_event(event, rt), run_forever, resolve_approval (T2.6, T3.2)
-│   │   ├── event_bus.py            🧩 pub/sub in-process (T2.6)
-│   │   ├── realtime.py             🧩 sổ kết nối WebSocket: register / unregister / broadcast (T3.6)
-│   │   ├── admission.py            ✅ quote / booking / đổi yêu cầu trên bản fork, ước tính có điều kiện (ADR-019)
-│   │   └── simulation_service.py   ✅ chạy kịch bản S8 + benchmark B0–M3b + baseline có version (T3.4, T3.5)
-│   ├── db/                         TẦNG LƯU TRỮ (ADR-005) — chỉ repository.py được gọi vào
-│   │   ├── base.py, types.py       ✅ DeclarativeBase, UtcDateTime (từ chối datetime không múi giờ)
-│   │   ├── tables.py               ✅ 10 bảng: users, bookings, idempotency_keys, schedule_plans, approvals,
-│   │   │                              decision_log, notifications, station_events, load_points, decision_traces
-│   │   ├── session.py              ✅ engine + session_scope; chuẩn hoá URL Neon → postgresql+psycopg://
-│   │   └── mappers.py              🧩 Row ↔ model Pydantic (T1.6)
-│   ├── optimizer/                  TRỤ 2 — F2/F3 (TV1) — code thuần
-│   │   ├── dispatch/, zones/       ✅ dispatch FCFS / EDF / LLF; LP vùng AC / DC (HiGHS), equal share — gốc simulator
-│   │   ├── coordination/           ✅ Global Coordinator (fixed share / dynamic slack)
-│   │   └── registry.py             ✅ POLICIES B0 / M2b / M3a / M3b (version 1). A–D (LP backend) đã xoá ở ADR-019
-│   ├── forecast/                   F12 (= "F6 cũ") — HOÃN khỏi sprint 20–26/11 (ADR-015); stub giữ nguyên, không làm
-│   │   ├── datasets.py, features.py   🧩 nạp dữ liệu phiên sạc, feature không rò rỉ nhãn (T1.3, T2.3)
-│   │   ├── predict.py, train.py, evaluate.py   🧩 3 forecaster cùng interface, CLI train, MAE (T2.3)
-│   │   └── artifacts/              📄 mô hình đã huấn luyện (nhỏ, commit được)
-│   ├── guard/                      TRỤ 3 — F4 (TV3) — xác định, độc lập AI
-│   │   ├── checker.py              ✅ chạy mọi luật, gom đủ vi phạm → GuardVerdict
-│   │   ├── rules.py                ✅ 7 luật FR12 + GuardContext; 2 luật công suất gọi physical.py
-│   │   ├── physical.py             ✅ lớp vật lý = Guard của HybridSimulator (safety/guard.py), ADR-017
-│   │   ├── approval.py             🧩 FR13: phân loại + vòng đời phê duyệt (T3.2)
-│   │   ├── emergency.py            🧩 AC5: hạ công suất ngay khi nguồn giảm (T3.2)
-│   │   └── dispatcher.py           🧩 CHOKEPOINT duy nhất gọi apply_commands; DispatchSinks (T3.1, T3.2)
-│   ├── simulator/                  FR11 (TV3 + TV1)
-│   │   ├── core/                   ✅ MỘT StationKernel (kernel.py) + queue / ev2gym_adapter / charging_models / algorithms — ADR-019
-│   │   ├── hybrid.py               ✅ HybridSimulator = kernel + trace / report (CLI, benchmark MVP-1/2/3, golden)
-│   │   ├── hybrid_station.py       ✅ HybridStation: trạm backend trên cùng kernel (StationReader / StationActuator ở src/models/station_protocols.py)
-│   │   ├── evaluation/             ✅ KPI, DecisionTrace (schema dùng chung simulator ↔ backend)
-│   │   ├── run.py, benchmark*.py   ✅ CLI chạy HybridSimulator standalone
-│   │   └── tests/                  ✅ bộ test R&D (golden regression), job CI `simulator`
-│   └── api/                        REST + WebSocket — router chỉ gọi src/services
-│       ├── deps.py                 ✅ get_current_user, ResidentUser, OperatorUser (401/403)
-│       ├── catalog.py              ✅ /vehicles, /energy-estimates, /station/config, /tariff (công khai)
-│       ├── routes.py               ✅ /chat, /chat/sessions/{id} (PATCH resume, token cư dân), /status
-│       ├── auth.py                 🧩 /auth/login, /auth/me
-│       ├── resident.py             🧩 /resident/* — S2–S4 + hồ sơ (15 thao tác)
-│       ├── operations.py           🧩 /operator/* — S5–S7 (12 thao tác)
-│       ├── simulation.py           🧩 /simulation/* — S8
-│       └── ws.py                   🧩 /ws/operator, /ws/resident (đóng 1011 kèm lý do)
-├── migrations/                     ✅ Alembic: env.py dùng chung engine với app; versions/0001_initial_schema.py
-├── alembic.ini                     📄 chỉ ASCII; KHÔNG chứa chuỗi kết nối
-├── frontend/                       WEB (TV4) — Next.js 16 App Router + TypeScript (ADR-009)
-│   ├── openapi.json                📄 snapshot hợp đồng — thứ DUY NHẤT web nhận từ backend
-│   └── src/
-│       ├── app/                       13 route: /login · /resident/* · /operator/*
-│       ├── components/                auth/ (AuthGate, LoginForm) · system/ (banner backend, khối 501, lỗi, khung vai trò)
-│       ├── lib/api/                   schema.d.ts (SINH TỰ ĐỘNG) · client.ts · errors.ts · queries.ts
-│       ├── lib/auth/, lib/ws/         phiên đăng nhập · WebSocket tự nối lại
-│       └── test/                      vitest
-├── tests/                          pytest — 247 passed / 94 skipped (mỗi skip ghi lý do + task ID)
-│   ├── test_architecture.py        ✅ khoá ranh giới import, chokepoint Guard, ORM, frontend
-│   ├── test_api/                   ✅ hợp đồng OpenAPI + snapshot, envelope lỗi, 401/403/501 · ⏭ luồng AC1–AC6
-│   ├── test_db/                    ✅ migration lên/xuống, ràng buộc DB, datetime có múi giờ
-│   ├── test_models/, test_services/, test_guard/, test_optimizer/, test_forecast/, test_simulator/, test_llm_chat/
-├── eval/
-│   ├── run_agent_eval.py           ✅ --offline (kiểm dataset + ngưỡng) · 🧩 chạy Agent thật (T4.2)
-│   ├── run_benchmark.py            ✅ benchmark B0 / M2b / M3a / M3b → results/benchmark.{md,json}, source generated (T3.4)
-│   ├── evidence/*-baseline/        📄 baseline có version (manifest.json) — S8 đọc; results/archive/: bảng A–D deprecated
-│   ├── datasets/charging_requests.jsonl  📄 25 câu có nhãn cho F1 (PRD cần ≥ 50 — T4.2)
-│   └── run_eval.py, judge.py, …       (giữ) eval pipeline RAG của template
-├── scripts/export_openapi.py       ✅ ghi / kiểm frontend/openapi.json
-├── docs/
-│   ├── PRD.md                      📄 PRD v0.4 (đang viết song song)
-│   ├── business-overview.md        📄 tổng quan nghiệp vụ
-│   ├── design/                     📄 kien-truc-tra-loi-3-tang.md (tầng 0/1 + job nền)
-│   ├── plan/                       📄 00-overview … 55-ci-runner
-│   ├── adr/                        📄 ADR-001 … ADR-015
-│   ├── handoff/                    📄 HANDOFF.md (trạng thái mới nhất) + CHANGELOG.md
-│   └── architecture_diagram.md     📄 sơ đồ Mermaid (deliverable #3)
-├── requirements.txt                📄 manifest dependency chung                
-├── Dockerfile, docker-compose.yml, render.yaml, render.test.yaml
-└── data/                              (gitignore) raw/ dữ liệu tải về, app.db
+src/
+  main.py            # FastAPI app, lifespan (DB/Alembic check, persona/user seed, control loop, AI-1 coordinator)
+  config.py          # Pydantic Settings (SQLite-only, loopback persona gate, negotiation profile, LLM provider)
+  models/            # Hợp đồng dữ liệu Pydantic + hợp đồng core thuần stdlib (ADR-019)
+  api/               # REST & WS routers: auth, catalog, resident, operations, simulation, demo, copilot, routes (/chat), ws
+  services/          # Tầng ứng dụng: runtime, simulation_clock, control_loop, charging_service, admission,
+                     #   hybrid_planner, station_service, simulation_service, battle_service, demo_trace_service,
+                     #   auth, repository, catalog, energy, event_bus, realtime, decision_trace, llm, copilot/
+  llm_chat/          # Trụ 1 (chat cư dân): graph.py, state.py, schemas.py, guardrails.py, prompts.py, nodes/, tools/
+  optimizer/         # Trụ 2: dispatch/, zones/ (AC/DC LP), coordination/, registry.py (B0/M2b/M3a/M3b đóng băng)
+  guard/             # Trụ 3: rules.py (7 luật), checker.py, approval.py, emergency.py, dispatcher.py (chokepoint),
+                     #   physical/{validator.py, adapter.py}
+  simulator/         # Unified Core: core/ (StationKernel, ev2gym_adapter, charging_models, queue, isolation, algorithms),
+                     #   hybrid.py, hybrid_station.py, evaluation/, run.py, viewer/chargepilot-replay.html, tests/
+  db/                # SQLAlchemy ORM (tables.py, session.py, mappers.py, types.py) — chỉ SQLite
+  agents/            # Vùng mở rộng cho AI agents (chỉ được qua services, khoá bằng test_architecture.py)
+
+config/
+  stations/          # hybrid_9port.yaml (profile sản phẩm mặc định: 9 cổng, 260 kW)
+  scenarios/         # hybrid_9port/{interactive/typical_day.yaml, battle/{hybrid_evening,hybrid_power_drop}.yaml}
+  vehicles.yaml      # Danh mục xe (VF3, VF8, VF9...)
+  tariff.yaml        # Biểu giá điện theo khung giờ
+  demo_personas.yaml # Danh mục persona demo cục bộ (non-production + loopback only)
+  negotiation*.yaml  # Cấu hình AI-1 (default: auto_trigger_enabled=false; demo: bật có kiểm soát ngoài production)
+
+prompts/             # Prompt ngoài mã nguồn (*.md) cho chat, copilot, negotiation parser
+migrations/          # Alembic schema migrations 0001–0005 (target SQLite)
+frontend/            # Next.js 16 app, openapi.json, src/lib/api/schema.d.ts, Vitest suite
+eval/                # Offline/online eval harnesses, frozen evidence, G6-A/B benchmarks, eval/tests/
+scripts/             # dependencies.py, export_openapi.py, check_docs.py, measure_showcase.py, setup.sh, hooks
 ```
 
-Liệt kê toàn bộ việc còn stub, theo task (hiện 129 stub):
+*Ghi chú về các thành phần đã rút khỏi nhánh:* module Forecast cũ, loader kịch bản demo cũ, script xuất trace tĩnh, cấu hình demo S9 cũ, các trang sản phẩm Replay/Experiment và hỗ trợ PostgreSQL/Neon đã được loại bỏ trong G5 và G6-A.
 
-```bash
-grep -rn 'NotImplementedError("\[T' src/ --include=*.py | sort -t'[' -k2
-```
+---
 
-### Thành phần đích theo ADR-011 … ADR-014 (bảng lịch sử 21/11)
+## 3. Ranh giới phụ thuộc & An toàn (khoá bởi `tests/test_architecture.py`)
 
-> **Lỗi thời một phần (24/11):** simulator, bộ thuật toán chung, Guard hai lớp và DecisionTrace **đã có**;
-> `src/simulator/base.py` và `SimulatorGateway` **không được làm** (thay bằng `StationKernel`, ADR-019); sandbox, Proposal
-> / HITL, Copilot, bảng AI-1 **chưa có**. Hiện trạng đúng: [`docs/FEATURE_REGISTRY.md`](docs/FEATURE_REGISTRY.md) §2, §4.
-
-| Thành phần | Vai trò | Nguồn / ADR |
+| Tầng | Được phép phụ thuộc | Bị cấm phụ thuộc |
 |---|---|---|
-| Simulator v1.2 (`src/simulator/core/kernel.py`, `hybrid.py`, `core/queue.py`, `core/ev2gym_adapter.py`) | `HybridSimulator` + `QueueController`; AC native EV2Gym, DC = `SyntheticTaperV1` hoặc `VehicleProfilesDCModel` | Đã merge; backend dùng cùng kernel qua `HybridStation` (ADR-018, ADR-019) |
-| `src/simulator/base.py` (bản mới) | Bề mặt công khai duy nhất của simulator; thay `StationReader` / `StationActuator` | ADR-011 |
-| `Algorithms` (`src/simulator/core/algorithms.py`) | Một registry DispatchPolicy / ZonePowerOptimizer / GlobalCoordinator, dùng chung live / benchmark / what-if | ADR-011 |
-| Guard hai lớp | Lớp vật lý (lưới, tủ, cổng, xe; pre-apply + post-apply) và lớp chính sách (ngân sách vùng, quyền, phê duyệt) | ADR-011 (sửa một phần ADR-002) |
-| `SimulatorGateway` | Adapter hợp đồng giữa service và engine: `create_session`, `get_state`, `submit_request`, `advance`, `replan`, `get_decision_trace`, `simulate_what_if`, `apply_approved_revision`, `get_kpis` | master context §10.3 · ADR-011 |
-| `DecisionTrace` | Trace từng interval: request / allowed / actual kW, constraint binding, reason code, `evidence_ref` | ADR-014 |
-| Counterfactual sandbox | Chạy WHAT-IF trên session cách ly, cùng engine/seed; **luôn `applied=false`** | ADR-014 |
-| Proposal / HITL | `PROPOSED → APPROVED / REJECTED / EXPIRED → APPLIED / APPLY_FAILED`; TTL, `state_version`, re-verify trước apply | ADR-014 |
-| Copilot service | AI-4 WHY + WHAT-IF theo role; AI-1 đề nghị có HITL; tác vụ dài chạy job nền | ADR-014, ADR-015 |
-| Bảng `proposals`, `consents`, `vehicle_revisions`, `audit_log` | Lưu vòng đời đề nghị, đồng ý, sửa cam kết theo thời điểm, audit | ADR-014 — **chưa có migration** ([40-database](docs/plan/40-database.md) §0) |
+| `src/models/` | Stdlib / Pydantic (hợp đồng core thuần stdlib) | Mọi tầng khác (`services`, `db`, `api`, `guard`, `optimizer`, `simulator`) |
+| `src/optimizer/` | `src/models/` (core contracts), `scipy`/`numpy` | `api`, `services`, `db`, `guard`, `simulator`, `llm_chat`, `agents` |
+| `src/guard/physical/` | `src/models/` (core contracts) | Toàn bộ backend stack (`fastapi`, `sqlalchemy`, `services`, `simulator`) |
+| `src/simulator/` | `src/models/`, `src/optimizer/{dispatch,zones,coordination,registry.py}`, `src/guard/physical/validator.py`, EV2Gym | `api`, `services`, `db`, `llm_chat`, `agents` (trừ `hybrid_station.py` làm adapter backend) |
+| `src/db/` | `src/models/`, `src/config.py`, SQLAlchemy | `api`, `services`, `guard`, `optimizer`, `simulator`, `llm_chat` |
+| `src/llm_chat/`, `src/agents/` | `src/services/`, `src/models/`, `src/config.py` | Không tạo `Command`, không chạm `db`, `guard`, `optimizer`, `simulator` trực tiếp |
+| `src/api/` | `src/services/`, `src/models/`, `src/llm_chat/graph.py` (chỉ `/chat`) | Không gọi trực tiếp `db`, `guard`, `optimizer`, `simulator` |
 
-## Ranh giới module
+**Các bất biến điều khiển bắt buộc:**
+1. **Guard Chokepoint (ADR-002):** Duy nhất `src/guard/dispatcher.py` gọi `StationActuator.apply_commands()`. Lệnh giảm tải vì an toàn không bị anti-flapping hay HITL giữ lại.
+2. **Fail-safe sau khi áp:** Khi `guard.after_apply_failsafe: true`, vi phạm trần cứng dừng catch-up ngay tại phút vi phạm, co đều công suất về trần (`src/guard/emergency.py`) hoặc ngắt cổng xe lỗi và đưa vào `safety_hold_booking_ids`.
+3. **Quan sát vs Ground Truth:** Optimizer chỉ đọc trạng thái ước lượng/quan sát qua `observation_model` của `StationKernel`, không đọc SOC ground truth dùng cho vật lý và KPI.
+4. **Hợp đồng Frontend ↔ Backend (ADR-009):** `frontend/src/lib/api/schema.d.ts` sinh tự động từ `frontend/openapi.json` (`python scripts/export_openapi.py` → `cd frontend && npm run gen:api`). JWT không bao giờ xuất hiện trên URL/query string.
 
-Khoá bằng `tests/test_architecture.py`. Muốn nới một quy tắc thì sửa test đó **và** ghi ADR.
+---
 
-| Package | KHÔNG được import | Lý do |
+## 4. Các luồng runtime chính
+
+### 4.1 Primary Live Runtime & Interaction Clock Hold
+- `StationRuntime` (`src/services/runtime.py`) sở hữu `HybridStation`, `SimulationClock` (`src/services/simulation_clock.py`), `booking_lock`, `decision_lock`, hàng đợi sự kiện `outbox` và kết nối WebSocket.
+- Khi Cư dân hoặc Vận hành mở luồng tương tác (chat, đặt/đổi/huỷ lịch, duyệt HITL, thương lượng AI-1, Copilot), frontend xin hold lease qua `/api/v1/demo/clock/holds` (TTL + heartbeat) để tạm dừng trôi đồng hồ mô phỏng mà không làm mất sự kiện hay chặn an toàn. Khi quay lại tab chỉ đọc hoặc mở Battle Mode, lease được giải phóng ngay.
+- Mọi thay đổi booking (`book` / `change`) chạy admission trên bản fork cô lập của `HybridStation` (`src/services/admission.py`), sau đó commit dưới `booking_lock` kèm kiểm tra `admission_fingerprint()`.
+
+### 4.2 Guard, DecisionTrace & AI-4 (WHY / WHAT-IF / HOW-TO)
+- Mỗi chu kỳ điều phối (`src/services/control_loop.py`) gọi `HybridPlanner` → kiểm tra consent → `src/guard/dispatcher.py` → ghi `DecisionTrace` có version vào bảng `decision_traces` (`src/services/decision_trace.py`), liên kết `Command` qua `correlation_id`.
+- **AI-4 WHY (`src/services/copilot/why.py`):** Giải thích dựa trên dữ kiện `DecisionTrace` thật theo đúng phạm vi vai trò.
+- **AI-4 WHAT-IF (`src/services/copilot/what_if.py`):** Chụp snapshot nguyên tử và chạy mô phỏng đối chứng trên bản fork cô lập — luôn trả `applied=false`, không bao giờ tác động trạm Live.
+- **AI-4 HOW-TO (`src/services/copilot/recommendation.py`, `integration.py`):** Tổng hợp đề xuất có kiểm chứng theo hợp đồng có kiểu; mọi hành động thực thi vẫn phải đi qua luồng phê duyệt/Guard.
+
+### 4.3 AI-1 Negotiation Lifecycle
+- `src/services/copilot/negotiation_lifecycle.py` và `src/services/copilot/negotiation_nl.py` quản lý phát hiện xung đột SLA, tạo đề xuất, parser phản đề xuất tiếng Việt/Anh có grounding phía server (chặn bịa số liệu/quyền) và phê duyệt hai bước có CAS (`proposal_version`, `option_id`, `patch_sha256`, `Idempotency-Key`) + tái kiểm chứng trên snapshot mới trước khi cập nhật cam kết.
+
+### 4.4 Operator-Only Battle Mode (Cô lập hoàn toàn)
+- `POST /api/v1/demo/battle` (`src/api/demo.py` → `src/services/battle_service.py`) yêu cầu JWT vai trò `operator`, chỉ cho phép một lượt Battle chạy đồng thời (`429 Retry-After: 2` nếu đang bận).
+- Dựng 2 runtime mô phỏng hoàn toàn trong RAM với cùng kịch bản Battle (`hybrid_evening` hoặc `hybrid_power_drop`), cùng workload/tariff/seed/incidents (`strict_incidents=True`) cho 2 policy phân biệt từ `src/optimizer/registry.py`, trả về trace + KPI đối chứng kèm 4 hash provenance.
+
+### 4.5 Biên nghiên cứu độc lập (Standalone CLI)
+- `src/simulator/run.py` chạy trực tiếp `HybridSimulator` bằng profile `simulator` tối thiểu (`python scripts/dependencies.py install simulator`), không khởi động FastAPI hay SQLite.
+- Xuất báo cáo (`report.json`, `replay.json`, `events.json`, `power_trace.csv`, `vehicles.csv`) và `viewer.html` từ template `src/simulator/viewer/chargepilot-replay.html`.
+
+---
+
+## 5. Phân biệt 4 lớp Benchmark & Bằng chứng
+
+| Lớp | Vị trí / Endpoint | Mục đích & Phạm vi |
 |---|---|---|
-| `src/llm_chat` | `simulator`, `guard`, `optimizer`, `forecast`, `db`, `api`, `agents` | FR5: chat chỉ đi qua `services` |
-| `src/agents` | `simulator`, `guard`, `optimizer`, `forecast`, `db`, `api`, `llm_chat` | ADR-019: AI-1 / AI-4 chỉ đi qua `services` |
-| `src/api` | `guard`, `optimizer`, `simulator`, `forecast`, `db` | ADR-007: router chỉ gọi `services` (và `llm_chat.graph` cho `/chat`) |
-| `src/guard` | `agents`, `services.llm`, `api`, `db`, `optimizer`, `forecast`, `simulator` | F4: chạy được khi LLM sập; không import simulator để tránh vòng (ADR-019) |
-| `src/optimizer` | `agents`, `api`, `services`, `simulator`, `guard`, `db`, `forecast` | thuần: context vào → plan ra |
-| `src/forecast` | `agents`, `api`, `services`, `simulator`, `guard`, `optimizer`, `db` | thuần, train/eval offline |
-| `src/simulator` | `agents`, `api`, `services`, `db`, `forecast` | chạy standalone; được dùng `optimizer` và Guard vật lý (ADR-019) |
-| `src/db` | mọi package khác trừ `models`, `config` | ADR-005: persistence chỉ biết hợp đồng dữ liệu |
-| `src/models` | mọi package khác trong `src/` (kể cả `config`) | hợp đồng dữ liệu đứng độc lập |
+| **Runtime Product Benchmark API** | `GET /api/v1/simulation/benchmark` (Operator-only) | Trả về bản đối chứng có version đang gắn với `simulation_service.BENCHMARK_BASELINE_DIR` (được đóng gói trực tiếp vào Docker image) |
+| **Frozen Research Baseline (4 cổng)** | `eval/evidence/2026-11-24-unified-core-frozen-baseline/` | 100 lượt chạy `B0`/`M2b`/`M3a`/`M3b` trên fixture 4 cổng `CP-01`; khoá SHA-256 làm mốc regression Unified Core |
+| **Interactive Showcase Performance (9 cổng)** | `eval/evidence/g6-a-showcase/`, `eval/evidence/g6-b-showcase/` | Đo độ trễ đọc trạm, thời gian chạy Battle và CPU trên cấu hình `hybrid_9port` bằng `scripts/measure_showcase.py` (12 lượt JSON khoá checksum) |
+| **Standalone Simulator Evidence** | `src/simulator/tests/golden/`, `eval/evidence/2026-11-22/` | Golden traces MVP-1/2/3 trên `HybridSimulator` (khác `TimeConfig` với backend nên không trộn KPI vào cùng bảng) |
 
-Các khoá bổ sung:
+---
 
-- Chỉ `src/guard/dispatcher.py` được import `StationActuator` hoặc gọi `.apply_commands` (ADR-002).
-- Chỉ `src/db/` và `src/services/repository.py` được import `sqlalchemy` / `alembic` / `src.db`; chữ ký hàm của
-  repository không lộ kiểu ORM (ADR-005).
-- `src/models/` không dùng `sqlalchemy`, `fastapi`, `langchain`, `langgraph`, `openai`, `yaml`.
-- `src/llm_chat/` và `src/agents/` chỉ import `src.services`, `src.models`, `src.config`, không tạo `Command`; tool
-  của chat chỉ gọi `src/services`. `src/agents/` thêm: không `sqlalchemy` / `src.db` / `services.repository` /
-  `StationActuator` / `src.guard`. Ngoài `src/llm_chat`, chỉ `src/api` import `src.llm_chat.graph` (ADR-019).
-- `frontend/src` không import gì ngoài `frontend/`, không đặt token trên URL (ADR-006, ADR-009).
+## 6. Triển khai & Giới hạn đã biết
 
-`src/services` là tầng tích hợp (không có quy tắc cấm riêng): nó nối các trụ lại với nhau qua `StationRuntime`.
-
-## Truy vết yêu cầu → module → test
-
-Đã chuyển sang [`docs/FEATURE_REGISTRY.md`](docs/FEATURE_REGISTRY.md) §3 (2026-11-24). Bảng cũ ở đây dùng hệ mã
-skeleton (FR12 = Guard, FR17 = dự báo…), dẫn 4 test không tồn tại và ghi nhiều test là "skip" trong khi chúng đang
-chạy, nên đã gỡ. Ánh xạ mã cũ → mã PRD v0.4: registry §1. Bản cũ: `git log -p -- ARCHITECTURE.md`.
-
-## API contract (theo màn hình)
-
-Swagger tại `/docs` hiện đủ schema request/response. Tiền tố `/api/v1`; `/health` và `/ready` ở gốc.
-Snapshot hợp đồng: `frontend/openapi.json` (`python scripts/export_openapi.py`; test `test_openapi_snapshot.py` báo khi lệch).
-
-| Màn | Endpoint | Trạng thái |
-|---|---|---|
-| hệ thống | `GET /health`, `GET /ready` (config + database), `GET /api/v1/status` | ✅ |
-| danh mục | `GET /vehicles`, `GET /energy-estimates`, `GET /station/config`, `GET /tariff` | ✅ công khai |
-| S1 | `POST /auth/login`, `GET /auth/me` | 🧩 T1.7 |
-| S2 | `POST /chat`, `PATCH /chat/sessions/{id}` (token cư dân) · `GET /resident/bookings/current`, `/resident/session`, `/resident/notifications`, `PATCH /resident/notifications/{id}` | chat ✅ khi có LLM key + T1.7 · còn lại 🧩 |
-| S3 | `POST /resident/quotes`, `POST /resident/bookings` (`Idempotency-Key`), `PATCH`/`DELETE /resident/bookings/{id}`, `GET /resident/explanation` | 🧩 T2.2, T2.8, T2.5 |
-| S4 | `GET`/`PATCH /resident/approvals/{id}` | 🧩 T3.2 |
-| US2 | `GET /resident/queue` | 🧩 T2.2 |
-| hồ sơ (NFR riêng tư) | `GET`/`PUT`/`DELETE /resident/profile` | 🧩 T2.8 |
-| S5 | `GET /operator/station`, `/operator/load`, `/operator/connectors/{id}`, `/operator/events` | 🧩 T3.6 |
-| S6 | `GET /operator/schedule`, `/operator/bookings`, `POST /operator/schedule/replans`, `POST /operator/bookings/{id}/assignments` | 🧩 T3.6, T3.2 |
-| S7 | `GET /operator/approvals`, `PATCH /operator/approvals/{id}`, `GET /operator/commands/blocked`, `/operator/decision-log` | 🧩 T3.2, T1.6 |
-| S8 | `GET /simulation/scenarios`, `POST /simulation/runs`, `POST /simulation/incidents`, `GET /simulation/benchmark` | 🧩 T3.4, T3.5 |
-| realtime | `WS /api/v1/ws/operator`, `WS /api/v1/ws/resident` | 🧩 T3.6 (đóng 1011) |
-
-Quy ước (ADR-008):
-
-- **Envelope lỗi**: `{"detail", "code", "request_id"}` + `task_id` (và `status: "not_implemented"`) khi 501.
-  Lỗi nghiệp vụ là `DomainError(code, detail)`; bảng `code` → HTTP status ở `src/services/errors.py`.
-- **`X-Request-ID`**: nhận từ client nếu hợp lệ, không thì tự sinh; trả lại ở header và trong thân lỗi.
-- **Auth**: thiếu token → 401, sai vai trò → 403. Mọi endpoint cần đăng nhập hiện trả **501 `T1.7`** khi có token,
-  vì `services.auth.decode_token` còn là stub — T1.7 là cửa của gần hết API.
-- **`/chat`**: lỗi nhà cung cấp LLM → 503 `llm_unavailable` (web chuyển sang form `/resident/book`).
-
-## Frontend (TV4)
-
-`frontend/` — Next.js 16 (App Router, Cache Components), React 19, TypeScript, Tailwind 4, TanStack Query,
-`openapi-fetch`. Chi tiết: [`frontend/README.md`](frontend/README.md), [`docs/plan/20-frontend.md`](docs/plan/20-frontend.md).
-
-| Màn | Route | Dữ liệu |
-|---|---|---|
-| S1 Đăng nhập | `/login` | `/auth/login`; resident → `/resident`, operator → `/operator` |
-| S2 Trang chủ cư dân | `/resident` | `/chat`, `/vehicles`, `/resident/bookings/current`, WS resident |
-| Form đặt lịch (không cần LLM) | `/resident/book` | `/energy-estimates` → `/resident/quotes` |
-| S3 Xác nhận lịch | `/resident/plan` | `proposal` của `/chat` → `PATCH /chat/sessions/{id}`, hoặc `/resident/bookings` |
-| S4 Thông báo HITL | `/resident/notifications`, `/resident/notifications/[approvalId]` | `/resident/notifications`, `/resident/approvals/{id}` |
-| Hồ sơ | `/resident/profile` | `/resident/profile` |
-| S5 Dashboard | `/operator` | `/operator/station`, `/operator/load`, WS operator |
-| S6 Hàng đợi & lịch | `/operator/schedule` | `/operator/schedule`, `/operator/bookings` |
-| S7 Duyệt lệnh | `/operator/approvals` | `/operator/approvals`, `/operator/commands/blocked`, `/operator/decision-log` |
-| S8 Mô phỏng | `/operator/simulation` | `/simulation/*` |
-
-- **Type**: `src/lib/api/schema.d.ts` sinh từ `openapi.json` (`npm run gen:api`), không gõ tay.
-- **501**: mỗi trang gọi đúng endpoint của mình; backend trả 501 thì hiện khối "chưa được cài đặt — task Txx".
-- **Backend ngủ** (Render free): banner gọi `/health` ở layout gốc để đánh thức; truy vấn có chính sách thử lại.
-- **Env**: `NEXT_PUBLIC_API_URL` (+ `NEXT_PUBLIC_WS_URL`); Vercel đặt **Root Directory = `frontend`**; backend đặt
-  `CORS_ORIGINS` = domain Vercel (bản test dùng thêm `CORS_ORIGIN_REGEX` cho URL preview).
-- **AI-log**: luôn mở Claude Code / Cursor / Codex… ở **repo root** `P-019/`, không mở ở `frontend/` (hook dùng đường
-  dẫn tương đối `scripts/…`).
-
-## Data Flow
-
-Luồng dữ liệu hiện trạng (đặt lịch, vòng điều khiển, sự cố) có sơ đồ tuần tự tại
-[`docs/architecture_diagram.md`](docs/architecture_diagram.md) §2.5. Phần AI-4 / AI-1 (WHY, WHAT-IF, Proposal) **chưa có
-code**: xem PRD §6.7–6.9 cho yêu cầu, registry §2 cho hiện trạng.
-
-Benchmark chạy **cùng** `on_event` và cùng đường Guard, chỉ khác `StationRuntime`
-(`build_sim_runtime`: đồng hồ mô phỏng, sinks vào bộ nhớ) — ADR-007.
-
-## Persistence (ADR-005)
-
-- SQLAlchemy 2 (đồng bộ) + Alembic. Local / CI: SQLite (`DATABASE_URL` rỗng → `sqlite:///./data/app.db`).
-  Deploy: Postgres trên Neon (`postgresql://…` được chuẩn hoá thành `postgresql+psycopg://`).
-- Schema chỉ đổi qua migration: sửa `src/db/tables.py` → `alembic revision --autogenerate` → **đọc lại file sinh ra**.
-- Container chạy `alembic upgrade head` trước `uvicorn` (migration lỗi → container không lên → hosting giữ bản cũ).
-- Trạng thái trong RAM (runtime của trạm, sổ WebSocket, checkpoint chat) không bền → container chạy **một** worker.
-
-## Security
-
-- Secret chỉ ở `.env` (không commit) hoặc biến môi trường trên hosting (`sync: false`). `APP_ENV=production` mà thiếu
-  `OPENAI_API_KEY` → app từ chối khởi động.
-- Danh tính (ADR-006): JWT HS256 hai vai trò; mật khẩu băm bằng `hashlib.scrypt`; tài khoản demo seed từ
-  `SEED_USERS_JSON`. `resident_id` đi trong `config["configurable"]` — **LLM không đọc, không ghi được**.
-- WebSocket xác thực bằng bản tin đầu `{"type": "auth", "token"}`; không nhận token qua query string.
-- Input LLM: guardrail ở code (`llm_chat/guardrails.py`) và ở prompt (`prompts/charging_safeguards.md`).
-  Lệnh trạm: Guard 7 luật (`guard/`), không phụ thuộc LLM.
-- Dữ liệu: chỉ dùng dữ liệu công khai hoặc giả lập; xoá tài khoản = ẩn danh hoá, giữ nhật ký (NFR riêng tư).
-- CORS chỉ mở cho domain frontend (`CORS_ORIGINS`).
-
-## Design Decisions
-
-| Quyết định | Lựa chọn | ADR |
-|---|---|---|
-| Agent framework | Giữ LangGraph ReAct harness của template (sửa một phần bởi ADR-013: LangGraph chỉ cho hội thoại + HITL) | [ADR-001](docs/adr/ADR-001-giu-langgraph-cho-f1.md) |
-| Đường tới trạm | Guard dispatcher là chokepoint duy nhất; simulator tách Reader/Actuator | [ADR-002](docs/adr/ADR-002-guard-chokepoint.md) |
-| Tham số mô phỏng | `config/*.yaml` + Pydantic validate | [ADR-003](docs/adr/ADR-003-tham-so-trong-config.md) |
-| Skeleton | Contract-first: đủ schema, stub trả 501 kèm mã task | [ADR-004](docs/adr/ADR-004-contract-first-501.md) |
-| Persistence | SQLAlchemy 2 + Alembic sau `services/repository.py`; SQLite local, Neon Postgres khi deploy | [ADR-005](docs/adr/ADR-005-persistence-sqlalchemy-alembic.md) |
-| Danh tính | JWT, `resident_id` phía server, WebSocket xác thực bằng bản tin đầu | [ADR-006](docs/adr/ADR-006-danh-tinh-jwt-resident-id-server-side.md) |
-| Điều phối | `StationRuntime` là composition root; sự kiện xử lý ngay trong request | [ADR-007](docs/adr/ADR-007-station-runtime-va-control-loop.md) |
-| Quy ước API | Envelope lỗi, idempotency, versioning, `/ready` | [ADR-008](docs/adr/ADR-008-quy-uoc-api.md) |
-| Frontend | Next.js trong `frontend/`, chỉ nhận `openapi.json` từ backend | [ADR-009](docs/adr/ADR-009-frontend-nextjs.md) |
-| Bài toán | Bãi hybrid AC/DC, fixture nền `mvp1`, ràng buộc ba tầng, `supply_mode` | [ADR-010](docs/adr/ADR-010-bai-hybrid-ac-dc.md) |
-| Simulator (đích) | Một `HybridSimulator` sau `src/simulator/base.py` + `SimulatorGateway`; một bộ `Algorithms`; Guard hai lớp | [ADR-011](docs/adr/ADR-011-mot-simulator-sau-be-mat-cong-khai.md) |
-| Simulator (hiện tại) | Một kernel `StationKernel`: `HybridStation` (backend) + `HybridSimulator` (CLI / golden); `LiveStation` đã xoá; không trộn số khác `TimeConfig` | [ADR-018](docs/adr/ADR-018-backend-chay-engine-simulator.md), [ADR-019](docs/adr/ADR-019-unified-core-hop-dong-dung-chung.md) (thay ADR-016) |
-| Dữ liệu cấu hình | Một danh mục xe có provenance từng trường + mọi kịch bản trong `config/scenarios/` | [ADR-012](docs/adr/ADR-012-mot-danh-muc-xe-va-kich-ban.md) |
-| Vai trò LLM | Workflow xác định là xương sống; LLM ở hai đầu; LangGraph cho hội thoại + HITL | [ADR-013](docs/adr/ADR-013-workflow-xac-dinh-llm-hai-dau.md) |
-| AI-4 / AI-1 | `DecisionTrace`, counterfactual không apply, Proposal/HITL, Copilot theo role, job nền | [ADR-014](docs/adr/ADR-014-decision-trace-counterfactual-hitl.md) |
-| Phạm vi + bằng chứng | MVP-4, hạng mục hoãn, số liệu chỉ từ `eval/evidence/` | [ADR-015](docs/adr/ADR-015-pham-vi-mvp4-va-quy-tac-bang-chung.md) |
+- **Docker packaging (F04):** `Dockerfile` dùng multi-stage build (profile `runtime`) và allowlist `COPY` tường minh (`alembic.ini`, `migrations/`, `config/`, `prompts/`, `src/`, cùng đúng 2 tệp bất biến `manifest.json` và `benchmark.json` của frozen baseline), loại `.git`, venv cục bộ, outputs nghiên cứu và `eval/results/`.
+- **Các quyết định triển khai đang trì hoãn:** Public Showcase deployment, `docker build`/`docker-smoke` trên daemon thật (chờ G6-C.4), và cách cung cấp Battle provenance (`demo_trace_service.trace_revision()`) khi container không chứa `.git`.

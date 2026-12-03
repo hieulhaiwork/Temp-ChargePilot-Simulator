@@ -7,7 +7,9 @@
 
 > **QUAN TRỌNG — phân biệt ĐÃ CÓ và CẦN LÀM:** Simulator tại commit này **đã** hỗ trợ `Scenario.parse(combined_dict)`, `resolve_algorithms(...)`, `HybridSimulator.step()`, `run()`, `snapshot()` và CLI `--scenario <combined.json>`. Nó **chưa** có API nạp hai file JSON riêng. Tài liệu này quy định một **adapter mỏng ở Backend** ghép `station.json` + `traffic.json` thành `combined.json` trước khi gọi engine. Không sửa `HybridSimulator` hoặc tạo engine mới chỉ để nạp file.
 
-> **Hiện trạng 22/11/2026 ([ADR-016](../../../docs/adr/ADR-016-livestation-cho-backend.md)):** backend **chưa** tích hợp theo hợp đồng này. Backend (chạy thật, mô phỏng S8, `eval/run_benchmark.py`) dùng `LiveStation` (`src/simulator/live.py`) sau Guard; `HybridSimulator` chạy offline qua `src/simulator/run.py` và bộ test riêng. Không trộn số liệu hai bên.
+> **Cập nhật 03/12/2026 (Unified Core — ADR-018 / ADR-019):** Backend Interactive Showcase hiện đã chạy trực tiếp `HybridStation` (`src/simulator/hybrid_station.py`) trên cùng kernel `StationKernel` (`src/simulator/core/kernel.py`) với `HybridSimulator`; `LiveStation` đã bị xoá ở Phase 3. Tài liệu dưới đây giữ lại hợp đồng tích hợp và quy ước vật lý/xuất CLI gốc từ 22/11 để tham chiếu lịch sử; template viewer CLI hiện ở `src/simulator/viewer/chargepilot-replay.html`.
+>
+> **Hiện trạng lịch sử 22/11/2026 ([ADR-016](../../../docs/adr/ADR-016-livestation-cho-backend.md)):** backend **chưa** tích hợp theo hợp đồng này. Backend (chạy thật, mô phỏng S8, `eval/run_benchmark.py`) dùng `LiveStation` (đã xoá ở Phase 3) sau Guard; `HybridSimulator` chạy offline qua `src/simulator/run.py` và bộ test riêng. Không trộn số liệu hai bên.
 
 ## 1. Mục tiêu và ranh giới phụ trách
 

@@ -1,9 +1,11 @@
 # Pitch Deck & Demo Materials
 
+> **Trạng thái hiện tại (03/12/2026):** Thư mục này mới có khung cấu trúc mẫu; **chưa** có tệp `pitch_deck.pptx` hay `video_demo.mp4` hoàn chỉnh trong repository (xem [`docs/DELIVERABLES.md`](../docs/DELIVERABLES.md)).
+
 ## Files
 
-- `pitch_deck.pptx` — Slide thuyết trình Demo Day
-- `video_demo.mp4` — Video demo sản phẩm (tối đa 5 phút)
+- `pitch_deck.pptx` — Slide thuyết trình Demo Day *(chưa có trong repo)*
+- `video_demo.mp4` — Video demo sản phẩm tối đa 5 phút *(chưa có trong repo; hoặc link YouTube/Drive sau khi quay)*
 
 ## Pitch Deck Structure (10 slides)
 

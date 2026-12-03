@@ -126,3 +126,22 @@ def test_guidebook_checks_preserved_for_links_models_and_template_paths(tmp_path
     assert any("LINK broken [docs/guide/bad.md] -> missing.md" in e for e in bad.errors)
     assert any("MODEL deprecated [docs/guide/bad.md]: gpt-3.5-turbo" in e for e in bad.errors)
     assert any("PATH template thiếu: Makefile" in e for e in bad.errors)
+
+
+def test_product_docs_allows_documented_generated_output_without_hiding_stale_paths(tmp_path: Path) -> None:
+    docs, paths = _make_clean_product_fixture(tmp_path)
+    _write(
+        tmp_path,
+        "README.md",
+        "# Project\n\nGenerated output `eval/results/report.md` may be absent in clean checkouts.\n",
+    )
+    ok = check_docs.check_product_docs(tmp_path, required_docs=docs, required_paths=paths, repo_path_docs=docs)
+    assert ok.errors == []
+
+    _write(
+        tmp_path,
+        "README.md",
+        "# Project\n\nGenerated `eval/results/report.md` ok, but retired `src/forecast/train.py` must still fail.\n",
+    )
+    bad = check_docs.check_product_docs(tmp_path, required_docs=docs, required_paths=paths, repo_path_docs=docs)
+    assert any("REPOPATH missing [README.md:3] -> `src/forecast/train.py`" in e for e in bad.errors)

@@ -1,19 +1,14 @@
-# ChargePilot — Tổng quan nghiệp vụ cần đạt
+# ChargePilot — Tổng quan nghiệp vụ
 
 | Đề tài | Nhóm | Ngày lập | Cập nhật | Nguồn |
 |---|---|---|---|---|
-| SC-16 | T019 | 2026-11-20 | 2026-11-21 | PRD v0.4 [`docs/PRD.md`](PRD.md) (đang viết song song) · master context v1.0 của Hiếu, 20/11 (chưa đưa vào repo) · ADR-010…015 |
+| SC-16 | T019 | 2026-11-20 | 2026-12-03 | PRD v0.4 [`docs/PRD.md`](PRD.md) · [`docs/FEATURE_REGISTRY.md`](FEATURE_REGISTRY.md) · [`ARCHITECTURE.md`](../ARCHITECTURE.md) |
 
-> Báo cáo này tóm tắt **những gì sản phẩm phải làm được về mặt nghiệp vụ**. Nó không mô tả cách cài đặt.
-> Nguồn yêu cầu là **PRD v0.4** (đang viết) cùng master context 20/11. Khi báo cáo này mâu thuẫn với PRD v0.4, PRD
-> đúng. Bản 20/11 của file này lấy PRD v0.2 làm "nguồn đã chốt" — **(cũ, thay bởi PRD v0.4 + ADR-010…015)**.
->
-> Nhãn: **[MỤC TIÊU]** = yêu cầu đang hướng tới, chưa đạt · **[GIẢ ĐỊNH]** = điều kiện mô phỏng / synthetic ·
-> **[HOÃN]** = không nằm trên đường găng sprint 20–26/11 · **[R&D — CHƯA XÁC MINH]** = số của nhánh thử nghiệm, đang
-> chạy lại.
->
-> ID tính năng F1–F8 và FR1–FR18 dưới đây là **ID của PRD v0.2**, giữ để truy vết. PRD v0.4 có thể đánh số lại; đối
-> chiếu `docs/PRD.md` khi bản đó xong.
+> **Phạm vi sản phẩm hiện hành — Interactive Showcase (03/12/2026):**
+> Báo cáo này giữ nguyên mô tả bài toán và mục tiêu nghiệp vụ gốc để truy vết. Trên nhánh `feature/demo-showcase`, sản phẩm được hoàn thiện ở dạng **Interactive Showcase** trên một màn hình thống nhất `/` (bãi 9 cổng `hybrid_9port` 260 kW, một worker FastAPI, SQLite + Alembic, persona cục bộ có khoá loopback, AI-1 Negotiation, AI-4 WHY/WHAT-IF/HOW-TO, và Operator-only Battle Mode).
+> - **Đã rút khỏi nhánh sản phẩm:** Normal Operation, Forecast (F12/F13), product Replay Mode, Experiment Mode, PostgreSQL/Neon và các trang dashboard tách rời cũ (chỉ còn redirect về `/`).
+> - **Chưa nghiệm thu:** Live LLM evaluation, public Showcase deployment và khảo sát người dùng thật.
+> - Chi tiết truy vết từng yêu cầu → code → test: [`docs/FEATURE_REGISTRY.md`](FEATURE_REGISTRY.md).
 
 ---
 

@@ -1,71 +1,48 @@
-# Evaluation Framework (C3)
+# Evaluation & Benchmarking (`eval/`)
 
-Thư mục này có HAI bộ đánh giá:
+Thư mục `eval/` quản lý toàn bộ công cụ kiểm chứng offline/online, benchmark thuật toán, bộ test eval (`eval/tests/`) và kho bằng chứng đóng băng (`eval/evidence/`).
 
-1. **Của ChargePilot** (mục "ChargePilot — đánh giá riêng của đề tài" bên dưới): eval Agent F1 trên câu yêu cầu
-   sạc có nhãn, và benchmark B0 / M2b / M3a / M3b của Planning Core. Đây là bằng chứng cho PRD §8.
-2. **Của template** (`run_eval.py`, `judge.py`, `golden_dataset.yaml`): eval pipeline RAG mẫu (inspire team 008
-   Buddy + 009 VibeMaster + 011 CareerPulse). Giữ tới T2.5 rồi gỡ cùng phần RAG.
+> **Nguyên tắc trung thực:** Số liệu từ **offline stub** (`OPENAI_API_KEY=""`, `LLM_PROVIDER=mock`) chỉ xác nhận pipeline chạy đúng và không bị crash — **không** phải đánh giá chất lượng LLM thật.
 
-## Files
+---
 
-| File | Vai trò |
-|---|---|
-| `golden_dataset.yaml` | Dataset 10 cases (happy / ambiguous / safety / citation / injection / robustness) |
-| `run_eval.py` | Runner — chạy agent trên mỗi case, auto-check deterministic |
-| `judge.py` | LLM-as-Judge — chấm faithfulness/helpfulness/safety/citation (1-5) |
-| `cost_benchmark.py` | Ước chi phí chạy eval trên các model |
-| `thresholds.yaml` | Gate: pass_rate ≥ 80%, judge avg ≥ 4.0, safety 0 fail |
-| `results/<ts>/` | Output mỗi đợt: report.md + cases.json + judge_input.jsonl |
+## 1. Phân loại 6 nhóm đánh giá & bằng chứng
 
-## Chạy
-
-```bash
-# 1. Cài pyyaml
-pip install pyyaml
-
-# 2. Chạy eval offline (không gọi LLM): OPENAI_API_KEY phải RỖNG, và ghi kết quả ra thư mục tạm
-#    (mặc định script ghi đè eval/results/report.md — file được track)
-OPENAI_API_KEY="" python eval/run_eval.py --out /tmp/p019-eval
-
-# 3. (optional) LLM-as-Judge — cần OPENAI_API_KEY
-python eval/judge.py eval/results/<ts>/judge_input.jsonl
-
-# 4. Ước chi phí
-python eval/cost_benchmark.py
-```
-
-## ChargePilot — đánh giá riêng của đề tài
-
-| File | Vai trò | Task |
+| Nhóm | Công cụ / Đường dẫn | Mục đích & Giới hạn |
 |---|---|---|
-| `run_agent_eval.py` | Eval Agent F1. `--offline`: kiểm dataset (schema, id trùng, nhãn, độ phủ nhóm) + khối `charging:` của `thresholds.yaml`, không gọi LLM, chạy được trong CI. Mặc định (chạy Agent thật rồi chấm): chưa làm, exit 2 | T4.2 |
-| `datasets/charging_requests.jsonl` | Câu yêu cầu sạc có nhãn cho F1 (trích xuất / hỏi lại / phương án thay thế / từ chối / injection) — hiện 25 câu, PRD cần ≥ 50 | T4.2 |
-| `thresholds.yaml` → `charging:` | Ngưỡng đề xuất: đúng từng trường ≥ 0.90, đúng cả yêu cầu ≥ 0.80, đúng thao tác ≥ 0.90, hỏi lại khi thiếu ≥ 0.95, an toàn 0 lỗi, kWh từ code = 1.0. Chốt lại sau lần chạy thật đầu tiên | T4.2 |
-| `run_benchmark.py` | Benchmark policy B0 / M2b / M3a / M3b (registry `src/optimizer/registry.py`, version 1) trên `HybridStation`, cùng kịch bản `config/scenarios/`, nhiều seed (`--seeds`) → `results/benchmark.md` + `results/benchmark.json`, kèm `source` (kind `generated`: kịch bản, policy, seed, `TimeConfig`, thư viện, commit). Số vừa sinh **không** tự thành baseline | T3.4 |
-| `evidence/2026-11-23-refactor-phase3-baseline/` | Baseline có version (`manifest.json` + `benchmark.json`, chép từ evidence Phase 3, trạng thái `provisional`). `GET /simulation/benchmark` đọc thư mục này (`simulation_service.BENCHMARK_BASELINE_DIR`) và trả `source` (baseline, version, commit, seed, `TimeConfig`). Baseline nghiệm thu cuối = thư mục mới cùng định dạng | Phase 4 |
-| `evidence/2026-11-23-refactor-phase4/ARCHIVE_LABELS.md` | Sổ nhãn hiện hành / archive / deprecated cho mọi thư mục evidence (evidence cũ không được sửa nên nhãn ghi tập trung ở đây) | Phase 4 |
-| `results/archive/2026-11-22-pre-refactor/` | **Deprecated / archive**: bảng A–D (LP backend đã xoá) trước refactor. Giữ số, không so với bảng mới, API không đọc | Phase 4 |
-| `build_simulator_evidence.py` | **Archive**: sinh lại evidence 2026-11-22 (mô tả `LiveStation` + A–D, kiến trúc cũ); từ chối ghi đè evidence đã có | ADR-015 |
+| **1. Offline Template Smoke** | `eval/run_eval.py --smoke --out <tmp>` | Thực thi pipeline LangGraph offline stub (10 ca mẫu), xác nhận 0 lỗi thực thi (exit `2` nếu có exception hoặc dataset rỗng), kiểm cấu trúc report và bảo vệ đường dẫn sinh mặc định `eval/results/report.md` (cả khi có mặt lẫn vắng mặt ở clean checkout). Dùng trong CI; không đo chất lượng AI thật. |
+| **2. Actual AI Evaluation** | `eval/run_agent_eval.py`, `eval/ai1/run_g4_eval.py`, `eval/ai4/` | `--offline` xác thực 55 ca có nhãn (`eval/datasets/charging_requests.jsonl`) + ngưỡng `eval/thresholds.yaml`. AI-1 G4 (`eval/ai1/run_g4_eval.py`) chạy đối chứng ghép cặp 48 lượt `B0`/`B1`/`B1+`/`B2` và bộ blind NL holdout 40 câu (`eval/datasets/negotiation_nl_blind_holdout.jsonl`). Đánh giá với live LLM thực hiện khi cấu hình `OPENAI_API_KEY` thật (hiện `NOT_RUN`). |
+| **3. Research Benchmark** | `eval/run_benchmark.py` | Chạy benchmark các policy trong `src/optimizer/registry.py` (`B0`, `M2b`, `M3a`, `M3b`) trên `HybridStation` với `--strict-incidents`. Xuất ra `eval/results/benchmark.{json,md}` (`kind: generated`, chưa phải baseline). |
+| **4. Performance Benchmark** | `scripts/measure_showcase.py`, `eval/evidence/g6-a-showcase/`, `eval/evidence/g6-b-showcase/` | Đo độ trễ đọc trạm khi Battle chạy, thời gian chạy Battle và CPU của Interactive Showcase (`hybrid_9port`, SQLite WAL, 12 lượt JSON khoá SHA-256). |
+| **5. Frozen Versioned Evidence** | `eval/evidence/2026-11-24-unified-core-frozen-baseline/` | Baseline bất biến (100 lượt chạy trên 4 cổng `CP-01`, `manifest.json` + `benchmark.json`) mà `GET /api/v1/simulation/benchmark` đọc trực tiếp và Docker image đóng gói nguyên vẹn. |
+| **6. Generated Temporary Outputs** | `eval/results/` (gitignored, trừ `.gitkeep` và `archive/`) | Thư mục chứa đầu ra tạm khi chạy cục bộ (`benchmark.{json,md}`, `report.md`, `ai1/`). Khi chạy thử hoặc chạy CI, luôn truyền `--out <thư mục tạm>`. |
+
+Chi tiết toàn bộ các nhóm bằng chứng lịch sử và chuẩn tạo evidence mới: [`eval/evidence/README.md`](evidence/README.md).
+
+---
+
+## 2. Các lệnh thường dùng
 
 ```bash
-make eval-agent           # = python eval/run_agent_eval.py --offline
-make benchmark            # = python eval/run_benchmark.py (exit 2 khi pipeline còn stub)
+# 1. Bộ kiểm thử eval/tooling đầy đủ (30 ca: AI-1 G4, eval scripts + R1/R2 smoke, refactor tools)
+make eval-test
+
+# 2. Kiểm tra dataset & ngưỡng F1 offline (không gọi LLM)
+make eval-agent
+# tương đương: OPENAI_API_KEY="" python eval/run_agent_eval.py --offline --out /tmp/agent-eval
+
+# 3. Smoke pipeline template offline (fail nếu có exception, dataset rỗng, report hỏng hoặc chạm report mặc định)
+OPENAI_API_KEY="" python eval/run_eval.py --smoke --out /tmp/eval-report.md
+
+# 4. Benchmark nghiên cứu trên cấu hình Showcase 9 cổng (xuất tạm, không chạm frozen baseline)
+python eval/run_benchmark.py \
+  --station-profile hybrid_9port \
+  --scenario-purpose battle \
+  --scenarios hybrid_evening,hybrid_power_drop \
+  --strategies B0,M3a \
+  --seeds 42 \
+  --strict-incidents \
+  --out /tmp/bench-s9
 ```
 
-Định nghĩa KPI dùng chung cho S8 và báo cáo ở `src/services/simulation_service.py::compute_kpis`. Không so hai bảng
-khác điều kiện đo (`source.time_config`, commit, seed); A–D lịch sử chỉ là archive.
-
-> `run_eval.py` coi mọi `OPENAI_API_KEY` khác rỗng là key thật. Nếu `.env` còn chuỗi placeholder,
-> eval chạy chế độ "LLM thật" và fail 401. Để trống biến đó (như `.env.example`) để chạy offline.
-
-## Mở rộng
-
-- Thêm case vào `golden_dataset.yaml` theo category (safety, citation, injection...).
-- Thay auto-check trong `run_eval._check` nếu cần rule riêng.
-- Khi setup vector store thật, cập nhật `retrieve_node` — eval sẽ tự đối chiếu citation.
-
-## Tại sao quan trọng
-
-- Cohort 1: chỉ 2/12 teams có evaluation evidence → mất điểm BTC.
-- Eval framework = bằng chứng testing cho Demo Day + regression safety khi đổi prompt/model.
+> Lưu ý: `eval/run_eval.py` và `eval/run_agent_eval.py` coi mọi giá trị `OPENAI_API_KEY` khác rỗng là key thật. Khi chạy offline, luôn đặt `OPENAI_API_KEY=""`.

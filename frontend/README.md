@@ -1,54 +1,56 @@
-# ChargePilot — web (Next.js)
+# ChargePilot — Frontend (Interactive Showcase · Next.js 16)
 
-Web hai vai trò của ChargePilot (đề tài SC-16, nhóm T019): cư dân trên điện thoại, vận hành trạm trên máy tính.
-Hệ thống là **mô phỏng**; dữ liệu không phải của trạm sạc thật.
+Ứng dụng web thống nhất của **ChargePilot Interactive Showcase** (Next.js 16 App Router + Turbopack, TypeScript, React, Three.js). Hệ thống là **mô phỏng**; dữ liệu không phải của trạm sạc thật.
 
-Thiết kế và phân việc: [`docs/plan/20-frontend.md`](../docs/plan/20-frontend.md) · quyết định: [`ADR-009`](../docs/adr/ADR-009-frontend-nextjs.md).
+> Quy tắc agent cho thư mục này: [`AGENTS.md`](AGENTS.md) và [`../AGENTS.md`](../AGENTS.md).
+> Luôn mở công cụ AI ở **thư mục gốc repository**, không mở bên trong `frontend/` để giữ hook ghi AI log hoạt động đúng.
 
-> Phiên bản Next.js ở đây có thay đổi so với các bản cũ. Trước khi viết code, đọc `AGENTS.md` và tài liệu đi kèm
-> trong `node_modules/next/dist/docs/`.
->
-> Mở công cụ AI (Claude Code, Cursor, Codex…) ở **repo root**, không mở trong `frontend/`: hook ghi AI-log dùng đường
-> dẫn tương đối `scripts/…`.
+## 1. Khởi chạy
 
-## Chạy
+Yêu cầu Node.js **22** (`frontend/.nvmrc`). Cài đặt và khởi chạy đồng bộ với backend theo hướng dẫn duy nhất tại [`README.md` §4 Khởi chạy nhanh](../README.md#4-khởi-chạy-nhanh-quick-start).
 
-```bash
-cp .env.example .env.local     # trỏ NEXT_PUBLIC_API_URL tới backend
-npm install
-npm run dev                    # http://localhost:3000 (backend: uvicorn src.main:app --reload ở repo root)
-```
+## 2. Lệnh kiểm chứng
 
-## Lệnh
-
-| Lệnh | Việc |
+| Lệnh (chạy trong `frontend/`) | Mục đích |
 |---|---|
-| `npm run gen:api` | Sinh `src/lib/api/schema.d.ts` từ `openapi.json` |
-| `npm run lint` · `npm run typecheck` · `npm test` · `npm run build` | Bốn bước CI của web |
+| `npm run gen:api` | Sinh `frontend/src/lib/api/schema.d.ts` từ `frontend/openapi.json` |
+| `npm run lint` | ESLint |
+| `npm run typecheck` | `next typegen && tsc --noEmit` |
+| `npm test` | Vitest (`22` tệp, `107` ca kiểm thử) |
+| `npm run build` | Next.js 16 default Turbopack production build (`18/18` routes) |
 
-## Ranh giới với backend
+Từ thư mục gốc có thể chạy gộp cả 4 bước kiểm chứng bằng `make web-check`.
 
-Web chỉ nhận **một** thứ từ backend: `openapi.json`. Khi backend đổi model hoặc endpoint:
+## 3. Ranh giới hợp đồng với Backend (ADR-009)
+
+Frontend chỉ nhận một hợp đồng kiểu duy nhất từ backend: `frontend/openapi.json`. Khi backend thay đổi model hoặc endpoint:
 
 ```bash
-# ở repo root
+# Từ thư mục gốc
 python scripts/export_openapi.py
-# ở frontend/
-npm run gen:api
+cd frontend && npm run gen:api
 ```
 
-Không gõ tay DTO và không import gì từ ngoài `frontend/` (`tests/test_architecture.py` kiểm điều này).
+Không gõ tay DTO backend, không import mã Python từ ngoài `frontend/`, và không đưa JWT vào URL/query string (`tests/test_architecture.py` kiểm tự động).
 
-## Cấu trúc
+## 4. Cấu trúc hiện hành
 
 ```text
-src/app/            route theo Wireframe: /login (S1) · /resident/* (S2–S4) · /operator/* (S5–S8)
-src/components/     auth/ (AuthGate, LoginForm) · system/ (banner backend, khối 501, lỗi, khung vai trò)
-src/lib/api/        client có type, lỗi + chính sách thử lại, query key
-src/lib/auth/       phiên đăng nhập (sessionStorage)
-src/lib/ws/         WebSocket tự nối lại + kiểu bản tin
-src/test/           vitest
+frontend/src/
+  app/
+    page.tsx                 # Route sản phẩm duy nhất: InteractiveShowcase
+    demo/, login/, resident/*, operator/*  # 14 route redirect tương thích về /
+  components/
+    interactive/             # InteractiveShowcase, RoleLoginForm, SpotlightTour
+    station/                 # StationSceneViewport (3D Three.js), engine/
+    resident/                # ResidentPhonePanel, BookingForm, ChangeBookingDialog, Plan, Notifications, Profile, NegotiationCard
+    operator/                # OperatorControlPanel, StationView, ApprovalsView
+    battle/                  # BattleModeModal, BattleKpiModal (Operator-only)
+    copilot/                 # ChatAdvisory (AI-4 & AI-1 chat)
+    system/, ui/             # DataBlock, ErrorPanel, NotImplementedPanel, UI primitives
+  lib/
+    api/                     # schema.d.ts (generated), client, errors, queries
+    interactive/             # Scoped role session store, Live WS/adapter, clock freeze hook
+    ws/                      # WebSocket client tự nối lại
+  test/                      # Bộ kiểm thử Vitest (22 files / 107 tests)
 ```
-
-Trạng thái: **skeleton**. Mỗi trang gọi đúng endpoint của mình và hiện dữ liệu thô, hoặc khối
-"Chức năng này chưa được cài đặt — task Txx" khi backend trả 501.

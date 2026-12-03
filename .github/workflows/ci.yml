@@ -58,9 +58,9 @@ jobs:
         env:
           OPENAI_API_KEY: test-key
 
-      # Guidebook gate; switch to `scripts/check_docs.py --all` once G6-C.3 product docs migration completes.
+      # Guidebook + stricter product documentation gate (F06, activated in G6-C.3).
       - name: Check docs
-        run: python scripts/check_docs.py
+        run: python scripts/check_docs.py --all
 
       # frontend/openapi.json phải khớp code — nếu đỏ: python scripts/export_openapi.py rồi npm run gen:api
       - name: Check OpenAPI snapshot

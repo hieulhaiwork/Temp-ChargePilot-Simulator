@@ -6,6 +6,7 @@
 
 
 > **Sửa đổi một phần:** [ADR-014](ADR-014-decision-trace-counterfactual-hitl.md) §6, 2026-11-21: JWT và `resident_id` phía server giữ nguyên. Operator cũng được dùng Copilot (WHY cấp bãi, WHAT-IF `site_limit` / `outage`) qua endpoint phân quyền theo role; `/chat` hiện có giữ cho resident.
+> **Bổ sung (03/12/2026):** [ADR-022](ADR-022-sqlite-local-persona.md) — bổ sung persona demo cục bộ (non-production + loopback only) vẫn cấp JWT và thực thi kiểm tra vai trò/quyền sở hữu phía server.
 
 ## Bối cảnh
 

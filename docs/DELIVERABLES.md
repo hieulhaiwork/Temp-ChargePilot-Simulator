@@ -1,0 +1,17 @@
+# Đánh giá 10 Hạng mục Nộp bài BTC (`docs/DELIVERABLES.md`)
+
+> Đối chiếu trung thực tại mốc **Product Finalization G6-C.3 (03/12/2026)** dựa trên checklist của BTC tại [`docs/guide/deliverables/checklist.md`](guide/deliverables/checklist.md).
+> **Nguyên tắc:** Không coi sự tồn tại của một file mẫu (template) là đã hoàn thành; không tự khai báo URL live, video, pitch deck, feedback người dùng hay biên nhận portal nếu chưa có bằng chứng xác minh trong repo.
+
+| # | Hạng mục (BTC Checklist) | Trạng thái | Đường dẫn / Bằng chứng hiện có | Việc còn thiếu / Cần xác minh |
+|---|---|---|---|---|
+| 1 | **Source Code (GitHub)** | `COMPLETE` *(cây mã nguồn cục bộ đã nghiệm thu G6-C.2 v2)* | `src/`, `frontend/`, `config/`, `migrations/`, `tests/` (`1115/1115`), `eval/tests/` (`30/30`), `src/simulator/tests/` (`180/180`), `frontend/src/test/` (`107/107` + Turbopack `18/18`) | Chờ nghiệm thu G6-C.3, thực thi G6-C.4 (real Docker build/run + full verification) và commit/push khi Human duyệt |
+| 2 | **README.md** | `INCOMPLETE` | [`README.md`](../README.md) đã cập nhật đầy đủ Problem, Solution, Tech Stack, Interactive Showcase Quick Start duy nhất, Demo Walkthrough, Testing và Benchmark | Bảng **Team** vẫn còn `[cần điền]` ở cột Mã sinh viên (chờ thành viên/Human xác nhận) |
+| 3 | **Architecture Diagram** | `COMPLETE` *(nội dung & cú pháp Mermaid)* | [`docs/architecture_diagram.md`](architecture_diagram.md) và [`ARCHITECTURE.md`](../ARCHITECTURE.md) đã đồng bộ với SQLite, Primary Live Runtime, Guard, AI-1/AI-4, Battle Mode và Standalone CLI | Render hình ảnh Mermaid trực tiếp trên GitHub cần kiểm mắt sau khi push |
+| 4 | **AI Logs** | `NOT_VERIFIED` | Hook ghi log tự động (`.claude/`, `.cursor/`, `.codex/`, `.gemini/`, `.github/hooks/`), installer `scripts/setup_hooks.*`, `.ai-log/.gitkeep` | Chưa xác minh nội dung log riêng tư và biên nhận nộp log trên portal BTC (Human tự xác nhận) |
+| 5 | **Live URL / Deploy** | `NOT_VERIFIED` | `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `render.yaml`, `render.test.yaml` (đã sửa đóng gói F04); `docs/plan/56-deploy-render-image.md` chỉ là bối cảnh bản test 22/11 cũ | Public Showcase deployment và Battle provenance trong Docker đang là quyết định triển khai trì hoãn; chưa có Live URL hiện hành được nghiệm thu |
+| 6 | **Video Demo (≤ 5 phút)** | `NOT_VERIFIED` | Khung kiểm checklist tại [`presentation/README.md`](../presentation/README.md) | Chưa có tệp `video_demo.mp4` (trong `presentation/`) hoặc đường dẫn YouTube/Drive đã xác minh trong repo |
+| 7 | **Pitch Deck (10 slides)** | `INCOMPLETE` | Khung 10 slides tại [`presentation/README.md`](../presentation/README.md) | Thiếu tệp `pitch_deck.pptx` trong thư mục `presentation/` |
+| 8 | **Weekly Journal** | `INCOMPLETE` | [`JOURNAL.md`](../JOURNAL.md) có nội dung thật từ 16/11 đến mốc Product Finalization 03/12 | Mục tuần 1 (05–15/11) vẫn chờ nhóm bổ sung theo hồ sơ gốc |
+| 9 | **Worklog** | `INCOMPLETE` | [`WORKLOG.md`](../WORKLOG.md) ghi đóng góp thật từ 16/11 đến 03/12 | Khoảng 05–15/11 và phân công chi tiết từng cá nhân giai đoạn 23/11–03/12 chờ các thành viên xác nhận |
+| 10 | **Evaluation Evidence** | `INCOMPLETE` | Bằng chứng tự động & benchmark thật tại [`eval/evidence/README.md`](../eval/evidence/README.md) (frozen baseline 100 runs, G6-B 12 JSON checksums, AI-1 G4 48 runs + 40/40 offline blind NL) | Chưa có kết quả đánh giá với **live LLM** và chưa có **user feedback** thật đã xác minh; `eval/results/report.md` (gitignored) chỉ là output template stub |

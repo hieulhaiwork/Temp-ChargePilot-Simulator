@@ -1,6 +1,7 @@
 # ADR-015: Phạm vi MVP-4, các hạng mục hoãn, và quy tắc bằng chứng cho mọi con số
 
 - Trạng thái: Proposed — chờ nhóm duyệt
+- **Cập nhật hiện trạng (03/12/2026):** Trên nhánh Interactive Showcase, Forecast (F12/F13) đã được rút hẳn ở G6-A; AI-1 G0–G4 và AI-4 (WHY / WHAT-IF / HOW-TO) đã được triển khai và kiểm thử cục bộ; quy tắc bằng chứng `eval/evidence/` tiếp tục có hiệu lực (xem [`eval/evidence/README.md`](../../eval/evidence/README.md)).
 - Ngày: 2026-11-21
 - Liên quan: ADR-010…014; plan 30 §6 (Forecast F6) bị thay một phần
 - Nguồn: RESEARCH SC-16 ("WHERE AI", bốn hướng AI, kết luận chọn AI-4 + AI-1); master context v1.0 §8, §11, §13

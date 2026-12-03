@@ -61,8 +61,7 @@ Report và replay hoàn chỉnh chỉ có ở run thành công.
 
 ## Kiến trúc
 
-> **Bố cục sau refactor Unified Core (ADR-019 Phase 4).** Gói `src/simulator/src/` cũ đã bỏ (không còn shim). Đoạn
-> mô tả bên dưới giữ tên file gốc; vị trí hiện tại:
+> **Bố cục Unified Core hiện hành (ADR-019):** Gói simulator cũ đã được hợp nhất hoàn toàn vào `src/` (không còn shim). Toàn bộ mô tả bên dưới phản ánh đường dẫn hiện tại:
 
 ```text
 src/simulator/
@@ -74,45 +73,46 @@ src/simulator/
 │   └── charging_models/           # Taper MVP-1 và profile theo xe
 ├── hybrid.py                      # HybridSimulator = kernel + trace / frame / report
 ├── evaluation/                    # KPI, DecisionTrace, benchmark audit
+├── viewer/chargepilot-replay.html # Template viewer nghiên cứu standalone cho CLI run.py
 └── hybrid_station.py              # Adapter backend trên cùng kernel
-src/models/simulation_core.py      # (trước: scenario.py) kịch bản và giới hạn vật lý
-src/models/scheduling/             # (trước: observations.py, */base.py) hợp đồng snapshot / dispatch / optimizer
+src/models/simulation_core.py      # Kịch bản và giới hạn vật lý
+src/models/scheduling/             # Hợp đồng snapshot / dispatch / optimizer
 src/models/physical_{constraints,limits}.py, src/models/charging_physics.py
-src/optimizer/{dispatch,zones,coordination}/   # (trước: dispatch/, optimizers/, coordination/)
-src/guard/physical/validator.py    # (trước: safety/guard.py) Physical Guard
+src/optimizer/{dispatch,zones,coordination}/   # Thuật toán điều phối & tối ưu
+src/guard/physical/validator.py    # Physical Guard độc lập
 ```
 
-- `src/scenario.py` validate scenario và chuẩn hóa giờ theo phút. Sau nửa đêm,
+- `src/models/simulation_core.py` validate scenario và chuẩn hóa giờ theo phút. Sau nửa đêm,
   dùng `24:xx`, `25:xx`. Có thể đặt `timestep_minutes` hoặc dùng khóa cũ
   `step_minutes`, là số nguyên dương và phải trùng nhau nếu cùng khai báo.
   Event đến/rời/rút DC tách bước nếu cần. Adapter dùng số phút thực của mỗi
   khoảng khi tính năng lượng. Offset đến/rời trong đối tượng EV dùng phút,
   với `timescale=1` khi `spawn_ev()` chạy AFAP nội bộ. Thời điểm hoàn tất
   được ghi tại cuối bước. Horizon xử lý xe rời đúng thời điểm kết thúc.
-- `src/engine/hybrid.py` điều phối vòng mô phỏng và ghi sự kiện/replay.
-  `src/engine/queue.py` quản lý xe đến/rời, hàng chờ và cổng. QueueController
+- `src/simulator/hybrid.py` điều phối vòng mô phỏng và ghi sự kiện/replay.
+  `src/simulator/core/queue.py` quản lý xe đến/rời, hàng chờ và cổng. QueueController
   thực thi phép gán đã được Guard kiểm tra. AC giữ cổng đến giờ rời. DC
   nhả cổng sau thời gian chờ hoặc vào giờ rời, tùy mốc nào đến trước.
-- `src/dispatch/` chọn xe chờ theo khu. FIFO/FCFS dùng cùng
+- `src/optimizer/dispatch/` chọn xe chờ theo khu. FIFO/FCFS dùng cùng
   `arrival_order.py` và xử lý xe đến đồng thời theo ID. EDF ưu tiên deadline,
   sau đó xét giờ đến và ID.
-- `src/coordination/` cấp ngân sách đầu ra riêng cho từng khoảng.
-  `src/optimizers/` đề xuất setpoint cho xe đã cắm. AC và DC chọn optimizer
+- `src/optimizer/coordination/` cấp ngân sách đầu ra riêng cho từng khoảng.
+  `src/optimizer/zones/` đề xuất setpoint cho xe đã cắm. AC và DC chọn optimizer
   độc lập và có thể dùng chung `equal_share.py`.
-- `src/safety/guard.py` kiểm tra phép gán cổng, ngân sách, công suất và phản hồi
+- `src/guard/physical/validator.py` kiểm tra phép gán cổng, ngân sách, công suất và phản hồi
   thực thi. Scenario giữ giới hạn bất biến. Sai số tuyệt đối của Guard là
   `1e-7` kW/kWh theo đại lượng kiểm tra.
-- `src/engine/ev2gym_adapter.py` dùng EV2Gym `EV_Charger.spawn_ev()` cho xe có chỗ,
+- `src/simulator/core/ev2gym_adapter.py` dùng EV2Gym `EV_Charger.spawn_ev()` cho xe có chỗ,
   giữ ánh xạ ID ChargePilot khi EV2Gym đổi `EV.id` thành index cổng. Adapter
   đối chiếu ID, đối tượng xe, slot và số xe cắm khi kết nối, sạc và tháo cổng.
   Queue controller quyết định lúc giải phóng slot.
   AC gọi `EV.step(type="AC")` và dùng lớp con bỏ làm tròn dung lượng lên
-  0,01 kWh. DC dùng contract trong `src/charging_models/base.py` để tính
+  0,01 kWh. DC dùng contract trong `src/models/charging_physics.py` để tính
   acceptance và năng lượng theo SOC. Công suất thực ở đầu ra được
   suy từ kWh mà mô hình trả về, chia thời gian và hiệu suất sạc. Công suất
   lưới tiếp tục chia hiệu suất chuyển đổi.
-- `src/evaluation/metrics.py` tính KPI từ kết quả đã thực thi.
-  `run.py` xuất report và nhúng replay vào viewer.
+- `src/simulator/evaluation/metrics.py` tính KPI từ kết quả đã thực thi.
+  `src/simulator/run.py` xuất report và nhúng replay vào viewer.
 
 ## P0 trên EV2Gym 2.0.0
 
@@ -171,7 +171,7 @@ scenario, dùng `{"name":"fixed_budget","parameters":{"output_kw":{"AC":22,"DC":
 ```
 
 Cách thêm thuật toán là cài đặt contract tương ứng, thêm `Registration`
-vào registry tường minh trong `src/algorithms.py`, rồi chọn tên bằng JSON.
+vào registry tường minh trong `src/simulator/core/algorithms.py`, rồi chọn tên bằng JSON.
 Registration có version và có thể nhận factory khai báo tham số. Với DC
 model, factory cũng khai báo xuất xứ, trạng thái ước lượng/đo thực và phạm
 vi hợp lệ. Tên hoặc tham số lạ báo lỗi. `physical_v1` luôn được gọi.

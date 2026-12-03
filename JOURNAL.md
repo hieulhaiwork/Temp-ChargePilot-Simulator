@@ -112,8 +112,21 @@
   ràng buộc của bộ tối ưu, không chỉ ở bước phê duyệt.
 
 ### Kế hoạch tuần sau (tới Release Candidate 26/11)
-- [ ] Merge `fix/booking-charging-state`; bật `CONTROL_LOOP_ENABLED` trên Render
-- [ ] Chốt chính sách tạm dừng sạc khi cư dân cho phép giảm công suất
-- [ ] Dựng production (Render Starter, Neon `main`, Vercel production)
-- [ ] AI-4 WHY / WHAT-IF; giới hạn tần suất chat
-- [ ] Video demo ≤ 5 phút và pitch deck 10 slide
+- [x] Hợp nhất Unified Core (`StationKernel` dùng chung backend + simulator, ADR-018/019) và đóng băng baseline 4 cổng (`2026-11-24`)
+- [x] Triển khai AI-4 (WHY / WHAT-IF / HOW-TO) và AI-1 (G0–G4: consent, vòng đời phê duyệt 2 bước, NL grounding, ablation 48 lượt)
+- [x] Hoàn thiện Interactive Showcase trên `/` (G1–G5: trạm `hybrid_9port`, đồng hồ hold lease, Operator Battle Mode cô lập, rút Forecast/Replay/Experiment/PostgreSQL ở G6-A, tối ưu hiệu năng G6-B, dọn kỹ thuật & tài liệu G6-C.1–C.3)
+- [ ] G6-C.4: chạy `docker build` / `docker-smoke` thật và xác minh xuyên tầng trước khi chốt commit
+- [ ] Video demo ≤ 5 phút, pitch deck 10 slide (`presentation/pitch_deck.pptx`) và quyết định triển khai công khai / live LLM eval
+
+---
+
+## Tuần 3–4 (2026-11-23 – 2026-12-03) — Unified Core, AI-1/AI-4 & Product Finalization G1–G6-C
+
+### Đã hoàn thành (căn cứ báo cáo gate đã nghiệm thu)
+- **Unified Core (23–24/11):** Hợp nhất một kernel `StationKernel` (`src/simulator/core/kernel.py`) cho cả `HybridStation` (backend) và `HybridSimulator` (CLI nghiên cứu), xoá `LiveStation` và LP A–D cũ, đóng băng baseline 100 lượt tại `eval/evidence/2026-11-24-unified-core-frozen-baseline/`.
+- **AI-4 & AI-1 (26–01/12):** Triển khai AI-4 (WHY / WHAT-IF / HOW-TO theo hợp đồng có kiểu) và AI-1 (G0–G4: vòng đời phê duyệt 2 bước + `patch_sha256` + `Idempotency-Key`, parser NL có server-side grounding đạt 40/40 trên blind holdout offline, ablation 48 lượt với 0 vi phạm an toàn).
+- **Product Finalization G1–G6-B (02–03/12):** Chuyển trạm sản phẩm sang `hybrid_9port` (260 kW), thêm `SimulationClock` hold leases (G2), tích hợp kịch bản `typical_day` (G3), triển khai Operator Battle Mode cô lập (G4), hợp nhất Interactive Showcase lên `/` (G5), chuẩn hoá SQLite-only + persona loopback và rút Forecast/Replay/Experiment (G6-A), tối ưu trace readback giúp giảm P95 đọc trạm khi Battle −25,4% và Battle p50 −43,4% (G6-B).
+- **Dọn kỹ thuật & tài liệu G6-C.1–C.3 (03/12):** Sửa đóng gói Docker F04, nâng cấp offline eval `--smoke` (R1–R2), chuẩn bị dời viewer nghiên cứu (`src/simulator/viewer/chargepilot-replay.html`), bỏ 5 SVG mẫu, bổ sung kiểm docs sản phẩm `scripts/check_docs.py --all`, hợp nhất `AGENTS.md`, viết lại tài liệu sản phẩm và lập `docs/DELIVERABLES.md`.
+
+### Còn mở / Chờ xác nhận
+- Đánh giá với live LLM, khảo sát phản hồi người dùng, `docker build` trên Docker daemon thật (G6-C.4), public Showcase deployment & Battle provenance trong Docker, video demo và pitch deck 10 slides.

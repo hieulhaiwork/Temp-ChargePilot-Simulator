@@ -6,6 +6,7 @@
 
 
 > **Sửa đổi một phần:** [ADR-014](ADR-014-decision-trace-counterfactual-hitl.md), 2026-11-21: công nghệ và cách lưu giữ nguyên. Thêm bảng `proposals`, `consents`, `vehicle_revisions` qua Alembic; audit dùng `decision_log`.
+> **Sửa đổi một phần (03/12/2026):** [ADR-022](ADR-022-sqlite-local-persona.md) — nhánh Interactive Showcase chuẩn hoá SQLite-only (loại bỏ PostgreSQL/Neon và driver `psycopg`).
 
 ## Bối cảnh
 

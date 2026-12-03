@@ -302,3 +302,5 @@ Independent verification of G6-C.2 v1 passed all core suites (`1115/1115` backen
 | Evidence & diff hygiene | `git diff --check`, `git diff --exit-code -- eval/results/report.md`, SHA-256 check on G5 + `12/12` G6-B + frozen baseline | **PASS** (all checksums intact, `eval/results/report.md` unchanged) |
 | Real Docker build/run | — | **`NOT_RUN`** (pending G6-C.4; public Showcase deployment & Battle provenance remain deferred) |
 
+### 11.5 Independent Acceptance of G6-C.2 v2
+- **Accepted Mirror Commit:** `3a3b3ab22b6c04116fc87b45c0cb461eb9a50ddf` (Independent Review **PASS** — closed R1, R2, and clean-mirror docs discrepancy handoff; authorized progression to G6-C.3).

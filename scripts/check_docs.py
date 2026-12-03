@@ -44,22 +44,40 @@ TEMPLATE_PATHS = [
     "src/llm_chat/state.py",
 ]
 
-# Mandatory product documentation allowlist (G6-C.1 Manifest F06 / §H).
+# Mandatory product documentation allowlist (G6-C.1 Manifest F06 / G6-C.3 canonical docs).
 PRODUCT_REQUIRED_DOCS = [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    "PROJECT_CONTEXT.md",
     "README.md",
     "ARCHITECTURE.md",
+    "docs/README.md",
+    "docs/DELIVERABLES.md",
     "docs/architecture_diagram.md",
     "docs/PRD.md",
     "docs/FEATURE_REGISTRY.md",
     "docs/business-overview.md",
     "config/README.md",
     "frontend/README.md",
+    "frontend/AGENTS.md",
     "eval/README.md",
+    "eval/evidence/README.md",
     "docs/handoff/HANDOFF.md",
     "docs/adr/README.md",
+    "docs/adr/ADR-021-interactive-showcase-runtime.md",
+    "docs/adr/ADR-022-sqlite-local-persona.md",
     "docs/guide/deliverables/checklist.md",
+    "docs/guide/templates/README_boilerplate.md",
     "src/simulator/README.md",
+    "src/simulator/AGENTS.md",
 ]
+
+# Documented generated outputs that are intentionally Git-ignored and absent in clean checkouts
+# (e.g., referenced by the untouched organizer checklist and eval/README.md).
+DOCUMENTED_GENERATED_PATHS = {
+    "eval/results/report.md",
+}
 
 # Active product docs where inline backticked repo paths must resolve on disk.
 # (HANDOFF.md is a chronological checkpoint ledger that records historically deleted paths;
@@ -327,6 +345,8 @@ def check_product_docs(
                     if cand is None:
                         continue
                     res.repo_paths_checked += 1
+                    if cand in DOCUMENTED_GENERATED_PATHS:
+                        continue
                     exists = (root_resolved / cand).exists() or (
                         md.parent != root_resolved and (md.parent / cand).exists()
                     )

@@ -8,17 +8,13 @@
 > **Hệ mã:** dùng mã của PRD v0.4 (F1–F15, FR1–FR46, MT, AC). Mã cũ chỉ còn trong code / test / kế hoạch cũ; tra ở §1.
 > **Chỉ chuẩn hoá trong tài liệu** — tên trong source code, API, database, test giữ nguyên (chưa được duyệt đổi).
 >
-> **Mốc bằng chứng:** code tại commit `ce23136` (nhánh `feature/unified-core`; cây làm việc chỉ khác ở tài liệu).
-> Chạy lại ngày 2026-11-24 bởi agent soạn registry: backend 604 đạt / 8 bỏ qua / 0 lỗi; simulator 180 đạt;
-> frontend 30 đạt. Môi trường: Windows, SQLite tạm, LLM giả lập (mock) — xem §0.
+> **Cập nhật Interactive Showcase (03/12/2026 — mốc đã nghiệm thu G6-C.2 v2 @ mirror `3a3b3ab`):**
+> Nhánh `feature/demo-showcase` tập trung duy nhất vào sản phẩm **Interactive Showcase** trên route `/` (SQLite-only, local personas, `hybrid_9port`, Single Primary Live Runtime, AI-1 G0–G4, AI-4 WHY/WHAT-IF/HOW-TO, Operator Battle Mode).
+> - **Bằng chứng tự động mới nhất (G6-C.2 v2):** Backend `1115/1115` (`tests/`), Eval `30/30` (`eval/tests/`), Minimal simulator `180/180` (`src/simulator/tests/`), Frontend `107/107` (`frontend/src/test/`) + default Turbopack `18/18` — chạy trên SQLite cục bộ và LLM giả lập (`MOCK`).
+> - **Các chức năng đã rút / cố ý ngoài phạm vi nhánh này:** Forecast (F12/F13, đã xoá module và bộ test forecast ở G6-A), Normal Operation, product Replay Mode, Experiment Mode, PostgreSQL/Neon.
+> - **Chưa đạt `Validated`:** Live LLM evaluation, public Showcase deployment, Battle provenance trong Docker và E2E trình duyệt chưa được nghiệm thu.
 >
-> **Mốc bổ sung F6/F8 (26/11):** develop `0f877f1` và HOW-TO candidate cùng patch đã ghi. Hồi quy trên bản xuất sạch.
-> Báo cáo Gate 5 (lưu local, không kèm PR)
->
-> **Người soạn:** Implementation Agent (Claude), 2026-11-24. Review độc lập lần 1 (Codex, 24/11):
-> [`docs/handoff/REVIEW_PHASE1_RESULT.md`](handoff/REVIEW_PHASE1_RESULT.md) — chưa đủ điều kiện đóng (F1–F5).
-> **Remediation 2026-11-25** (Claude, chỉ sửa tài liệu, code vẫn `ce23136`): bằng chứng từng phát hiện ở
-> [`docs/handoff/REMEDIATION_PHASE1.md`](handoff/REMEDIATION_PHASE1.md). **Bản sửa chưa được Re-review.**
+> *(Các bảng chi tiết bên dưới bảo lưu truy vết từ mốc Phase 1 và được đồng bộ đường dẫn code/test hiện hành.)*
 
 ## 0. Cách đọc nhãn
 
@@ -64,21 +60,21 @@ Ba hệ mã đang tồn tại song song:
 
 | Mã | Nghĩa trong PRD v0.4 (chuẩn) | Nghĩa cũ (còn trong code / plan / test) | Nơi còn nghĩa cũ |
 |---|---|---|---|
-| **F6** | DecisionTrace + Counterfactual sandbox | Dự báo giờ rút đầu nối (LightGBM) = **F12** mới | `src/forecast/*`, `tests/test_forecast/*`, `docs/plan/00-overview.md`, `docs/plan/30-ai.md`, `src/main.py` |
+| **F6** | DecisionTrace + Counterfactual sandbox | Dự báo giờ rút đầu nối (LightGBM) = **F12** mới (đã rút khỏi nhánh ở G6-A) | `docs/plan/00-overview.md`, `docs/plan/30-ai.md` (lịch sử) |
 | **F7** | AI-1 thương lượng xung đột | Màn benchmark / kịch bản S8 = **F9** mới | `docs/plan/21-ui-spec.md`, docstring `src/api/simulation.py`, `src/services/simulation_service.py`, `src/models/simulation.py`, `src/models/charging.py` |
 | **F8** | AI-4 Decision Copilot | Hồ sơ cư dân (xe mặc định, mức pin, đồng ý trước) = **F10** mới | `src/db/tables.py`, `src/models/api.py`, `src/api/resident.py`, `src/services/{auth,charging_service,repository}.py`, `docs/plan/10-backend.md`, `20-frontend.md`, `21-ui-spec.md`, `40-database.md` |
 | **FR12** | Simulator | 7 luật Guard = **FR13** mới | `ARCHITECTURE.md` (đã thay bảng), `docs/plan/*` |
 | **FR13** | Guard hai lớp | Phê duyệt / "đồng ý trước" = **FR15** mới | như trên |
 | **FR14** | Bảo vệ khẩn cấp | Nhật ký quyết định = **FR16** mới | như trên |
 | **FR15–16** | HITL ba mức · Nhật ký | Web hai vai trò + WebSocket = **FR17–18** mới | như trên |
-| **FR17** | Web cư dân | Dự báo F6 = **FR34–37** mới (đã hoãn) | `ARCHITECTURE.md` cũ, `src/forecast/` |
+| **FR17** | Web cư dân | Dự báo F6 = **FR34–37** mới (đã rút khỏi nhánh ở G6-A) | Tài liệu kiến trúc & plan lịch sử |
 | **FR18** | Web vận hành | Sự cố + đối chứng = **FR10 + F9** mới | như trên |
 | **FR4** | Tiếp nhận bằng lời | Phương án thay thế khi không kịp = nay nằm trong **FR4** mới (ScheduleProposal) | `ARCHITECTURE.md` cũ |
 | **FR5** | Tách dispatch khỏi lập lịch | Agent không ra lệnh trạm (ranh giới import) = **FR31** mới + ADR-002 | `ARCHITECTURE.md` cũ, ranh giới `src/agents` |
 | **FR6** | AC Optimizer | "tối ưu công suất" chung = **FR6 + FR7** mới | như trên |
 | **FR7** | DC Optimizer | Gán đầu nối, hàng chờ = **FR5** mới | như trên |
 | **FR8** | Global Coordinator | Tính lại khi có sự kiện = **FR11** mới | `docs/architecture_diagram.md` cũ ("Luồng FR8") |
-| **FR9** | Chỉ dùng thông tin đã biết tại T | Deadline là ràng buộc cứng (vẫn đúng, nay nằm trong FR9 + FR35) | `tests/test_forecast/test_forecast_contracts.py` (skip `[T2.1] FR9`) |
+| **FR9** | Chỉ dùng thông tin đã biết tại T | Deadline là ràng buộc cứng (vẫn đúng, nay nằm trong FR9 + FR35) | Tài liệu và bộ test forecast cũ (đã rút ở G6-A) |
 | **FR10–11** | Giới hạn động / sự cố · Tính lại khi có sự kiện | "Cân bằng tải, simulator" = **FR8 + FR12** mới | `ARCHITECTURE.md` cũ (dòng truy vết FR10–11), `docs/plan/*` |
 | **AC1–AC8** | Tiêu chí nghiệm thu PRD §8 (AC1–AC17) | AC1 cũ đặt lịch qua chat = AC1 mới · AC2 cũ hết đầu nối = AC2 mới · AC3 cũ cao điểm 35 kW = AC3 mới (topology khác) · AC4 cũ phê duyệt = FR15 (không có AC riêng) · AC5 cũ khẩn cấp = **AC4** mới · AC6 cũ 7 luật Guard = **AC11** mới · AC7 cũ sự cố + đối chứng = **AC13** mới · AC8 cũ deploy = **AC14** mới | `docs/architecture_diagram.md` cũ, `docs/plan/*`, header `config/scenarios/*.yaml` |
 | **MT5 / MT7** | MT5 quyết định nhanh · MT7 AI-1 | MT7 cũ = giá trị dự báo F6 (= MT10 mới, đã hoãn) | `ARCHITECTURE.md` cũ |
@@ -156,7 +152,7 @@ Product Finalization G4 bổ sung chế độ **Independent Battle Mode & Dynami
 | MT6 mọi lệnh qua Guard | F4 | 100% | ĐẠT 24/11: test kiến trúc khoá — chỉ `src/guard/dispatcher.py` gọi `apply_commands` | Đạt **trên đường backend** (live, admission fork, `/simulation/run`). Simulator R&D standalone (`HybridSimulator`, `benchmark_mvp3`) áp qua `kernel.apply_approved`: chỉ Guard vật lý, không 7 luật / phê duyệt — đúng thiết kế ADR-002, nhưng không nằm trong "100%". AST test không bắt alias / `getattr` động |
 | MT7 AI-1 | F6, F7 | PRD §7.2 | KHÔNG CODE | Chưa có |
 | MT8 AI-4 | F6, F8 | PRD §7.2 | KHÔNG CODE | Chưa có |
-| MT9 lớp LLM | F1, Lớp LLM | intent ≥ 90% với LLM thật | Chỉ eval offline / mock (LỊCH SỬ `eval/evidence/2026-11-23-refactor-llmchat/`); `eval/results/report.md` là bản mẫu template 2026-09-18 | **Chưa đo** |
+| MT9 lớp LLM | F1, Lớp LLM | intent ≥ 90% với LLM thật | Chỉ eval offline / mock (LỊCH SỬ `eval/evidence/2026-11-23-refactor-llmchat/`); báo cáo sinh mặc định của template (`eval/results/report.md`, gitignored) chỉ là output stub | **Chưa đo với LLM thật** |
 | MT12 chiếm cổng | F14 | báo số phút | Chưa đo | Chưa có |
 
 MT7–MT9 (AI-1, AI-4, LLM): xem PRD §7.2 cho số R&D [`RD_RERUN.md`]; sản phẩm chưa có code AI-1 / AI-4, MT9 chưa đo.
@@ -191,18 +187,18 @@ policy. Chi tiết: [`docs/handoff/REMEDIATION_PHASE1.md`](handoff/REMEDIATION_P
 | FR14 bảo vệ khẩn cấp | F4 | `src/guard/emergency.py` | `tests/test_guard/test_load_reduction.py`, `tests/test_services/test_failsafe_after_apply.py`, `tests/test_services/test_safety_event_delivery.py` | ĐẠT 24/11 |
 | FR15 ba mức can thiệp | F4 | `src/guard/approval.py` | `tests/test_guard/test_dispatcher.py`, `tests/test_llm_chat/test_hitl.py` | ĐẠT 24/11 · MỘT PHẦN (chưa có đề nghị AI-1) |
 | FR16 nhật ký | F4 | `src/services/repository.py`, `src/services/decision_trace.py`, bảng `decision_log`, `decision_traces` | `tests/test_services/test_repository.py`, `tests/test_services/test_decision_trace.py` | ĐẠT 24/11 (SQLite) · Postgres: CHƯA CHẠY · MỘT PHẦN (thiếu `proposals`, `consents`, `audit_log`) |
-| FR17 web cư dân | F5 | `frontend/src/app/resident/` | Không có test màn cư dân. Chỉ phần dùng chung: `frontend/src/test/site-map.test.tsx` (chế độ cư dân không lộ xe người khác), `ws-client.test.ts`, `api-client.test.ts`, `not-implemented.test.tsx` | KHÔNG TEST (màn hình) · thành phần dùng chung ĐẠT 24/11 · MỘT PHẦN |
-| FR18 web vận hành | F5 | `frontend/src/app/operator/` | `frontend/src/test/site-map.test.tsx` (S5 ConnectorGrid, S9 SiteMap), `simulation-policies.test.tsx` (S8) | ĐẠT 24/11 cho S5 / S8 / S9 · các màn khác KHÔNG TEST · MỘT PHẦN · CI develop đỏ |
-| FR19 DecisionTrace | F6 | `src/services/decision_trace.py`, migration `0002` | `tests/test_services/test_decision_trace.py` | ĐẠT 24/11 |
-| FR20 sandbox cách ly | F6 | `src/services/copilot/{snapshot,counterfactual}.py`, admission và kernel fork | `tests/test_services/test_counterfactual_foundation.py`, `tests/test_services/test_fork_isolation.py` | ĐẠT 26/11 trên merged baseline |
-| FR21 Patch có schema | F6 | `src/models/what_if.py` | `tests/test_services/test_what_if.py` | ĐẠT 26/11 · revise vehicle, site limit, outage |
-| FR22–FR27 AI-1 | F7 | — | — | AI-1 ĐANG HOÃN |
-| FR28–FR30b AI-4 | F8 | `src/services/copilot/`, `src/api/copilot.py` | `tests/test_api/test_copilot.py`, `tests/test_services/test_why_engine.py`, `tests/test_services/test_recommendation.py` | ĐẠT 26/11 trong phạm vi G2/G3/G4/G6A và G5 service. FR30a hoãn. Báo cáo (lưu local, không kèm PR) |
-| FR31 LLM chỉ ở hai đầu | Lớp LLM | `src/llm_chat/`, `src/services/llm.py` | `tests/test_architecture.py`, `tests/test_llm_chat/*` | ĐẠT 24/11 · MỘT PHẦN (đầu ra chưa có grounding) |
-| FR32 grounding gate | Lớp LLM | `src/llm_chat/guardrails.py` (`check_grounded_numbers`: chỉ kiểm số kWh và mã đầu nối trong câu trả lời chat) | `tests/test_llm_chat/test_agent_modes.py` (`test_check_grounded_numbers_validates_kwh_and_connector`, `test_finalize_node_enforces_grounded_numbers`) | ĐẠT 24/11 · MỘT PHẦN (PRD đòi kiểm từng câu với `facts` / `reason_codes` / `evidence_refs`) |
-| FR33 chế độ offline xác định | Lớp LLM | `src/llm_chat/mock_llm.py` | `tests/test_llm_chat/test_agent_modes.py` | ĐẠT 24/11 · mâu thuẫn production (D-3) |
-| FR33a chống prompt injection | Lớp LLM | `src/llm_chat/guardrails.py` | `tests/test_llm_chat/test_guardrails.py` | ĐẠT 24/11 · `MOCK` |
-| FR34–FR41 dự báo, mức linh hoạt | F12, F13 | `src/forecast/` (stub) | `tests/test_forecast/test_forecast_contracts.py` | 8 BỎ QUA · ĐANG HOÃN |
+| FR17 web cư dân | F5 | `frontend/src/components/resident/` (hợp nhất trong `/` — `InteractiveShowcase.tsx`; route cũ `frontend/src/app/resident/` chỉ còn redirect) | `frontend/src/test/demo-page-ui.test.tsx`, `frontend/src/test/resident-plan.test.tsx`, `frontend/src/test/change-booking.test.tsx`, `frontend/src/test/negotiation-card.test.tsx`, `frontend/src/test/demo-role-auth-isolation.test.tsx` | ĐẠT G6-C.2 v2 (`107/107` Vitest + `18/18` Turbopack) · E2E trình duyệt: CHƯA CHẠY |
+| FR18 web vận hành | F5 | `frontend/src/components/operator/`, `frontend/src/components/battle/` (hợp nhất trong `/`; route cũ `frontend/src/app/operator/` chỉ còn redirect) | `frontend/src/test/operator-actions.test.tsx`, `frontend/src/test/battle-mode-modal.test.tsx`, `frontend/src/test/blocked-load-more.test.tsx`, `frontend/src/test/demo-clock-freeze.test.tsx` | ĐẠT G6-C.2 v2 (`107/107` Vitest + `18/18` Turbopack) · E2E trình duyệt: CHƯA CHẠY |
+| FR19 DecisionTrace | F6 | `src/services/decision_trace.py`, migration `0002` | `tests/test_services/test_decision_trace.py` | ĐẠT G6-C.2 v2 |
+| FR20 sandbox cách ly | F6 | `src/services/copilot/snapshot.py`, `src/services/copilot/counterfactual.py`, admission và kernel fork | `tests/test_services/test_counterfactual_foundation.py`, `tests/test_services/test_fork_isolation.py` | ĐẠT G6-C.2 v2 |
+| FR21 Patch có schema | F6 | `src/models/what_if.py` | `tests/test_services/test_what_if.py` | ĐẠT G6-C.2 v2 · revise vehicle, site limit, outage |
+| FR22–FR27 AI-1 | F7 | `src/services/copilot/negotiation.py`, `negotiation_lifecycle.py`, `negotiation_nl.py`, `src/api/resident.py` | `tests/test_services/test_ai1_dual_sla.py`, `test_ai1_negotiation.py`, `test_ai1_g2_lifecycle.py`, `test_ai1_g3_negotiation_nl.py`, `eval/tests/test_ai1_g4_evaluation.py` | ĐẠT G6-C.2 v2 (`MOCK` / offline deterministic NL `40/40`; live LLM: CHƯA CHẠY) |
+| FR28–FR30b AI-4 | F8 | `src/services/copilot/`, `src/api/copilot.py` | `tests/test_api/test_copilot.py`, `tests/test_api/test_unified_copilot.py`, `tests/test_services/test_why_engine.py`, `tests/test_services/test_recommendation.py` | ĐẠT G6-C.2 v2 trong phạm vi WHY/WHAT-IF/HOW-TO (FR30a hoãn; live LLM: CHƯA CHẠY) |
+| FR31 LLM chỉ ở hai đầu | Lớp LLM | `src/llm_chat/`, `src/services/llm.py` | `tests/test_architecture.py`, `tests/test_llm_chat/*` | ĐẠT G6-C.2 v2 (`MOCK`) |
+| FR32 grounding gate | Lớp LLM | `src/llm_chat/guardrails.py`, `src/services/copilot/negotiation_nl.py` | `tests/test_llm_chat/test_agent_modes.py`, `tests/test_services/test_ai1_g3_negotiation_nl.py` | ĐẠT G6-C.2 v2 (`MOCK`) |
+| FR33 chế độ offline xác định | Lớp LLM | `src/llm_chat/mock_llm.py` | `tests/test_llm_chat/test_agent_modes.py` | ĐẠT G6-C.2 v2 · `mock` bị cấm ở `APP_ENV=production` |
+| FR33a chống prompt injection | Lớp LLM | `src/llm_chat/guardrails.py` | `tests/test_llm_chat/test_guardrails.py` | ĐẠT G6-C.2 v2 (`MOCK`) |
+| FR34–FR41 dự báo, mức linh hoạt | F12, F13 | Đã rút khỏi nhánh Interactive Showcase (G6-A) | Không còn trong nhánh này (đã xoá bộ test forecast ở G6-A) | ĐÃ RÚT / NGOÀI PHẠM VI |
 | FR42 trạng thái đầy nhưng còn cắm | F14 | `src/simulator/core/queue.py` (AC rời ở giờ rời; DC rút sau `completed_at` + độ trễ), `src/simulator/core/kernel.py` (`FINISHED`, không tự rút); tên `FINISHED_PLUGGED` chỉ ở `src/models/station.py` | `src/simulator/tests/test_hybrid.py::test_9ev_queue_occupancy_order_and_unplug`, `tests/test_simulator/test_hybrid_station.py::test_dc_unplugs_after_delay_ac_holds_until_departure` | ĐẠT 24/11 (mô phỏng) · tên trạng thái khác PRD |
 | FR43 vận hành thấy cổng bị chiếm + thời lượng | F14 | chưa xác định màn hiển thị | không tìm thấy | KHÔNG TEST · CHƯA XÁC MINH |
 | FR44 dispatch coi cổng bị chiếm là không dùng được | F14 | `src/simulator/core/queue.py` | `test_9ev_queue_occupancy_order_and_unplug` (xe kế tiếp chỉ vào khi xe trước rời) | ĐẠT 24/11 (mô phỏng) · MT12 chưa đo |
@@ -245,7 +241,7 @@ deploy) và người duyệt. Mọi test dưới đây: ĐẠT 24/11 @ `ce23136`
 
 | Tài liệu nói | Code thực tế | Ảnh hưởng nghiệp vụ |
 |---|---|---|
-| FR12 / ADR-011: simulator sau bề mặt `src/simulator/base.py` + `SimulatorGateway` | Không có hai thành phần này. Dùng `StationKernel` chung (ADR-019), giao diện trạm ở `src/models/station_protocols.py` | Không — hành vi tương đương; tài liệu cần cập nhật (Tech Lead) |
+| FR12 / ADR-011: đề xuất giao diện simulator cũ + `SimulatorGateway` | Không xây hai thành phần này. Dùng `StationKernel` chung (ADR-019), giao diện trạm ở `src/models/station_protocols.py` | Không — hành vi tương đương; đã ghi chú ở `docs/adr/README.md` |
 | `ARCHITECTURE.md` ranh giới: simulator không được import optimizer / guard | Simulator import optimizer và Guard vật lý (được `tests/test_architecture.py` cho phép) | Không — tài liệu cũ |
 | PRD header: backend chạy `LiveStation` | `LiveStation` đã xoá; backend chạy `HybridStation` | Không — tài liệu cũ |
 | PRD §11.1: MVP-2 / MVP-3 là "mục tiêu" | Đã có code và test (`test_mvp2.py`, `test_mvp3.py`) | Tiến độ tốt hơn tài liệu ghi |
@@ -346,15 +342,9 @@ Mỗi lần cập nhật registry hoặc tuyên bố trạng thái, người c�
 | G5 | Không `Validated` chỉ vì đã viết code | `Validated` cần tham chiếu tiêu chí PRD §8 + điều kiện nghiệm thu + người duyệt |
 | G6 | Thay đổi quan trọng có review độc lập | thay đổi chạm F2 / F4 / F6 / dữ liệu / bảo mật: PR có reviewer khác agent viết code, ghi trong mô tả PR |
 
-**Tự động hoá — chưa làm, cần duyệt riêng.** Phạm vi đề xuất:
-1. Thêm `scripts/check_registry.py` (~100 dòng, chỉ đọc): kiểm G1 (tên test trong registry tồn tại và không bị
-   `skip`), G2 (đường dẫn trong registry và `ARCHITECTURE.md` tồn tại), G3 (không dùng F6 / F7 / F8 theo nghĩa cũ trong
-   tài liệu mới).
-2. Gọi script đó trong `make check` và một bước trong job `backend` của `.github/workflows/ci.yml`.
-3. Mẫu PR riêng của dự án (`.github/PULL_REQUEST_TEMPLATE.md`) có mục G6 và 7 câu hỏi chuyển giao kiến thức; sửa
-   `.github/CODEOWNERS` về nhóm dự án.
-
-Mục 2–3 sửa CI / cấu hình repo — ngoài phạm vi Giai đoạn 1 đã duyệt.
+**Tự động hoá kiểm tài liệu (đã triển khai F06 ở G6-C.2/C.3):**
+1. `scripts/check_docs.py --all` (và `tests/test_check_docs.py`) kiểm tự động toàn bộ liên kết, anchor heading và đường dẫn repo được khai báo trong các tài liệu sản phẩm chính (kể cả `docs/FEATURE_REGISTRY.md` và `ARCHITECTURE.md`) cùng bộ kiểm guidebook gốc.
+2. Đề xuất trước đây về tách script kiểm registry riêng hoặc mẫu PR/CODEOWNERS riêng tiếp tục nằm ngoài phạm vi bắt buộc của Interactive Showcase.
 
 ---
 

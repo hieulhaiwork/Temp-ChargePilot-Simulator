@@ -3,6 +3,11 @@
 > Ghi lại tất cả công việc đã làm theo ngày. Ai làm gì, kết quả gì.
 > Nguồn: commit và PR trên GitHub (`git log --all`, `gh pr list`). Cột **Time** để "—" vì repo không ghi nhận số giờ;
 > thành viên tự bổ sung nếu cần. Tên thành viên = tên trong commit.
+>
+> **Cập nhật mốc 2026-11-23 → 2026-12-03 (tóm tắt từ báo cáo gate đã nghiệm thu; phân công cá nhân chi tiết chờ thành viên xác nhận):**
+> - **2026-11-23 – 2026-11-24:** Unified Core Refactor (ADR-018/019) — hợp nhất `StationKernel`, đóng băng `eval/evidence/2026-11-24-unified-core-frozen-baseline/`.
+> - **2026-11-26 – 2026-12-01:** Triển khai và nghiệm thu cục bộ AI-4 (WHY / WHAT-IF / HOW-TO), AI-1 (G0–G4) và Hotfix V2.
+> - **2026-12-02 – 2026-12-03:** Product Finalization G0–G5 (Unified Interactive Showcase trên `/`, `hybrid_9port`, `SimulationClock`, Battle Mode), G6-A (SQLite-only, local personas, retire Forecast/Replay/Experiment), G6-B (tối ưu Battle trace readback, 12/12 JSON checksums), G6-C.1–C.3 (cleanup manifest, Docker F04, eval `--smoke` R1–R2, hợp nhất tài liệu & chỉ mục `docs/README.md` / `docs/DELIVERABLES.md`).
 
 ---
 

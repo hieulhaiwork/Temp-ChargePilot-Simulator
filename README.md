@@ -1,247 +1,178 @@
-# ChargePilot — điều phối lịch sạc xe điện cho bãi sạc chung cư
+# ChargePilot — Interactive Showcase (SC-16 · Nhóm T019)
 
-> Bãi sạc ít đầu nối, nguồn điện có hạn, xe đến không đều → **AI hiểu yêu cầu sạc bằng lời nói, bộ tối ưu tính lịch
-> và công suất, bộ kiểm tra an toàn chặn mọi lệnh sai** → cho **cư dân** đặt lịch / theo dõi xe và **vận hành** điều
-> phối bãi. Đề tài **SC-16**, nhóm **T019**, AI20K Build Phase.
+**ChargePilot** là hệ thống mô phỏng tương tác và AI Agent điều phối lịch sạc EV cho **một bãi sạc hỗn hợp AC + DC** (mặc định 9 cổng sạc: 3 cổng AC 11 kW + 6 cổng DC 60 kW trên 3 tủ đôi 120 kW, trần nguồn lưới 260 kW — `config/stations/hybrid_9port.yaml`), kết hợp tối ưu hoá xác định, chốt chặn an toàn vật lý Guard và trợ lý AI giải thích / thương lượng SLA.
 
-**Live (bản test):** web <https://p019-web.vercel.app> · API <https://p019-backend-develop.onrender.com/docs>
-(gói Free: lần mở đầu chờ khoảng 50 giây). Trạm sạc là **mô phỏng** — không điều khiển trụ sạc thật.
+> **Phạm vi sản phẩm hiện hành:** Nhánh `feature/demo-showcase` là phiên bản **Interactive Showcase** (simulation-only, không điều khiển EVSE thật, không OCPP, không thanh toán). Trải nghiệm sản phẩm thống nhất tại route `/` trên Next.js 16 + backend FastAPI 1 worker dùng SQLite. Các chế độ cũ (Normal Operation, Forecast, product Replay Mode, Experiment Mode, PostgreSQL/Neon) đã được rút khỏi nhánh này.
 
-## Vấn đề (Problem)
+---
 
-Một bãi sạc gần chung cư / khu đô thị có ít đầu nối, gồm cả **AC** (chậm, qua đêm) và **DC** (nhanh), chung một giới hạn
-nguồn điện.
+## 1. Bài toán & Giải pháp
 
-- **Cư dân** phải chờ mà không biết chờ bao lâu; không biết xe có kịp đủ pin trước giờ đi không; không hiểu vì sao bị
-  giảm công suất.
-- **Vận hành** không thấy tải tổng theo thời gian thực; khi nguồn giảm hay đầu nối lỗi phải cắt tay, lịch cố định nhanh
-  chóng sai và cam kết với cư dân bị vỡ.
-- **Chi phí điện** tăng khi sạc vào giờ cao điểm (biểu giá theo giờ — giả định trong `config/tariff.yaml`).
-- Quy tắc đến trước phục vụ trước (FCFS) hoặc chia đều công suất giữ được an toàn nhưng không cùng lúc tối ưu được thời
-  gian chờ, tỉ lệ đủ pin đúng hạn, tiền điện và công bằng.
+Trong bãi sạc chung cư / văn phòng có cả trụ AC qua đêm và trụ DC sạc nhanh dùng chung công suất lưới:
+- Nhu cầu đến dồn vào giờ cao điểm dễ gây nghẽn cổng, vượt trần biến áp hoặc trễ giờ lấy xe (SLA).
+- **Cư dân (Resident)** cần đặt / đổi / huỷ lịch minh bạch, biết xác suất hoàn thành và phương án thay thế khi nguồn bị thu hẹp, đồng thời giữ toàn quyền quyết định cam kết của mình.
+- **Vận hành (Operator)** cần giám sát trạng thái bãi sạc thời gian thực, duyệt các đề xuất cần Human-in-the-Loop (HITL), xem lý do ra quyết định (WHY / WHAT-IF / HOW-TO) và so sánh trực quan các thuật toán điều phối (Battle Mode) mà không ảnh hưởng phiên Live đang chạy.
 
-Mức chứng minh: hợp lý về cơ chế và khớp brief SC-16; **chưa có số liệu vận hành của một trạm cụ thể** — mọi số đo hiện
-tại đến từ kịch bản mô phỏng (xem [Kết quả](#kết-quả-đo-được)).
+**Giải pháp 3 trụ của ChargePilot:**
+1. **AI Agent & Copilot (`src/llm_chat/`, `src/services/copilot/`):** Hiểu yêu cầu tự nhiên, hỗ trợ thương lượng SLA (AI-1) và giải thích / mô phỏng giả định / gợi ý hành động (AI-4 WHY, WHAT-IF, HOW-TO). LLM **không** đặt công suất kW và **không** bỏ qua Guard.
+2. **Planning Core & Unified Kernel (`src/optimizer/`, `src/simulator/core/`):** Một kernel duy nhất `StationKernel` vận hành cả trạm Live (`HybridStation`) lẫn simulator CLI nghiên cứu (`HybridSimulator`), chọn policy động qua `src/optimizer/registry.py` (`B0`, `M2b`, `M3a`, `M3b` đóng băng version `"1"`).
+3. **Global Guard & Physical Fail-safe (`src/guard/`):** Mọi lệnh điều khiển từ backend đều đi qua chokepoint `src/guard/dispatcher.py` (7 luật chính sách + `src/guard/physical/validator.py` + cơ chế co tải/ngắt khẩn cấp sau khi áp).
 
-## Giải pháp (Solution)
+---
 
-Web app hai vai trò trên một trạm mô phỏng, theo nguyên tắc **3 trụ**: AI hiểu yêu cầu → bộ tối ưu tính phương án →
-bộ kiểm tra an toàn kiểm soát thực thi. AI không tính công suất và không vượt qua bộ kiểm tra.
+## 2. Tính năng hiện có của Interactive Showcase
 
-- **Đặt lịch bằng lời nói (Agent F1)** — cư dân nhắn "cần sạc VF8 lên 80% trước 7h tối"; Agent LangGraph trích
-  yêu cầu, hỏi lại chỗ thiếu, gọi tool tính kWh (bằng code, không bằng LLM) và đề xuất lịch. Lịch **chỉ được giữ chỗ
-  khi cư dân bấm Xác nhận** (human-in-the-loop). LLM lỗi thì tự chuyển sang form đặt lịch.
-- **Tối ưu lịch và công suất** — gán cổng theo vùng AC / DC, phân bổ công suất bằng LP + MPC (HiGHS) trên horizon trượt:
-  đủ kWh trước giờ rời, ưu tiên giờ giá rẻ, tôn trọng mức đồng ý của cư dân (được lùi giờ / giảm công suất bao nhiêu).
-  Có baseline FCFS / EDF để so sánh.
-- **Bộ kiểm tra an toàn (Guard)** — mọi lệnh tới trạm đi qua một cửa duy nhất với **7 luật** (giới hạn lưới / tủ / vùng,
-  giới hạn cổng và xe, chống bật-tắt liên tục, trạng thái cũ, quyền, phiên bản lịch, xung đột). Lệnh vượt mức đồng ý
-  của cư dân phải được cư dân duyệt; lệnh do AI đề xuất phải được vận hành duyệt; khi nguồn giảm thì **tự giảm công
-  suất ngay**, không chờ ai.
-- **Trạm tự vận hành** — vòng điều khiển theo sự kiện (đặt / huỷ lịch, sự cố, mỗi 15 phút) tính lại lịch và áp lệnh
-  qua Guard; con người chỉ tham gia khi quyết định vượt quyền đã cho phép.
-- **Màn vận hành realtime** — tải tổng, trạng thái từng đầu nối, lịch, nhật ký quyết định, hàng chờ phê duyệt qua
-  WebSocket; bơm sự cố (nguồn giảm, đầu nối lỗi); chạy kịch bản mô phỏng và xem bảng so sánh policy B0 / M2b / M3a / M3b.
-- **Giải thích** — cư dân xem vì sao lịch như vậy (kWh cần nạp, khung giờ, chi phí, lý do điều chỉnh).
+- **Không gian 3D & trạng thái Live thời gian thực (`/`):** Đồng bộ qua WebSocket (`/api/v1/ws/operator`) và snapshot REST, hỗ trợ tạm dừng đồng hồ khi thao tác tương tác bằng lease (`SimulationClock` + `/api/v1/demo/clock*`).
+- **Trải nghiệm Cư dân (Resident Phone Panel):** Trợ lý chat, đặt lịch độc lập không phụ thuộc LLM (kèm báo giá điều kiện và phương án thay thế), xem tiến độ sạc thực tế, sửa/huỷ lịch, thông báo & thẻ thương lượng AI-1 (`NegotiationCard` với phê duyệt tường minh + `Idempotency-Key` + `patch_sha256`), hồ sơ cư dân.
+- **Trải nghiệm Vận hành (Operator Control Panel):** Giám sát trạm & lịch sạc, hàng đợi duyệt HITL / lệnh bị Guard chặn / nhật ký quyết định phân trang cursor, AI-4 Copilot theo vai trò và **Battle Mode** (`POST /api/v1/demo/battle`) chạy 2 simulator độc lập trong RAM để so sánh 2 policy bất kỳ trên cùng kịch bản và tải.
+- **Định danh & phân quyền phía server:** JWT theo vai trò `resident` / `operator` (`src/services/auth.py`). Persona demo cục bộ (`config/demo_personas.yaml`) chỉ bật ở môi trường non-production với `CHARGEPILOT_DEMO_ENABLED=1` và `APP_HOST` loopback, chặn proxy header và origin ngoài loopback.
 
-## Target User
+---
 
-- **Primary — cư dân có xe điện** (web trên điện thoại): đặt lịch, biết khi nào xe đủ pin, duyệt / từ chối điều chỉnh.
-- **Secondary — nhân viên vận hành bãi** (web trên máy tính): theo dõi tải, xử lý sự cố, duyệt lệnh, so sánh chiến lược.
+## 3. Kiến trúc & Công nghệ
 
-## Kết quả đo được
+| Tầng | Công nghệ hiện hành | Vai trò |
+|---|---|---|
+| **Backend API & Runtime** | Python 3.12, FastAPI, Uvicorn (`--workers 1`), Pydantic v2 | Single Primary Live Runtime, REST `/api/v1`, WebSocket |
+| **Simulator & Optimizer** | `StationKernel` (EV2Gym `2.0.0` AC + DC taper), SciPy HiGHS LP | Lõi mô phỏng & tối ưu dùng chung (backend + CLI độc lập) |
+| **AI & Copilot** | LangGraph 1.x, LangChain 1.x (OpenAI-compatible / `local` / `mock`) | Chat cư dân, AI-1 Negotiation, AI-4 WHY/WHAT-IF/HOW-TO |
+| **Persistence** | SQLAlchemy 2, Alembic (`migrations/`), **SQLite** (FK + WAL) | Bền vững booking, user, approval, decision trace, negotiation |
+| **Frontend Web** | Next.js 16 (App Router + Turbopack), TypeScript, React, Three.js | Interactive Showcase duy nhất tại `/`, type sinh từ `frontend/openapi.json` |
+| **Dependency Management** | `requirements.txt` + `scripts/dependencies.py` (`backend`/`runtime`/`simulator`), `frontend/package-lock.json` | Một manifest Python thống nhất, biên tối thiểu cho simulator |
 
-Baseline backend **đóng băng** `backend-unified-core-frozen` / `2026-11-24-frozen` (kết thúc refactor Unified Core):
-`HybridStation` trên kernel dùng chung với simulator, vật lý 1', trần quyết định 15', 5 kịch bản × 4 policy × seed 1–5,
-mỗi run ghi cấu hình thí nghiệm đã resolve + fingerprint. Dữ liệu + điều kiện đo:
-[`eval/evidence/2026-11-24-unified-core-frozen-baseline/`](eval/evidence/2026-11-24-unified-core-frozen-baseline/README.md)
-(màn S8 đọc đúng thư mục này qua `GET /simulation/benchmark`). Trung bình 5 seed, trích hai kịch bản:
+Chi tiết kiến trúc và sơ đồ luồng: [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`docs/architecture_diagram.md`](docs/architecture_diagram.md) · [`docs/README.md`](docs/README.md).
 
-| Kịch bản | Policy | Đúng hạn | Chi phí điện (VND) | Vượt giới hạn nguồn | Tính lại p95 (max 5 seed) |
-|---|---|---|---|---|---|
-| `hybrid_evening` | B0 — FCFS + chia đều | 47,5% | 866.529 | 0 | ≤ 0,01 s |
-| `hybrid_evening` | M3a — LLF + LP AC/DC | 46,3% | 795.965 | 0 | 0,01 s |
-| `hybrid_power_drop` (nguồn 106 → 40 kW) | B0 | 45,0% | 770.856 | 0 | ≤ 0,01 s |
-| `hybrid_power_drop` | M3a | 41,2% | 710.446 | 0 | 0,01 s |
+---
 
-Đọc đúng các số này:
+## 4. Khởi chạy nhanh (Quick Start)
 
-- **0 phút vượt giới hạn nguồn (lấy mẫu) và 0 vi phạm cứng của kernel** ở cả 100 run, kể cả khi nguồn rớt và đầu nối
-  lỗi; tính lại lịch p95 ≤ 0,02 s (mục tiêu ≤ 2 s; đo trên một máy Windows, không phải trạm thật).
-- M3a **rẻ hơn B0 khoảng 8 %** tiền điện nhưng tỉ lệ đúng hạn **không tốt hơn** — không tuyên bố "tối ưu đúng hạn
-  tốt hơn baseline".
-- Tỉ lệ đúng hạn thấp vì kịch bản **cố ý quá tải**; đây không phải số đo trạm thật.
-- Không so với bảng A–D cũ (LP backend + `LiveStation`, đã xoá): bảng đó là archive deprecated ở
-  [`eval/results/archive/2026-11-22-pre-refactor/`](eval/results/archive/2026-11-22-pre-refactor/README.md), và
-  bằng chứng lịch sử [`eval/evidence/2026-11-22/`](eval/evidence/2026-11-22/README.md) đo trên kiến trúc cũ.
+> **Đây là hướng dẫn khởi chạy chuẩn duy nhất cho Interactive Showcase cục bộ.** Các tài liệu khác dẫn về mục này. Không dùng `make run` cho phiên Showcase bật persona vì `make run` bind `0.0.0.0` kèm `--reload` (vi phạm ràng buộc loopback của persona và không tạo run DB cô lập).
 
-## Tech Stack
+### Yêu cầu môi trường
+- Python **3.12** (`.python-version`)
+- Node.js **22** (`frontend/.nvmrc`) và `npm`
 
-| Layer | Technology |
-|-------|-----------|
-| AI Agent | LangGraph 1.x + LangChain 1.x; LLM qua API tương thích OpenAI (OpenAI hoặc Gemini); prompt ở `prompts/*.md` |
-| Optimizer | Planning Core: dispatch (FCFS / EDF / LLF) → LP vùng AC / DC (SciPy `linprog`, HiGHS) → Global Coordinator; registry policy B0 / M2b / M3a / M3b |
-| Backend | FastAPI + Python 3.12, Pydantic v2, WebSocket, SSE cho chat |
-| Database | PostgreSQL (Neon) khi deploy, SQLite khi chạy local; SQLAlchemy 2 + Alembic |
-| Simulator | Một kernel `StationKernel` (EV2Gym AC, đường sạc DC): `HybridStation` cho backend, `HybridSimulator` cho CLI / golden (ADR-019) |
-| Frontend | Next.js 16 + TypeScript, type sinh từ `openapi.json` |
-| DevOps | Docker, GitHub Actions trên self-hosted runner, Docker Hub, Render (backend), Vercel (web) |
-
-## Kiến trúc
-
-```mermaid
-flowchart LR
-    R([Cư dân]) --> FE
-    O([Vận hành]) --> FE
-    FE["Frontend Next.js<br/>Vercel"] -- "REST · SSE · WebSocket" --> API["FastAPI<br/>Render"]
-    API --> AG["Agent LangGraph"] -. "hiểu câu / diễn đạt" .-> LLM["LLM"]
-    AG -- "tool" --> SV["Services"]
-    API --> SV
-    SV --> OPT["Optimizer"] --> SV
-    SV --> GD["Guard<br/>7 luật · duyệt · khẩn cấp"]
-    GD -- "lệnh duy nhất" --> ST["HybridStation<br/>trạm mô phỏng (StationKernel)"]
-    SV --> DB[("Neon Postgres")]
-```
-
-Chi tiết: [`docs/architecture_diagram.md`](docs/architecture_diagram.md) (sơ đồ thành phần + luồng dữ liệu),
-[`ARCHITECTURE.md`](ARCHITECTURE.md) (cấu trúc thư mục, ranh giới, truy vết yêu cầu → module → test),
-[`docs/adr/`](docs/adr/README.md) (16 quyết định kiến trúc).
-
-## Quick Start
+### Bước 1 — Cài đặt môi trường backend & frontend (lần đầu)
 
 ```bash
-# 1. Clone repo
-git clone https://github.com/AI20K-Build-Phase-Cohort-5/P-019.git
-cd P-019
-
-# 2. Môi trường Python 3.12
+# Tại thư mục gốc repo
 python3.12 -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-make install
+source .venv/bin/activate
+python scripts/dependencies.py install backend
 
-# 3. Biến môi trường
 cp .env.example .env
-# OPENAI_API_KEY: để TRỐNG khi chưa có key (chuỗi mẫu bị coi là key thật); có thể dùng Gemini qua OPENAI_BASE_URL.
-# AI_LOG_API_KEY: mỗi thành viên tạo tại https://phoenix.note.transformerlabs.ai/api-keys
+cd frontend && npm ci && cd ..
+```
 
-# 4. Cài hook ghi log AI (một lần sau khi clone)
-bash scripts/setup_hooks.sh                                       # Linux / macOS / Git Bash
-# powershell -ExecutionPolicy Bypass -File scripts\setup_hooks.ps1  # Windows PowerShell
+*(Tuỳ chọn cài git hook ghi AI log theo quy định BTC: xem [`scripts/setup_hooks.sh`](scripts/setup_hooks.sh).)*
 
-# 5. Chạy backend cho Interactive Showcase cục bộ (1 worker, bind loopback 127.0.0.1, SQLite run DB riêng)
+### Bước 2 — Khởi chạy Backend Interactive Showcase (SQLite cô lập + loopback + 1 worker)
+
+```bash
 mkdir -p data/interactive-runs
 run_dir="$(mktemp -d data/interactive-runs/run-XXXXXXXX)"
-export INTERACTIVE_RUN_ID="${run_dir##*/}"
-export DATABASE_URL="sqlite:///$run_dir/station.db"
+export INTERACTIVE_RUN_ID="${run_dir##*/}" DATABASE_URL="sqlite:///$run_dir/station.db"
 export APP_ENV=development CHARGEPILOT_DEMO_ENABLED=1 APP_HOST=127.0.0.1
 export CORS_ORIGINS=http://localhost:3000
 export STATION_PROFILE=hybrid_9port INTERACTIVE_SCENARIO=typical_day LIVE_STRATEGY=M3a
 export SIM_TIME_SCALE=60 CONTROL_LOOP_ENABLED=true AGENT_DEMO_SERVICES=false
 export NEGOTIATION_PROFILE=default LLM_PROVIDER=mock LANGCHAIN_TRACING_V2=false
+
 make migrate
 python -m uvicorn src.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
 
-# 6. Chạy web ở terminal thứ hai (mở http://localhost:3000)
-cd frontend && npm ci
+- Khi có API key LLM thật, đổi `LLM_PROVIDER=openai` và đặt `OPENAI_API_KEY` (để trống khi không có key thật; chuỗi placeholder sẽ bị coi là key thật).
+- Swagger API: `http://127.0.0.1:8000/docs` · Health/Ready: `http://127.0.0.1:8000/health`, `http://127.0.0.1:8000/ready`.
+
+### Bước 3 — Khởi chạy Frontend Showcase (terminal thứ 2)
+
+```bash
+cd frontend
 NEXT_PUBLIC_API_URL=http://127.0.0.1:8000 NEXT_PUBLIC_WS_URL=ws://127.0.0.1:8000 npm run dev
 ```
 
-Trong luồng Interactive Showcase cục bộ chính, mở `http://localhost:3000` và chọn nhân vật **Resident** hoặc **Operator** từ danh mục [`config/demo_personas.yaml`](config/demo_personas.yaml) — không cần nhập email/mật khẩu hay seed `SEED_USERS_JSON`. Backend vẫn cấp JWT theo nhân vật đã chọn, giữ nguyên kiểm tra vai trò / quyền sở hữu và chạy trên SQLite run database riêng; `/api/v1/auth/login` vẫn tồn tại cho đường đăng nhập bằng tài khoản khi cần. API persona yêu cầu `APP_ENV != production`, `CHARGEPILOT_DEMO_ENABLED=1`, `APP_HOST` là loopback (`127.0.0.1`), request đi trực tiếp qua loopback và `Origin` thuộc `CORS_ORIGINS`.
+Mở `http://localhost:3000` để vào Interactive Showcase.
 
-> **Trạng thái triển khai công khai:** Public Showcase deployment chưa được nghiệm thu. Đây là quyết định triển khai đang chờ xử lý, không phải lý do để mở lại Normal Operation và không mở persona API cho truy cập công khai không xác thực. Chi tiết chạy kịch bản `typical_day` xem [`config/README.md`](config/README.md).
+---
 
-Kiểm tra: `make test` (product regression `tests/`) · `make eval-test` (research/tool verification `eval/tests/` khi cần) ·
-`make check` (ruff + format + pytest + docs) · `make check-all` (+ OpenAPI, eval Agent offline) ·
-`make web-check` (lint, typecheck, test, build của web) · `make benchmark`. Simulator standalone chạy trên môi trường minimal riêng (`pytest src/simulator/tests`).
+## 5. Cấu hình & Chọn kịch bản / Policy
 
-## Cấu hình trạm, kịch bản và policy
+Toàn bộ danh mục trạm, kịch bản Interactive/Battle, xe, biểu giá và persona được nạp từ `config/`:
+- Trạm sản phẩm mặc định: `config/stations/hybrid_9port.yaml` (`STATION_PROFILE=hybrid_9port`).
+- Kịch bản Live Interactive: `config/scenarios/hybrid_9port/interactive/typical_day.yaml` (`INTERACTIVE_SCENARIO=typical_day`).
+- Kịch bản Battle (Operator-only): `config/scenarios/hybrid_9port/battle/hybrid_evening.yaml` và `hybrid_power_drop.yaml`.
+- Policy Live mặc định: `LIVE_STRATEGY=M3a` (danh sách hợp lệ từ `GET /api/v1/simulation/policies`: `B0`, `M2b`, `M3a`, `M3b`).
+- Danh mục xe, biểu giá và persona cục bộ: `config/vehicles.yaml`, `config/tariff.yaml`, `config/demo_personas.yaml`.
 
-Chi tiết hướng dẫn đầy đủ tại [`config/README.md`](config/README.md):
+Hướng dẫn chi tiết cách chọn hoặc thêm cấu hình trạm/kịch bản mới: [`config/README.md`](config/README.md).
 
-- **Trạm sản phẩm mặc định (`hybrid_9port`):** khai báo tại [`config/stations/hybrid_9port.yaml`](config/stations/hybrid_9port.yaml) (3 cổng AC 11 kW + 6 cổng DC 60 kW, lưới 260 kW, `station_id: CP-S9-DEMO`). Chọn qua biến môi trường `STATION_PROFILE` (mặc định `hybrid_9port`).
-- **Fixture 4 cổng lịch sử (`hybrid_4port`):** chỉ tồn tại trong `tests/fixtures/stations/hybrid_4port.yaml` và `tests/fixtures/scenarios/` cho hồi quy lịch sử và bằng chứng cũ, **không** nằm trong product catalog.
-- **Danh mục nhân vật Showcase cục bộ:** [`config/demo_personas.yaml`](config/demo_personas.yaml) khai báo các persona Resident và Operator cho luồng trải nghiệm cục bộ qua `/api/v1/demo/personas` và `/api/v1/demo/session` (yêu cầu `APP_ENV != production`, `CHARGEPILOT_DEMO_ENABLED=1`, `APP_HOST=127.0.0.1`, request loopback trực tiếp và `Origin` hợp lệ).
-- **Thêm trạm mới bằng YAML:** tạo file `config/stations/<profile_id>.yaml` (không cần sửa code Python), kiểm tra bằng `STATION_PROFILE=<profile_id>`.
-- **Đồng hồ mô phỏng & Interaction Freeze (Live Demo, G2):** Primary Runtime dùng đồng hồ monotonic theo `SIM_TIME_SCALE` (`src/services/simulation_clock.py`). Khi bật demo local (`APP_ENV!=production` và `CHARGEPILOT_DEMO_ENABLED=1`), giao diện Live Demo tự động tạm dừng thời gian mô phỏng qua `/api/v1/demo/clock/holds` (lease TTL 120s thật, gia hạn 30s/lần) trong suốt lúc cư dân đặt lịch/chat hoặc Operator dùng Copilot; thời gian thực vẫn dùng cho JWT, LLM/API timeout, rate limit, quote TTL và lease TTL. Khi đóng giao diện hoặc hết lease, đồng hồ tiếp tục từ mốc đã đóng băng (không bù thời gian pause). Kiểm chứng nhanh: `pytest tests/test_services/test_simulation_clock.py tests/test_api/test_demo_clock.py`.
-- **Thêm kịch bản mới:** đặt theo `<station_profile>` và `<purpose>` tại `config/scenarios/<profile_id>/battle/<scenario_id>.yaml` hoặc `config/scenarios/<profile_id>/interactive/<scenario_id>.yaml`. Kịch bản `interactive` đã được catalog và kiểm tra hợp lệ ở G1 nhưng **chưa đưa vào live runtime cho đến G3**.
-- **Chọn policy từ registry:** đặt `LIVE_STRATEGY=<policy_id>` hoặc cấu hình `planning.policy_id` / `planning.version` / `planning.parameters` trong profile YAML; mọi policy đã đăng ký ở `src/optimizer/registry.py` tự hiển thị qua `/api/v1/simulation/policies`.
+---
 
-## Project Structure
+## 6. Kịch bản trải nghiệm nhanh (Demo Walkthrough)
 
+1. **Mở `/` và chọn vai trò:** Dùng bộ chọn persona cục bộ (`RoleLoginForm`) để đăng nhập song song hoặc luân phiên hai vai trò Resident (`resident-minh`...) và Operator (`operator-an`).
+2. **Quan sát Live 3D:** Xem trạng thái 9 cổng sạc (`AC-01..03`, `DC-01..03`), công suất tải lưới, hàng chờ và đồng hồ mô phỏng chạy trực tiếp.
+3. **Thao tác Cư dân:** Mở tab Đặt lịch trên Resident Panel (đồng hồ tự giữ lease `clock hold` khi tương tác), lấy báo giá (`POST /api/v1/resident/quotes`), xác nhận đặt lịch, theo dõi tiến độ sạc hoặc thử đổi/huỷ lịch.
+4. **Thao tác Vận hành & AI Copilot:** Chuyển sang Operator Panel để xem lịch phân bổ, duyệt yêu cầu HITL, xem lệnh bị Guard chặn / nhật ký quyết định, hoặc hỏi AI-4 WHY / WHAT-IF / HOW-TO.
+5. **So sánh chính sách với Battle Mode:** Nhấn **Battle Mode** trong Operator Panel, chọn kịch bản (`hybrid_evening` hoặc `hybrid_power_drop`) và 2 policy khác nhau (ví dụ `B0` vs `M3a`) để chạy 2 mô phỏng độc lập và đối chiếu KPI mà không ảnh hưởng trạng thái Live.
+
+---
+
+## 7. Kiểm thử & Tái lập
+
+```bash
+# Backend: lint, format, full pytest (~1,115 tests), docs check
+make check
+make docs-check-product          # kiểm tra đầy đủ guidebook + product docs (F06)
+make openapi-check               # xác nhận frontend/openapi.json khớp code
+
+# Eval & tooling (tách khỏi product regression)
+make eval-agent                  # xác thực dataset + ngưỡng F1 offline (55 ca)
+make eval-test                   # toàn bộ eval/tests/ (AI-1 G4, eval scripts, refactor tools)
+OPENAI_API_KEY="" python eval/run_eval.py --smoke --out /tmp/eval-report.md
+
+# Minimal simulator isolation (venv riêng cài profile simulator)
+python scripts/dependencies.py install simulator
+pytest src/simulator/tests -q --tb=short -p no:cacheprovider
+
+# Frontend (từ thư mục gốc)
+make web-check                   # eslint + next typegen/tsc + vitest + Turbopack build
 ```
-├── src/
-│   ├── llm_chat/        # Trụ 1 — chat cư dân LangGraph: graph.py, state.py, nodes/, tools/charging.py, guardrails.py
-│   ├── agents/          # dành cho AI-1 / AI-4 (chưa có code)
-│   ├── optimizer/       # Trụ 2 — dispatch/, zones/ (LP AC/DC, HiGHS), coordination/, registry.py (B0/M2b/M3a/M3b)
-│   ├── guard/           # Trụ 3 — rules (7 luật), approval, emergency, dispatcher (cửa duy nhất tới trạm)
-│   ├── simulator/       # StationKernel + HybridSimulator (src/engine/hybrid.py), hybrid_station.py (backend)
-│   ├── services/        # charging, admission, hybrid_planner, station, control_loop, runtime, event_bus, realtime…
-│   ├── db/              # SQLAlchemy: 9 bảng, session, mappers
-│   ├── api/             # REST /api/v1 + WebSocket: auth, resident, operations, simulation, catalog, chat
-│   ├── models/          # Pydantic — hợp đồng dữ liệu
-│   ├── forecast/        # F6 dự báo giờ rút cổng (hoãn)
-│   ├── config.py        # Settings
-│   └── main.py          # App entry point
-├── config/              # stations/ (mặc định hybrid_9port.yaml), scenarios/<profile>/{battle,interactive}/, demo/s9.yaml (Replay chuyển tiếp), vehicles.yaml, tariff.yaml
-├── prompts/             # prompt ngoài code
-├── migrations/          # Alembic
-├── frontend/            # Next.js
-├── tests/               # pytest (405 test)
-├── eval/                # eval Agent, benchmark B0–M3b, baseline có version, bằng chứng theo ngày (A–D: archive)
-├── docs/                # PRD, ADR, plan, sơ đồ kiến trúc, mockups, guidebook
-├── Dockerfile, docker-compose.yml, render*.yaml
-└── .github/workflows/   # CI (6 job) + deploy
-```
 
-## API Endpoints
+Công cụ CLI nghiên cứu độc lập (`src/simulator/run.py`) và template viewer `src/simulator/viewer/chargepilot-replay.html`: xem [`src/simulator/README.md`](src/simulator/README.md).
 
-Đầy đủ ở Swagger `/docs` (khoảng 45 thao tác). Chính:
+---
 
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/health`, `/ready` | Liveness; readiness (config + DB) |
-| POST | `/api/v1/auth/login` | Đăng nhập (JWT, vai trò cư dân / vận hành) |
-| POST | `/api/v1/chat/stream`, `/api/v1/chat/resume` | Chat với Agent (SSE); xác nhận / huỷ đặt lịch |
-| POST | `/api/v1/resident/quote`, `/api/v1/resident/bookings` | Báo giá phương án; đặt lịch (Idempotency-Key) |
-| GET | `/api/v1/resident/session`, `/queue`, `/explanation` | Phiên sạc, vị trí hàng chờ, giải thích lịch |
-| POST | `/api/v1/resident/approvals/{id}` | Cư dân duyệt / từ chối điều chỉnh |
-| GET | `/api/v1/operator/station`, `/schedule`, `/decision-log` | Trạng thái trạm, lịch, nhật ký Guard |
-| POST | `/api/v1/simulation/incidents`, `/api/v1/simulation/runs` | Bơm sự cố; chạy kịch bản mô phỏng |
-| WS | `/api/v1/ws/resident`, `/api/v1/ws/operator` | Đẩy thay đổi lịch, thông báo, yêu cầu duyệt |
+## 8. Tóm tắt Benchmark & Giới hạn đo lường
 
-## Deliverables Checklist
+ChargePilot tách bạch hoàn toàn các lớp bằng chứng (chi tiết tại [`eval/evidence/README.md`](eval/evidence/README.md)):
 
-- [x] Source Code (GitHub) — `src/`, `frontend/`
-- [x] README.md
-- [x] Architecture Diagram — [`docs/architecture_diagram.md`](docs/architecture_diagram.md)
-- [x] AI Logs — hook ghi prompt tự động (`.ai-log/`, gửi khi `git push`); LangSmith bật được qua `LANGCHAIN_*`
-- [x] Live URL / Deploy — bản test (Render + Vercel + Neon); production chưa dựng ([plan 56](docs/plan/56-deploy-render-image.md))
-- [ ] Video Demo
-- [ ] Pitch Deck (`presentation/`)
-- [x] Weekly Journal ([`JOURNAL.md`](JOURNAL.md))
-- [x] Worklog ([`WORKLOG.md`](WORKLOG.md))
-- [ ] Evaluation Evidence — baseline backend B0–M3b đóng băng
-  ([`eval/evidence/2026-11-24-unified-core-frozen-baseline/`](eval/evidence/2026-11-24-unified-core-frozen-baseline/README.md));
-  baseline trước giữ làm lịch sử (Phase 3, final 2026-11-24); bằng chứng lịch sử A–D
-  ([`eval/evidence/2026-11-22/`](eval/evidence/2026-11-22/README.md), archive); `eval/results/report.md` (eval Agent với
-  LLM thật) chưa chạy
+1. **Hiệu năng Interactive Showcase (`eval/evidence/g6-b-showcase/`):** Đo đối chứng G6-A → G6-B trên WSL2 (ASGI in-process, SQLite WAL mới, uvloop, mock LLM, 5 lượt persona + 1 lượt credential mỗi mốc):
+   - Station read P95 khi Battle chạy: `60,51 ms` → `45,15 ms` (`-25,4%`).
+   - Battle duration p50: `4,75 s` → `2,69 s` (`-43,4%`).
+   - Tổng CPU process: `18,04 s` → `11,43 s` (`-36,6%`), peak RSS `+0,2%`.
+   - *Giới hạn:* Không đại diện cho FPS trình duyệt, độ trễ mạng công khai, live LLM provider hay SLA production.
+2. **Baseline thuật toán đóng băng (`eval/evidence/2026-11-24-unified-core-frozen-baseline/`):** 100 lượt chạy `B0`/`M2b`/`M3a`/`M3b` trên fixture 4 cổng `CP-01` (nguồn dữ liệu cho `GET /api/v1/simulation/benchmark`). Dùng làm mốc regression Unified Core, không so trực tiếp với profile 9 cổng Showcase.
+3. **Triển khai công khai & kiểm chứng còn bỏ ngỏ:** Public Showcase deployment, Docker build/run thật trên daemon (chờ G6-C.4), Battle provenance trong Docker không có `.git`, live LLM evaluation và E2E trình duyệt **chưa** được nghiệm thu cho snapshot này.
 
-## Team
+---
 
-| Member (tên GitHub / commit) | Role (theo phần việc trong commit) | Student ID |
-|--------|------|-----------|
-| LufkyMama | Kế hoạch, kiến trúc, backend (DB, auth, Guard, optimizer, services), CI / deploy | [cần điền] |
-| LamBui (`lam-bui-tech`) | Frontend (màn cư dân / vận hành), hook ghi log AI | [cần điền] |
-| Le Hien Hieu (`hieulhaiwork`) | Simulator R&D (HybridSimulator, EV2Gym), optimizer AC / DC MVP-2 / 3 | [cần điền] |
-| HaiVuu (`HaiVuuu`) | Agent F1 (LangGraph, streaming chat), eval Agent | [cần điền] |
+## 9. Hồ sơ nộp & Nhóm thực hiện
 
-## Tài liệu khác
+Tình trạng trung thực của 10 hạng mục BTC: [`docs/DELIVERABLES.md`](docs/DELIVERABLES.md) (đối chiếu theo [`docs/guide/deliverables/checklist.md`](docs/guide/deliverables/checklist.md)).
 
-[`PROJECT_CONTEXT.md`](PROJECT_CONTEXT.md) (đọc đầu tiên) · [`docs/PRD.md`](docs/PRD.md) ·
-[`docs/business-overview.md`](docs/business-overview.md) · [`docs/plan/`](docs/plan/00-overview.md) ·
-[`docs/handoff/HANDOFF.md`](docs/handoff/HANDOFF.md) · Technical Guidebook của BTC: [`docs/guide/`](docs/guide/README.md)
-(online: <https://phoenix.note.transformerlabs.ai/technical-book>).
+| Thành viên (GitHub / commit) | Vai trò ghi nhận từ lịch sử kho mã | Mã sinh viên |
+|---|---|---|
+| `LufkyMama` | Kiến trúc, backend (DB, auth, Guard, optimizer, services), CI / đóng gói | [cần điền] |
+| `LamBui` (`lam-bui-tech`) | Frontend (Interactive Showcase, giao diện cư dân / vận hành), hook ghi AI log | [cần điền] |
+| `Le Hien Hieu` (`hieulhaiwork`) | Simulator R&D (`HybridSimulator`, EV2Gym), tối ưu AC/DC MVP-2/3 | [cần điền] |
+| `HaiVuu` (`HaiVuuu`) | Agent F1 (LangGraph, chat streaming), eval Agent | [cần điền] |
 
-## License
+---
 
-MIT — xem [`LICENSE`](LICENSE).
+## 10. Bản quyền & Tài liệu liên quan
+
+- Bản quyền: MIT — xem [`LICENSE`](LICENSE).
+- Chỉ mục tài liệu đầy đủ: [`docs/README.md`](docs/README.md).
+- Technical Guidebook của BTC: [`docs/guide/README.md`](docs/guide/README.md).

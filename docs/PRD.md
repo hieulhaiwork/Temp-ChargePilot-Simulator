@@ -4,11 +4,13 @@
 |:---:|:---:|:---:|---|
 | **v0.4** | 2026-11-21 | T019 | **Bản nháp chờ nhóm + mentor duyệt.** Thay thế PRD v0.3 (20/11, bản nháp nội bộ chưa commit) |
 
-> **PRD = yêu cầu (cần làm gì). Hiện trạng (đã làm gì, bằng chứng nào) nằm ở [`FEATURE_REGISTRY.md`](FEATURE_REGISTRY.md)**
-> (cập nhật 2026-11-24). Các nhãn [ĐÃ TRIỂN KHAI] / [MỤC TIÊU] trong PRD là trạng thái tại 21/11 và một số đã lỗi thời:
-> MVP-2/3 đã có code; backend không còn chạy `LiveStation` mà chạy kernel chung với simulator (ADR-019); `src/simulator/base.py`
-> và `SimulatorGateway` (FR12) không được làm. Mã F6 / F7 / F8 trong code và plan cũ mang nghĩa khác PRD này — xem registry §1.1.
-> Nội dung yêu cầu bên dưới **không** đổi trong lần cập nhật này.
+> **Phạm vi sản phẩm hiện hành — Interactive Showcase (cập nhật 03/12/2026):**
+> Tài liệu PRD v0.4 này giữ nguyên các **yêu cầu gốc** (F1–F15, FR1–FR46) để bảo toàn truy vết. Hiện trạng triển khai thực tế của nhánh `feature/demo-showcase` nằm ở [`FEATURE_REGISTRY.md`](FEATURE_REGISTRY.md) và [`ARCHITECTURE.md`](../ARCHITECTURE.md):
+> - **Đã triển khai trong Interactive Showcase:** Ứng dụng thống nhất tại `/` (Next.js 16), backend FastAPI 1 worker, cấu hình trạm sản phẩm `hybrid_9port` (`config/stations/hybrid_9port.yaml`, 9 cổng, 260 kW), SQLite + Alembic, persona demo cục bộ (loopback only), `SimulationClock` hold leases, Unified Core `StationKernel` (`src/simulator/core/kernel.py`, thay thế hoàn toàn `LiveStation` và đề xuất giao diện cũ ADR-011), Guard chokepoint + fail-safe, AI-1 G0–G4 (consent + NL grounding + phê duyệt 2 bước), AI-4 (WHY / WHAT-IF / HOW-TO), và Operator-only Battle Mode (`POST /api/v1/demo/battle`).
+> - **Đã loại bỏ / cố ý ngoài phạm vi nhánh này:** Normal Operation, Forecast (F12/F13), product Replay Mode, Experiment Mode, PostgreSQL/Neon, topology 4 cổng làm mặc định sản phẩm (giữ riêng tại `tests/fixtures/stations/hybrid_4port.yaml` và `src/simulator/scenario/mvp1.json` cho nghiên cứu/regression).
+> - **Chưa nghiệm thu (Future / Unverified):** Live LLM evaluation, public Showcase deployment, Battle provenance trong Docker không `.git`, và E2E trình duyệt.
+>
+> Nội dung yêu cầu gốc bên dưới được giữ để truy vết; chỉ chỉnh sửa các đường dẫn tệp cũ đã ngừng tồn tại.
 
 **Nguồn của bản này** (thứ tự ưu tiên khi mâu thuẫn theo master context §0.1):
 
@@ -42,9 +44,9 @@
 | FR30a câu hỏi mở nhiều bước | Có (khi có LLM) | **[HOÃN]** | Quyết định 21/11 mục 5 |
 | FR30b | WHY nêu chiếm cổng (F14) **và** dự báo hành vi (F12) | Chỉ còn phần **chiếm cổng `FINISHED_PLUGGED`** | F12 hoãn |
 | FR32 Grounding gate | Chỉ kiểm số (±0,5 / ±0,05, giờ khớp tuyệt đối) | Kiểm thêm **mã xe / đối tượng, thời điểm, đơn vị, quan hệ nhân quả** với `reason_code` + `evidence_ref`. Nghi ngờ → template hoặc "không đủ bằng chứng" | Master §8.2 (A), §9.4: "kiểm số bằng regex là chưa đủ" |
-| §2.2 Kịch bản | `evening_9cars_hybrid_v1` + `rnd_conflict_site_drop` mô tả "8 xe AC, 4 xe DC" | Kịch bản chuẩn `config/scenarios/mvp1` (scenario_id `evening_9cars_hybrid_v1`). `rnd_conflict_site_drop` = **8 cổng AC + 2 cổng DC (10 đầu nối), 12 lượt xe**, lưới 180 → 120 kW, là fixture **R&D minh hoạ xung đột**. Thêm `vinfast_dc_2port_120kw`. Thêm `supply_mode` | Master §3.4, §10.6; ADR-010, ADR-012 |
+| §2.2 Kịch bản | `evening_9cars_hybrid_v1` + `rnd_conflict_site_drop` mô tả "8 xe AC, 4 xe DC" | Fixture nghiên cứu `src/simulator/scenario/mvp1.json` (scenario_id `evening_9cars_hybrid_v1`; sản phẩm hiện hành dùng `config/stations/hybrid_9port.yaml`). `rnd_conflict_site_drop` = **8 cổng AC + 2 cổng DC (10 đầu nối), 12 lượt xe**, lưới 180 → 120 kW, là fixture **R&D minh hoạ xung đột**. Thêm `vinfast_dc_2port_120kw`. Thêm `supply_mode` | Master §3.4, §10.6; ADR-010, ADR-012 |
 | Kiến trúc | AI điều phối tool qua Counterfactual Engine | **Workflow xác định là xương sống** (Dispatch → AC/DC Optimizer → Global Coordinator → Guard). LLM chỉ ở hai đầu. LangGraph chỉ giữ hội thoại + HITL interrupt. Không có "super-agent" | Master §1 tư tưởng sản phẩm; ADR-013 |
-| Simulator | Hybrid simulator (EV2Gym AC + DC tự viết) | **Một** `HybridSimulator` EV2Gym-first sau `src/simulator/base.py` + `SimulatorGateway`; một bộ `Algorithms` dùng chung live / benchmark / what-if; Guard hai lớp **vật lý + chính sách** | ADR-011 |
+| Simulator | Hybrid simulator (EV2Gym AC + DC tự viết) | **Một** `HybridSimulator` EV2Gym-first và backend `HybridStation` dùng chung `StationKernel` (`src/simulator/core/kernel.py`, ADR-019; thay đề xuất `SimulatorGateway` ở ADR-011); một bộ `Algorithms` dùng chung live / benchmark / what-if; Guard hai lớp **vật lý + chính sách** | ADR-011, ADR-019 |
 | Thước đo | MT1–MT13, cột "R&D đã đo" như kết quả | Mục tiêu ghi **[MỤC TIÊU]**; số R&D ghi **[R&D — CHƯA XÁC MINH]**. MT10, MT11, MT13 → [HOÃN]. MT8b bỏ HOW-TO. MT12 thu hẹp theo F14 mới | Quy tắc bằng chứng 21/11; ADR-015 |
 | Ablation §9.6 | X1–X5 | Chỉ giữ thí nghiệm chạy được trong sprint: **AI-4, AI-1, LLM vs template**. X1 (F12), X3 (F13) → [HOÃN]. X4 / X5 phần thử người thật → [HOÃN] | ADR-015 |
 | Lộ trình §11 | Tuần W1–W4 tới 13/12; MVP-2 / MVP-3 "✅ R&D xong" | **Sprint 20–26/11/2026 với 5 gate** (master §13). Trạng thái MVP theo nhãn; MVP-1 = "đã triển khai, đang hardening"; không ghi "✅ Xong" cho R&D | Quyết định 21/11 mục 6 |
@@ -161,7 +163,7 @@ Mọi tham số nằm trong `config/*.yaml` (ADR-003, sửa một phần bởi A
 **trong** giới hạn lưới chung. `independent`: mỗi vùng có `zone_grid_input_limit_kw` riêng, **không** chuyển công suất
 AC ↔ DC. Việc hai vùng tại site khảo sát dùng chung feeder là **[GIẢ ĐỊNH]**.
 
-| Thành phần | **Kịch bản chuẩn** `config/scenarios/mvp1` (scenario_id `evening_9cars_hybrid_v1`) | `vinfast_dc_2port_120kw` | `rnd_conflict_site_drop` (R&D) |
+| Thành phần | **Fixture nghiên cứu** `src/simulator/scenario/mvp1.json` (scenario_id `evening_9cars_hybrid_v1`) | `vinfast_dc_2port_120kw` | `rnd_conflict_site_drop` (R&D) |
 |---|---|---|---|
 | Vai trò | Fixture nền: regression + demo nền. **Không phải topology chốt cuối** | Fixture kiểm thử hồ sơ xe DC / 2 cổng; không thay mặc định | **Fixture R&D minh hoạ xung đột** [R&D — CHƯA MERGE] |
 | Vùng AC | 2 tủ × 1 cổng 11 kW | 2 tủ × 1 cổng 11 kW | 8 cổng AC |
@@ -319,7 +321,7 @@ Persona là giả thuyết sản phẩm; **chưa có khảo sát / phỏng vấn
   giới hạn vật lý.
 - **FR11** Tính lại ngay khi: xe đến / rời, đặt lịch mới, đổi cam kết (hiệu lực từ thời điểm T, không sửa quá khứ),
   nguồn đổi, tủ lỗi.
-- **FR12** Simulator: một `HybridSimulator` EV2Gym-first sau bề mặt `src/simulator/base.py` + `SimulatorGateway`. AC
+- **FR12** Simulator: một kernel dùng chung `src/simulator/core/kernel.py` (`HybridSimulator` + `HybridStation`, triển khai ADR-019 thay cho đề xuất `SimulatorGateway` cũ ở ADR-011). AC
   dùng EV2Gym native; DC là extension tự viết (EV2Gym bản gốc không có động học DC). Không viết simulator thứ hai.
   **[HIỆN TRẠNG — LỆCH]** backend dùng `LiveStation` (ADR-016: HybridSimulator tự dispatch + guard riêng, cần ev2gym).
   Ghi rõ đây là mô hình tổng hợp (ADR-011).
@@ -782,7 +784,7 @@ Module là **đích** trên skeleton P-019; tên service mới (CopilotService, 
 | FR6–FR8 AC / DC optimizer, coordinator | `src/optimizer/` (AC, DC, coordinator) | ADR-011, ADR-010 (`supply_mode`) |
 | FR9, FR9a online + một bộ `Algorithms` | `src/optimizer/`, `src/services/control_loop.py`, `src/services/runtime.py` | ADR-011 (sửa một phần ADR-007) |
 | FR10–FR11 giới hạn động | `config/scenarios/`, `src/simulator/`, `src/services/control_loop.py` | ADR-010, ADR-012 |
-| FR12 simulator | `src/simulator/base.py` + `SimulatorGateway` → `HybridSimulator` | ADR-011 |
+| FR12 simulator | `src/simulator/core/kernel.py` + `src/models/station_protocols.py` → `HybridSimulator` / `HybridStation` | ADR-011, ADR-019 |
 | FR13 Guard hai lớp | `src/guard/rules.py`, `src/guard/checker.py`, `src/guard/dispatcher.py` | ADR-011 (sửa một phần ADR-002) |
 | FR14 khẩn cấp | `src/guard/emergency.py` | ADR-002, ADR-011 |
 | FR15 HITL ba mức | `src/guard/approval.py`, `src/llm_chat/graph.py` (interrupt) | ADR-013, ADR-014 |
@@ -790,7 +792,7 @@ Module là **đích** trên skeleton P-019; tên service mới (CopilotService, 
 | FR17–FR18 web | `frontend/`, `src/api/resident.py`, `src/api/operations.py`, `src/api/ws.py` | ADR-008, ADR-009 |
 | FR19 DecisionTrace | `src/models/` (schema), `src/simulator/` + `src/optimizer/` (sinh trace), `src/db/` | ADR-014 |
 | FR20–FR21 sandbox, patch | `src/services/` (CopilotService / counterfactual — tên minh hoạ), `src/models/` (Patch) | ADR-014, ADR-011 |
-| FR22–FR27 AI-1 | `src/services/` (conflict, proposal), `src/agents/tools/`, `src/db/` (proposal, audit) | ADR-014, ADR-013 |
+| FR22–FR27 AI-1 | `src/services/copilot/` (negotiation, lifecycle, NL grounding), `src/llm_chat/tools/`, `src/db/` (proposal, revision, audit) | ADR-014, ADR-013 |
 | FR28–FR30, FR30b AI-4 | `src/services/` (CopilotService), `src/api/routes.py` (`/chat`), `src/agents/` | ADR-014, ADR-013 |
 | FR31–FR33a lớp LLM | `src/services/llm.py`, `src/llm_chat/guardrails.py`, `prompts/*.md` | ADR-013 |
 | FR42–FR44 F14 | `src/simulator/` (`FINISHED_PLUGGED`), `src/optimizer/` (dispatch), `frontend/` | ADR-010, ADR-011 |
