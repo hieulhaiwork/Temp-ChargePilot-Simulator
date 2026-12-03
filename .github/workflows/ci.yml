@@ -58,6 +58,7 @@ jobs:
         env:
           OPENAI_API_KEY: test-key
 
+      # Guidebook gate; switch to `scripts/check_docs.py --all` once G6-C.3 product docs migration completes.
       - name: Check docs
         run: python scripts/check_docs.py
 
@@ -71,15 +72,20 @@ jobs:
         env:
           OPENAI_API_KEY: ""
 
-      - name: Template eval (offline stub)
-        run: python eval/run_eval.py --out "$RUNNER_TEMP/eval-report.md"
+      - name: Template eval (offline stub pipeline)
+        run: |
+          python eval/run_eval.py --out "$RUNNER_TEMP/eval-report.md"
+          python -c '
+          import os
+          from pathlib import Path
+          report = Path(os.environ["RUNNER_TEMP"]) / "eval-report.md"
+          text = report.read_text(encoding="utf-8")
+          for marker in ("# Evaluation Report", "OFFLINE STUB", "## 3. Metrics", "Pass rate"):
+              assert marker in text, f"Missing expected marker in eval report: {marker}"
+          '
+          git diff --exit-code -- eval/results/report.md
         env:
           OPENAI_API_KEY: ""
-
-      - name: Stub backlog (thông tin)
-        run: |
-          count=$(grep -rn 'NotImplementedError("\[T' src/ --include=*.py | wc -l)
-          echo "Stub còn lại trong src/: $count" >> "$GITHUB_STEP_SUMMARY"
 
   # Simulator (HybridSimulator + golden regression) — môi trường TỐI THIỂU riêng, giữ để bắt engine lỡ cần gói mà
   # backend có sẵn. Từ 2026-11-23 image backend cũng cài ev2gym (Dockerfile) để chạy trạm trên engine này.
@@ -167,19 +173,58 @@ jobs:
       - name: Image size (thông tin)
         run: docker image inspect p019-backend:ci --format 'Image size - {{.Size}} bytes' >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Run container and check /health + /ready
+      - name: Run container and check /health + /ready + versioned benchmark
         run: |
           docker rm -f app 2>/dev/null || true
           docker run -d --name app -p 8000:10000 \
             -e PORT=10000 -e APP_ENV=production -e OPENAI_API_KEY=ci-dummy-key \
             -e JWT_SECRET=ci-dummy-jwt-secret-not-for-production-use \
+            -e 'SEED_USERS_JSON=[{"email":"ci-op@example.invalid","password":"ci-smoke-password-123","role":"operator","display_name":"CI Operator"}]' \
             p019-backend:ci
+          ready=0
           for i in $(seq 1 30); do
-            if curl -fsS http://localhost:8000/health && curl -fsS http://localhost:8000/ready; then exit 0; fi
+            if curl -fsS http://localhost:8000/health && curl -fsS http://localhost:8000/ready; then
+              ready=1
+              break
+            fi
             sleep 2
           done
-          docker logs app
-          exit 1
+          if [ "$ready" -ne 1 ]; then
+            docker logs app
+            exit 1
+          fi
+          docker exec app python -c '
+          from pathlib import Path
+          assert not Path("/app/.git").exists(), ".git must not be packaged"
+          assert not Path("/app/.local").exists(), ".local must not be packaged"
+          assert not Path("/app/.simulator").exists(), ".simulator must not be packaged"
+          assert not Path("/app/eval/results/benchmark.json").exists(), "generated benchmark must not be packaged"
+          base = Path("/app/eval/evidence/2026-11-24-unified-core-frozen-baseline")
+          assert (base / "manifest.json").is_file(), "frozen manifest.json missing"
+          assert (base / "benchmark.json").is_file(), "frozen benchmark.json missing"
+          '
+          unauth_status=$(curl -sS -o /dev/null -w "%{http_code}" http://localhost:8000/api/v1/simulation/benchmark)
+          if [ "$unauth_status" != "401" ]; then
+            echo "Expected 401 for unauthenticated /api/v1/simulation/benchmark, got $unauth_status"
+            docker logs app
+            exit 1
+          fi
+          token=$(curl -fsS -X POST http://localhost:8000/api/v1/auth/login \
+            -H "Content-Type: application/json" \
+            -d '{"email":"ci-op@example.invalid","password":"ci-smoke-password-123"}' \
+            | docker exec -i app python -c 'import json, sys; print(json.load(sys.stdin)["access_token"])')
+          curl -fsS -H "Authorization: Bearer $token" http://localhost:8000/api/v1/simulation/benchmark \
+            | docker exec -i app python -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          src = data["source"]
+          assert src["kind"] == "versioned_baseline", src
+          assert src["baseline_id"] == "backend-unified-core-frozen", src
+          assert src["version"], src
+          assert src["path"] == "eval/evidence/2026-11-24-unified-core-frozen-baseline/benchmark.json", src
+          assert len(data["runs"]) == 100, len(data["runs"])
+          print("Docker smoke benchmark OK:", src["baseline_id"], src["version"], len(data["runs"]), "runs")
+          '
 
       # Self-hosted: container và image tầng trung gian còn lại sau mỗi lần chạy — dọn để không đầy đĩa VM.
       - name: Clean up container

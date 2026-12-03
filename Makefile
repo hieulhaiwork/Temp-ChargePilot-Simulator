@@ -1,17 +1,19 @@
-.PHONY: install run test eval-test lint format format-check docs-check openapi openapi-check migrate eval eval-strict eval-agent \
+.PHONY: install run test eval-test lint format format-check docs-check docs-check-product openapi openapi-check migrate eval eval-strict eval-agent \
 	benchmark check check-all web-check typecheck clean
 
 # Windows không có `python3`; trong venv / CI lệnh `python` luôn có. Ghi đè: make test PYTHON=python3
 PYTHON ?= python
 export PYTHONIOENCODING := utf-8
 
-# Cài môi trường dev/CI. ev2gym phải --no-deps (lý do: requirements-runtime.txt, khối "Duyệt 2026-11-23") nên
-# không nằm trong requirements file. Cùng phiên bản với Dockerfile và .github/workflows/ci.yml.
+# Cài môi trường dev/CI từ manifest thống nhất requirements.txt qua scripts/dependencies.py
+# (ev2gym cài --no-deps ở bước riêng). Cùng phiên bản với Dockerfile và .github/workflows/ci.yml.
 EV2GYM_VERSION := 2.0.0
 
 install:
 	$(PYTHON) scripts/dependencies.py install backend
 
+# Generic local dev server (reload, bind 0.0.0.0). Cho Interactive Showcase persona cục bộ
+# (loopback APP_HOST=127.0.0.1, --workers 1, SQLite run DB riêng), dùng lệnh Quick Start trong README.md.
 run:
 	uvicorn src.main:app --reload --host 0.0.0.0 --port 8000
 
@@ -38,6 +40,10 @@ format-check:
 
 docs-check:
 	$(PYTHON) scripts/check_docs.py
+
+# Cổng kiểm docs sản phẩm F06 (guidebook + product allowlist / anchors / repo paths).
+docs-check-product:
+	$(PYTHON) scripts/check_docs.py --all
 
 # Hợp đồng API cho web (ADR-009): ghi lại frontend/openapi.json sau khi đổi model/endpoint,
 # rồi chạy `npm run gen:api` trong frontend/.

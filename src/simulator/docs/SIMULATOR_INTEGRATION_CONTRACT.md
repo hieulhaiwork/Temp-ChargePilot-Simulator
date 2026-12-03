@@ -285,7 +285,7 @@ result = HybridSimulator(scenario, algorithms=algorithms, record_decisions=True)
 └── decision_latency_ms.json     # nếu --decision-trace
 ```
 
-`viewer.html` được tạo từ `frontend/public/chargepilot-replay.html` trong repo. **Không cần viết lại viewer để demo**; có thể nhúng/hiển thị viewer hoặc dùng `replay.json` để phát dữ liệu trong Next.js.
+`viewer.html` được tạo từ `src/simulator/viewer/chargepilot-replay.html` trong repo (template nghiên cứu tách khỏi Interactive Showcase; bản cũ tại `frontend/public/chargepilot-replay.html` giữ tạm chờ xác nhận ngừng dùng URL công khai). **Không cần viết lại viewer để demo**; có thể mở trực tiếp `viewer.html` hoặc dùng `replay.json`.
 
 ### 5.3. REST API ở Backend — đề xuất, chưa có đủ implementation
 

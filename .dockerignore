@@ -1,28 +1,50 @@
 .git
 .gitignore
+.gitattributes
 .env
 .env.*
 .venv
+venv/
+.local/
+.simulator/
+.aws/
 # `**/` là bắt buộc: mẫu không có nó chỉ khớp ở thư mục gốc, nên bytecode của máy dev (src/**/__pycache__) lọt vào image.
 **/__pycache__
 **/*.pyc
+**/*.pyo
 .pytest_cache
 .ruff_cache
 docs/
 presentation/
-# Dữ liệu thô / SQLite dev / notebook không vào image (docker-compose mount ./data lúc chạy)
+# Dữ liệu thô / SQLite dev / log / notebook không vào image (docker-compose mount ./data lúc chạy)
 data/
 notebooks/
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/*.sqlite
+**/*.sqlite3
+**/*.log
 *.md
+!prompts/*.md
 !requirements.txt
 .dockerignore
 Dockerfile
 docker-compose.yml
 
-# Web (deploy riêng trên Vercel), test, và cấu hình công cụ dev / AI — không cần lúc chạy backend
+# Web (deploy riêng trên Vercel), test, research outputs, và cấu hình công cụ dev / AI — không cần lúc chạy backend
 frontend/
 node_modules/
 tests/
+src/simulator/tests/
+src/simulator/outputs/
+src/simulator/docs/
+src/simulator/claude_rd/
+src/simulator/src/
+src/simulator/viewer/
+src/simulator/AGENTS.md
+src/simulator/README.md
+config/README.md
 scripts/*
 !scripts/dependencies.py
 .github/
@@ -38,10 +60,15 @@ render.test.yaml
 ruff.toml
 pytest.ini
 Makefile
+LICENSE
+.python-version
 
-# eval/: chỉ giữ bảng đối chứng mới nhất — GET /simulation/benchmark đọc file này (US8, AC7).
-# (Loại cả thư mục thì simulation_service.latest_benchmark() không có gì để đọc trên Render.)
+# eval/: chỉ giữ 2 file gốc bất biến của frozen benchmark baseline mà GET /api/v1/simulation/benchmark đọc (US8, AC7).
+# Loại bỏ eval/results/benchmark.json (generated) và mọi evidence khác khỏi build context.
 eval/*
-!eval/results/
-eval/results/*
-!eval/results/benchmark.json
+!eval/evidence/
+eval/evidence/*
+!eval/evidence/2026-11-24-unified-core-frozen-baseline/
+eval/evidence/2026-11-24-unified-core-frozen-baseline/*
+!eval/evidence/2026-11-24-unified-core-frozen-baseline/manifest.json
+!eval/evidence/2026-11-24-unified-core-frozen-baseline/benchmark.json

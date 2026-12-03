@@ -24,10 +24,11 @@ python3.12 -m venv .simulator
 ```
 
 Mở đường dẫn `viewer.html` do lệnh in ra bằng trình duyệt. Trang tự chứa dữ liệu
-replay, chạy với `file://` và có thể mở `replay.json` của run khác. Trang gốc
-nằm trong `frontend/public/chargepilot-replay.html`, cũng có thể mở trực tiếp
-để nạp tệp JSON. Viewer dùng HTML/JavaScript và SVG, phát hành qua thư mục
-public của web app hiện có và dùng chung một template khi xuất file offline.
+replay, chạy với `file://` và có thể mở `replay.json` của run khác. Template gốc
+của CLI nằm tại `src/simulator/viewer/chargepilot-replay.html`, cũng có thể mở
+trực tiếp để nạp tệp JSON (bản sao lịch sử ở `frontend/public/chargepilot-replay.html`
+chỉ giữ tạm chờ xác nhận ngừng phát hành đường dẫn công khai cũ). Viewer dùng
+HTML/JavaScript và SVG, không phải chế độ sản phẩm Interactive Showcase.
 Replay chỉ cần trình duyệt. Các dependency vẽ đồ thị Python trong
 `requirements.txt` phục vụ smoke test EV2Gym upstream.
 

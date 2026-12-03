@@ -25,4 +25,5 @@ mkdir -p data
 
 echo "Setup complete."
 echo "Activate environment: source .venv/bin/activate"
-echo "Start backend: make migrate && make run"
+echo "Generic dev server: make migrate && make run"
+echo "Interactive Showcase (loopback personas + isolated SQLite run): follow README.md Quick Start."

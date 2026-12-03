@@ -27,7 +27,7 @@ from src.simulator.hybrid import HybridSimulator  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 SCENARIOS = ROOT / "scenario"
-VIEWER = ROOT.parents[1] / "frontend/public/chargepilot-replay.html"
+VIEWER = ROOT / "viewer" / "chargepilot-replay.html"
 ENGINE = "EV2Gym-based hybrid/DC extension"
 VERSION = "1.2.0"
 

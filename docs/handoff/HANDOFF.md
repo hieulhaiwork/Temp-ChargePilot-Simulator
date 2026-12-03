@@ -74,7 +74,9 @@ tiếp theo cần làm · việc cần Human quyết.
 
 ### 1.1 Tóm tắt
 
-**Product Finalization G6-C.1 — `G6_C1_AUDIT_READY_FOR_REVIEW` · `HANDOFF_READY`.** Human xác nhận G6-B v1 đã được Independent Reviewer nghiệm thu tại mirror `a38ed171571729c60dff7b643baa90331ab6b8da` và giao Codex lập quyết định dọn kho mã Interactive Showcase.
+**Product Finalization G6-C.2 — `G6_C2_READY_FOR_REVIEW` · `HANDOFF_READY`.** Gemini hoàn tất dọn kỹ thuật G6-C.2 trên nền G6-C.1 đã nghiệm thu tại mirror `5e28d0a946c351d7f53053369fc7cc61edb539f6`: đóng gói Docker hẹp F04 + CI `docker-smoke` có xác thực Operator (báo cáo riêng Battle provenance không có `.git` như quyết định deploy trì hoãn), chuẩn bị dời viewer R08 (`src/simulator/viewer/chargepilot-replay.html`, giữ tạm đường public chờ Human duyệt) + bỏ 5 SVG mặc định R09, cập nhật `Makefile`/`scripts/setup.sh` R11, củng cố `eval/tests` + CI template eval F01/F02 (bỏ grep `Stub backlog`), triển khai bộ kiểm docs sản phẩm F06 (`--product`/`--all` + 4 test, bàn giao đủ 26 lỗi tài liệu cũ cho Hydrogen), kiểm chứng đủ 12/12 SHA-256 G6-B + G5 + frozen baseline và nhả khoá chờ nghiệm thu độc lập. Không bắt đầu G6-C.3, không commit/push/merge. [Báo cáo G6-C.2](PRODUCT_FINALIZATION_G6C2_REPORT.md)
+
+**Product Finalization G6-C.1 — `G6_C1_ACCEPTED` (mirror `5e28d0a946c351d7f53053369fc7cc61edb539f6`).** Human xác nhận G6-B v1 đã được Independent Reviewer nghiệm thu tại mirror `a38ed171571729c60dff7b643baa90331ab6b8da` và giao Codex lập quyết định dọn kho mã Interactive Showcase.
 
 **Product Finalization G6-A v2 (03/12/2026) — `G6_A_READY_FOR_REVIEW` · `HANDOFF_READY`.** Gemini tiếp quản từ Codex, đóng trọn bộ R1–R4 và chạy đủ cổng kiểm chứng (`1108` backend, `6/6` AI-1 G4 eval, `180` simulator minimal, `107` frontend + default Turbopack `18/18`, Ruff, OpenAPI/TS, docs, diff). Đã nhả khóa chờ nghiệm thu độc lập. [Báo cáo G6-A](PRODUCT_FINALIZATION_G6_REPORT.md)
 
@@ -93,6 +95,8 @@ Readiness: READY_FOR_HUMAN_CONFIRMATION** — không còn blocker kỹ thuật h
 vẫn ghi nhận trạng thái của lượt 25/11.
 
 ### 1.2 Kế hoạch và phạm vi đã được duyệt
+
+**03/12 — G6-C.2.** Sau nghiệm thu độc lập G6-C.1 (mirror `5e28d0a946c351d7f53053369fc7cc61edb539f6`), thực thi dọn kỹ thuật trong kiến trúc Interactive Showcase: ưu tiên đóng gói Docker F04 + mở rộng `docker-smoke`, chuẩn bị dời viewer R08 + bỏ 5 SVG mẫu R09, đồng bộ `Makefile`/`scripts/setup.sh` R11, rà soát test/CI F01–F03 & toàn bộ `eval/tests`, triển khai bộ kiểm docs sản phẩm F06 (bàn giao lỗi docs cũ cho Hydrogen, chưa kích hoạt CI `--all`), giữ `requirements.txt` F05, bảo toàn & kiểm 12/12 SHA-256 G6-B cùng bảng quyết định `REVIEW_REQUIRED`. Không bắt đầu G6-C.3, không đổi toán học/vật lý/Guard/AI/auth, không commit/push/merge.
 
 **03/12 — G6-C.1.** Kiểm kê và lập manifest quyết định dọn kho mã, ghi nghiệm thu G6-B, bỏ dòng trống EOF báo cáo benchmark. Dừng ở audit, mọi thay đổi dọn kho mã chuyển gate sau.
 
@@ -172,7 +176,9 @@ tạo tài liệu song song thay vì sửa tài liệu cũ.
 
 ### 1.3 Task Phase 1
 
-**G6-C.1 — audit đã bàn giao.** Hai việc housekeeping G6-B đã đóng. Manifest có quyết định và kiểm chứng theo nhóm, facts cho Hydrogen, tình trạng 10 deliverables, thứ tự cho Gemini sau duyệt. [Manifest G6-C.1](G6C_CLEANUP_MANIFEST.md)
+**G6-C.2 — `G6_C2_READY_FOR_REVIEW` · `HANDOFF_READY`.** Hoàn tất dọn kỹ thuật F04, R08 (chuẩn bị dời + kiểm export CLI), R09 (bỏ 5 SVG), R11, F01–F03, F05, F06 (kèm 26 lỗi docs cũ bàn giao Hydrogen), T01–T06 và E01–E09 (bảng quyết định `REVIEW_REQUIRED`). Đã nhả khoá, dừng trước G6-C.3. [Báo cáo G6-C.2](PRODUCT_FINALIZATION_G6C2_REPORT.md)
+
+**G6-C.1 — audit đã bàn giao (ACCEPTED @ mirror `5e28d0a`).** Hai việc housekeeping G6-B đã đóng. Manifest có quyết định và kiểm chứng theo nhóm, facts cho Hydrogen, tình trạng 10 deliverables, thứ tự cho Gemini sau duyệt. [Manifest G6-C.1](G6C_CLEANUP_MANIFEST.md)
 
 **G6-B · `G6_B_ACCEPTED`.** Independent Reviewer xác nhận Turbopack mặc định 18/18, 12 JSON checksum, 582 metric summary, trace parity hai kịch bản với B0/M2b/M3a/M3b và zero applied constraint violations tại mirror `a38ed171571729c60dff7b643baa90331ab6b8da`. Nhà điều phối đã giao G6-C.1. [Báo cáo G6-B](PRODUCT_FINALIZATION_G6B_REPORT.md) §J.
 
@@ -284,6 +290,8 @@ Ngoài task: HACP (protocol giao tiếp) đã áp dụng trước Phase 1 —
 `docs/communication/HUMAN_AGENT_COMMUNICATION.md`, `docs/communication/RESPONSE_TEST_CASES.md`.
 
 ### 1.4 Kiểm thử và bằng chứng
+
+**G6-C.2 (03/12, Gemini, `bc1bae1` + working tree G6-C.2):** Full backend **`1115 passed, 0 failed, 0 skipped`** (`196.84s`, gồm +4 `test_check_docs.py` & +3 `test_docker_packaging.py`), complete `eval/tests/` **`26 passed`** (`57.40s`, gồm ca thực thi thật `eval/run_eval.py --out <tmp>` không chạm `eval/results/report.md`), minimal simulator **`180 passed`** (`8.62s`), simulator CLI export tạm (`report.json` 9 xe, `replay.json` 361 frames, `viewer.html` 1.432.782 bytes), frontend ESLint `0/0`, TypeScript `0`, Vitest **`22 files / 107 passed`** (`7.79s`), default Turbopack build **`18/18` routes**, Ruff lint & format (`269 files`), OpenAPI snapshot, offline agent eval (`55/55`), guidebook docs check (`50 md, 131 links`), staged Docker image-layout runtime smoke (`192 files / 2214.7 KiB`, `alembic upgrade head`, `APP_ENV=production` `/health`+`/ready` 200, unauth `/simulation/benchmark` 401, auth Operator 200 `backend-unified-core-frozen` 100 runs, xác nhận `trace_revision()` fail trung thực khi không có `.git`), `git diff --check`, và đối chiếu trước/sau `12/12` G6-B JSON + G5 baseline + frozen baseline SHA-256 đều **PASS**. `scripts/check_docs.py --product` trả **exit 1 (expected)** với 26 đường dẫn lỗi thời ở 5 tài liệu cũ bàn giao Hydrogen. `docker build`/`docker run` thật (`NOT_RUN` — thiếu Docker daemon WSL2), live LLM, browser E2E và GitHub Actions CI (`NOT_RUN`). [Báo cáo G6-C.2](PRODUCT_FINALIZATION_G6C2_REPORT.md)
 
 **G6-C.1:** Docs checker, link/anchor mới, diff hygiene và 12 SHA-256 của benchmark đạt. Minimal dependency profile đạt. Backend venv local còn hai gói PostgreSQL ngoài pin, ghi tại manifest F05. Không chạy lại full regression hay benchmark trong audit.
 
@@ -463,6 +471,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.7 Rủi ro và blocker
 
+**G6-C.2:** Đóng gói Docker F04 đã sửa cấu hình `.dockerignore`/`Dockerfile`/CI `docker-smoke` và kiểm qua staged image-layout runtime mirror (2,2 MiB), nhưng `docker build`/`docker run` thật là `NOT_RUN` do WSL2 host không chạy Docker daemon (`/var/run/docker.sock` vắng). **Battle provenance trong Docker** (`demo_trace_service.trace_revision()` gọi `git rev-parse HEAD` → 503 khi không có `.git`) và thiết kế public Showcase deployment được giữ tách biệt như quyết định triển khai trì hoãn (không nén lỗi, không copy `.git`). `scripts/check_docs.py --product` báo 26 đường dẫn lỗi thời ở 5 tài liệu cũ — bàn giao Hydrogen xử lý trong G6-C.3 trước khi bật `--all` ở CI.
+
 **G6-C.1:** Kiểm tĩnh chỉ ra mismatch giữa Docker context và frozen benchmark. Chờ kiểm trong image ở gate triển khai nếu được duyệt.
 
 | Rủi ro / blocker | Ảnh hưởng | Xử lý đề xuất |
@@ -476,6 +486,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 | Consent backend (B1) làm backend có thể khác simulator R&D | Khẳng định "backend = simulator" quá mức | Ghi ở registry §4; D-6 PROVISIONAL (backend), xét lại sau R-4; không sửa code |
 
 ### 1.8 Trạng thái Git
+
+**G6-C.2 (03/12, Gemini):** `feature/demo-showcase` tại `bc1bae1`, 83 tracked thay đổi/xoá kế thừa + delta G6-C.2, 11 mục untracked gộp. Delta riêng của G6-C.2 so với G6-C.1 (`5e28d0a`): xoá 5 SVG mẫu (`frontend/public/{file,globe,next,vercel,window}.svg`); tạo mới 4 tệp (`src/simulator/viewer/chargepilot-replay.html`, `tests/test_check_docs.py`, `tests/test_docker_packaging.py`, `docs/handoff/PRODUCT_FINALIZATION_G6C2_REPORT.md`); sửa 11 tệp (`.dockerignore`, `Dockerfile`, `.github/workflows/ci.yml`, `Makefile`, `scripts/setup.sh`, `scripts/check_docs.py`, `src/simulator/run.py`, `src/simulator/README.md`, `src/simulator/docs/SIMULATOR_INTEGRATION_CONTRACT.md`, `eval/tests/test_eval_scripts.py`, `docs/handoff/HANDOFF.md`). Giữ nguyên 0 byte thay đổi tại `src/{optimizer,guard,db,api,models,llm_chat,services,simulator/core,simulator/hybrid_station.py}`, `migrations/`, `frontend/src/`, `frontend/openapi.json`, `requirements.txt`, và toàn bộ `eval/evidence/` (12/12 G6-B + G5 + frozen baseline khớp SHA-256). Không commit/push/merge.
 
 **G6-C.1:** `feature/demo-showcase` tại `bc1bae1`, 69 tracked thay đổi/xoá kế thừa, 7 mục untracked gộp. Delta C.1 chỉ gồm HANDOFF, báo cáo G6-B, đúng một LF cuối `eval/evidence/g6-b-showcase/comparison.md` và manifest mới `docs/handoff/G6C_CLEANUP_MANIFEST.md`.
 
@@ -571,6 +583,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 - **Targeted Independent Re-review sau P1-12e (25/11, Codex):** bốn hash §1.4 khớp và vẫn khớp cuối lượt; chỉ cập nhật báo cáo hiện có và checkpoint được cấp quyền trong HANDOFF. Không thêm file repo, không sửa tài liệu review/source/test/baseline/CI. Technical Acceptance **PASS**, Formal Closure **NOT_READY**; evidence hiện hành ở báo cáo §T0–T5. Đã render thực tế đủ5 sơ đồ bằng Mermaid CLI12.2.0 trong cache tạm riêng, ảnh nằm ngoài repo trong Temp (đường dẫn/hash/lệnh ở §T3); không đổi dependency dự án. Trạng thái render chưa kiểm ở §1.4/P1-12e là evidence lịch sử, được thay bởi kết quả độc lập này.
 
 ### 1.9 Agent và khoá chỉnh sửa
+
+**G6-C.2 — Gemini ĐÃ NHẢ KHOÁ lúc 21:38 +0700 ngày 03/12/2026 (`G6_C2_READY_FOR_REVIEW` · `HANDOFF_READY`).** Nhận khoá lúc 21:18 +07 trên `feature/demo-showcase` (`bc1bae1` + working tree G6-C.1 mirror `5e28d0a946c351d7f53053369fc7cc61edb539f6`). Hoàn tất F04, R08 (chuẩn bị dời + giữ public path chờ Human), R09, R11, F01–F03, F05, F06 (+4 test + 26 lỗi bàn giao Hydrogen), T01–T06, E01–E09 và [PRODUCT_FINALIZATION_G6C2_REPORT.md](PRODUCT_FINALIZATION_G6C2_REPORT.md). Dừng tại G6-C.2 chờ nghiệm thu độc lập; không bắt đầu G6-C.3, không commit/push/merge.
 
 **G6-C.1 — Codex ĐÃ NHẢ KHOÁ lúc 21:10 +0700 ngày 03/12/2026.** Nhận lúc 21:05 +07. `G6_C1_AUDIT_READY_FOR_REVIEW` · `HANDOFF_READY`.
 
@@ -671,7 +685,9 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.10 Việc Agent tiếp theo cần làm
 
-**G6-C.1 — Independent Reviewer / Human.** Duyệt quyết định và thứ tự trong [manifest](G6C_CLEANUP_MANIFEST.md). Gemini và Hydrogen thực thi phần được giao khi Human mở gate riêng. Docker/CI, hooks và relocation có điều kiện duyệt nêu trong manifest. Dừng tại C.1.
+**G6-C.2 — Independent Reviewer / Human.** Nghiệm thu độc lập delta G6-C.2 và [báo cáo G6-C.2](PRODUCT_FINALIZATION_G6C2_REPORT.md) (chạy `docker build` / `docker-smoke` trên máy có Docker daemon để khép phần `NOT_RUN` cục bộ). Sau khi G6-C.2 được nghiệm thu: (1) giao Hydrogen thực hiện G6-C.3 viết lại tài liệu sản phẩm và đóng 26 lỗi từ `scripts/check_docs.py --product`, rồi bật `scripts/check_docs.py --all` trong CI; (2) Human quyết các mục trì hoãn ở §9 báo cáo G6-C.2 (ngừng đường dẫn công khai `frontend/public/chargepilot-replay.html`, Battle provenance trong Docker / public Showcase deployment, xử lý E09 raw AI-4 cục bộ và R10). Dừng tại G6-C.2.
+
+**G6-C.1 — Independent Reviewer / Human (ACCEPTED @ mirror `5e28d0a`).** Duyệt quyết định và thứ tự trong [manifest](G6C_CLEANUP_MANIFEST.md). Gemini và Hydrogen thực thi phần được giao khi Human mở gate riêng. Docker/CI, hooks và relocation có điều kiện duyệt nêu trong manifest. Dừng tại C.1.
 
 **G6-A v2 — Independent Reviewer (Tech Lead) và Human Supervisor nghiệm thu độc lập working tree hiện tại (`G6_A_READY_FOR_REVIEW`).** Chỉ mở G6-B sau khi G6-A được nghiệm thu chính thức; không tự commit/push/merge. [Báo cáo G6-A](PRODUCT_FINALIZATION_G6_REPORT.md)
 
@@ -725,6 +741,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
    (chỉ kế hoạch, implementation chưa duyệt).
 
 ### 1.11 Nhật ký checkpoint
+
+- **03/12 21:38 +0700, Gemini, `bc1bae1`** — `G6_C2_READY_FOR_REVIEW` · `HANDOFF_READY`. Hoàn tất G6-C.2 technical cleanup (F04 `.dockerignore`/`Dockerfile`/CI `docker-smoke` + staged image runtime smoke + `tests/test_docker_packaging.py`; R08 chuẩn bị dời `src/simulator/viewer/chargepilot-replay.html` + CLI export `/tmp` + giữ tạm public path chờ Human; R09 xoá 5 SVG mặc định; R11 `Makefile`/`scripts/setup.sh`; F01/F02 nâng cấp `eval/tests/test_eval_scripts.py` chạy thật offline + giữ CI boundaries + bỏ `Stub backlog`; F06 `scripts/check_docs.py --product/--all` + `tests/test_check_docs.py` + 26 lỗi docs cũ bàn giao Hydrogen; F05/E01–E09/R10 đối chiếu 12/12 G6-B + G5 + frozen SHA-256 & bảng quyết định). Full backend `1115 passed`, `eval/tests` `26 passed`, minimal simulator `180 passed`, frontend `107 passed` + Turbopack `18/18`, Ruff `269 files`, OpenAPI/offline eval/guidebook docs/`git diff --check` PASS; local `docker build` `NOT_RUN` (không có Docker daemon). Lưu [PRODUCT_FINALIZATION_G6C2_REPORT.md](PRODUCT_FINALIZATION_G6C2_REPORT.md), nhả khoá §1.9 và dừng trước G6-C.3.
 
 - **03/12 21:10 +0700, Codex, `bc1bae1`** — `G6_C1_AUDIT_READY_FOR_REVIEW` · `HANDOFF_READY`. Lưu [G6C_CLEANUP_MANIFEST.md](G6C_CLEANUP_MANIFEST.md), kiểm docs và scope, đóng hai việc G6-B, nhả khoá.
 

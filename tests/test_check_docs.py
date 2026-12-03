@@ -1,0 +1,128 @@
+"""Focused regression tests for scripts/check_docs.py (guidebook + F06 product checker)."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check_docs.py"
+_SPEC = importlib.util.spec_from_file_location("check_docs_module", _SCRIPT)
+assert _SPEC and _SPEC.loader
+check_docs = importlib.util.module_from_spec(_SPEC)
+sys.modules[_SPEC.name] = check_docs
+_SPEC.loader.exec_module(check_docs)
+
+
+def _write(base: Path, rel: str, content: str) -> Path:
+    path = base / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def _make_clean_product_fixture(tmp_path: Path) -> tuple[list[str], list[str]]:
+    _write(tmp_path, "src/app.py", "# runtime\n")
+    _write(tmp_path, "config/station.yaml", "id: s9\n")
+    _write(
+        tmp_path,
+        "docs/Hướng dẫn.md",
+        "# Tổng quan\n\n## Chi tiết\n\n## Chi tiết\n\n<a id='custom-anchor'></a>\n",
+    )
+    _write(
+        tmp_path,
+        "README.md",
+        "\n".join(
+            [
+                "# Project",
+                "",
+                "See [guide](docs/H%C6%B0%E1%BB%9Bng%20d%E1%BA%ABn.md#chi-ti%E1%BA%BFt), "
+                "[dup](docs/H%C6%B0%E1%BB%9Bng%20d%E1%BA%ABn.md#chi-ti%E1%BA%BFt-1), "
+                "[html](docs/H%C6%B0%E1%BB%9Bng%20d%E1%BA%ABn.md#custom-anchor), "
+                "[local](#project), and [external](https://example.invalid/missing).",
+                "",
+                "Valid repo paths: `src/app.py` and `config/station.yaml` and glob `config/*.yaml`.",
+                "",
+                "Inline code link `[not a link](missing.md)` must be ignored.",
+                "",
+                "```markdown",
+                "[fenced example](does/not/exist.md#nope)",
+                "`src/does/not/exist.py`",
+                "```",
+                "",
+                "~~~text",
+                "[tilde fenced](also/missing.md)",
+                "~~~",
+            ]
+        )
+        + "\n",
+    )
+    return ["README.md", "docs/Hướng dẫn.md"], ["src/app.py", "config/station.yaml"]
+
+
+def test_product_docs_clean_fixture_passes(tmp_path: Path) -> None:
+    docs, paths = _make_clean_product_fixture(tmp_path)
+    res = check_docs.check_product_docs(tmp_path, required_docs=docs, required_paths=paths, repo_path_docs=docs)
+    assert res.errors == []
+    assert res.files_checked == 2
+    assert res.links_checked == 3
+    assert res.anchors_checked == 4
+    assert res.repo_paths_checked == 2
+
+
+def test_product_docs_detects_missing_doc_and_required_path(tmp_path: Path) -> None:
+    docs, paths = _make_clean_product_fixture(tmp_path)
+    res = check_docs.check_product_docs(
+        tmp_path,
+        required_docs=[*docs, "docs/MISSING.md"],
+        required_paths=[*paths, "config/missing.yaml"],
+        repo_path_docs=docs,
+    )
+    assert any("DOC missing: docs/MISSING.md" in e for e in res.errors)
+    assert any("PATH missing: config/missing.yaml" in e for e in res.errors)
+
+
+def test_product_docs_detects_broken_link_anchor_and_repo_path(tmp_path: Path) -> None:
+    docs, paths = _make_clean_product_fixture(tmp_path)
+    _write(
+        tmp_path,
+        "README.md",
+        "\n".join(
+            [
+                "# Project",
+                "[broken file](docs/missing.md)",
+                "[broken anchor](docs/H%C6%B0%E1%BB%9Bng%20d%E1%BA%ABn.md#kh%C3%B4ng-t%E1%BB%93n-t%E1%BA%A1i)",
+                "[broken local](#missing-local)",
+                "Stale path `src/forecast/train.py` and `requirements-runtime.txt`.",
+            ]
+        )
+        + "\n",
+    )
+    res = check_docs.check_product_docs(tmp_path, required_docs=docs, required_paths=paths, repo_path_docs=docs)
+    assert any("LINK broken [README.md:2] -> docs/missing.md" in e for e in res.errors)
+    assert any("ANCHOR broken [README.md:3]" in e for e in res.errors)
+    assert any("ANCHOR broken [README.md:4]" in e for e in res.errors)
+    assert any("REPOPATH missing [README.md:5] -> `src/forecast/train.py`" in e for e in res.errors)
+    assert any("REPOPATH missing [README.md:5] -> `requirements-runtime.txt`" in e for e in res.errors)
+
+
+def test_guidebook_checks_preserved_for_links_models_and_template_paths(tmp_path: Path) -> None:
+    for rel in check_docs.TEMPLATE_PATHS:
+        _write(tmp_path, rel, "ok\n")
+    _write(
+        tmp_path,
+        "docs/guide/ok.md",
+        "# OK\nLegacy gpt-3.5-turbo is retired.\n[self](ok.md)\n",
+    )
+    assert check_docs.check_guidebook(tmp_path).errors == []
+
+    _write(
+        tmp_path,
+        "docs/guide/bad.md",
+        "# Bad\nUse gpt-3.5-turbo here.\n[broken](missing.md)\n",
+    )
+    (tmp_path / "Makefile").unlink()
+    bad = check_docs.check_guidebook(tmp_path)
+    assert any("LINK broken [docs/guide/bad.md] -> missing.md" in e for e in bad.errors)
+    assert any("MODEL deprecated [docs/guide/bad.md]: gpt-3.5-turbo" in e for e in bad.errors)
+    assert any("PATH template thiếu: Makefile" in e for e in bad.errors)

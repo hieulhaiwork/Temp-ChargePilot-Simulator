@@ -31,8 +31,16 @@ COPY --from=builder /opt/venv /opt/venv
 # Security: run as non-root user.
 RUN useradd -m appuser
 
-# Copy application code according to .dockerignore.
-COPY . .
+# Copy only runtime-required application files (explicit allowlist; .git, local venvs,
+# tests, research outputs, and generated benchmark artifacts are excluded).
+COPY alembic.ini ./
+COPY migrations ./migrations
+COPY config ./config
+COPY prompts ./prompts
+COPY src ./src
+COPY eval/evidence/2026-11-24-unified-core-frozen-baseline/manifest.json \
+     eval/evidence/2026-11-24-unified-core-frozen-baseline/benchmark.json \
+     ./eval/evidence/2026-11-24-unified-core-frozen-baseline/
 
 RUN mkdir -p /app/data \
     && chown -R appuser:appuser /app
