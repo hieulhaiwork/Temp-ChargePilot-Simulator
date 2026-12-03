@@ -16,9 +16,16 @@ export interface SessionScopeValue {
   readonly getSession: () => ScopedSession | null;
   readonly clearSessionIfCurrent: (generation: number | undefined) => void;
   readonly fetcher?: typeof fetch;
+  readonly canWrite?: (requiresHold?: boolean) => boolean;
 }
 
 export const SessionScopeContext = createContext<SessionScopeValue | null>(null);
+
+const allowStandaloneWrite = () => true;
+
+export function useCanWrite() {
+  return useContext(SessionScopeContext)?.canWrite ?? allowStandaloneWrite;
+}
 
 /**
  * Trả về phiên theo ngữ cảnh (RAM riêng cho /demo nếu có `DemoRoleSessionProvider`,

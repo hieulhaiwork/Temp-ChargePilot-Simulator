@@ -214,3 +214,84 @@ Xác nhận **0 thay đổi** đối với mọi vùng cấm:
 
 - Đã nhả khoá chỉnh sửa tại [HANDOFF.md](HANDOFF.md) §1.9 ở trạng thái **`HANDOFF_READY`**.
 - Dừng tại **G5 v2**, bàn giao Tech Lead nghiệm thu độc lập R1–R8.
+
+---
+
+## G5 v3 — Targeted Remediation R9–R12
+
+### A. Implementation status
+
+**`READY_FOR_FINAL_ACCEPTANCE` · `G5_V3_READY_FOR_FINAL_ACCEPTANCE` · `HANDOFF_READY`**
+
+Ngày 03/12/2026, Codex triển khai trên `feature/demo-showcase` tại local HEAD `bb8c4a9` cùng working tree G5 v2. Review độc lập G5 v2 xác nhận R1–R8 đạt và yêu cầu sửa R9–R12. Nội dung toàn bộ 20 tệp frontend được sửa trong lượt này khớp bản mirror khi tiếp nhận. [Mirror G5 v2](https://github.com/hieulhaiwork/Temp-ChargePilot-Simulator/commit/d5dee56cdc3069f9218903754676bc918d031003)
+
+### B. Remediation matrix
+
+| Finding | Root cause | Files changed | Regression evidence | Status |
+|---|---|---|---|---|
+| R9 | Việc unmount thẻ AI-1 xóa báo cáo busy dù request vẫn pending. Callback cập nhật đồng hồ cũng có thể nhận verifier mới sau khi request đã gửi. | `NegotiationCard.tsx`, `ResidentNotificationsView.tsx`, `ResidentPhonePanel.tsx`, `ChatPanel.tsx`, `interactionBusy.tsx`, `clockClient.ts`, `InteractiveShowcase.tsx` | `demo-clock-freeze.test.tsx` đóng thẻ khi pending, thử đóng điện thoại và đổi view, xác nhận renew đúng lease và kiểm tra mất kết nối. HTTP 200 và 409 giải phóng đúng lease sau settle. HTTP 401 đến muộn giữ nguyên phiên và lease mới. | Đã sửa |
+| R10 | Lưu hồ sơ và cập nhật trạng thái đã đọc thiếu gate Live. Các lệnh khác chủ yếu dựa vào việc ẩn hoặc disable UI. Request còn có thể vượt qua khoảng chờ của kiểm tra capability sau khi mất xác minh. | `ResidentProfileView.tsx`, `ResidentNotificationsView.tsx`, `ResidentPhonePanel.tsx`, `ResidentPlanView.tsx`, `ResidentBookingForm.tsx`, `ChangeBookingDialog.tsx`, `NegotiationCard.tsx`, `ChatPanel.tsx`, `sessionScope.ts`, `RoleSessionProvider.tsx`, `sessionStore.ts`, `connection.ts`, `InteractiveShowcase.tsx` | `demo-clock-freeze.test.tsx` gửi form trực tiếp, thử cả hai nút đánh dấu đã đọc, mất verifier giữa lúc capability đang chờ, xác minh lại và thử JWT hết hạn. Full suite giữ các kiểm thử cô lập Resident và Operator. | Đã sửa |
+| R11 | Banner suy ra trạng thái chạy từ việc thiếu hold cục bộ. Đọc lại đồng hồ trong cleanup có thể xảy ra trước khi DELETE hoàn tất. | `OperatorControlPanel.tsx`, `ResidentPhonePanel.tsx`, `InteractiveShowcase.tsx`, `useLiveClockStatus.ts`, `clockClient.ts` | `demo-clock-freeze.test.tsx` kiểm safety hold, hạn xác minh 15 giây và phản hồi muộn từ phiên cũ. `demo-page-ui.test.tsx` kiểm trạng thái backend vẫn paused sau khi release hold cục bộ. | Đã sửa |
+| R12 | Tab HITL chờ duyệt trực tiếp kích hoạt lease ngay khi mở danh sách. | `OperatorControlPanel.tsx`, `OperatorApprovalsView.tsx`, `interactionBusy.tsx` | `demo-clock-freeze.test.tsx` kiểm mở và rời danh sách rỗng. `demo-page-ui.test.tsx` kiểm danh sách có đề nghị, mở quyết định cụ thể, giữ lease trong lúc pending và nhả sau settle. | Đã sửa |
+
+Khi đóng khung phản hồi AI-1, lease vẫn được gia hạn theo mutation. Điều khiển đóng điện thoại, chuyển view hoặc đổi vai trò được khóa trong lúc chờ kết quả. Lưu hồ sơ giữ khóa điều hướng trong lúc gửi. Lưu hồ sơ và đánh dấu đã đọc chỉ cần phiên hợp lệ và Live đã xác minh. Tác vụ thương lượng, đặt hoặc sửa lịch và quyết định HITL còn cần lease hợp lệ tại thời điểm gửi.
+
+### C. Verification
+
+Môi trường Node `v22.23.5`, npm `10.9.9`, Python `3.12.3`. Các lệnh kiểm frontend chạy trong `frontend/`, ngoại trừ hai lượt baseline chạy trong bản sao cô lập tại `/tmp`.
+
+| Lệnh đã chạy | Kết quả | Số lượng hoặc bằng chứng |
+|---|---|---|
+| `pwd`, `git branch --show-current`, `git status --short`, `git log -5 --oneline`, `git diff --stat`, `git rev-parse --abbrev-ref HEAD`, `git rev-parse --short HEAD` | PASS | Đúng repository và nhánh Showcase. Sai lệch mốc lịch sử `25e7f15` trong §1.8 là RECOVERABLE. HEAD thực tế `bb8c4a9` khớp checkpoint G5 v2 ở §1.3 và §1.9. |
+| Baseline mirror, `npm run test` | PASS | 22 tệp, 99 test. |
+| Baseline mirror, `npm run test -- src/test/demo-clock-freeze.test.tsx -t 'R9:\|R10:\|R11:\|R12:'` | FAIL dự kiến | 7/7 probe RED. Lease mất khi đóng thẻ, ghi khi Live chưa xác minh hoặc JWT hết hạn, banner báo chạy khi paused, danh sách HITL rỗng phát sinh POST và DELETE. |
+| `npm run test -- src/test/demo-clock-freeze.test.tsx src/test/demo-page-ui.test.tsx src/test/negotiation-card.test.tsx src/test/operator-actions.test.tsx src/test/resident-plan.test.tsx` | PASS | 5 tệp, 36 test. |
+| `npm run lint` | PASS | ESLint exit 0. |
+| `npm run typecheck` | PASS | `next typegen && tsc --noEmit`, exit 0. |
+| `npm run test` | PASS | 22 tệp, 106 test, 0 skip. |
+| `npm run build` | PASS | `next build` mặc định, Next.js 16.4.6 Turbopack, TypeScript đạt, tạo 18/18 route. |
+| `python scripts/check_docs.py` | PASS | 50 tệp Markdown, 131 liên kết nội bộ. |
+| `git diff --check` | PASS | Exit 0, 0 lỗi whitespace. |
+| `git status --short`, `git diff --stat` và đối chiếu nội dung với working tree lúc tiếp nhận | PASS | Delta G5 v3 gồm 22 tệp, 0 tệp ngoài phạm vi. Git diff theo HEAD gồm cả thay đổi có sẵn của G5 v2. |
+
+### D. Scope verification
+
+Đối chiếu SHA-256, mode và trạng thái tồn tại của các tệp thay đổi so với lúc tiếp nhận. Delta G5 v3 thuộc 18 tệp triển khai frontend, hai tệp test hiện có và hai tài liệu bàn giao. Backend Python, business logic, API/OpenAPI, simulator, optimizer, Guard, AI-1/AI-4 backend, Battle Runtime, renderer/engine 3D, cấu hình trạm/kịch bản, DB, dependencies, CI/CD, Docker và benchmark/evidence có 0 tệp thay đổi trong lượt này. Các delta G5 v2 và thay đổi sẵn có của báo cáo G4 vẫn nằm trong baseline tiếp nhận.
+
+### E. File summary
+
+| Tệp | Thay đổi |
+|---|---|
+| `components/interactive/InteractiveShowcase.tsx` | Gắn xác minh Live với từng kết nối và phiên Operator, đồng thời dùng trạng thái đồng hồ chung của backend. |
+| `components/operator/OperatorControlPanel.tsx` | Xin hold theo quyết định HITL đang mở, hiển thị đồng hồ backend và giữ khóa khi quyết định pending. |
+| `components/operator/OperatorApprovalsView.tsx` | Tách mở danh sách, chọn đề nghị và gửi quyết định. Giữ các trạng thái kết quả HITL và phân trang. |
+| `components/resident/ResidentPhonePanel.tsx` | Tách điều kiện sở hữu lease, xác minh Live và khóa điều hướng trong lúc xử lý. |
+| `components/resident/ResidentNotificationsView.tsx` | Khóa ghi khi Live chưa verified, giữ lease khi thẻ thương lượng bị đóng và hiển thị lỗi đánh dấu đã đọc. |
+| `components/resident/ResidentProfileView.tsx` | Kiểm tra Live trong cả nút lưu và handler submit, giữ trạng thái lưu trên điện thoại. |
+| `components/resident/NegotiationCard.tsx` | Theo dõi approve, reject và counter-offer đến khi promise settle. |
+| `components/resident/ChatPanel.tsx` | Kiểm tra quyền trước khi gửi chat hoặc xác nhận lịch. Giữ lease trong lúc chat Resident có thể ghi nghiệp vụ. |
+| `components/resident/ResidentBookingForm.tsx` | Kiểm tra quyền và lease trước quote và confirm. |
+| `components/resident/ResidentPlanView.tsx` | Kiểm tra Live và lease trong handler huỷ lịch. |
+| `components/resident/ChangeBookingDialog.tsx` | Kiểm tra quyền và lease trước khi tính hoặc áp dụng thay đổi lịch. |
+| `lib/auth/sessionScope.ts` | Cung cấp cùng một hàm kiểm tra quyền ghi từ phiên theo vai trò cho các handler. |
+| `lib/interactive/RoleSessionProvider.tsx` | Gắn request vào phiên sở hữu, kiểm tra quyền tại đường gửi và để mutation thất bại ngay khi thiếu điều kiện. |
+| `lib/interactive/sessionStore.ts` | Kiểm tra generation và hạn JWT đã biết, gắn client theo phiên sở hữu request. |
+| `lib/interactive/connection.ts` | Kiểm tra lại quyền sau khi chờ xác minh capability, ngay trước khi gửi request. |
+| `lib/interactive/interactionBusy.tsx` | Giữ mục busy theo vòng đời promise khi component khởi tạo bị unmount. |
+| `lib/interactive/clockClient.ts` | Kiểm tra deadline lease khi gửi thao tác, gắn cập nhật với verifier tại lúc gửi clock request và đọc lại sau khi release. |
+| `lib/interactive/useLiveClockStatus.ts` | Giữ hạn xác minh 15 giây, loại phản hồi từ kết nối cũ và đọc lại sau release kể cả khi một lượt đọc đang chạy. |
+| `test/demo-clock-freeze.test.tsx` | Thêm bảy probe kiểm hold, quyền ghi, trạng thái clock và danh sách HITL rỗng. Mở rộng test freshness sang thay phiên. |
+| `test/demo-page-ui.test.tsx` | Mở rộng luồng Showcase qua danh sách HITL có dữ liệu, quyết định pending và safety pause sau khi release. |
+| `docs/handoff/PRODUCT_FINALIZATION_G5_REPORT.md` | Ghi bằng chứng RED/GREEN, phạm vi và kết quả G5 v3. |
+| `docs/handoff/HANDOFF.md` | Cập nhật checkpoint, kết quả, khóa chỉnh sửa và bàn giao review độc lập. |
+
+### F. Remaining limitations
+
+- Browser E2E, kiểm thử xuyên tầng với backend Live và toàn bộ suite Python, simulator, optimizer và AI research ở lượt này là `NOT_RUN`. Phạm vi kiểm chứng G5 v3 dùng frontend Vitest và production build. Kiểm tra xuyên tầng thuộc nghiệm thu cuối.
+- Local working tree đang chờ Tech Lead xác minh độc lập. Mục A là trạng thái sẵn sàng bàn giao.
+
+### G. Handoff
+
+- Khóa R9–R12 đã nhả. Tech Lead nhận review độc lập bản G5 v3 trên working tree hiện tại. G6 tiếp tục ở trạng thái chờ.
+- Phạm vi triển khai là Interactive Showcase. Normal Operation phát triển trên nhánh riêng và có 0 thay đổi tích hợp trong lượt này.
+- Nhật ký thao tác của lượt này có 0 commit, 0 push, 0 merge và 0 deploy.

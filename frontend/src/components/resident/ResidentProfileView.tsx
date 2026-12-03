@@ -1,18 +1,27 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useLayoutEffect, useState, type FormEvent } from "react";
 
 import { ErrorPanel } from "@/components/system/ErrorPanel";
 import { useApiClient } from "@/lib/api/apiScope";
 import { unwrap } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
-import { useReportInteractionBusy } from "@/lib/interactive/interactionBusy";
+import { useCanWrite } from "@/lib/auth/sessionScope";
 
 type Profile = components["schemas"]["ResidentProfile"];
 
-function ProfileEditor({ profile }: { profile: Profile }) {
+function ProfileEditor({
+  profile,
+  liveReady,
+  onSavingChange,
+}: {
+  profile: Profile;
+  liveReady: boolean;
+  onSavingChange?: (saving: boolean) => void;
+}) {
   const api = useApiClient();
+  const canWrite = useCanWrite();
   const queryClient = useQueryClient();
   const vehicles = useQuery({
     queryKey: ["catalog", "vehicles"],
@@ -45,12 +54,14 @@ function ProfileEditor({ profile }: { profile: Profile }) {
       setDraft(saved);
     },
   });
-
-  useReportInteractionBusy(save.isPending);
+  useLayoutEffect(() => {
+    onSavingChange?.(save.isPending);
+  }, [onSavingChange, save.isPending]);
+  useLayoutEffect(() => () => onSavingChange?.(false), [onSavingChange]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!draft.display_name.trim()) return;
+    if (!liveReady || !canWrite(false) || save.isPending || !dirty || !draft.display_name.trim()) return;
     save.mutate(draft);
   };
 
@@ -141,11 +152,13 @@ function ProfileEditor({ profile }: { profile: Profile }) {
 
       <div className="flex items-center justify-between gap-2">
         <span role="status" className="text-[11px] text-slate-300">
-          {save.isSuccess && !dirty ? "Đã lưu hồ sơ." : dirty ? "Có thay đổi chưa lưu." : ""}
+          {!liveReady
+            ? "Chờ xác minh Live để lưu thay đổi."
+            : save.isSuccess && !dirty ? "Đã lưu hồ sơ." : dirty ? "Có thay đổi chưa lưu." : ""}
         </span>
         <button
           type="submit"
-          disabled={!dirty || save.isPending}
+          disabled={!liveReady || !dirty || save.isPending}
           className="rounded-lg bg-emerald-500 px-3 py-1.5 font-bold text-slate-950 disabled:opacity-45"
         >
           {save.isPending ? "Đang lưu…" : "Lưu thay đổi"}
@@ -155,7 +168,13 @@ function ProfileEditor({ profile }: { profile: Profile }) {
   );
 }
 
-export function ResidentProfileView() {
+export function ResidentProfileView({
+  liveReady = false,
+  onSavingChange,
+}: {
+  liveReady?: boolean;
+  onSavingChange?: (saving: boolean) => void;
+}) {
   const api = useApiClient();
   const profile = useQuery({
     queryKey: ["resident", "profile"],
@@ -172,5 +191,5 @@ export function ResidentProfileView() {
       </div>
     );
   }
-  return <ProfileEditor key={profile.data.display_name} profile={profile.data} />;
+  return <ProfileEditor key={profile.data.display_name} profile={profile.data} liveReady={liveReady} onSavingChange={onSavingChange} />;
 }

@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { clockRequest, type DemoClockStatus } from "@/lib/interactive/clockClient";
-import { getDemoRoleSession } from "@/lib/interactive/sessionStore";
+import { ClockHttpError, clockRequest, type DemoClockStatus } from "@/lib/interactive/clockClient";
+import { clearDemoRoleIfCurrent, getDemoRoleSession } from "@/lib/interactive/sessionStore";
 
 const POLL_MS = 4_000;
 const POLL_TIMEOUT_MS = 6_000;
@@ -23,10 +23,14 @@ export interface LiveClockView {
  * Trạng thái đồng hồ Primary Runtime cho Workspace — thuộc Live Runtime, không thuộc drawer.
  * Chỉ poll khi `enabled` (kết nối Live đã xác minh), với tối đa một request đang chạy và timeout hữu hạn.
  */
-export function useLiveClockStatus(enabled: boolean, generation: number | undefined): LiveClockView {
+export function useLiveClockStatus(
+  enabled: boolean,
+  generation: number | undefined,
+  isLiveVerified?: () => boolean,
+): LiveClockView {
   const connection = useMemo(
-    () => enabled && generation !== undefined ? { generation } : null,
-    [enabled, generation],
+    () => enabled && generation !== undefined ? { generation, isLiveVerified } : null,
+    [enabled, generation, isLiveVerified],
   );
   const activeConnection = useRef<typeof connection>(null);
   const [snapshot, setSnapshot] = useState<{
@@ -35,7 +39,10 @@ export function useLiveClockStatus(enabled: boolean, generation: number | undefi
     at: number;
   } | null>(null);
   const pollRef = useRef<(() => void) | null>(null);
-  const refresh = useCallback(() => pollRef.current?.(), []);
+  const confirmations = useRef(0);
+  const refresh = useCallback(() => {
+    if (connection && activeConnection.current === connection) pollRef.current?.();
+  }, [connection]);
 
   useLayoutEffect(() => {
     activeConnection.current = connection;
@@ -44,7 +51,9 @@ export function useLiveClockStatus(enabled: boolean, generation: number | undefi
 
   const apply = useCallback((status: DemoClockStatus) => {
     if (!connection || activeConnection.current !== connection ||
+      connection.isLiveVerified?.() === false ||
       getDemoRoleSession("operator")?.generation !== connection.generation) return;
+    confirmations.current++;
     setSnapshot({ connection, status, at: performance.now() });
   }, [connection]);
 
@@ -64,22 +73,37 @@ export function useLiveClockStatus(enabled: boolean, generation: number | undefi
     let cancelled = false;
     let inFlight: AbortController | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let refreshRequested = false;
 
     const poll = async () => {
-      if (cancelled || inFlight) return;
+      if (cancelled || connection.isLiveVerified?.() === false) return;
+      if (inFlight) {
+        refreshRequested = true;
+        return;
+      }
+      refreshRequested = false;
       if (timer !== null) clearTimeout(timer);
+      const confirmation = confirmations.current;
       const controller = new AbortController();
       inFlight = controller;
       const timeout = setTimeout(() => controller.abort(), POLL_TIMEOUT_MS);
       try {
         const status = await clockRequest<DemoClockStatus>("GET", "/api/v1/demo/clock", token, undefined, controller.signal);
-        if (!cancelled && !controller.signal.aborted) apply(status);
-      } catch {
+        if (!cancelled && !controller.signal.aborted && confirmation === confirmations.current &&
+          !refreshRequested) apply(status);
+      } catch (error) {
+        if (!cancelled && !controller.signal.aborted && connection.isLiveVerified?.() !== false &&
+          error instanceof ClockHttpError && [401, 403].includes(error.status)) {
+          clearDemoRoleIfCurrent("operator", connection.generation);
+        }
         // giữ nguyên snapshot cũ; sẽ thành "chưa xác minh" khi quá STALE_AFTER_MS
       } finally {
         clearTimeout(timeout);
         inFlight = null;
-        if (!cancelled) timer = setTimeout(() => void poll(), POLL_MS);
+        if (!cancelled) {
+          if (refreshRequested) void poll();
+          else timer = setTimeout(() => void poll(), POLL_MS);
+        }
       }
     };
     pollRef.current = () => void poll();

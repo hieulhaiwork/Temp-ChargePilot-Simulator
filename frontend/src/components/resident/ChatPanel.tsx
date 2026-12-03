@@ -23,10 +23,10 @@ import { useApiClient } from "@/lib/api/apiScope";
 import { ApiError, toApiError, type ApiErrorCode } from "@/lib/api/errors";
 import type { components } from "@/lib/api/schema";
 import type { Role } from "@/lib/auth/session";
-import { useSessionScope } from "@/lib/auth/sessionScope";
+import { useCanWrite, useSessionScope } from "@/lib/auth/sessionScope";
 import { API_URL } from "@/lib/env";
 import { formatDate, formatKwh, formatTime, formatVnd } from "@/lib/format";
-import { useReportInteractionBusy } from "@/lib/interactive/interactionBusy";
+import { useTrackInteraction } from "@/lib/interactive/interactionBusy";
 import { getStationLocalParts, useStationClock } from "@/lib/stationClock";
 
 type ChatResponse = components["schemas"]["ChatResponse"];
@@ -97,6 +97,8 @@ export function ChatPanel(props: ChatPanelProps = {}) {
 
 function ChatConversation({ role = "resident", embedded = false, onBookingConfirmed, onOpenBook, onOpenPlan }: ChatPanelProps) {
   const { getSession, clearSessionIfCurrent, fetcher } = useSessionScope();
+  const canWrite = useCanWrite();
+  const trackInteraction = useTrackInteraction();
   const api = useApiClient();
   const resident = role === "resident";
   const mountedRef = useRef(true);
@@ -319,8 +321,10 @@ function ChatConversation({ role = "resident", embedded = false, onBookingConfir
       setSessionId((current) => current === card.session_id ? undefined : current);
     },
   });
-  // Xác nhận booking đang chạy: Live Demo không được release freeze / đóng tương tác trước khi server xử lý xong.
-  useReportInteractionBusy(resume.isPending);
+  function respondToBooking(decision: "approve" | "reject", card: ChatResponse) {
+    if (!canWrite() || resume.isPending) return;
+    trackInteraction(() => resume.mutateAsync({ decision, card }));
+  }
 
   function startBrowserSpeech(epoch: number, capturedGeneration: number | undefined): boolean {
     if (typeof window === "undefined") return false;
@@ -507,7 +511,7 @@ function ChatConversation({ role = "resident", embedded = false, onBookingConfir
 
   function submit(message: string) {
     const m = message.trim();
-    if (!m || m.length > MAX_LEN || send.isPending || isStreaming || resume.isPending) return;
+    if (!canWrite() || !m || m.length > MAX_LEN || send.isPending || isStreaming || resume.isPending) return;
     resume.reset();
     const turnId = crypto.randomUUID();
     const botLineId = `${turnId}:bot`;
@@ -518,7 +522,8 @@ function ChatConversation({ role = "resident", embedded = false, onBookingConfir
     ]);
     setText("");
     setVoiceNotice(null);
-    send.mutate({ message: m, botLineId });
+    if (resident) trackInteraction(() => send.mutateAsync({ message: m, botLineId }));
+    else send.mutate({ message: m, botLineId });
   }
   function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -621,11 +626,11 @@ function ChatConversation({ role = "resident", embedded = false, onBookingConfir
               ) : null}
               {waitingConfirm && card && l.id === lastBot?.id ? (
                 <div className="actions">
-                  <button type="button" className="btn btn-primary" disabled={resume.isPending} onClick={() => resume.mutate({ decision: "approve", card })}>
+                  <button type="button" className="btn btn-primary" disabled={resume.isPending} onClick={() => respondToBooking("approve", card)}>
                     <Icon name="check" />
                     Xác nhận lịch
                   </button>
-                  <button type="button" className="btn btn-secondary" disabled={resume.isPending} onClick={() => resume.mutate({ decision: "reject", card })}>
+                  <button type="button" className="btn btn-secondary" disabled={resume.isPending} onClick={() => respondToBooking("reject", card)}>
                     Đổi phương án
                   </button>
                 </div>

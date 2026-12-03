@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { RoleLoginForm } from "@/components/interactive/RoleLoginForm";
@@ -10,9 +10,8 @@ import { ResidentNotificationsView } from "@/components/resident/ResidentNotific
 import { ResidentPlanView } from "@/components/resident/ResidentPlanView";
 import { ResidentProfileView } from "@/components/resident/ResidentProfileView";
 import { RoleSessionProvider } from "@/lib/interactive/RoleSessionProvider";
-import { useDemoClockFreeze, type DemoClockStatus } from "@/lib/interactive/clockClient";
+import { formatLiveClockStatus, useDemoClockFreeze, type DemoClockStatus } from "@/lib/interactive/clockClient";
 import type { DemoWorldSnapshot } from "@/lib/interactive/contract";
-import { formatStationClock } from "@/lib/interactive/formatters";
 import { InteractionBusyProvider } from "@/lib/interactive/interactionBusy";
 import { clearDemoRoleIfCurrent, useDemoRoleSession } from "@/lib/interactive/sessionStore";
 import { StationClockContext, type StationClockSnapshot } from "@/lib/stationClock";
@@ -21,6 +20,7 @@ type ResidentTab = "chat" | "book" | "plan" | "notifications" | "profile";
 
 export interface ResidentPhonePanelProps {
   liveReady: boolean;
+  isLiveVerified?: () => boolean;
   snapshot: DemoWorldSnapshot | null;
   clockStatus?: DemoClockStatus | null;
   onClose: () => void;
@@ -37,6 +37,7 @@ export function ResidentPhonePanel(props: ResidentPhonePanelProps) {
 
 function ScopedResidentPhone({
   liveReady,
+  isLiveVerified,
   snapshot,
   clockStatus,
   onClose,
@@ -50,13 +51,14 @@ function ScopedResidentPhone({
   const [planNeedsFreeze, setPlanNeedsFreeze] = useState(false);
   const [notifNeedsFreeze, setNotifNeedsFreeze] = useState(false);
   const [interactionBusy, setInteractionBusy] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
-  const exitBlocked = interactionBusy || loggingOut;
-  useEffect(() => {
+  const exitBlocked = interactionBusy || profileSaving || loggingOut;
+  useLayoutEffect(() => {
     onInteractionBusyChange?.(exitBlocked);
-    return () => onInteractionBusyChange?.(false);
   }, [exitBlocked, onInteractionBusyChange]);
+  useLayoutEffect(() => () => onInteractionBusyChange?.(false), [onInteractionBusyChange]);
 
   const handleSelectTab = (next: ResidentTab) => {
     if (exitBlocked) return;
@@ -80,21 +82,13 @@ function ScopedResidentPhone({
     role: "resident",
     sessionGeneration: residentSession?.generation,
     reason: "resident_interaction",
+    onClockStatusChange: liveReady && !loggingOut ? onClockStatusChange : undefined,
+    onClockRefresh,
   });
-
-  const reportClock = useEffectEvent((clock: DemoClockStatus) => {
-    if (holdActive && liveReady && !loggingOut) onClockStatusChange?.(clock);
-  });
-  useEffect(() => {
-    if (freeze.clock) reportClock(freeze.clock);
-  }, [freeze.clock]);
-
-  useEffect(() => {
-    if (!holdActive) return;
-    return () => {
-      onClockRefresh?.();
-    };
-  }, [holdActive, onClockRefresh]);
+  const { isHeld } = freeze;
+  const canWrite = useCallback((requiresHold = true) =>
+    liveReady && !loggingOut && isLiveVerified?.() !== false && (!requiresHold || isHeld()),
+  [liveReady, loggingOut, isLiveVerified, isHeld]);
 
   const handleLogout = async () => {
     if (exitBlocked || !residentSession) return;
@@ -103,36 +97,25 @@ function ScopedResidentPhone({
       if (holdActive) await freeze.release();
     } finally {
       clearDemoRoleIfCurrent("resident", residentSession.generation);
-      onClockRefresh?.();
       setLoggingOut(false);
     }
   };
 
+  const verifiedClock = liveReady ? (clockStatus === undefined ? freeze.clock : clockStatus) : null;
   const stationClock = useMemo<StationClockSnapshot | null>(() => {
-    const activeClock = freeze.clock ?? clockStatus ?? null;
-    if (activeClock) {
-      return {
-        stationNowIso: activeClock.station_now,
-        timezone: snapshot?.timezone ?? "Asia/Ho_Chi_Minh",
-        paused: activeClock.paused,
-        timeScale: activeClock.time_scale,
-        state: activeClock.state,
-        pauseReason: activeClock.pause_reason ?? null,
-        activeHoldCount: activeClock.active_hold_count,
-        safetyHold: activeClock.safety_hold,
-      };
-    }
-    if (snapshot) {
-      return {
-        stationNowIso: snapshot.stationNowIso,
-        timezone: snapshot.timezone,
-        paused: false,
-        timeScale: 1,
-        state: "running",
-      };
-    }
-    return null;
-  }, [freeze.clock, clockStatus, snapshot]);
+    const activeClock = liveReady && freeze.phase === "frozen" ? freeze.clock : verifiedClock;
+    if (!activeClock) return null;
+    return {
+      stationNowIso: activeClock.station_now,
+      timezone: snapshot?.timezone ?? "Asia/Ho_Chi_Minh",
+      paused: activeClock.paused,
+      timeScale: activeClock.time_scale,
+      state: activeClock.state,
+      pauseReason: activeClock.pause_reason ?? null,
+      activeHoldCount: activeClock.active_hold_count,
+      safetyHold: activeClock.safety_hold,
+    };
+  }, [freeze.clock, freeze.phase, liveReady, verifiedClock, snapshot?.timezone]);
 
   const unavailableMessage = loggingOut
     ? "Đang kết thúc phiên tương tác…"
@@ -142,7 +125,7 @@ function ScopedResidentPhone({
   const freezeReady = !unavailableMessage && freeze.phase === "frozen";
   const freezeErrorText =
     unavailableMessage ?? (freeze.phase === "error" ? (freeze.error ?? "Không thể xác nhận tạm dừng đồng hồ trạm.") : null);
-  const gatedTabReady = !unavailableMessage && freeze.phase === "frozen";
+  const gatedTabReady = freezeReady;
   const keepGatedTabMounted = gatedTabReady || interactionBusy;
 
   return (
@@ -191,34 +174,30 @@ function ScopedResidentPhone({
         <div
           data-testid="live-freeze-banner"
           className={`flex items-center justify-between gap-2 border-b border-white/10 px-3 py-1.5 text-[11px] ${
-            !needsLiveFreeze
-              ? liveReady
-                ? "bg-emerald-500/15 text-emerald-100"
-                : "bg-amber-500/15 text-amber-100"
-              : freeze.phase === "frozen"
+            needsLiveFreeze && liveReady && freeze.phase === "error"
+              ? "bg-rose-950/70 text-rose-100"
+              : verifiedClock?.paused
                 ? "bg-sky-500/15 text-sky-100"
-                : freeze.phase === "error"
-                  ? "bg-rose-950/70 text-rose-100"
+                : verifiedClock
+                  ? "bg-emerald-500/15 text-emerald-100"
                   : "bg-amber-500/15 text-amber-100"
           }`}
         >
           <span>
-            {!needsLiveFreeze
-              ? liveReady
-                ? "▶ Chế độ xem trực tiếp (đồng hồ trạm đang chạy, không tạm dừng)"
-                : "⏳ Chờ xác minh kết nối trạm LIVE…"
-              : unavailableMessage
-                ? `⏳ ${unavailableMessage}`
-                : freeze.phase === "frozen" && freeze.clock
-                  ? `⏸ Thời gian trạm đã tạm dừng (${formatStationClock(freeze.clock.station_now, snapshot?.timezone)} · ${freeze.clock.active_hold_count} hold)`
-                  : freeze.phase === "error"
-                    ? `Không tạm dừng được đồng hồ trạm: ${freeze.error ?? "lỗi kết nối"}`
-                    : "⏳ Đang tạm dừng thời gian trạm…"}
+            {formatLiveClockStatus(verifiedClock, snapshot?.timezone)}
+            {needsLiveFreeze && (unavailableMessage
+              ? ` · ${unavailableMessage}`
+              : freeze.phase === "error"
+                ? ` · ${freeze.error ?? "Máy chủ chưa xác nhận yêu cầu tạm dừng."}`
+                : freeze.phase === "acquiring"
+                  ? " · Đang yêu cầu tạm dừng…"
+                  : "")}
           </span>
           {needsLiveFreeze && freeze.phase === "error" && !unavailableMessage && (
             <button
               type="button"
               onClick={freeze.retry}
+              disabled={exitBlocked}
               className="shrink-0 rounded bg-white/15 px-2 py-0.5 text-[10.5px] font-bold hover:bg-white/25"
             >
               Thử lại
@@ -263,7 +242,7 @@ function ScopedResidentPhone({
         ) : (
           <InteractionBusyProvider onBusyChange={setInteractionBusy}>
             <StationClockContext.Provider value={stationClock}>
-              <RoleSessionProvider role="resident">
+              <RoleSessionProvider role="resident" canWrite={canWrite}>
                 {(tab === "chat" || tab === "book") && (
                   <>
                     {!gatedTabReady && (
@@ -306,7 +285,7 @@ function ScopedResidentPhone({
                     liveReady={liveReady}
                     freezeReady={freezeReady}
                     freezeError={freezeErrorText}
-                    onRetryFreeze={freeze.retry}
+                    onRetryFreeze={exitBlocked ? undefined : freeze.retry}
                     onNeedsFreezeChange={setPlanNeedsFreeze}
                     onGoBook={() => handleSelectTab("book")}
                   />
@@ -316,11 +295,12 @@ function ScopedResidentPhone({
                     liveReady={liveReady}
                     freezeReady={freezeReady}
                     freezeError={freezeErrorText}
-                    onRetryFreeze={freeze.retry}
+                    onRetryFreeze={exitBlocked ? undefined : freeze.retry}
                     onNeedsFreezeChange={setNotifNeedsFreeze}
+                    interactionBusy={interactionBusy}
                   />
                 )}
-                {tab === "profile" && <ResidentProfileView />}
+                {tab === "profile" && <ResidentProfileView liveReady={liveReady} onSavingChange={setProfileSaving} />}
               </RoleSessionProvider>
             </StationClockContext.Provider>
           </InteractionBusyProvider>

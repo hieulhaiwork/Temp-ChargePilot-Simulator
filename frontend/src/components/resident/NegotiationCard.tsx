@@ -21,7 +21,8 @@ import { useApiClient } from "@/lib/api/apiScope";
 import { newIdempotencyKey, unwrap } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
 import { formatCountdown, formatDate, formatKwh, formatTime } from "@/lib/format";
-import { useReportInteractionBusy } from "@/lib/interactive/interactionBusy";
+import { useCanWrite } from "@/lib/auth/sessionScope";
+import { useTrackInteraction } from "@/lib/interactive/interactionBusy";
 import { resolveStructuredDeadline } from "@/lib/negotiationTime";
 import { useStationClock } from "@/lib/stationClock";
 
@@ -174,11 +175,13 @@ export function NegotiationCard({
   proposal: initialProposal,
   initialCounterOffer,
   compact = false,
+  writeEnabled = true,
   onUpdated,
 }: {
   proposal: ResidentProposal;
   initialCounterOffer?: ResidentCounterOfferResult | null;
   compact?: boolean;
+  writeEnabled?: boolean;
   onUpdated?: (updated: ResidentProposal) => void;
 }) {
   const queryClient = useQueryClient();
@@ -337,22 +340,24 @@ export function NegotiationCard({
   });
 
   const busy = approveMutation.isPending || rejectMutation.isPending || counterMutation.isPending;
-  useReportInteractionBusy(busy);
+  const canWrite = useCanWrite();
+  const trackDecision = useTrackInteraction();
+  const canRespond = () => actionable && !busy && writeEnabled && canWrite();
 
   const submitNaturalLanguage = (event: React.FormEvent) => {
     event.preventDefault();
     const trimmed = nlMessage.trim();
-    if (!trimmed || !actionable || busy) return;
+    if (!trimmed || !canRespond()) return;
     setStructuredError(null);
-    counterMutation.mutate({
+    trackDecision(() => counterMutation.mutateAsync({
       proposal_version: proposal.version,
       message: trimmed,
-    });
+    }));
   };
 
   const submitStructured = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!actionable || busy) return;
+    if (!canRespond()) return;
     const minSoc = structuredSoc.trim() ? Number(structuredSoc) : null;
     if (minSoc != null && (Number.isNaN(minSoc) || minSoc < 10 || minSoc > 100)) {
       setStructuredError("Mức pin mục tiêu cần nằm trong khoảng 10–100%.");
@@ -393,7 +398,7 @@ export function NegotiationCard({
     }
 
     setStructuredError(null);
-    counterMutation.mutate({
+    trackDecision(() => counterMutation.mutateAsync({
       proposal_version: proposal.version,
       structured: {
         intent: "counter_offer",
@@ -408,7 +413,7 @@ export function NegotiationCard({
         requires_clarification: false,
         question: null,
       },
-    });
+    }));
   };
 
   const feedbackMeta = counterFeedback ? counterOfferFeedbackMeta(counterFeedback) : null;
@@ -566,9 +571,9 @@ export function NegotiationCard({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={!selectedOption || busy}
+              disabled={!selectedOption || busy || !writeEnabled}
               onClick={() => {
-                if (selectedOption) approveMutation.mutate(selectedOption);
+                if (selectedOption && canRespond()) trackDecision(() => approveMutation.mutateAsync(selectedOption));
               }}
             >
               <Icon name="check" />
@@ -577,8 +582,10 @@ export function NegotiationCard({
             <button
               type="button"
               className="btn btn-secondary"
-              disabled={busy}
-              onClick={() => rejectMutation.mutate()}
+              disabled={busy || !writeEnabled}
+              onClick={() => {
+                if (canRespond()) trackDecision(() => rejectMutation.mutateAsync());
+              }}
             >
               {rejectMutation.isPending ? "Đang xử lý…" : "Từ chối đề xuất"}
             </button>
@@ -598,7 +605,7 @@ export function NegotiationCard({
               />
             </div>
             <div className="actions" style={{ marginTop: 0 }}>
-              <button type="submit" className="btn btn-secondary small" disabled={busy || !nlMessage.trim()}>
+              <button type="submit" className="btn btn-secondary small" disabled={busy || !writeEnabled || !nlMessage.trim()}>
                 <Icon name="spark" />
                 {counterMutation.isPending ? "Đang kiểm chứng…" : "Kiểm chứng đề xuất"}
               </button>
@@ -673,7 +680,7 @@ export function NegotiationCard({
                 </p>
               ) : null}
               <div className="actions" style={{ marginTop: 0 }}>
-                <button type="submit" className="btn btn-secondary small" disabled={busy}>
+                <button type="submit" className="btn btn-secondary small" disabled={busy || !writeEnabled}>
                   Kiểm chứng theo biểu mẫu
                 </button>
               </div>

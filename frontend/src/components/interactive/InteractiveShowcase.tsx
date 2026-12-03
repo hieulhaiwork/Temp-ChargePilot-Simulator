@@ -16,17 +16,17 @@ import type {
 import { type GraphicsTier, type PickedObjectInfo } from "@/components/station/engine/StationScene3D";
 import { resolveSceneLayout, type SceneLayout } from "@/components/station/engine/sceneLayout";
 import { ApiError } from "@/lib/api/errors";
+import { formatLiveClockStatus } from "@/lib/interactive/clockClient";
 import type { DemoWorldSnapshot } from "@/lib/interactive/contract";
 import {
   describeStationSituation,
   eventToToast,
-  formatStationClock,
   formatStationDateTime,
   isStationNightHour,
   type StationToast,
 } from "@/lib/interactive/formatters";
 import { LiveStationAdapter } from "@/lib/interactive/liveAdapter";
-import { clearDemoRoleIfCurrent, useDemoRoleSession } from "@/lib/interactive/sessionStore";
+import { clearDemoRoleIfCurrent, isDemoRoleSessionCurrent, useDemoRoleSession } from "@/lib/interactive/sessionStore";
 import { useLiveClockStatus } from "@/lib/interactive/useLiveClockStatus";
 import type { SocketStatus } from "@/lib/ws/client";
 
@@ -47,7 +47,7 @@ interface LiveConnectionState {
   snapshot: DemoWorldSnapshot | null;
   layout: SceneLayout;
   socketStatus: SocketStatus;
-  actionReady: boolean;
+  verification: symbol | null;
 }
 
 const TOUR_STEPS: readonly TourStep[] = [
@@ -105,6 +105,7 @@ export function InteractiveShowcase() {
 
   const engineRef = useRef<DualCanvasRenderer | null>(null);
   const seenEventIdsRef = useRef<Set<string>>(new Set());
+  const activeVerification = useRef<symbol | null>(null);
 
   const currentLive =
     operatorGeneration !== undefined &&
@@ -115,13 +116,13 @@ export function InteractiveShowcase() {
       : null;
 
   const displayLiveSnapshot = currentLive?.snapshot ?? null;
-  const liveActionReady = Boolean(
-    currentLive &&
-      currentLive.actionReady &&
-      currentLive.socketStatus === "open" &&
-      currentLive.snapshot !== null,
-  );
-  const liveClock = useLiveClockStatus(liveActionReady, operatorGeneration);
+  const verification = currentLive?.verification ?? null;
+  const liveActionReady = verification !== null;
+  const isLiveVerified = useCallback(() =>
+    verification !== null && verification === activeVerification.current &&
+    isDemoRoleSessionCurrent("operator", operatorGeneration),
+  [verification, operatorGeneration]);
+  const liveClock = useLiveClockStatus(liveActionReady, operatorGeneration, isLiveVerified);
 
   const canOpenBattle =
     role === "operator" && operatorGeneration !== undefined && liveActionReady && !interactionBusy;
@@ -158,10 +159,14 @@ export function InteractiveShowcase() {
     const generation = operatorGeneration;
     let socketStatus: SocketStatus = "connecting";
     let ready = false;
+    let verification: symbol | null = null;
     let latest: { snapshot: DemoWorldSnapshot; layout: SceneLayout } | null = null;
 
     const publish = () => {
-      const verified = ready ? latest : null;
+      const verified = ready && socketStatus === "open" ? latest : null;
+      verification = verified ? verification ?? Symbol() : null;
+      activeVerification.current = verification;
+      const publishedVerification = verification;
       const status = socketStatus;
       setLiveState((prev) => {
         const sameAttempt = prev?.attemptId === attempt && prev.generation === generation;
@@ -175,7 +180,7 @@ export function InteractiveShowcase() {
               ? verified.layout
               : previousLayout,
           socketStatus: status,
-          actionReady: verified !== null,
+          verification: publishedVerification,
         };
       });
     };
@@ -235,6 +240,7 @@ export function InteractiveShowcase() {
 
     return () => {
       active = false;
+      if (activeVerification.current === verification) activeVerification.current = null;
       adapter.stop();
     };
   }, [operatorGeneration, liveAttemptId]);
@@ -246,12 +252,13 @@ export function InteractiveShowcase() {
   };
 
   const handleOpenBattle = () => {
-    if (!canOpenBattle || operatorGeneration === undefined) return;
+    if (!canOpenBattle || !isLiveVerified() || operatorGeneration === undefined) return;
     setBattleModalOwner({ generation: operatorGeneration, attemptId: liveAttemptId });
   };
 
   const handleLiveRecovery = () => {
     if (interactionBusy) return;
+    activeVerification.current = null;
     setLiveError(null);
     setBattleModalOwner(null);
     if (liveNeedsAuth) {
@@ -523,11 +530,7 @@ export function InteractiveShowcase() {
             data-testid="workspace-clock-status"
             className="pointer-events-auto rounded-xl border border-white/15 bg-[#10171dd9] px-3 py-1.5 font-mono text-[11px] text-slate-200 backdrop-blur-md"
           >
-            {clockStatus
-              ? clockStatus.paused
-                ? `⏸ Đã tạm dừng · ${formatStationClock(clockStatus.station_now, displayLiveSnapshot?.timezone)} (${clockStatus.active_hold_count} hold)`
-                : `▶ Đang chạy ${clockStatus.time_scale}× · ${formatStationClock(clockStatus.station_now, displayLiveSnapshot?.timezone)}`
-              : "⏳ Chưa xác minh đồng hồ trạm"}
+            {formatLiveClockStatus(clockStatus, displayLiveSnapshot?.timezone)}
           </div>
         </div>
 
@@ -568,6 +571,7 @@ export function InteractiveShowcase() {
           {role === "resident" ? (
             <ResidentPhonePanel
               liveReady={liveActionReady}
+              isLiveVerified={isLiveVerified}
               snapshot={displayLiveSnapshot}
               clockStatus={clockStatus}
               onClose={() => {
@@ -581,6 +585,7 @@ export function InteractiveShowcase() {
           ) : (
             <OperatorControlPanel
               liveReady={liveActionReady}
+              isLiveVerified={isLiveVerified}
               snapshot={displayLiveSnapshot}
               clockStatus={clockStatus}
               battleOpen={showBattleModal}

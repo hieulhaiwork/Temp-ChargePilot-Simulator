@@ -47,7 +47,7 @@ const BASE_SNAPSHOT: DemoWorldSnapshot = {
   events: [],
 };
 
-const CLOCK_FROZEN_RESPONSE = {
+const CLOCK_FROZEN_RESPONSE: components["schemas"]["DemoClockHoldResponse"] = {
   hold_id: "operator-hold-1",
   ttl_seconds: 120,
   clock: {
@@ -68,6 +68,27 @@ function makeJsonResponse(data: unknown, status = 200): Response {
     status,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+const pendingProposal: components["schemas"]["ResidentProposal"] = {
+  proposal_id: "prop-r9",
+  booking_id: "bk-r9",
+  status: "proposed",
+  version: 1,
+  expires_at: "2026-12-02T18:40:00+07:00",
+  server_now: "2026-12-02T18:30:00+07:00",
+  explanation: "Đề xuất R9",
+  original: { target_soc_pct: 80, deadline: "2026-12-02T20:00:00+07:00" },
+  current: { target_soc_pct: 80, deadline: "2026-12-02T20:00:00+07:00" },
+  current_predicted_shortfall_kwh: 5,
+  applied: false,
+  options: [],
+};
+
+function deferredResponse() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => { resolve = done; });
+  return { promise, resolve };
 }
 
 describe("G2 Demo clock freeze & station time helpers", () => {
@@ -551,8 +572,8 @@ describe("G2 Demo clock freeze & station time helpers", () => {
       if (deferPoll) return new Promise<Response>((resolve) => { resolveOldPoll = resolve; });
       return pollResponse ? makeJsonResponse(pollResponse) : makeJsonResponse({}, 503);
     });
-    const { result, rerender } = renderHook(({ enabled }) => useLiveClockStatus(enabled, generation), {
-      initialProps: { enabled: true },
+    const { result, rerender } = renderHook(({ enabled, owner }) => useLiveClockStatus(enabled, owner), {
+      initialProps: { enabled: true, owner: generation },
     });
     const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
@@ -582,15 +603,242 @@ describe("G2 Demo clock freeze & station time helpers", () => {
     await act(async () => result.current.refresh());
     expect(resolveOldPoll).toBeDefined();
     const oldApply = result.current.apply;
-    rerender({ enabled: false });
+    rerender({ enabled: false, owner: generation });
+    expect(result.current.status).toBeNull();
     deferPoll = false;
-    rerender({ enabled: true });
-    act(() => result.current.apply(renewed));
+    pollResponse = renewed;
+    const next = setDemoRoleSession({ role: "operator", userId: "op-2", displayName: "New Operator", token: "op-new-clock" });
+    await act(async () => rerender({ enabled: true, owner: next.generation }));
+    expect(result.current.status).toEqual(renewed);
     await act(async () => {
       oldApply(running);
       resolveOldPoll?.(makeJsonResponse(running));
     });
     expect(result.current.status).toEqual(renewed);
+  });
+
+  it.each([200, 409, 401])("R9: Pending negotiation keeps its hold through view changes and owns cleanup on HTTP %s", async (status) => {
+    setDemoRoleSession({ role: "resident", userId: "res-r9", displayName: "Resident R9", token: "res-jwt-r9" });
+    const mutation = deferredResponse();
+    const post = vi.fn(() => mutation.promise);
+    const holds: { method: string; id: string }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path.endsWith("/capability")) {
+        return makeJsonResponse({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
+      }
+      if (path.includes("/clock/holds")) {
+        const id = request.method === "POST" ? (await request.json()).hold_id : path.split("/").at(-1);
+        holds.push({ method: request.method, id });
+        return makeJsonResponse({ ...CLOCK_FROZEN_RESPONSE, hold_id: id });
+      }
+      if (path.endsWith("/reject")) return post();
+      if (path.endsWith("/negotiations")) return makeJsonResponse([pendingProposal]);
+      return makeJsonResponse([]);
+    });
+    const onClose = vi.fn();
+    const props = { snapshot: BASE_SNAPSHOT, onClose, onSwitchToOperator: vi.fn() };
+    const { rerender } = render(<ResidentPhonePanel {...props} liveReady />);
+    fireEvent.click(screen.getByRole("tab", { name: "Thông báo" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Phản hồi thương lượng" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Từ chối đề xuất" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    const id = holds[0].id;
+
+    fireEvent.click(screen.getByRole("button", { name: "Đóng phản hồi" }));
+    expect(screen.queryByRole("button", { name: "Từ chối đề xuất" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Đóng bảng cư dân" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Lịch sạc" }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("tab", { name: "Thông báo" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(holds).toEqual([{ method: "POST", id }, { method: "PATCH", id }]));
+
+    rerender(<ResidentPhonePanel {...props} liveReady={false} />);
+    expect(screen.getByTestId("live-freeze-banner").textContent).toMatch(/xác minh/i);
+    expect(holds.some(({ method }) => method === "DELETE")).toBe(false);
+    const reopen = screen.getByRole<HTMLButtonElement>("button", { name: "Phản hồi thương lượng" });
+    expect(reopen.disabled).toBe(true);
+    fireEvent.click(reopen);
+    expect(post).toHaveBeenCalledTimes(1);
+
+    if (status === 401) {
+      act(() => {
+        setDemoRoleSession({ role: "resident", userId: "res-new", displayName: "Resident New", token: "res-jwt-new" });
+      });
+      rerender(<ResidentPhonePanel {...props} liveReady />);
+      fireEvent.click(screen.getByRole("tab", { name: "Đặt lịch" }));
+      await waitFor(() => expect(holds.filter(({ method }) => method === "POST")).toHaveLength(2));
+    }
+    await act(async () => {
+      mutation.resolve(makeJsonResponse(
+        status === 200 ? { proposal: { ...pendingProposal, status: "rejected" }, detail: "Đã từ chối" } : { detail: "Hết hạn" },
+        status,
+      ));
+    });
+    await waitFor(() => expect(holds.filter(({ method }) => method === "DELETE")).toEqual([{ method: "DELETE", id }]));
+    expect(post).toHaveBeenCalledTimes(1);
+    if (status === 401) {
+      const newHold = holds.filter(({ method }) => method === "POST").at(-1);
+      expect(newHold?.id).not.toBe(id);
+      expect(getDemoRoleSession("resident")?.token).toBe("res-jwt-new");
+      expect(screen.getByRole("tab", { name: "Đặt lịch" }).getAttribute("aria-selected")).toBe("true");
+    }
+  });
+
+  it("R10: Profile and both notification handlers block writes before Live verification, then recover", async () => {
+    setDemoRoleSession({ role: "resident", userId: "res-r10", displayName: "Resident R10", token: "res-jwt-r10" });
+    const profile = { display_name: "Resident R10", vehicle_model: null, default_soc_target: 80, consent: null };
+    const writes = vi.fn();
+    const capability = { protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" };
+    const delayedCapability = deferredResponse();
+    let delayNextCapability = false;
+    let verification = 1;
+    const verifyFirst = () => verification === 1;
+    const verifyRecovered = () => verification === 2;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path.endsWith("/capability")) {
+        if (delayNextCapability) {
+          delayNextCapability = false;
+          return delayedCapability.promise;
+        }
+        return makeJsonResponse(capability);
+      }
+      if (request.method !== "GET") {
+        writes(request.method, path, request.headers.get("Authorization"));
+        return makeJsonResponse(path.endsWith("/profile") ? { ...profile, display_name: "Tên mới" } : {});
+      }
+      if (path.endsWith("/profile")) return makeJsonResponse(profile);
+      if (path.endsWith("/notifications")) {
+        return makeJsonResponse([{ notification_id: "n-r10", title: "Thông báo R10", body: "Nội dung", read: false, created_at: BASE_SNAPSHOT.stationNowIso }]);
+      }
+      return makeJsonResponse([]);
+    });
+    const props = { snapshot: BASE_SNAPSHOT, isLiveVerified: verifyFirst, onClose: vi.fn(), onSwitchToOperator: vi.fn() };
+    const { rerender } = render(<ResidentPhonePanel {...props} liveReady={false} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Hồ sơ" }));
+    const name = await screen.findByLabelText("Tên hiển thị");
+    fireEvent.change(name, { target: { value: "Tên mới" } });
+    const save = screen.getByRole<HTMLButtonElement>("button", { name: "Lưu thay đổi" });
+    await act(async () => { fireEvent.submit(save.form!); });
+    expect(writes).not.toHaveBeenCalled();
+    expect(save.disabled).toBe(true);
+    rerender(<ResidentPhonePanel {...props} liveReady />);
+    fireEvent.click(save);
+    await waitFor(() => expect(writes).toHaveBeenCalledWith("PUT", "/api/v1/resident/profile", "Bearer res-jwt-r10"));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("tab", { name: "Thông báo" }).disabled).toBe(false));
+
+    rerender(<ResidentPhonePanel {...props} liveReady={false} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Thông báo" }));
+    const mark = await screen.findByRole<HTMLButtonElement>("button", { name: "Đánh dấu đã đọc" });
+    const all = screen.getByRole<HTMLButtonElement>("button", { name: "Đánh dấu đã đọc hết" });
+    await act(async () => {
+      fireEvent.click(mark);
+      fireEvent.click(all);
+    });
+    expect(mark.disabled && all.disabled).toBe(true);
+    expect(writes).toHaveBeenCalledTimes(1);
+    rerender(<ResidentPhonePanel {...props} liveReady />);
+    verification = 0;
+    expect(mark.disabled).toBe(false);
+    await act(async () => { fireEvent.click(mark); });
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(mark.disabled).toBe(false);
+
+    verification = 1;
+    delayNextCapability = true;
+    fireEvent.click(mark);
+    await waitFor(() => expect(delayNextCapability).toBe(false));
+    expect(writes).toHaveBeenCalledTimes(1);
+    verification = 2;
+    rerender(<ResidentPhonePanel {...props} liveReady isLiveVerified={verifyRecovered} />);
+    await act(async () => delayedCapability.resolve(makeJsonResponse(capability)));
+    await waitFor(() => expect(mark.disabled).toBe(false));
+    expect(writes).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(mark);
+    await waitFor(() => expect(writes).toHaveBeenCalledWith("PATCH", "/api/v1/resident/notifications/n-r10", "Bearer res-jwt-r10"));
+    fireEvent.click(all);
+    await waitFor(() => expect(writes).toHaveBeenCalledWith("PATCH", "/api/v1/resident/notifications", "Bearer res-jwt-r10"));
+  });
+
+  it("R10: An expired Resident token blocks a write before any mutation request", async () => {
+    const now = Date.now();
+    const wallClock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const token = `header.${btoa(JSON.stringify({ exp: Math.ceil(now / 1000) + 60 }))}.signature`;
+    setDemoRoleSession({ role: "resident", userId: "res-expired", displayName: "Resident", token });
+    const writes = vi.fn();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path.endsWith("/capability")) {
+        return makeJsonResponse({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
+      }
+      if (request.method !== "GET") writes(request.method, path);
+      if (path.endsWith("/profile")) {
+        return makeJsonResponse({ display_name: "Resident", vehicle_model: null, default_soc_target: 80, consent: null });
+      }
+      return makeJsonResponse([]);
+    });
+    render(<ResidentPhonePanel liveReady snapshot={BASE_SNAPSHOT} onClose={vi.fn()} onSwitchToOperator={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Hồ sơ" }));
+    fireEvent.change(await screen.findByLabelText("Tên hiển thị"), { target: { value: "Tên mới" } });
+    const save = screen.getByRole<HTMLButtonElement>("button", { name: "Lưu thay đổi" });
+    wallClock.mockReturnValue(now + 61_000);
+    await act(async () => { fireEvent.submit(save.form!); });
+    expect(getDemoRoleSession("resident")).toBeNull();
+    expect(writes).not.toHaveBeenCalled();
+  });
+
+  it("R11: The panel reports backend safety pause even without a local hold, then reports expired status as unknown", () => {
+    setDemoRoleSession({ role: "operator", userId: "op-r11", displayName: "Operator R11", token: "op-jwt-r11" });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(makeJsonResponse([]));
+    const props = { liveReady: true, snapshot: BASE_SNAPSHOT, canOpenBattle: false, onOpenBattle: vi.fn(), onClose: vi.fn(), onSwitchToResident: vi.fn() };
+    const safetyClock: DemoClockStatus = { ...CLOCK_FROZEN_RESPONSE.clock, active_hold_count: 0, safety_hold: true, pause_reason: "safety_hold", state: "paused" };
+    const { rerender } = render(<OperatorControlPanel {...props} clockStatus={safetyClock} />);
+    expect(screen.getByTestId("live-freeze-banner").textContent).toMatch(/tạm dừng/i);
+    expect(screen.getByTestId("live-freeze-banner").textContent).not.toMatch(/đang chạy/i);
+    rerender(<OperatorControlPanel {...props} clockStatus={null} />);
+    expect(screen.getByTestId("live-freeze-banner").textContent).toMatch(/chưa xác minh/i);
+  });
+
+  it("R12: Opening and leaving an empty HITL list makes no lease request", async () => {
+    setDemoRoleSession({ role: "operator", userId: "op-r12", displayName: "Operator R12", token: "op-jwt-r12" });
+    const clock = vi.fn();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path.endsWith("/capability")) {
+        return makeJsonResponse({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
+      }
+      if (path.includes("/clock/holds")) {
+        clock(request.method);
+        if (request.method === "POST") {
+          const { hold_id } = await request.json();
+          return makeJsonResponse({ ...CLOCK_FROZEN_RESPONSE, hold_id });
+        }
+      }
+      return makeJsonResponse([]);
+    });
+    render(
+      <OperatorControlPanel
+        liveReady
+        snapshot={BASE_SNAPSHOT}
+        clockStatus={CLOCK_FROZEN_RESPONSE.clock}
+        canOpenBattle={false}
+        onOpenBattle={vi.fn()}
+        onClose={vi.fn()}
+        onSwitchToResident={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: /Duyệt HITL/ }));
+    await screen.findByText(/Không có đề xuất HITL nào đang chờ/i);
+    fireEvent.click(screen.getByRole("tab", { name: /Trạm & Lịch/ }));
+    await act(async () => {});
+    expect(clock).not.toHaveBeenCalled();
   });
 
   it("P2-02: MissingSlotsQuickFill across midnight submits '00:15 ngày mai' and hides standalone link when embedded", () => {

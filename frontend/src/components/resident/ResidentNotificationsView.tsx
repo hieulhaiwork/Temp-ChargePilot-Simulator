@@ -8,8 +8,9 @@ import { ErrorPanel } from "@/components/system/ErrorPanel";
 import { useApiClient } from "@/lib/api/apiScope";
 import { unwrap } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
+import { useCanWrite } from "@/lib/auth/sessionScope";
 import { formatDate, formatKw, formatTime } from "@/lib/format";
-import { useReportInteractionBusy } from "@/lib/interactive/interactionBusy";
+import { useTrackInteraction } from "@/lib/interactive/interactionBusy";
 
 type Approval = components["schemas"]["Approval"];
 
@@ -53,6 +54,7 @@ function formatResidentApprovalOutcome(updated: Approval): ResidentHitlOutcome {
 
 function ResidentApprovalItem({
   approval,
+  liveReady,
   requiresActivation,
   activeResponse,
   freezeReady,
@@ -63,6 +65,7 @@ function ResidentApprovalItem({
   onOutcome,
 }: {
   approval: Approval;
+  liveReady: boolean;
   requiresActivation: boolean;
   activeResponse: boolean;
   freezeReady: boolean;
@@ -73,6 +76,7 @@ function ResidentApprovalItem({
   onOutcome: (outcome: ResidentHitlOutcome) => void;
 }) {
   const api = useApiClient();
+  const canWrite = useCanWrite();
   const queryClient = useQueryClient();
   const [note, setNote] = useState("");
   const decide = useMutation({
@@ -90,11 +94,11 @@ function ResidentApprovalItem({
       void queryClient.invalidateQueries({ queryKey: ["resident"] });
     },
   });
-  useReportInteractionBusy(decide.isPending);
+  const trackDecision = useTrackInteraction();
 
   const pending = approval.status === "pending";
   const showControls = !requiresActivation || activeResponse;
-  const canDecide = (!requiresActivation || freezeReady) && !decide.isPending;
+  const canDecide = liveReady && (!requiresActivation || freezeReady) && !decide.isPending;
 
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 p-3 text-[11.5px] text-amber-50">
@@ -161,8 +165,8 @@ function ResidentApprovalItem({
                 type="button"
                 disabled={!canDecide}
                 onClick={() => {
-                  if (!canDecide) return;
-                  decide.mutate("approve");
+                  if (!canDecide || !canWrite()) return;
+                  trackDecision(() => decide.mutateAsync("approve"));
                 }}
                 className="rounded-lg bg-emerald-500 px-3 py-1.5 font-bold text-slate-950 disabled:opacity-45"
               >
@@ -172,8 +176,8 @@ function ResidentApprovalItem({
                 type="button"
                 disabled={!canDecide}
                 onClick={() => {
-                  if (!canDecide) return;
-                  decide.mutate("reject");
+                  if (!canDecide || !canWrite()) return;
+                  trackDecision(() => decide.mutateAsync("reject"));
                 }}
                 className="rounded-lg bg-white/10 px-3 py-1.5 font-semibold text-white disabled:opacity-45"
               >
@@ -197,6 +201,7 @@ function ResidentApprovalItem({
         ) : (
           <button
             type="button"
+            disabled={!liveReady}
             onClick={onStartResponse}
             className="self-start rounded-lg bg-amber-400 px-3 py-1.5 font-bold text-slate-950 hover:bg-amber-300"
           >
@@ -218,6 +223,7 @@ export interface ResidentNotificationsViewProps {
   freezeError?: string | null;
   onRetryFreeze?: () => void;
   onNeedsFreezeChange?: (needed: boolean) => void;
+  interactionBusy?: boolean;
 }
 
 export function ResidentNotificationsView({
@@ -226,15 +232,17 @@ export function ResidentNotificationsView({
   freezeError = null,
   onRetryFreeze,
   onNeedsFreezeChange,
+  interactionBusy = false,
 }: ResidentNotificationsViewProps) {
   const api = useApiClient();
+  const canWrite = useCanWrite();
   const queryClient = useQueryClient();
   const [activeResponseId, setActiveResponseId] = useState<string | null>(null);
   const [lastOutcome, setLastOutcome] = useState<ResidentHitlOutcome | null>(null);
 
   const requiresActivation = onNeedsFreezeChange !== undefined;
   const responding = activeResponseId !== null;
-  const pollInterval = liveReady && !responding ? LIVE_POLL_MS : false;
+  const pollInterval = liveReady && !responding && !interactionBusy ? LIVE_POLL_MS : false;
 
   useEffect(() => {
     return () => {
@@ -243,6 +251,7 @@ export function ResidentNotificationsView({
   }, [onNeedsFreezeChange]);
 
   const setActiveResponse = (id: string | null) => {
+    if (id !== null && (interactionBusy || !liveReady || !canWrite(false))) return;
     setActiveResponseId(id);
     onNeedsFreezeChange?.(id !== null);
   };
@@ -340,6 +349,7 @@ export function ResidentNotificationsView({
                     <div className="font-semibold text-white">{proposal.explanation}</div>
                     <button
                       type="button"
+                      disabled={!liveReady || interactionBusy}
                       onClick={() => setActiveResponse(negKey)}
                       className="self-start rounded-lg bg-emerald-500 px-3 py-1.5 font-bold text-slate-950 hover:bg-emerald-400"
                     >
@@ -360,9 +370,16 @@ export function ResidentNotificationsView({
                       )}
                     </div>
                   ) : (
-                    <NegotiationCard proposal={proposal} compact />
+                    <NegotiationCard
+                      proposal={proposal}
+                      compact
+                      writeEnabled={liveReady}
+                      onUpdated={(updated) => {
+                        if (activeResponseId === negKey && updated.status !== "proposed") setActiveResponse(null);
+                      }}
+                    />
                   )}
-                  {requiresActivation && isActionable && (
+                  {requiresActivation && activeResponseId === negKey && (
                     <button
                       type="button"
                       onClick={() => setActiveResponse(null)}
@@ -391,6 +408,7 @@ export function ResidentNotificationsView({
                 <ResidentApprovalItem
                   key={approval.approval_id}
                   approval={approval}
+                  liveReady={liveReady}
                   requiresActivation={requiresActivation}
                   activeResponse={activeResponseId === key}
                   freezeReady={freezeReady}
@@ -413,14 +431,18 @@ export function ResidentNotificationsView({
           {(notifications.data?.some((n) => !n.read) ?? false) && (
             <button
               type="button"
-              disabled={readAll.isPending}
-              onClick={() => readAll.mutate()}
+              disabled={!liveReady || readAll.isPending}
+              onClick={() => {
+                if (liveReady && canWrite(false) && !readAll.isPending) readAll.mutate();
+              }}
               className="rounded bg-white/10 px-2 py-0.5 text-[10.5px] text-slate-200 hover:bg-white/20 disabled:opacity-45"
             >
               Đánh dấu đã đọc hết
             </button>
           )}
         </div>
+        {markRead.isError && <ErrorPanel error={markRead.error} />}
+        {readAll.isError && <ErrorPanel error={readAll.error} />}
         {notifications.isPending ? (
           <p role="status" className="text-[11px] text-slate-400">Đang tải hộp thư thông báo…</p>
         ) : notifications.isError ? (
@@ -448,8 +470,10 @@ export function ResidentNotificationsView({
                 {!item.read && (
                   <button
                     type="button"
-                    disabled={markRead.isPending}
-                    onClick={() => markRead.mutate(item.notification_id)}
+                    disabled={!liveReady || markRead.isPending}
+                    onClick={() => {
+                      if (liveReady && canWrite(false) && !markRead.isPending) markRead.mutate(item.notification_id);
+                    }}
                     className="mt-1 text-[10.5px] font-semibold text-sky-300 hover:underline disabled:opacity-45"
                   >
                     Đánh dấu đã đọc

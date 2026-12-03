@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { components } from "@/lib/api/schema";
 import type { Role } from "@/lib/auth/session";
 import { demoFetch } from "@/lib/interactive/connection";
-import { getDemoRoleSession } from "@/lib/interactive/sessionStore";
+import { formatStationClock } from "@/lib/interactive/formatters";
+import { getDemoRoleSession, isDemoRoleSessionCurrent } from "@/lib/interactive/sessionStore";
 import { API_URL } from "@/lib/env";
 
 export type DemoClockStatus = components["schemas"]["DemoClockStatusResponse"];
@@ -19,9 +20,18 @@ export interface DemoClockFreezeState {
   holdId: string | null;
   clock: DemoClockStatus | null;
   error: string | null;
+  isHeld: () => boolean;
   retry: () => void;
   /** Giải phóng lease bằng ĐÚNG phiên đã acquire (có timeout hữu hạn); idempotent. */
   release: () => Promise<void>;
+}
+
+export function formatLiveClockStatus(clock: DemoClockStatus | null, timezone?: string): string {
+  if (!clock) return "⏳ Đồng hồ trạm chưa xác minh";
+  const time = formatStationClock(clock.station_now, timezone);
+  return clock.paused
+    ? `⏸ Đã tạm dừng · ${time} (${clock.active_hold_count} hold)`
+    : `▶ Đang chạy ${clock.time_scale}× · ${time}`;
 }
 
 // Toàn bộ timeout kỹ thuật dùng thời gian thật (monotonic `performance.now`), không dùng giờ trạm.
@@ -110,25 +120,40 @@ export function useDemoClockFreeze({
   role,
   sessionGeneration,
   reason,
+  onClockStatusChange,
+  onClockRefresh,
 }: {
   active: boolean;
   role: Role;
   sessionGeneration: number | undefined;
   reason: DemoClockReason;
+  onClockStatusChange?: (status: DemoClockStatus) => void;
+  onClockRefresh?: () => void;
 }): DemoClockFreezeState {
   const [attempt, setAttempt] = useState(0);
   const requestKey =
     active && sessionGeneration !== undefined ? `${role}:${sessionGeneration}:${reason}:${attempt}` : null;
   const [resolved, setResolved] = useState<Resolved | null>(null);
   const releaseRef = useRef<(() => Promise<void>) | null>(null);
+  const leaseRef = useRef<{ holdId: string; isHeld: () => boolean } | null>(null);
+  const callbacks = useRef({ onClockStatusChange, onClockRefresh });
+  useLayoutEffect(() => {
+    callbacks.current = { onClockStatusChange, onClockRefresh };
+  }, [onClockStatusChange, onClockRefresh]);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   const release = useCallback(() => releaseRef.current?.() ?? Promise.resolve(), []);
+  const frozenId = requestKey && resolved?.key === requestKey && resolved.phase === "frozen" ? resolved.holdId : null;
+  const isHeld = useCallback(() => {
+    const lease = leaseRef.current;
+    return lease !== null && lease.holdId === frozenId && lease.isHeld();
+  }, [frozenId]);
 
   useEffect(() => {
     if (!requestKey) return;
     const session = getDemoRoleSession(role);
-    if (!session || session.generation !== sessionGeneration) return;
+    const ownsSession = () => isDemoRoleSessionCurrent(role, sessionGeneration);
+    if (!session || !ownsSession()) return;
 
     const token = session.token;
     const holdId = generateHoldId(role);
@@ -141,6 +166,10 @@ export function useDemoClockFreeze({
     let intervalMs = 30_000;
     let beatTimer: ReturnType<typeof setTimeout> | null = null;
     let watchTimer: ReturnType<typeof setTimeout> | null = null;
+    leaseRef.current = {
+      holdId,
+      isHeld: () => !cancelled && !releasePromise && !expired && performance.now() < deadline && ownsSession(),
+    };
 
     const stopTimers = () => {
       if (beatTimer !== null) clearTimeout(beatTimer);
@@ -168,9 +197,10 @@ export function useDemoClockFreeze({
       beatTimer = setTimeout(beat, ms);
     };
     function beat() {
-      if (cancelled || releasePromise || expired || inFlight) return;
+      if (cancelled || releasePromise || expired || inFlight || !ownsSession()) return;
       inFlight = true;
       const sent = performance.now();
+      const applyClock = callbacks.current.onClockStatusChange;
       const t = withTimeout(HEARTBEAT_TIMEOUT_MS);
       void clockRequest<HoldResponse>(
         "PATCH",
@@ -180,7 +210,7 @@ export function useDemoClockFreeze({
         t.signal,
       )
         .then((res) => {
-          if (cancelled || releasePromise || expired) return;
+          if (cancelled || releasePromise || expired || !ownsSession()) return;
           if (t.signal.aborted) {
             scheduleBeat(HEARTBEAT_RETRY_MS);
             return;
@@ -191,6 +221,7 @@ export function useDemoClockFreeze({
           }
           deadline = sent + res.ttl_seconds * 1000;
           armWatchdog();
+          applyClock?.(res.clock);
           setResolved((prev) =>
             prev?.key === key && prev.phase === "frozen" && !cancelled && !releasePromise && !expired
               ? { ...prev, clock: res.clock }
@@ -199,7 +230,7 @@ export function useDemoClockFreeze({
           scheduleBeat(intervalMs);
         })
         .catch((err: unknown) => {
-          if (cancelled || releasePromise || expired) return;
+          if (cancelled || releasePromise || expired || !ownsSession()) return;
           if (err instanceof ClockHttpError && [401, 403, 404].includes(err.status)) {
             fail(err.message || "Phiên tạm dừng đồng hồ đã mất hiệu lực.");
           } else {
@@ -218,16 +249,23 @@ export function useDemoClockFreeze({
     };
     document.addEventListener("visibilitychange", onVisible);
 
+    const releaseAndRefresh = () => {
+      const refreshClock = callbacks.current.onClockRefresh;
+      return releaseWithToken(token, holdId).finally(() => {
+        if (ownsSession()) refreshClock?.();
+      });
+    };
     const releaseNow = () => {
       if (releasePromise) return releasePromise;
       stopTimers();
       if (!cancelled) setResolved({ key, phase: "released", holdId, clock: null, error: null });
-      releasePromise = releaseWithToken(token, holdId);
+      releasePromise = releaseAndRefresh();
       return releasePromise;
     };
     releaseRef.current = releaseNow;
 
     const sent = performance.now();
+    const applyClock = callbacks.current.onClockStatusChange;
     const acquireTimeout = withTimeout(ACQUIRE_TIMEOUT_MS);
     void clockRequest<HoldResponse>(
       "POST",
@@ -237,9 +275,9 @@ export function useDemoClockFreeze({
       acquireTimeout.signal,
     )
       .then((res) => {
-        if (cancelled || releasePromise || acquireTimeout.signal.aborted) {
+        if (cancelled || releasePromise || acquireTimeout.signal.aborted || !ownsSession()) {
           // Lượt đã bị huỷ trước khi response tới: không tạo frozen giả, giải phóng đúng hold của lượt này.
-          void releaseWithToken(token, holdId);
+          void releaseAndRefresh();
           if (acquireTimeout.signal.aborted) fail("Không thể xác nhận tạm dừng đồng hồ trạm.");
           return;
         }
@@ -253,11 +291,12 @@ export function useDemoClockFreeze({
           Math.min((res.clock.heartbeat_interval_seconds || 30) * 1000, (res.ttl_seconds * 1000) / 3),
         );
         setResolved({ key, phase: "frozen", holdId, clock: res.clock, error: null });
+        applyClock?.(res.clock);
         armWatchdog();
         scheduleBeat(intervalMs);
       })
       .catch((err: unknown) => {
-        if (cancelled) return;
+        if (cancelled || !ownsSession()) return;
         const message = err instanceof Error ? err.message : "Không thể xác nhận tạm dừng đồng hồ trạm.";
         fail(message);
       })
@@ -268,20 +307,22 @@ export function useDemoClockFreeze({
       stopTimers();
       document.removeEventListener("visibilitychange", onVisible);
       releaseRef.current = null;
+      leaseRef.current = null;
       void releaseNow();
       setResolved(null);
     };
   }, [requestKey, role, sessionGeneration, reason]);
 
-  if (!requestKey) return { phase: "idle", holdId: null, clock: null, error: null, retry, release };
+  if (!requestKey) return { phase: "idle", holdId: null, clock: null, error: null, isHeld, retry, release };
   if (!resolved || resolved.key !== requestKey) {
-    return { phase: "acquiring", holdId: null, clock: null, error: null, retry, release };
+    return { phase: "acquiring", holdId: null, clock: null, error: null, isHeld, retry, release };
   }
   return {
     phase: resolved.phase,
     holdId: resolved.holdId,
     clock: resolved.clock,
     error: resolved.error,
+    isHeld,
     retry,
     release,
   };

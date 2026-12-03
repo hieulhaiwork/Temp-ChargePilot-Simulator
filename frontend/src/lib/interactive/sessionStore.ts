@@ -17,7 +17,7 @@ import type { Role, Session } from "@/lib/auth/session";
 import { demoFetch } from "@/lib/interactive/connection";
 import { API_URL } from "@/lib/env";
 
-export type DemoScopedSession = Session & { generation: number };
+export type DemoScopedSession = Session & { generation: number; expiresAt?: number };
 
 let nextGeneration = 100;
 const loginEpoch: Record<Role, number> = { resident: 0, operator: 0 };
@@ -41,8 +41,25 @@ export function getDemoRoleSession(role: Role): DemoScopedSession | null {
   return sessions[role];
 }
 
+export function isDemoRoleSessionCurrent(role: Role, generation: number | undefined): boolean {
+  const session = sessions[role];
+  return session !== null && session.generation === generation &&
+    (session.expiresAt === undefined || Date.now() < session.expiresAt);
+}
+
+function readTokenExpiry(token: string): number | undefined {
+  const [, payload, signature] = token.split(".");
+  if (!payload || !signature) return undefined;
+  try {
+    const { exp } = JSON.parse(atob(payload.replaceAll("-", "+").replaceAll("_", "/")));
+    return typeof exp === "number" && Number.isFinite(exp) ? exp * 1000 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function setDemoRoleSession(session: Session): DemoScopedSession {
-  const active: DemoScopedSession = { ...session, generation: ++nextGeneration };
+  const active: DemoScopedSession = { ...session, generation: ++nextGeneration, expiresAt: readTokenExpiry(session.token) };
   sessions[session.role] = active;
   emit(session.role);
   return active;
@@ -77,15 +94,19 @@ export function useDemoRoleSession(role: Role): DemoScopedSession | null {
   );
 }
 
-function createRoleClient(role: Role): ApiClient {
+export function createDemoRoleApiClient(
+  role: Role,
+  fetcher: typeof fetch = demoFetch,
+  owner?: DemoScopedSession | null,
+): ApiClient {
   const client = createClient<paths>({
     baseUrl: API_URL,
-    fetch: demoFetch,
+    fetch: fetcher,
   });
   const reqGenerations = new WeakMap<Request, number>();
   const middleware: Middleware = {
     onRequest({ request }) {
-      const active = sessions[role];
+      const active = owner === undefined ? sessions[role] : owner;
       if (active) {
         request.headers.set("Authorization", `Bearer ${active.token}`);
         reqGenerations.set(request, active.generation);
@@ -103,8 +124,8 @@ function createRoleClient(role: Role): ApiClient {
 }
 
 const clients: Record<Role, ApiClient> = {
-  resident: createRoleClient("resident"),
-  operator: createRoleClient("operator"),
+  resident: createDemoRoleApiClient("resident"),
+  operator: createDemoRoleApiClient("operator"),
 };
 
 export function getDemoApiClient(role: Role): ApiClient {

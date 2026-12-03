@@ -7,8 +7,9 @@ import { ErrorPanel } from "@/components/system/ErrorPanel";
 import { useApiClient } from "@/lib/api/apiScope";
 import { unwrap } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
+import { useCanWrite } from "@/lib/auth/sessionScope";
 import { formatKw, formatTime } from "@/lib/format";
-import { useReportInteractionBusy } from "@/lib/interactive/interactionBusy";
+import { useTrackInteraction } from "@/lib/interactive/interactionBusy";
 
 type Approval = components["schemas"]["Approval"];
 type Command = components["schemas"]["Command"];
@@ -70,6 +71,7 @@ export interface OperatorApprovalsViewProps {
   freezeError?: boolean;
   freezeMessage?: string | null;
   onRetryFreeze?: () => void;
+  onNeedsFreezeChange?: (needed: boolean) => void;
 }
 
 export function OperatorApprovalsView({
@@ -80,14 +82,22 @@ export function OperatorApprovalsView({
   freezeError = false,
   freezeMessage = null,
   onRetryFreeze,
+  onNeedsFreezeChange,
 }: OperatorApprovalsViewProps) {
   const api = useApiClient();
+  const canWrite = useCanWrite();
   const queryClient = useQueryClient();
   const [internalSubTab, setInternalSubTab] = useState<OperatorApprovalsSubTab>("pending");
   const subTab = controlledSubTab ?? internalSubTab;
 
   const [noteById, setNoteById] = useState<Record<string, string>>({});
+  const [activeDecisionId, setActiveDecisionId] = useState<string | null>(null);
   const [lastOutcome, setLastOutcome] = useState<{ tone: "good" | "warn" | "info"; text: string } | null>(null);
+  const requiresActivation = onNeedsFreezeChange !== undefined;
+  const setActiveDecision = (id: string | null) => {
+    setActiveDecisionId(id);
+    onNeedsFreezeChange?.(id !== null);
+  };
 
   // R6: Cursor-based pagination state anchored to latest first-page next_cursor.
   // Khi trang đầu làm mới và next_cursor dịch chuyển, anchorCursor không còn khớp -> tự dùng cursor mới nhất để không bỏ sót lệnh.
@@ -97,7 +107,7 @@ export function OperatorApprovalsView({
   const approvals = useQuery({
     queryKey: ["operator", "approvals"],
     queryFn: () => unwrap(api.GET("/api/v1/operator/approvals")),
-    refetchInterval: liveReady ? LIVE_POLL_MS : false,
+    refetchInterval: liveReady && activeDecisionId === null ? LIVE_POLL_MS : false,
     refetchIntervalInBackground: false,
   });
   const blocked = useQuery({
@@ -159,12 +169,16 @@ export function OperatorApprovalsView({
       setLastOutcome(formatOperatorOutcome(updated));
       void queryClient.invalidateQueries({ queryKey: ["operator"] });
     },
+    onSettled: () => {
+      if (requiresActivation) setActiveDecision(null);
+    },
   });
 
-  useReportInteractionBusy(decide.isPending);
+  const trackDecision = useTrackInteraction();
 
   const selectSubTab = (next: OperatorApprovalsSubTab) => {
-    if (decide.isPending) return;
+    if (decide.isPending || next === subTab) return;
+    if (activeDecisionId !== null) setActiveDecision(null);
     if (onSubTabChange) onSubTabChange(next);
     else setInternalSubTab(next);
   };
@@ -226,13 +240,13 @@ export function OperatorApprovalsView({
 
       {subTab === "pending" && (
         <section className="flex flex-col gap-2">
-          {!freezeReady ? (
+          {activeDecisionId !== null && !freezeReady && (
             <div
               role={freezeError ? "alert" : "status"}
               className="flex items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 p-3 text-[11px] text-amber-100"
             >
               <span>{freezeMessage ?? "Đang xác nhận đóng băng đồng hồ mô phỏng trước khi duyệt HITL…"}</span>
-              {freezeError && onRetryFreeze && (
+              {freezeError && onRetryFreeze && !decide.isPending && (
                 <button
                   type="button"
                   onClick={onRetryFreeze}
@@ -242,7 +256,8 @@ export function OperatorApprovalsView({
                 </button>
               )}
             </div>
-          ) : approvals.isPending ? (
+          )}
+          {approvals.isPending ? (
             <p role="status" className="text-slate-400">Đang tải danh sách phê duyệt…</p>
           ) : approvals.isError ? (
             <ErrorPanel error={approvals.error} onRetry={() => void approvals.refetch()} />
@@ -255,6 +270,12 @@ export function OperatorApprovalsView({
               const id = item.approval_id ?? "";
               const isResidentOnly = item.kind === "resident_consent";
               const note = noteById[id] ?? "";
+              const active = activeDecisionId === id;
+              const canDecide = freezeReady && !decide.isPending && (!requiresActivation || (liveReady && active));
+              const submitDecision = (decision: "approve" | "reject") => {
+                if (!canDecide || !canWrite()) return;
+                trackDecision(() => decide.mutateAsync({ id, decision, note }));
+              };
               return (
                 <div key={id} className="flex flex-col gap-2 rounded-xl border border-white/15 bg-white/5 p-3">
                   <div className="flex items-center justify-between gap-2">
@@ -274,6 +295,17 @@ export function OperatorApprovalsView({
                   </div>
                   {isResidentOnly ? (
                     <p className="text-[10.5px] text-amber-200">Chỉ cư dân được trả lời đề nghị này (Vận hành chỉ theo dõi).</p>
+                  ) : requiresActivation && !active ? (
+                    <button
+                      type="button"
+                      disabled={!liveReady || activeDecisionId !== null || decide.isPending}
+                      onClick={() => {
+                        if (liveReady && activeDecisionId === null && !decide.isPending && canWrite(false)) setActiveDecision(id);
+                      }}
+                      className="self-start rounded-lg bg-sky-500 px-3 py-1.5 font-bold text-slate-950 disabled:opacity-45"
+                    >
+                      Mở quyết định
+                    </button>
                   ) : (
                     <>
                       <input
@@ -289,26 +321,32 @@ export function OperatorApprovalsView({
                       <div className="flex gap-2">
                         <button
                           type="button"
-                          disabled={decide.isPending}
-                          onClick={() => {
-                            if (decide.isPending) return;
-                            decide.mutate({ id, decision: "approve", note });
-                          }}
+                          disabled={!canDecide}
+                          onClick={() => submitDecision("approve")}
                           className="rounded-lg bg-emerald-500 px-3 py-1.5 font-bold text-slate-950 disabled:opacity-45"
                         >
                           Duyệt
                         </button>
                         <button
                           type="button"
-                          disabled={decide.isPending}
-                          onClick={() => {
-                            if (decide.isPending) return;
-                            decide.mutate({ id, decision: "reject", note });
-                          }}
+                          disabled={!canDecide}
+                          onClick={() => submitDecision("reject")}
                           className="rounded-lg bg-rose-500/25 px-3 py-1.5 font-semibold text-rose-100 disabled:opacity-45"
                         >
                           Từ chối
                         </button>
+                        {requiresActivation && (
+                          <button
+                            type="button"
+                            disabled={decide.isPending}
+                            onClick={() => {
+                              if (!decide.isPending) setActiveDecision(null);
+                            }}
+                            className="rounded-lg bg-white/10 px-3 py-1.5 font-semibold disabled:opacity-45"
+                          >
+                            Đóng quyết định
+                          </button>
+                        )}
                       </div>
                     </>
                   )}

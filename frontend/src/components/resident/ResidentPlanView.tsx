@@ -10,6 +10,7 @@ import { unwrap } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
 import { formatDate, formatKwh, formatTime, formatVnd } from "@/lib/format";
 import { useReportInteractionBusy } from "@/lib/interactive/interactionBusy";
+import { useCanWrite } from "@/lib/auth/sessionScope";
 
 type BookingStatus = components["schemas"]["BookingStatus"];
 
@@ -41,6 +42,7 @@ export function ResidentPlanView({
   onGoBook,
 }: ResidentPlanViewProps) {
   const api = useApiClient();
+  const canWrite = useCanWrite();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -206,9 +208,9 @@ export function ResidentPlanView({
                   )}
                   <button
                     type="button"
-                    disabled={cancelMutation.isPending || !freezeReady}
+                    disabled={cancelMutation.isPending || !freezeReady || !liveReady}
                     onClick={() => {
-                      if (cancelMutation.isPending || !freezeReady) return;
+                      if (cancelMutation.isPending || !freezeReady || !liveReady || !canWrite()) return;
                       cancelMutation.mutate(booking.booking_id);
                     }}
                     className="rounded-lg bg-rose-500 px-3 py-1.5 font-bold text-white hover:bg-rose-400 disabled:opacity-45"

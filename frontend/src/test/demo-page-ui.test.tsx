@@ -120,6 +120,20 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
     const clockHoldEvents: { method: string; auth: string }[] = [];
     const bookingAuthHeaders: string[] = [];
     const approvalAuthHeaders: string[] = [];
+    let settleApproval!: (response: Response) => void;
+    const pendingApproval = new Promise<Response>((resolve) => { settleApproval = resolve; });
+    const safetyClock = {
+      station_now: "2026-11-23T20:00:00+07:00",
+      time_scale: 60,
+      state: "paused",
+      paused: true,
+      pause_reason: "safety_hold",
+      active_hold_count: 0,
+      safety_hold: true,
+      hold_ttl_seconds: 120,
+      heartbeat_interval_seconds: 30,
+    };
+    const readClock = vi.fn(() => Response.json(safetyClock));
 
     vi.stubGlobal(
       "fetch",
@@ -169,7 +183,7 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
         }
         if (url.includes("/api/v1/operator/approvals/ap-op-1") && method === "PATCH") {
           approvalAuthHeaders.push(auth);
-          return Response.json({ approval_id: "ap-op-1", status: "approved", executed: true });
+          return pendingApproval;
         }
         if (url.endsWith("/api/v1/simulation/scenarios")) {
           return Response.json([
@@ -260,32 +274,10 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
           return Response.json({
             hold_id: url.split("/").pop(),
             released: true,
-            clock: {
-              station_now: "2026-11-23T20:00:00+07:00",
-              time_scale: 60,
-              state: "running",
-              paused: false,
-              pause_reason: null,
-              active_hold_count: 0,
-              safety_hold: false,
-              hold_ttl_seconds: 120,
-              heartbeat_interval_seconds: 30,
-            },
+            clock: safetyClock,
           });
         }
-        if (url.endsWith("/api/v1/demo/clock")) {
-          return Response.json({
-            station_now: "2026-11-23T20:00:00+07:00",
-            time_scale: 60,
-            state: "paused",
-            paused: true,
-            pause_reason: "interaction_freeze",
-            active_hold_count: 1,
-            safety_hold: false,
-            hold_ttl_seconds: 120,
-            heartbeat_interval_seconds: 30,
-          });
-        }
+        if (url.endsWith("/api/v1/demo/clock")) return readClock();
         return Response.json({ detail: "not found" }, { status: 404 });
       }),
     );
@@ -311,13 +303,35 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
     await waitFor(() => expect(btnBattle().disabled).toBe(false));
     expect(screen.getByText(/Ngày điển hình · S9 \(typical_day\).*480\/1440 phút/)).toBeTruthy();
 
-    // 3. R1: Default Operator "Trạm & Lịch" holds NO clock freeze; switching to HITL acquires Operator hold & approves with Operator JWT
+    // R11/R12: Viewing approval cards leaves the backend safety pause and hold ownership alone.
+    await waitFor(() => expect(screen.getByTestId("live-freeze-banner").textContent).toMatch(/Đã tạm dừng.*0 hold/));
     expect(clockHoldEvents).toHaveLength(0);
     fireEvent.click(screen.getByRole("tab", { name: /Duyệt HITL/ }));
-    const approveBtn = await screen.findByRole("button", { name: "Duyệt" });
-    expect(clockHoldEvents).toContainEqual({ method: "POST", auth: "Bearer op-g5-jwt" });
+    expect(await screen.findByText("Duyệt giới hạn AC-01-1")).toBeTruthy();
+    expect(clockHoldEvents).toHaveLength(0);
+    fireEvent.click(screen.getByRole("tab", { name: /Trạm & Lịch/ }));
+    expect(clockHoldEvents).toHaveLength(0);
+    fireEvent.click(screen.getByRole("tab", { name: /Duyệt HITL/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Mở quyết định" }));
+    const approveBtn = await screen.findByRole<HTMLButtonElement>("button", { name: "Duyệt" });
+    await waitFor(() => expect(approveBtn.disabled).toBe(false));
+    expect(clockHoldEvents).toEqual([{ method: "POST", auth: "Bearer op-g5-jwt" }]);
     fireEvent.click(approveBtn);
     await waitFor(() => expect(approvalAuthHeaders).toEqual(["Bearer op-g5-jwt"]));
+
+    // A pending decision retains its lease on attempts to close the panel, leave HITL, or switch role.
+    fireEvent.click(screen.getByRole("button", { name: "Đóng bảng ban quản lý" }));
+    fireEvent.click(screen.getByRole("tab", { name: /Trạm & Lịch/ }));
+    fireEvent.click(screen.getByRole("button", { name: /1\. Cư dân/ }));
+    expect(screen.getByRole("tab", { name: /Duyệt HITL/ }).getAttribute("aria-selected")).toBe("true");
+    expect(clockHoldEvents).toHaveLength(1);
+
+    readClock.mockClear();
+    await act(async () => settleApproval(Response.json({ approval_id: "ap-op-1", status: "approved", executed: true })));
+    await screen.findByText(/Đã duyệt và thực thi thành công/);
+    await waitFor(() => expect(clockHoldEvents).toContainEqual({ method: "DELETE", auth: "Bearer op-g5-jwt" }));
+    await waitFor(() => expect(readClock).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByTestId("workspace-clock-status").textContent).toMatch(/Đã tạm dừng.*0 hold/));
 
     // 4. Switch to Resident -> keeps SAME Live WebSocket open, releases Operator hold, hides Battle button, stays read-only on "Lịch sạc" with NO Resident hold yet
     fireEvent.click(screen.getByRole("button", { name: /1\. Cư dân/ }));

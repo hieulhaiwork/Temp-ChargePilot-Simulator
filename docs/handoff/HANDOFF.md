@@ -74,6 +74,8 @@ tiếp theo cần làm · việc cần Human quyết.
 
 ### 1.1 Tóm tắt
 
+**Product Finalization G5 v3 (03/12/2026).** R9–R12 đã tự kiểm chứng và sẵn sàng nghiệm thu độc lập. [Báo cáo G5 v3](PRODUCT_FINALIZATION_G5_REPORT.md)
+
 **Phase:** Governance Giai đoạn 1 — khôi phục khả năng hiểu và kiểm soát hệ thống của Human Supervisor.
 **Mục tiêu:** một nguồn hiện trạng chức năng có bằng chứng, truy vết yêu cầu → code → test, tài liệu hiểu hệ thống 4
 tầng, triage ADR, cổng kiểm soát tối thiểu, review độc lập, cơ chế chuyển giao giữa Agent.
@@ -87,6 +89,8 @@ Readiness: READY_FOR_HUMAN_CONFIRMATION** — không còn blocker kỹ thuật h
 vẫn ghi nhận trạng thái của lượt 25/11.
 
 ### 1.2 Kế hoạch và phạm vi đã được duyệt
+
+**03/12 — Product Finalization G5 v3.** Chủ dự án giao khắc phục R9–R12 sau review độc lập mirror `d5dee56`. Phạm vi gồm frontend Demo Showcase, các test tập trung và hai tài liệu bàn giao G5.
 
 **03/12 — Product Finalization G5 v2.** Tech Lead nghiệm thu độc lập G5 v1 tại mirror `74d667e` (kiến trúc Unified Interactive Showcase & phạm vi APPROVED; verdict REMEDIATION_REQUIRED cho 8 findings frontend R1–R8). Project Owner duyệt triển khai G5 v2 khắc phục có mục tiêu đúng R1–R8 trên frontend (`OperatorControlPanel`, `ResidentPhonePanel`, `InteractiveShowcase`, `ResidentBookingForm`, `ChangeBookingDialog`, `ResidentPlanView`, `OperatorApprovalsView`, `OperatorStationView`, `ResidentNotificationsView`), bổ sung regression tests vào bộ test hiện có, kiểm chứng `lint`/`typecheck`/`vitest`/default Turbopack `build`/`check_docs.py`/`git diff --check` và cập nhật `PRODUCT_FINALIZATION_G5_REPORT.md` + `HANDOFF.md`. Không sửa backend/API/OpenAPI/simulator/optimizer/guard/config/deps/renderer/CI; dừng tại G5 v2.
 
@@ -155,6 +159,8 @@ tạo tài liệu song song thay vì sửa tài liệu cũ.
 Đề xuất đồng bộ PRD/ADR-015 chờ nhóm duyệt. Dừng trước G6B. [Master Plan](../ai4/AI-4_MASTER_IMPLEMENTATION_PLAN.md)
 
 ### 1.3 Task Phase 1
+
+**Product Finalization G5 v3 — `G5_V3_READY_FOR_FINAL_ACCEPTANCE` · `HANDOFF_READY`.** Đã sửa R9–R12. Baseline G5 v2 khớp mirror `d5dee56` ở 20 tệp frontend của lượt sửa và đạt 99/99 test. Bảy probe mới đều RED trên baseline. Bản sửa đạt 36 test tập trung và 106 frontend test. Lint, typecheck, default build, docs và diff đều đạt. [Báo cáo G5 v3](PRODUCT_FINALIZATION_G5_REPORT.md)
 
 **Product Finalization G5 v2 (03/12, Gemini — `bb8c4a9` + working tree G5 v2) — `G5_V2_IMPLEMENTATION_COMPLETE` · `READY_FOR_INDEPENDENT_REVIEW` · `HANDOFF_READY`.** Đóng trọn bộ 8 findings R1–R8 từ nghiệm thu độc lập G5 v1 của Tech Lead tại mirror `74d667e`: (R1) mặc định mở tab chỉ đọc (`station`/`plan`) không tạo clock hold, chỉ freeze trên quy trình tương tác (`copilot`, `approvals/pending`, `chat`, `book`, sửa/huỷ lịch, phản hồi HITL/thương lượng, `interactionBusy`), tự giải phóng khi quay về tab chỉ đọc hoặc mở `Battle Mode`; (R2) tự điều chỉnh `deadline` sau `arrival_time` (kể cả qua nửa đêm) + chặn submit thời gian không hợp lệ theo giờ trạm; (R3) khoá nút Đóng/Giữ lịch cũ/input trong `ChangeBookingDialog` (và audit các view mutation) khi pending, giữ dialog mở khi `409`; (R4) hiển thị `alternatives` (bắt buộc re-quote), `certainty="conditional"` (đếm số chờ duyệt không lộ PII), `reasons`/`assumptions` và ngôn ngữ ước tính trung thực; (R5) hiển thị tiến độ sạc thực tế (`soc_estimate` không giả `0%` khi `null`, `delivered_grid_kwh` tách bạch điện vào pin); (R6) khôi phục phân trang cursor `"Tải thêm"` cho Guard-blocked & Decision Log neo theo `next_cursor` trang đầu mới nhất; (R7) live polling `4s` (`refetchInterval` dừng khi `!liveReady`/tương tác/unmount, không tạo WS thứ 2) và phân biệt trạng thái tải/trống/lỗi/cũ; (R8) hiển thị đầy đủ 5 kết quả HITL (`approved+executed`, Guard chặn lần 2, chờ xác nhận, `rejected`, `expired`) và thông tin tác động. Kiểm chứng G5 v2 do Gemini chạy: ESLint (`0/0`), TypeScript (`0`), full frontend **`22 files, 99 passed`** (`5.85s`), default Next.js 16.4.6 Turbopack build (`18/18` routes), `check_docs.py`, `git diff --check` PASS; browser smoke `NOT_RUN` (`NO_BROWSER_EXECUTABLE`); backend/simulator `NOT_RERUN — backend unchanged`. Chi tiết tại [PRODUCT_FINALIZATION_G5_REPORT.md](PRODUCT_FINALIZATION_G5_REPORT.md).
 
@@ -246,6 +252,8 @@ Ngoài task: HACP (protocol giao tiếp) đã áp dụng trước Phase 1 —
 `docs/communication/HUMAN_AGENT_COMMUNICATION.md`, `docs/communication/RESPONSE_TEST_CASES.md`.
 
 ### 1.4 Kiểm thử và bằng chứng
+
+**Product Finalization G5 v3 (03/12, Codex).** Bảy probe RED trên baseline 99 test. Bản sửa đạt 36 test tập trung, 106 test toàn frontend, ESLint, TypeScript, default Turbopack 18/18 route và kiểm tài liệu, diff. [Bằng chứng G5 v3](PRODUCT_FINALIZATION_G5_REPORT.md)
 
 **Product Finalization G1 Remediation + G1-R2A (02/12, Gemini — tiếp quản từ Codex).** Chi tiết đầy đủ: [PRODUCT_FINALIZATION_G1_REPORT.md](PRODUCT_FINALIZATION_G1_REPORT.md) · [Hướng dẫn cấu hình trạm/kịch bản/policy](../../config/README.md).
 - **Môi trường:** Python `3.12.3` (`.local/phase01-backend`, `.local/phase01-simulator`), Node `v22.23.5`, npm `10.9.9`, `OPENAI_API_KEY=""`. PostgreSQL CI & Live LLM: `NOT RUN` (không có Postgres/Docker hoặc API key).
@@ -359,6 +367,8 @@ Các dòng trên do Implementation Agent tự chạy; kiểm độc lập ở `R
 
 ### 1.5 Quyết định
 
+**03/12 — Quyết định sản phẩm G5 v3.** Demo Showcase và Normal Operation phát triển trên các nhánh riêng. `feature/demo-showcase` phục vụ Interactive Showcase. G6 tiếp tục ở trạng thái chờ nghiệm thu G5 v3.
+
 **Đã được Human Supervisor duyệt (2026-11-24, trong hội thoại Claude Code):**
 - Áp dụng HACP cho dự án và rút gọn quy tắc giao tiếp trong `~/.claude/CLAUDE.md` cá nhân.
 - Giai đoạn 1 governance với các điều kiện ở §1.2.
@@ -424,6 +434,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 | Consent backend (B1) làm backend có thể khác simulator R&D | Khẳng định "backend = simulator" quá mức | Ghi ở registry §4; D-6 PROVISIONAL (backend), xét lại sau R-4; không sửa code |
 
 ### 1.8 Trạng thái Git
+
+**G5 v3 — `feature/demo-showcase`, HEAD `bb8c4a9` + working tree G5 v2/v3.** Checkpoint G5 v1 tại `25e7f15` là sai lệch RECOVERABLE. Kiểm SHA-256 cho thấy cả 20 tệp frontend trong phạm vi khớp mirror `d5dee56` khi tiếp nhận. Báo cáo G5 v3 §D–E ghi phạm vi delta và danh sách tệp của lượt này.
 
 **Product Finalization G5 (03/12, Gemini).** Nhánh `feature/demo-showcase`, local HEAD `25e7f15` + working tree G4/G5 chưa commit (không commit/push/merge/reset). Chỉ thay đổi phía frontend + tài liệu G5/G4/HANDOFF: xoá hoàn toàn `frontend/src/components/demo/`, `frontend/src/lib/demo/`, `frontend/src/components/site-map/`, `RoleShell.tsx`, `LoginForm.tsx`, `resident/layout.tsx`, `operator/layout.tsx`, `ApprovalScreen.tsx` và 5 file test đã retire; chuyển 14 route cũ thành lightweight `redirect("/")`; tạo mới `components/interactive/{InteractiveShowcase,RoleLoginForm,SpotlightTour}.tsx`, `components/station/{StationSceneViewport.tsx,engine/*}`, `components/battle/{BattleModeModal,BattleKpiModal}.tsx`, `components/resident/{ResidentPhonePanel,ResidentBookingForm,ResidentPlanView,ResidentNotificationsView,ResidentProfileView}.tsx`, `components/operator/{OperatorControlPanel,OperatorStationView,OperatorApprovalsView}.tsx`, `lib/interactive/*` và `docs/handoff/PRODUCT_FINALIZATION_G5_REPORT.md`. Xác nhận `0` thay đổi mới ngoài frontend/docs (backend/OpenAPI/config/deps/CI/evidence giữ nguyên so với G4 v2).
 
@@ -505,6 +517,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 - **Targeted Independent Re-review sau P1-12e (25/11, Codex):** bốn hash §1.4 khớp và vẫn khớp cuối lượt; chỉ cập nhật báo cáo hiện có và checkpoint được cấp quyền trong HANDOFF. Không thêm file repo, không sửa tài liệu review/source/test/baseline/CI. Technical Acceptance **PASS**, Formal Closure **NOT_READY**; evidence hiện hành ở báo cáo §T0–T5. Đã render thực tế đủ5 sơ đồ bằng Mermaid CLI12.2.0 trong cache tạm riêng, ảnh nằm ngoài repo trong Temp (đường dẫn/hash/lệnh ở §T3); không đổi dependency dự án. Trạng thái render chưa kiểm ở §1.4/P1-12e là evidence lịch sử, được thay bởi kết quả độc lập này.
 
 ### 1.9 Agent và khoá chỉnh sửa
+
+**G5 v3 — Codex đã nhả khóa R9–R12 lúc 14:39 +07 ngày 03/12/2026** trên `feature/demo-showcase` (`bb8c4a9` + working tree G5 v2/v3). Tech Lead nhận review độc lập. [Báo cáo G5 v3](PRODUCT_FINALIZATION_G5_REPORT.md)
 
 **Product Finalization G5 v2 — Targeted Frontend Remediation R1–R8 (03/12/2026, Gemini, `bb8c4a9` + working tree G5 v2 — ĐÃ NHẢ KHOÁ · `HANDOFF_READY`).** Đã đóng toàn bộ R1–R8 theo nghiệm thu độc lập G5 v1 của Tech Lead tại mirror `74d667e`, bổ sung 7 regression tests (nâng frontend Vitest lên **`22 files, 99 passed`**, ESLint `0/0`, TypeScript `0`, default Turbopack build `18/18` routes, `check_docs.py`, `git diff --check` PASS; browser smoke `NOT_RUN` do `NO_BROWSER_EXECUTABLE`; backend/simulator `NOT_RERUN — backend unchanged`). Cập nhật [PRODUCT_FINALIZATION_G5_REPORT.md](PRODUCT_FINALIZATION_G5_REPORT.md), nhả khoá và **dừng lại tại G5 v2** chờ Tech Lead nghiệm thu độc lập. Không mở rộng sang G6; không tự commit/push/merge.
 
@@ -593,7 +607,9 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.10 Việc Agent tiếp theo cần làm
 
-**Product Finalization G5 v2 (03/12 — `G5_V2_IMPLEMENTATION_COMPLETE` · `READY_FOR_INDEPENDENT_REVIEW` · `HANDOFF_READY`).** Gemini đã hoàn tất khắc phục R1–R8 trên working tree `feature/demo-showcase` (`bb8c4a9`), cập nhật [PRODUCT_FINALIZATION_G5_REPORT.md](PRODUCT_FINALIZATION_G5_REPORT.md), nhả khoá tại §1.9 và **dừng lại tại G5 v2**. **Bước tiếp theo:** Tech Lead nghiệm thu độc lập G5 v2 (full frontend `22 files / 99 passed`, ESLint `0/0`, TypeScript `0`, default Turbopack build `18/18` routes, `check_docs.py`, `git diff --check` PASS; browser smoke `NOT_RUN` do `NO_BROWSER_EXECUTABLE`; backend/simulator `NOT_RERUN — backend unchanged`). Chỉ mở G6 sau khi Tech Lead ký PASS G5 v2 và Chủ dự án duyệt. Không tự commit/push/merge.
+**G5 v3 — Bàn giao Tech Lead nghiệm thu độc lập R9–R12 trên working tree hiện tại.** Đối chiếu ma trận R9–R12 và các lệnh kiểm ở báo cáo G5 v3. Browser E2E và kiểm thử xuyên tầng thuộc nghiệm thu cuối. G6 tiếp tục ở trạng thái chờ. [Báo cáo G5 v3](PRODUCT_FINALIZATION_G5_REPORT.md)
+
+**Product Finalization G5 v2 — Review độc lập đã xong trên mirror `d5dee56`.** R1–R8 đạt. Verdict `REMEDIATION_REQUIRED` đã mở lượt sửa R9–R12 ở G5 v3. Baseline G5 v2 gồm 99 test frontend. [Báo cáo G5](PRODUCT_FINALIZATION_G5_REPORT.md)
 
 **Product Finalization G4 v2 — ACCEPTED · CLOSED (mirror `a7feeb9`, Tech Lead PASS).** Xem [PRODUCT_FINALIZATION_G4_REPORT.md](PRODUCT_FINALIZATION_G4_REPORT.md) §15.
 
@@ -639,6 +655,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
    (chỉ kế hoạch, implementation chưa duyệt).
 
 ### 1.11 Nhật ký checkpoint
+
+- **03/12, Codex, `bb8c4a9`, G5 v3 — `HANDOFF_READY`.** Tiếp nhận khóa lúc 14:25 +07, nhả lúc 14:39 +07. Baseline 99/99, bảy probe RED trước sửa, 36 test tập trung và 106 toàn bộ frontend đạt sau sửa. Lint, typecheck, `next build` Turbopack 18/18 route, docs và diff đạt. Kiểm phạm vi ghi nhận 22 tệp delta, 0 tệp ngoài phạm vi. [Báo cáo G5 v3](PRODUCT_FINALIZATION_G5_REPORT.md)
 
 - **03/12, Gemini, `bb8c4a9` (Product Finalization G5 v2 Targeted Frontend Remediation R1–R8 hoàn tất · `G5_V2_IMPLEMENTATION_COMPLETE` · `READY_FOR_INDEPENDENT_REVIEW` · `HANDOFF_READY`).** Khắc phục trọn bộ 8 findings R1–R8 từ nghiệm thu độc lập G5 v1 của Tech Lead tại mirror `74d667e` (không sửa backend/OpenAPI/simulator/renderer/config/deps/CI): (R1) tách chế độ chỉ đọc (Operator `station`, `approvals/blocked|log`; Resident `plan`/`profile`/`notifications` chỉ đọc; `Battle Mode`) khỏi interaction freeze, chỉ giữ clock hold trên quy trình tương tác (`copilot`, `approvals/pending`, Resident `chat`, `book`, sửa/huỷ lịch, phản hồi HITL/thương lượng, `interactionBusy`) và giải phóng ngay khi rời khỏi; (R2) ràng buộc `arrival_time < deadline` (kể cả qua nửa đêm) + validate theo giờ trạm trong `ResidentBookingForm`; (R3) khoá đóng/input/giữ lịch cũ khi pending trong `ChangeBookingDialog` và audit guard các view mutation; (R4) hiển thị `alternatives` (yêu cầu re-quote), `certainty="conditional"` (số chờ duyệt không lộ PII), `reasons`/`assumptions`; (R5) hiển thị tiến độ sạc thực tế (`soc_estimate` null-safe, `delivered_grid_kwh` tách điện pin) trong `ResidentPlanView`; (R6) khôi phục cursor pagination `"Tải thêm"` cho Guard-blocked & Decision Log trong `OperatorApprovalsView`; (R7) live polling `4s` cho các view chỉ đọc khi `liveReady` (không tạo WS thứ 2) và trạng thái tải/trống/lỗi/cũ rõ ràng; (R8) hiển thị đủ 5 trạng thái kết quả HITL (`approved+executed`, Guard chặn lần 2, chờ xác nhận, `rejected`, `expired`) cùng chi tiết công suất/khung hiệu lực/lý do. Kiểm chứng cuối: ESLint (`0/0`), TypeScript (`0`), full frontend **`22 files / 99 passed`** (`5.85s`), default Next.js 16.4.6 Turbopack build (`18/18` routes), `check_docs.py`, `git diff --check` PASS; browser smoke `NOT_RUN` (`NO_BROWSER_EXECUTABLE`); backend/simulator `NOT_RERUN — backend unchanged`. Bổ sung mục G5 v2 vào [PRODUCT_FINALIZATION_G5_REPORT.md](PRODUCT_FINALIZATION_G5_REPORT.md), nhả khoá §1.9 và dừng tại G5 v2.
 

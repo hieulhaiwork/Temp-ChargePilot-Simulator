@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 type Reporter = (id: string, busy: boolean) => void;
 
@@ -40,4 +40,29 @@ export function useReportInteractionBusy(busy: boolean): void {
     report(id, busy);
     return () => report(id, false);
   }, [report, id, busy]);
+}
+
+/** A submitted mutation keeps its busy entry until settlement, even if its view unmounts. */
+export function useTrackInteraction(): (mutate: () => Promise<unknown>) => void {
+  const report = useContext(InteractionBusyContext);
+  const id = useId();
+  const pending = useRef(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  return async (mutate) => {
+    if (!mounted.current || pending.current) return;
+    pending.current = true;
+    report?.(id, true);
+    try {
+      await mutate();
+    } catch {
+      // The mutation's error state handles feedback.
+    } finally {
+      pending.current = false;
+      report?.(id, false);
+    }
+  };
 }

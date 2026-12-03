@@ -18,6 +18,7 @@ import { newIdempotencyKey, unwrap } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
 import { formatDate, formatKwh, formatTime, formatVnd } from "@/lib/format";
 import { useReportInteractionBusy } from "@/lib/interactive/interactionBusy";
+import { useCanWrite } from "@/lib/auth/sessionScope";
 import { getStationLocalParts, useStationClock } from "@/lib/stationClock";
 
 type ChargeRequest = components["schemas"]["ChargeRequest"];
@@ -41,6 +42,7 @@ function isoToClockSlot(iso: string | null | undefined, stationNowIso?: string |
 
 export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking) => void }) {
   const api = useApiClient();
+  const canWrite = useCanWrite();
   const queryClient = useQueryClient();
   const stationClock = useStationClock();
   const clockRef = stationClock?.stationNowIso ?? null;
@@ -216,7 +218,7 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
 
   const handleSubmitQuote = (e: FormEvent) => {
     e.preventDefault();
-    if (!model || socTarget <= socNow || timeValidationError || busy) return;
+    if (!model || socTarget <= socNow || timeValidationError || busy || !canWrite()) return;
     quote.mutate(request);
   };
 
@@ -362,7 +364,7 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
               type="button"
               disabled={!activeProposal.feasible || busy}
               onClick={() => {
-                if (!activeProposal.feasible || busy) return;
+                if (!activeProposal.feasible || busy || !canWrite()) return;
                 confirm.mutate({ request: proposal.request, key: proposal.key });
               }}
               className="flex-1 rounded-lg bg-emerald-500 px-3 py-2 font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-45"

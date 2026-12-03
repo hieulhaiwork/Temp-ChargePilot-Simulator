@@ -30,12 +30,14 @@ export async function verifyDemoBackend(signal?: AbortSignal) {
   return { ...connection, liveProfile: data.live_profile };
 }
 
-export async function demoFetch(input: RequestInfo | URL, init?: RequestInit) {
+export async function demoFetch(input: RequestInfo | URL, init?: RequestInit, beforeSend?: () => void) {
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+  beforeSend?.();
   const connection = await verifyDemoBackend(signal ?? undefined);
   const url = new URL(input instanceof Request ? input.url : String(input));
   if (url.origin !== connection.api || !url.pathname.startsWith("/api/v1/")) {
     throw new Error("Yêu cầu không thuộc máy chủ demo đã xác minh.");
   }
+  beforeSend?.();
   return fetch(input, { ...init, credentials: "omit", redirect: "error" });
 }

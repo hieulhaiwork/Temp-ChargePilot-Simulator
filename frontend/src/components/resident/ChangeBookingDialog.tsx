@@ -13,6 +13,7 @@ import { ApiError } from "@/lib/api/errors";
 import type { components } from "@/lib/api/schema";
 import { formatKwh, formatTime, formatVnd } from "@/lib/format";
 import { useReportInteractionBusy } from "@/lib/interactive/interactionBusy";
+import { useCanWrite } from "@/lib/auth/sessionScope";
 import { useVehicleName } from "@/lib/vehicles";
 
 type Booking = components["schemas"]["Booking"];
@@ -36,6 +37,7 @@ export function ChangeBookingDialog({
   onRetryFreeze,
 }: Props) {
   const api = useApiClient();
+  const canWrite = useCanWrite();
   const queryClient = useQueryClient();
   const vehicleName = useVehicleName(booking.request.vehicle_model);
   const minSoc = Math.min(100, Math.floor(booking.request.soc_now) + 1);
@@ -89,12 +91,12 @@ export function ChangeBookingDialog({
 
   function handleQuote(e: FormEvent) {
     e.preventDefault();
-    if (!hasChanges || busy || !freezeReady) return;
+    if (!hasChanges || busy || !freezeReady || !canWrite()) return;
     quoteMutation.mutate();
   }
 
   function handleApply() {
-    if (!previewProposal?.feasible || busy || !freezeReady) return;
+    if (!previewProposal?.feasible || busy || !freezeReady || !canWrite()) return;
     applyMutation.mutate();
   }
 
