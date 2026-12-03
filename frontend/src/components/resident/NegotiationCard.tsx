@@ -21,6 +21,7 @@ import { useApiClient } from "@/lib/api/apiScope";
 import { newIdempotencyKey, unwrap } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
 import { formatCountdown, formatDate, formatKwh, formatTime } from "@/lib/format";
+import { useReportInteractionBusy } from "@/lib/demo/interactionBusy";
 import { resolveStructuredDeadline } from "@/lib/negotiationTime";
 import { useStationClock } from "@/lib/stationClock";
 
@@ -336,6 +337,7 @@ export function NegotiationCard({
   });
 
   const busy = approveMutation.isPending || rejectMutation.isPending || counterMutation.isPending;
+  useReportInteractionBusy(busy);
 
   const submitNaturalLanguage = (event: React.FormEvent) => {
     event.preventDefault();

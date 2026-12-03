@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { BattleKpiModal } from "@/components/demo/BattleKpiModal";
 import { DemoAssistantDrawer } from "@/components/demo/DemoAssistantDrawer";
-import type { DemoClockStatus } from "@/lib/demo/clockClient";
+import { useLiveClockStatus } from "@/lib/demo/useLiveClockStatus";
 import { DemoSceneViewport } from "@/components/demo/DemoSceneViewport";
 import { DemoSpotlightTour, type TourStep } from "@/components/demo/DemoSpotlightTour";
 import type {
@@ -162,7 +162,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
   const [triggerBusy, setTriggerBusy] = useState(false);
   const [triggerStatus, setTriggerStatus] = useState<string | null>(null);
   const [triggerError, setTriggerError] = useState<string | null>(null);
-  const [liveClockStatus, setLiveClockStatus] = useState<DemoClockStatus | null>(null);
+  const [interactionBusy, setInteractionBusy] = useState(false);
 
   const [minuteIndex, setMinuteIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -188,7 +188,8 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
   } | null>(null);
 
   const operatorGeneration = operatorSession?.generation;
-  const effectiveSourceMode = sourceMode === "live" && part === "operator" && operatorGeneration !== undefined ? "live" : "replay";
+  const effectiveSourceMode = sourceMode === "live" && operatorGeneration !== undefined ? "live" : "replay";
+  const liveClock = useLiveClockStatus(effectiveSourceMode === "live", operatorGeneration);
   const currentLive =
     effectiveSourceMode === "live" &&
     operatorGeneration !== undefined &&
@@ -694,6 +695,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
   const heroVehicleRight = currentFrames?.right.vehicles.find((v) => v.isHero) ?? null;
 
   const handleExitLive = () => {
+    if (interactionBusy) return;
     liveIncidentAbortRef.current?.abort();
     setSourceMode("replay");
     setLiveState(null);
@@ -721,11 +723,11 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
   };
 
   const switchPart = (next: DemoPart) => {
-    if (next === "resident") {
-      handleExitLive();
-    }
+    if (interactionBusy) return;
     setPart(next);
-    setBattleSplit(next === "operator");
+    if (effectiveSourceMode === "replay") {
+      setBattleSplit(next === "operator");
+    }
   };
 
   const handleLiveIncident = async (
@@ -840,8 +842,9 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
           >
             <button
               type="button"
+              disabled={interactionBusy}
               onClick={() => switchPart("resident")}
-              className={`rounded-lg px-2.5 py-1.5 font-semibold ${
+              className={`rounded-lg px-2.5 py-1.5 font-semibold disabled:opacity-50 ${
                 part === "resident" ? "bg-emerald-500 text-slate-950" : "text-slate-200 hover:bg-white/15"
               }`}
             >
@@ -849,8 +852,9 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
             </button>
             <button
               type="button"
+              disabled={interactionBusy}
               onClick={() => switchPart("operator")}
-              className={`rounded-lg px-2.5 py-1.5 font-semibold ${
+              className={`rounded-lg px-2.5 py-1.5 font-semibold disabled:opacity-50 ${
                 part === "operator" ? "bg-emerald-500 text-slate-950" : "text-slate-200 hover:bg-white/15"
               }`}
             >
@@ -869,10 +873,11 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
                   : `Đơn cảnh ${bundle.right.provenance.policyId}`}
               </button>
             )}
-            {part === "operator" && (<button
+            {(part === "operator" || effectiveSourceMode === "live") && (<button
               type="button"
+              disabled={interactionBusy}
               onClick={() => (effectiveSourceMode === "live" ? handleExitLive() : handleSwitchToLive())}
-              className={`rounded-lg px-2.5 py-1.5 font-semibold ${
+              className={`rounded-lg px-2.5 py-1.5 font-semibold disabled:opacity-50 ${
                 effectiveSourceMode === "live"
                   ? "bg-rose-500 text-white"
                   : "bg-white/10 text-slate-200 hover:bg-white/20"
@@ -892,8 +897,11 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
             <button
               type="button"
               data-tour="assistant-btn"
-              onClick={() => setDrawerOpen((o) => !o)}
-              className={`rounded-lg px-2.5 py-1.5 font-semibold ${
+              disabled={interactionBusy && drawerOpen}
+              onClick={() => {
+                if (!interactionBusy) setDrawerOpen((o) => !o);
+              }}
+              className={`rounded-lg px-2.5 py-1.5 font-semibold disabled:opacity-50 ${
                 drawerOpen ? "bg-sky-400 text-slate-950" : "bg-sky-500/20 text-sky-200 hover:bg-sky-500/30"
               }`}
             >
@@ -1192,9 +1200,13 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
             onJumpToMinute={seekTo}
             onApplyHeroClone={handleApplyHeroClone}
             onClearHeroClone={handleClearHeroClone}
-            onClose={() => setDrawerOpen(false)}
+            onClose={() => {
+              if (!interactionBusy) setDrawerOpen(false);
+            }}
             onSwitchRole={switchPart}
-            onClockStatusChange={setLiveClockStatus}
+            onClockStatusChange={liveClock.apply}
+            onClockRefresh={liveClock.refresh}
+            onInteractionBusyChange={setInteractionBusy}
           />
         </div>
       )}
@@ -1233,6 +1245,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
           {/* Hàng 1: Kịch bản offline + recomputed replay HOẶC sự cố Live + đồng hồ trạm */}
           <div data-tour="scenario-bar" className="flex flex-wrap items-center justify-between gap-2 text-xs">
             {effectiveSourceMode === "live" ? (
+              part === "operator" ? (
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-semibold text-rose-200">Sự cố trạm LIVE:</span>
                 {!liveActionReady && (
@@ -1284,6 +1297,13 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
                   🔧 Khôi phục {liveFaultConnector ?? "cổng DC"}
                 </button>
               </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-semibold text-emerald-200">
+                    🟢 Trạm LIVE (Góc nhìn Cư dân) — mở Trợ lý Cư dân để đặt lịch và tạm dừng đồng hồ
+                  </span>
+                </div>
+              )
             ) : (
             <div className="flex flex-wrap items-center gap-1.5">
               {DEMO_SCENARIOS.map((sc) => (
@@ -1345,15 +1365,26 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
               <span className="font-bold text-white">
                 {activeSnap ? formatStationClock(activeSnap.stationNowIso, activeSnap.timezone) : "--:--"}
               </span>
-              {effectiveSourceMode === "live" && activeSnap && (
+              {effectiveSourceMode === "live" && (
                 <span
+                  data-testid="workspace-clock-status"
                   className={`rounded px-1.5 py-0.5 font-sans text-[10.5px] font-semibold ${
-                    liveClockStatus?.paused
-                      ? "bg-amber-500/25 text-amber-200"
-                      : "bg-emerald-500/20 text-emerald-200"
+                    liveClock.status === null
+                      ? "bg-slate-500/30 text-slate-200"
+                      : liveClock.status.safety_hold
+                        ? "bg-rose-500/25 text-rose-200"
+                        : liveClock.status.paused
+                          ? "bg-amber-500/25 text-amber-200"
+                          : "bg-emerald-500/20 text-emerald-200"
                   }`}
                 >
-                  {liveClockStatus?.paused ? "⏸ Đã tạm dừng" : "▶ Đang chạy"}
+                  {liveClock.status === null
+                    ? "⏳ Chưa xác minh đồng hồ"
+                    : liveClock.status.safety_hold
+                      ? "🛑 Giữ an toàn"
+                      : liveClock.status.paused
+                        ? "⏸ Đã tạm dừng"
+                        : "▶ Đang chạy"}
                 </span>
               )}
               {activeSnap && tariffBand && (

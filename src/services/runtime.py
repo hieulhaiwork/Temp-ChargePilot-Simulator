@@ -21,7 +21,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from threading import RLock
 from zoneinfo import ZoneInfo
@@ -162,11 +162,18 @@ class StationRuntime:
         return bool(self.live and self.simulation_clock is not None and self.simulation_clock.is_paused())
 
     def clock_status(self) -> ClockStatus:
-        """Return public-safe clock status snapshot for this runtime."""
+        """Return public-safe clock status snapshot for this runtime.
+
+        While a hard-safety hold blocks physics (and no interaction freeze is active) the clock target runs ahead of
+        the processed physics, so the reported station time is the PHYSICAL time the simulator has really reached.
+        """
         with self._clock_lock:
             safety_hold = bool(self._pending_safety)
             if self.simulation_clock is not None:
-                return self.simulation_clock.status(safety_hold=safety_hold)
+                status = self.simulation_clock.status(safety_hold=safety_hold)
+                if safety_hold and status.pause_reason == "safety_hold":
+                    return replace(status, station_now=self.simulator.now)
+                return status
             return ClockStatus(
                 station_now=self.clock(),
                 time_scale=1.0,
@@ -188,39 +195,60 @@ class StationRuntime:
         hold_id: str | None = None,
         ttl_seconds: float | None = None,
     ) -> tuple[ClockHold, ClockStatus]:
-        """Sync simulator to current valid boundary and establish/renew an interaction freeze hold."""
+        """Establish (or idempotently renew) an interaction freeze at ONE consistent boundary.
+
+        Order inside `_clock_lock` (never held across an await): refuse while an internal decision is in progress
+        (`_read_clock_paused`, retryable 503) or hard safety is pending; freeze the clock at a single target time T;
+        step the simulator to T (whole minutes — the sub-minute remainder stays in the frozen clock exactly like
+        `advance_clock`); if safety interrupts the step or the step fails, roll the freeze back WITHOUT catch-up and
+        keep every event queued, so a successful response always means clock and physics are consistent.
+        """
         if not self.live or self.simulation_clock is None:
             raise DomainError(ErrorCode.COPILOT_NOT_READY, "Chỉ Primary Runtime mới hỗ trợ đóng băng tương tác")
-        pending_delivery = False
+        clock = self.simulation_clock
+        deliver = False
         try:
             with self._clock_lock:
+                if self._read_clock_paused:
+                    raise DomainError(
+                        ErrorCode.COPILOT_NOT_READY,
+                        "Trạm đang lập lịch — chưa thể đóng băng đồng hồ, hãy thử lại sau giây lát",
+                    )
                 if self._pending_safety:
-                    pending_delivery = True
+                    deliver = True
                     raise DomainError(
                         ErrorCode.COPILOT_NOT_READY,
                         "Trạm đang có sự cố an toàn chờ xử lý — chưa thể đóng băng đồng hồ",
                     )
-                if not self.simulation_clock.is_paused():
-                    minutes = int((self.clock() - self.simulator.now).total_seconds() // 60)
-                    events = self.simulator.step(minutes) if minutes > 0 else []
-                    self.queue_events(events)
-                    if self._pending_safety:
-                        pending_delivery = True
-                        raise DomainError(
-                            ErrorCode.COPILOT_NOT_READY,
-                            "Phát sinh sự cố an toàn khi đồng bộ — cần xử lý an toàn trước khi tạm dừng",
-                        )
-                hold = self.simulation_clock.acquire_hold(
+                newly_frozen = not clock.is_paused()
+                hold = clock.acquire_hold(
                     owner_user_id=owner_user_id,
                     owner_role=owner_role,
                     reason=reason,
                     hold_id=hold_id,
                     ttl_seconds=ttl_seconds,
                 )
-                pending_delivery = bool(self.outbox)
+                if newly_frozen:
+                    target = clock.status().station_now  # the frozen instant: the ONLY target for this acquire
+                    try:
+                        minutes = int((target - self.simulator.now).total_seconds() // 60)
+                        events = self.simulator.step(minutes) if minutes > 0 else []
+                        self.queue_events(events)
+                    except BaseException:
+                        clock.release_hold(hold.hold_id, owner_user_id=owner_user_id, owner_role=owner_role)
+                        deliver = True
+                        raise
+                    if self._pending_safety:
+                        clock.release_hold(hold.hold_id, owner_user_id=owner_user_id, owner_role=owner_role)
+                        deliver = True
+                        raise DomainError(
+                            ErrorCode.COPILOT_NOT_READY,
+                            "Phát sinh sự cố an toàn khi đồng bộ — cần xử lý an toàn trước khi tạm dừng",
+                        )
+                deliver = bool(self.outbox)
                 status = self.clock_status()
         finally:
-            if pending_delivery:
+            if deliver:
                 self.request_delivery()
         return hold, status
 

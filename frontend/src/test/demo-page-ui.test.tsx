@@ -211,13 +211,19 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
   );
 
   it(
-    "F1: blocks LIVE incident actions until validated WS station_snapshot, drops readiness on invalid/reconnect, and exits on Resident switch",
+    "F1 + P1-03 + P2-03: LIVE WS readiness, Resident stays LIVE with own freeze lease, and authoritative workspace clock status",
     async () => {
       setDemoRoleSession({
         token: "op-f1-jwt",
         role: "operator",
         userId: "op-f1",
         displayName: "Operator F1",
+      });
+      setDemoRoleSession({
+        token: "res-f1-jwt",
+        role: "resident",
+        userId: "res-f1",
+        displayName: "Resident F1",
       });
 
       const s9Station = {
@@ -267,13 +273,71 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
       vi.stubGlobal("WebSocket", FakeWebSocket);
 
       let incidentPosts = 0;
+      let serverPaused = false;
+      let serverHoldCount = 0;
+      const clockHoldEvents: { method: string; auth: string }[] = [];
       vi.stubGlobal(
         "fetch",
-        stubStaticTraceFetch((url) => {
+        stubStaticTraceFetch((url, init) => {
+          const method = init?.method ?? "GET";
+          const auth = new Headers(init?.headers).get("Authorization") ?? "";
           if (url.endsWith("/station/config")) return Response.json(s9StationConfig);
           if (url.includes("/api/v1/operator/station")) return Response.json(s9Station);
           if (url.includes("/api/v1/operator/bookings")) return Response.json([]);
           if (url.includes("/api/v1/operator/events")) return Response.json([]);
+          if (url.includes("/api/v1/demo/clock/holds") && method === "POST") {
+            const body = init?.body ? JSON.parse(String(init.body)) : {};
+            clockHoldEvents.push({ method, auth });
+            serverPaused = true;
+            serverHoldCount += 1;
+            return Response.json({
+              hold_id: body.hold_id ?? "res-hold-1",
+              ttl_seconds: 120,
+              clock: {
+                station_now: "2026-11-23T20:02:00+07:00",
+                time_scale: 60,
+                state: "paused",
+                paused: true,
+                pause_reason: "interaction_freeze",
+                active_hold_count: serverHoldCount,
+                safety_hold: false,
+                hold_ttl_seconds: 120,
+                heartbeat_interval_seconds: 30,
+              },
+            });
+          }
+          if (url.includes("/api/v1/demo/clock/holds/") && method === "DELETE") {
+            clockHoldEvents.push({ method, auth });
+            // Simulate another external hold remaining active so S1 checks workspace stays paused after drawer closes
+            return Response.json({
+              hold_id: url.split("/").pop(),
+              released: true,
+              clock: {
+                station_now: "2026-11-23T20:02:00+07:00",
+                time_scale: 60,
+                state: serverPaused ? "paused" : "running",
+                paused: serverPaused,
+                pause_reason: serverPaused ? "interaction_freeze" : null,
+                active_hold_count: serverHoldCount,
+                safety_hold: false,
+                hold_ttl_seconds: 120,
+                heartbeat_interval_seconds: 30,
+              },
+            });
+          }
+          if (url.endsWith("/api/v1/demo/clock")) {
+            return Response.json({
+              station_now: "2026-11-23T20:02:00+07:00",
+              time_scale: 60,
+              state: serverPaused ? "paused" : "running",
+              paused: serverPaused,
+              pause_reason: serverPaused ? "interaction_freeze" : null,
+              active_hold_count: serverHoldCount,
+              safety_hold: false,
+              hold_ttl_seconds: 120,
+              heartbeat_interval_seconds: 30,
+            });
+          }
           if (url.includes("/api/v1/demo/incidents")) {
             incidentPosts += 1;
             return Response.json({ status: "accepted" }, { status: 202 });
@@ -394,10 +458,29 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
       });
       await waitFor(() => expect(btnDrop40().disabled).toBe(false));
 
-      // Switching to Resident exits LIVE immediately, closes active socket, and hides LIVE incident bar
+      // P1-03: Switching to Resident stays in LIVE (same socket kept open), hides Operator-only incident bar
       fireEvent.click(screen.getByRole("button", { name: /1\. Cư dân/i }));
       await waitFor(() => expect(screen.queryByText("Sự cố trạm LIVE:")).toBeNull());
-      expect(sockets[1].close).toHaveBeenCalled();
+      expect(sockets[1].close).not.toHaveBeenCalled();
+      expect(screen.getByText(/Trạm LIVE \(Góc nhìn Cư dân\)/)).toBeTruthy();
+
+      // Open Resident assistant drawer -> acquires hold with RESIDENT JWT (never Operator JWT)
+      fireEvent.click(screen.getByRole("button", { name: /Trợ lý Cư dân/i }));
+      await waitFor(() =>
+        expect(clockHoldEvents).toContainEqual({ method: "POST", auth: "Bearer res-f1-jwt" }),
+      );
+      await waitFor(() => expect(screen.getByTestId("workspace-clock-status").textContent).toContain("Đã tạm dừng"));
+
+      // Close drawer while server still reports another active hold (S1) -> release with RESIDENT JWT, workspace STAYS paused
+      fireEvent.click(screen.getByRole("button", { name: "Đóng bảng trợ lý" }));
+      await waitFor(() =>
+        expect(clockHoldEvents).toContainEqual({ method: "DELETE", auth: "Bearer res-f1-jwt" }),
+      );
+      expect(screen.getByTestId("workspace-clock-status").textContent).toContain("Đã tạm dừng");
+
+      // Explicitly exit LIVE -> closes active socket and returns to Replay
+      fireEvent.click(screen.getByRole("button", { name: /Live \(Thoát về Replay\)/i }));
+      await waitFor(() => expect(sockets[1].close).toHaveBeenCalled());
     },
     15000,
   );

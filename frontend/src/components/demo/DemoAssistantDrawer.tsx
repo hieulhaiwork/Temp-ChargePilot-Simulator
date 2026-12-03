@@ -10,6 +10,7 @@ import { DemoRoleSessionProvider } from "@/lib/demo/DemoRoleSessionProvider";
 import { mapBookingToDemoHeroSpec } from "@/lib/demo/bookingMapper";
 import { useDemoClockFreeze, type DemoClockStatus } from "@/lib/demo/clockClient";
 import { verifyDemoBackend } from "@/lib/demo/demoConnection";
+import { InteractionBusyProvider } from "@/lib/demo/interactionBusy";
 import { StationClockContext, type StationClockSnapshot } from "@/lib/stationClock";
 import type {
   BattleComparisonBundle,
@@ -43,7 +44,9 @@ export interface DemoAssistantDrawerProps {
   onClearHeroClone: () => Promise<void>;
   onClose: () => void;
   onSwitchRole: (nextRole: Role) => void;
-  onClockStatusChange?: (status: DemoClockStatus | null) => void;
+  onClockStatusChange?: (status: DemoClockStatus) => void;
+  onClockRefresh?: () => void;
+  onInteractionBusyChange?: (busy: boolean) => void;
 }
 
 function RoleLoginForm({ role }: { role: Role }) {
@@ -147,17 +150,29 @@ function ScopedDrawer({
   onClose,
   onSwitchRole,
   onClockStatusChange,
+  onClockRefresh,
+  onInteractionBusyChange,
 }: DemoAssistantDrawerProps) {
   const residentSession = useDemoRoleSession("resident");
   const operatorSession = useDemoRoleSession("operator");
 
-  const [residentTab, setResidentTab] = useState<"sample" | "real">(residentSession ? "real" : "sample");
+  const [residentTab, setResidentTab] = useState<"sample" | "real">(
+    sourceMode === "live" || residentSession ? "real" : "sample",
+  );
   const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(null);
   const [bookingLoading, setBookingLoading] = useState(false);
   const [cloneBusy, setCloneBusy] = useState(false);
+  const [interactionBusy, setInteractionBusy] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [cloneMessage, setCloneMessage] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const bookingRequest = useRef<AbortController | null>(null);
   useEffect(() => () => bookingRequest.current?.abort(), []);
+
+  const exitBlocked = interactionBusy || loggingOut;
+  useEffect(() => {
+    onInteractionBusyChange?.(exitBlocked);
+    return () => onInteractionBusyChange?.(false);
+  }, [exitBlocked, onInteractionBusyChange]);
 
   const isResident = role === "resident";
   const activeSession = isResident ? residentSession : operatorSession;
@@ -171,11 +186,31 @@ function ScopedDrawer({
   });
 
   useEffect(() => {
-    onClockStatusChange?.(needsLiveFreeze ? freeze.clock : null);
-    return () => {
-      onClockStatusChange?.(null);
-    };
+    if (needsLiveFreeze && freeze.clock) {
+      onClockStatusChange?.(freeze.clock);
+    }
   }, [needsLiveFreeze, freeze.clock, onClockStatusChange]);
+
+  useEffect(() => {
+    if (!needsLiveFreeze) return;
+    return () => {
+      onClockRefresh?.();
+    };
+  }, [needsLiveFreeze, onClockRefresh]);
+
+  const handleLogout = async () => {
+    if (exitBlocked) return;
+    setLoggingOut(true);
+    try {
+      if (needsLiveFreeze) {
+        await freeze.release();
+      }
+    } finally {
+      clearDemoRoleSession(role);
+      onClockRefresh?.();
+      setLoggingOut(false);
+    }
+  };
 
   const stationClock = useMemo<StationClockSnapshot | null>(() => {
     if (freeze.clock) {
@@ -300,16 +335,20 @@ function ScopedDrawer({
           {activeSession && (
             <button
               type="button"
-              onClick={() => clearDemoRoleSession(role)}
-              className="rounded-lg bg-white/10 px-2 py-1 text-[10.5px] font-semibold text-slate-200 hover:bg-white/20"
+              disabled={exitBlocked}
+              onClick={() => void handleLogout()}
+              className="rounded-lg bg-white/10 px-2 py-1 text-[10.5px] font-semibold text-slate-200 hover:bg-white/20 disabled:opacity-50"
             >
-              Đăng xuất {isResident ? "Cư dân" : "Operator"}
+              {loggingOut ? "Đang giải phóng…" : `Đăng xuất ${isResident ? "Cư dân" : "Operator"}`}
             </button>
           )}
           <button
             type="button"
-            onClick={onClose}
-            className="rounded-lg bg-white/10 px-2 py-1 text-xs font-semibold hover:bg-white/20"
+            disabled={exitBlocked}
+            onClick={() => {
+              if (!exitBlocked) onClose();
+            }}
+            className="rounded-lg bg-white/10 px-2 py-1 text-xs font-semibold hover:bg-white/20 disabled:opacity-50"
             aria-label="Đóng bảng trợ lý"
           >
             ×
@@ -317,13 +356,20 @@ function ScopedDrawer({
         </div>
       </div>
 
+      {interactionBusy && (
+        <div role="status" className="border-b border-amber-400/30 bg-amber-500/20 px-3 py-1.5 text-[11px] text-amber-100">
+          ⏳ Đang xử lý xác nhận trên máy chủ — giữ tạm dừng đồng hồ cho tới khi hoàn tất.
+        </div>
+      )}
+
       {/* Resident mode selector: Sample vs Real AI-1 V4 */}
       {isResident && (
         <div className="grid grid-cols-2 gap-1.5 border-b border-white/10 bg-white/[0.03] px-3 py-2">
           <button
             type="button"
+            disabled={exitBlocked}
             onClick={() => setResidentTab("sample")}
-            className={`rounded-lg px-2.5 py-1.5 font-semibold ${
+            className={`rounded-lg px-2.5 py-1.5 font-semibold disabled:opacity-50 ${
               residentTab === "sample" ? "bg-emerald-500 text-slate-950" : "bg-white/10 text-slate-200"
             }`}
           >
@@ -331,8 +377,9 @@ function ScopedDrawer({
           </button>
           <button
             type="button"
+            disabled={exitBlocked}
             onClick={() => setResidentTab("real")}
-            className={`rounded-lg px-2.5 py-1.5 font-semibold ${
+            className={`rounded-lg px-2.5 py-1.5 font-semibold disabled:opacity-50 ${
               residentTab === "real" ? "bg-emerald-500 text-slate-950" : "bg-white/10 text-slate-200"
             }`}
           >
@@ -526,18 +573,21 @@ function ScopedDrawer({
 
               <div className="p-3">
                 {interactionReady ? (
-                  <StationClockContext.Provider value={stationClock}>
-                    <DemoRoleSessionProvider role="resident">
-                      <ChatPanel
-                        role="resident"
-                        onBookingConfirmed={(booking) => {
-                          if (booking.resident_id !== getDemoRoleSession("resident")?.userId) return;
-                          setConfirmedBooking(booking);
-                          setCloneMessage(null);
-                        }}
-                      />
-                    </DemoRoleSessionProvider>
-                  </StationClockContext.Provider>
+                  <InteractionBusyProvider onBusyChange={setInteractionBusy}>
+                    <StationClockContext.Provider value={stationClock}>
+                      <DemoRoleSessionProvider role="resident">
+                        <ChatPanel
+                          role="resident"
+                          embedded={sourceMode === "live"}
+                          onBookingConfirmed={(booking) => {
+                            if (booking.resident_id !== getDemoRoleSession("resident")?.userId) return;
+                            setConfirmedBooking(booking);
+                            setCloneMessage(null);
+                          }}
+                        />
+                      </DemoRoleSessionProvider>
+                    </StationClockContext.Provider>
+                  </InteractionBusyProvider>
                 ) : (
                   <div className="rounded-lg border border-slate-300 bg-white p-3 text-xs text-slate-700">
                     {freeze.phase === "error"
@@ -603,11 +653,13 @@ function ScopedDrawer({
             {operatorSession ? (
               <div className="bg-[#f6f8f9] p-3 text-[#11191f] select-text">
                 {interactionReady ? (
-                  <StationClockContext.Provider value={stationClock}>
-                    <DemoRoleSessionProvider role="operator">
-                      <ChatPanel role="operator" />
-                    </DemoRoleSessionProvider>
-                  </StationClockContext.Provider>
+                  <InteractionBusyProvider onBusyChange={setInteractionBusy}>
+                    <StationClockContext.Provider value={stationClock}>
+                      <DemoRoleSessionProvider role="operator">
+                        <ChatPanel role="operator" embedded={sourceMode === "live"} />
+                      </DemoRoleSessionProvider>
+                    </StationClockContext.Provider>
+                  </InteractionBusyProvider>
                 ) : (
                   <div className="rounded-lg border border-slate-300 bg-white p-3 text-xs text-slate-700">
                     {freeze.phase === "error"
@@ -628,16 +680,22 @@ function ScopedDrawer({
         {isResident ? (
           <button
             type="button"
-            onClick={() => onSwitchRole("operator")}
-            className="w-full rounded-xl bg-emerald-500 px-3 py-2 font-bold text-slate-950 hover:bg-emerald-400"
+            disabled={exitBlocked}
+            onClick={() => {
+              if (!exitBlocked) onSwitchRole("operator");
+            }}
+            className="w-full rounded-xl bg-emerald-500 px-3 py-2 font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
           >
             Sang góc nhìn Ban quản lý (Operator) →
           </button>
         ) : (
           <button
             type="button"
-            onClick={() => onSwitchRole("resident")}
-            className="w-full rounded-xl bg-white/10 px-3 py-2 font-semibold text-slate-100 hover:bg-white/20"
+            disabled={exitBlocked}
+            onClick={() => {
+              if (!exitBlocked) onSwitchRole("resident");
+            }}
+            className="w-full rounded-xl bg-white/10 px-3 py-2 font-semibold text-slate-100 hover:bg-white/20 disabled:opacity-50"
           >
             ← Quay lại góc nhìn Cư dân (Hero)
           </button>

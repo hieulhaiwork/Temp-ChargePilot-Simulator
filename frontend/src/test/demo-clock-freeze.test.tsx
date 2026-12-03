@@ -1,19 +1,30 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DemoAssistantDrawer } from "@/components/demo/DemoAssistantDrawer";
 import { nowRoundedMinutes, slotToIso } from "@/components/resident/BookingControls";
+import { MissingSlotsQuickFill } from "@/components/resident/ChatPanel";
 import { NegotiationCard } from "@/components/resident/NegotiationCard";
 import type { components } from "@/lib/api/schema";
 import { ApiClientContext } from "@/lib/api/apiScope";
-import { resetAllDemoSessions, setDemoRoleSession } from "@/lib/demo/demoSessionStore";
+import { useReportInteractionBusy } from "@/lib/demo/interactionBusy";
+import { getDemoRoleSession, resetAllDemoSessions, setDemoRoleSession } from "@/lib/demo/demoSessionStore";
 import type { DemoWorldSnapshot } from "@/lib/demo/contract";
 import { StationClockContext, type StationClockSnapshot } from "@/lib/stationClock";
 
-vi.mock("@/components/resident/ChatPanel", () => ({
-  ChatPanel: ({ role }: { role: string }) => <div data-testid={`mock-chat-${role}`}>ChatPanel({role})</div>,
-}));
+let mockChatBusy = false;
+
+vi.mock("@/components/resident/ChatPanel", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/resident/ChatPanel")>();
+  return {
+    ...actual,
+    ChatPanel: ({ role }: { role: string }) => {
+      useReportInteractionBusy(mockChatBusy);
+      return <div data-testid={`mock-chat-${role}`}>ChatPanel({role})</div>;
+    },
+  };
+});
 
 const BASE_SNAPSHOT: DemoWorldSnapshot = {
   sourceKind: "live",
@@ -58,10 +69,12 @@ function makeJsonResponse(data: unknown, status = 200): Response {
 
 describe("G2 Demo clock freeze & station time helpers", () => {
   beforeEach(() => {
+    mockChatBusy = false;
     resetAllDemoSessions();
   });
 
   afterEach(() => {
+    mockChatBusy = false;
     cleanup();
     resetAllDemoSessions();
     vi.restoreAllMocks();
@@ -82,7 +95,8 @@ describe("G2 Demo clock freeze & station time helpers", () => {
         return makeJsonResponse({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
       }
       if (url.includes("/api/v1/demo/clock/holds") && method === "POST") {
-        return makeJsonResponse(CLOCK_FROZEN_RESPONSE);
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        return makeJsonResponse({ ...CLOCK_FROZEN_RESPONSE, hold_id: body.hold_id ?? "operator-hold-1" });
       }
       if (url.includes("/api/v1/demo/clock/holds/") && method === "DELETE") {
         return makeJsonResponse({
@@ -120,7 +134,7 @@ describe("G2 Demo clock freeze & station time helpers", () => {
       const deleteCall = fetchMock.mock.calls.find(([req, init]) => {
         const url = typeof req === "string" ? req : req instanceof Request ? req.url : String(req);
         const method = init?.method ?? (req instanceof Request ? req.method : "GET");
-        return url.includes("/api/v1/demo/clock/holds/operator-hold-1") && method === "DELETE";
+        return url.includes("/api/v1/demo/clock/holds/operator-") && method === "DELETE";
       });
       expect(deleteCall).toBeTruthy();
     });
@@ -244,5 +258,221 @@ describe("G2 Demo clock freeze & station time helpers", () => {
     });
     // Still 10:00 left after 2 real minutes because station clock is paused!
     expect(screen.getByText(/Hết hạn sau 10:00/)).toBeTruthy();
+  });
+
+  it("T03 (P1-04A): Hanging heartbeat past TTL exits frozen state and blocks interaction", async () => {
+    vi.useFakeTimers();
+    setDemoRoleSession({ role: "operator", userId: "op-1", displayName: "Op", token: "op-jwt-t03" });
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+      if (url.includes("/api/v1/demo/capability")) {
+        return makeJsonResponse({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
+      }
+      if (url.includes("/api/v1/demo/clock/holds") && method === "POST") {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        return makeJsonResponse({ ...CLOCK_FROZEN_RESPONSE, hold_id: body.hold_id });
+      }
+      if (url.includes("/api/v1/demo/clock/holds/") && method === "PATCH") {
+        return new Promise<Response>(() => {}); // hanging heartbeat
+      }
+      return makeJsonResponse({ hold_id: "x", released: true, clock: { ...CLOCK_FROZEN_RESPONSE.clock, paused: false } });
+    });
+
+    render(
+      <DemoAssistantDrawer
+        role="operator"
+        sourceMode="live"
+        snapshot={BASE_SNAPSHOT}
+        bundle={null}
+        activeHeroOverride={null}
+        pendingHeroOverride={null}
+        onJumpToMinute={vi.fn()}
+        onApplyHeroClone={vi.fn()}
+        onClearHeroClone={vi.fn()}
+        onClose={vi.fn()}
+        onSwitchRole={vi.fn()}
+      />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("mock-chat-operator")).toBeTruthy();
+
+    await act(async () => {
+      vi.advanceTimersByTime(121_000);
+    });
+    expect(screen.queryByTestId("mock-chat-operator")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Không thể xác nhận tạm dừng");
+  });
+
+  it("T04 & T05 (P1-04B/race): Reactivating returns to acquiring and late acquire response cleans up", async () => {
+    setDemoRoleSession({ role: "operator", userId: "op-1", displayName: "Op", token: "op-jwt-t04" });
+    let postCount = 0;
+    let resolveSecondPost!: (res: Response) => void;
+    let secondHoldId = "";
+    const deletedHolds: string[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+      if (url.includes("/api/v1/demo/capability")) {
+        return makeJsonResponse({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
+      }
+      if (url.includes("/api/v1/demo/clock/holds") && method === "POST") {
+        postCount += 1;
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        if (postCount === 1) {
+          return makeJsonResponse({ ...CLOCK_FROZEN_RESPONSE, hold_id: body.hold_id });
+        }
+        secondHoldId = body.hold_id;
+        return new Promise<Response>((resolve) => {
+          resolveSecondPost = resolve;
+        });
+      }
+      if (url.includes("/api/v1/demo/clock/holds/") && method === "DELETE") {
+        deletedHolds.push(url.split("/").pop() ?? "");
+        return makeJsonResponse({ hold_id: "x", released: true, clock: { ...CLOCK_FROZEN_RESPONSE.clock, paused: false } });
+      }
+      return makeJsonResponse({}, 404);
+    });
+
+    const props = {
+      role: "operator" as const,
+      snapshot: BASE_SNAPSHOT,
+      bundle: null,
+      activeHeroOverride: null,
+      pendingHeroOverride: null,
+      onJumpToMinute: vi.fn(),
+      onApplyHeroClone: vi.fn(),
+      onClearHeroClone: vi.fn(),
+      onClose: vi.fn(),
+      onSwitchRole: vi.fn(),
+    };
+    const { rerender, unmount } = render(<DemoAssistantDrawer {...props} sourceMode="live" />);
+    await waitFor(() => expect(screen.getByTestId("mock-chat-operator")).toBeTruthy());
+
+    // Deactivate (e.g. exit Live) -> releases first hold
+    rerender(<DemoAssistantDrawer {...props} sourceMode="replay" />);
+    await waitFor(() => expect(deletedHolds.length).toBe(1));
+
+    // Reactivate with same session while second POST is pending -> MUST be acquiring (NOT stale frozen!)
+    rerender(<DemoAssistantDrawer {...props} sourceMode="live" />);
+    expect(screen.queryByTestId("mock-chat-operator")).toBeNull();
+    expect(screen.getByText(/Đang xác nhận đóng băng/)).toBeTruthy();
+
+    // Unmount before second POST resolves, then resolve late -> cleans up secondHoldId
+    unmount();
+    await waitFor(() => expect(secondHoldId).not.toBe(""));
+    resolveSecondPost(makeJsonResponse({ ...CLOCK_FROZEN_RESPONSE, hold_id: secondHoldId }));
+    await waitFor(() => expect(deletedHolds).toContain(secondHoldId));
+  });
+
+  it("T06 & T07 (P2-01 & busy guard): Logout releases with exact JWT; busy mutation blocks close/logout/switch", async () => {
+    setDemoRoleSession({ role: "operator", userId: "op-1", displayName: "Op", token: "op-jwt-logout" });
+    const deleteAuthHeaders: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+      if (url.includes("/api/v1/demo/capability")) {
+        return makeJsonResponse({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
+      }
+      if (url.includes("/api/v1/demo/clock/holds") && method === "POST") {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        return makeJsonResponse({ ...CLOCK_FROZEN_RESPONSE, hold_id: body.hold_id });
+      }
+      if (url.includes("/api/v1/demo/clock/holds/") && method === "DELETE") {
+        const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+        deleteAuthHeaders.push(headers.get("Authorization") ?? "");
+        return makeJsonResponse({ hold_id: "x", released: true, clock: { ...CLOCK_FROZEN_RESPONSE.clock, paused: false } });
+      }
+      return makeJsonResponse({}, 404);
+    });
+
+    mockChatBusy = true;
+    const onClose = vi.fn();
+    const onSwitchRole = vi.fn();
+    const { rerender } = render(
+      <DemoAssistantDrawer
+        role="operator"
+        sourceMode="live"
+        snapshot={BASE_SNAPSHOT}
+        bundle={null}
+        activeHeroOverride={null}
+        pendingHeroOverride={null}
+        onJumpToMinute={vi.fn()}
+        onApplyHeroClone={vi.fn()}
+        onClearHeroClone={vi.fn()}
+        onClose={onClose}
+        onSwitchRole={onSwitchRole}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("mock-chat-operator")).toBeTruthy());
+    // While mutation busy: close, logout, and switch-role are disabled and do not fire
+    const closeBtn = screen.getByRole("button", { name: "Đóng bảng trợ lý" }) as HTMLButtonElement;
+    const logoutBtn = screen.getByRole("button", { name: /Đăng xuất Operator/ }) as HTMLButtonElement;
+    const switchBtn = screen.getByRole("button", { name: /Quay lại góc nhìn Cư dân/ }) as HTMLButtonElement;
+    await waitFor(() => expect(closeBtn.disabled).toBe(true));
+    expect(logoutBtn.disabled).toBe(true);
+    expect(switchBtn.disabled).toBe(true);
+    fireEvent.click(closeBtn);
+    fireEvent.click(switchBtn);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onSwitchRole).not.toHaveBeenCalled();
+
+    // Mutation finishes -> logout releases hold using exact session JWT BEFORE clearing session
+    mockChatBusy = false;
+    rerender(
+      <DemoAssistantDrawer
+        role="operator"
+        sourceMode="live"
+        snapshot={{ ...BASE_SNAPSHOT, minuteIndex: 1 }}
+        bundle={null}
+        activeHeroOverride={null}
+        pendingHeroOverride={null}
+        onJumpToMinute={vi.fn()}
+        onApplyHeroClone={vi.fn()}
+        onClearHeroClone={vi.fn()}
+        onClose={onClose}
+        onSwitchRole={onSwitchRole}
+      />,
+    );
+    await waitFor(() => expect(logoutBtn.disabled).toBe(false));
+    fireEvent.click(logoutBtn);
+    await waitFor(() => expect(deleteAuthHeaders).toContain("Bearer op-jwt-logout"));
+    await waitFor(() => expect(getDemoRoleSession("operator")).toBeNull());
+  });
+
+  it("P2-02: MissingSlotsQuickFill across midnight submits '00:15 ngày mai' and hides standalone link when embedded", () => {
+    const onSubmit = vi.fn();
+    const lateClock: StationClockSnapshot = {
+      stationNowIso: "2026-12-02T23:45:00+07:00",
+      timezone: "Asia/Ho_Chi_Minh",
+      paused: true,
+      timeScale: 60,
+      state: "paused",
+    };
+    render(
+      <StationClockContext.Provider value={lateClock}>
+        <MissingSlotsQuickFill
+          draft={{ soc_now: 40, soc_target: 80, zone: "AC", deadline: "2026-12-03T07:00:00+07:00" }}
+          sliderSoc={40}
+          onSliderSocChange={vi.fn()}
+          embedded
+          onSubmit={onSubmit}
+        />
+      </StationClockContext.Provider>,
+    );
+
+    expect(screen.queryByText("Mở form đầy đủ")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Đặt lịch hẹn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Gửi thông tin còn thiếu" }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][0]).toContain("00:15 ngày mai");
+    expect(onSubmit.mock.calls[0][0]).not.toContain("hôm nay");
   });
 });

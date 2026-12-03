@@ -146,3 +146,65 @@ Khi người dùng tương tác trực tiếp với trạm Live trong Interactiv
 G2_IMPLEMENTATION_COMPLETE
 READY_FOR_INDEPENDENT_REVIEW
 ```
+
+---
+
+## 12. G2 v2 — Independent Review Remediation
+
+### 12.1. Base commit và branch
+- **Branch:** `feature/demo-showcase`
+- **Base commit:** `437bbb2` (`feat: Complete G0`) + working tree G1 v3 → G2 v1 → G2 v2 (chưa commit/push/merge; tham chiếu mirror G2 v1 `ad52138`).
+
+### 12.2. Các finding P1/P2, root cause, giải pháp và regression
+
+| ID | Finding | Root cause | Giải pháp thực tế | Regression chứng minh | Status |
+|---|---|---|---|---|---|
+| **P1-01** | Acquire bypass `decision_lock()` | `acquire_clock_hold()` gọi `simulator.step()` dưới `_clock_lock` mà không kiểm `_read_clock_paused`. | Kiểm `_read_clock_paused` dưới `_clock_lock` trước khi chạm simulator; trả `DomainError(ErrorCode.COPILOT_NOT_READY)` (HTTP 503 retryable) không tạo hold giả, không giữ thread lock qua `await`, giữ nguyên thứ tự lock `booking_lock -> decision_lock -> _clock_lock -> simulator.lock`. | `test_acquire_respects_decision_lock_and_is_retryable_without_phantom_hold` (`tests/test_services/test_simulation_clock.py`) | **PASS** |
+| **P1-02** | Freeze target và physics không đồng nhất | `acquire_clock_hold()` đọc clock → `simulator.step()` → gọi `acquire_hold()` đọc lại monotonic lần 2 nên thời gian xử lý trong `step()` tạo lệch giữa physics và frozen clock. | Đóng băng đồng hồ tại 1 mốc mục tiêu `target` duy nhất trước khi `simulator.step(minutes)` tới `target` (bảo toàn phần lẻ < 1 phút); nếu `step()` lỗi hoặc phát sinh `_pending_safety`, rollback hold không catch-up và giữ nguyên mọi safety/ordinary events trong outbox. | `test_acquire_freezes_at_one_target_even_when_step_is_slow_and_does_not_catch_up` & `test_acquire_interrupted_by_safety_rolls_back_without_losing_events` (`tests/test_services/test_simulation_clock.py`) | **PASS** |
+| **P1-03** | Resident không tương tác được với Live Runtime | `DemoWorkspace.tsx` ràng `effectiveSourceMode` với `part === "operator"` và `switchPart("resident")` gọi `handleExitLive()`. | Tách `sourceMode` khỏi `part` (`effectiveSourceMode = sourceMode === "live" && operatorGeneration !== undefined ? "live" : "replay"`); đổi sang Resident giữ nguyên kết nối Live, ẩn toàn bộ nút Operator-only (`Sự cố trạm LIVE`), Resident drawer mặc định tab `real` và acquire bằng `resident` JWT; ẩn link standalone `/resident/book`, `/resident/plan` khi `embedded`. | `F1 + P1-03 + P2-03` trong `frontend/src/test/demo-page-ui.test.tsx` (chuyển Resident giữ WS mở, acquire/release bằng `Bearer res-f1-jwt`, ẩn bar Operator) | **PASS** |
+| **P1-04** | Frontend giữ trạng thái `frozen` giả & đóng UI giữa chừng khi mutation đang chạy | (A) Heartbeat treo không có watchdog/timeout nên frontend vẫn giữ `frozen` quá TTL; (B) Reactivate cùng `requestKey` dùng lại `resolved` cũ; (C) Drawer đóng được ngay khi `PATCH /chat/sessions/{id}` hoặc negotiation approve/reject đang chạy. | Viết lại `useDemoClockFreeze` trong `clockClient.ts`: mỗi activation có `holdId` + `token` chốt cứng + deadline bảo thủ (`sent + ttl_seconds * 1000` theo `performance.now()`) + watchdog cục bộ + heartbeat tuần tự có timeout (`10s`) + `visibilitychange` revalidation + cleanup xoá `resolved` & release khi response đến muộn. Thêm `InteractionBusyProvider`/`useReportInteractionBusy` chặn đóng drawer / đổi role / logout / thoát Live khi booking confirm hoặc negotiation mutation đang chạy. | `T03`, `T04 & T05`, `T06 & T07` trong `frontend/src/test/demo-clock-freeze.test.tsx` | **PASS** |
+| **P2-01** | Logout không release lease | `clearDemoRoleSession()` xoá session trước khi hook cleanup gọi `DELETE`, khiến `isSameSession()` trả `false` và bỏ qua `DELETE`. | `handleLogout()` kiểm `exitBlocked`, gọi `await freeze.release()` dùng đúng `token` đã chốt của activation (timeout hữu hạn `4s`), sau đó mới gọi `clearDemoRoleSession(role)` và `onClockRefresh()`. | `T06 & T07` trong `frontend/src/test/demo-clock-freeze.test.tsx` (xác nhận `DELETE` gửi kèm `Bearer op-jwt-logout` trước khi session bị xoá) | **PASS** |
+| **P2-02** | Quick-fill gửi sai ngày qua nửa đêm | `ChatPanel.tsx` chỉ lưu `arrivalHHMM` và hardcode `"hôm nay"` khi gửi. | Lưu cặp `(arrivalHHMM, arrivalDay)` từ `addMinutesHHMM(30, stationClock?.stationNowIso)` + helper `dayForHHMM()` khi user sửa giờ; gửi đúng `"đặt lịch hẹn đến lúc ${arrivalHHMM} ${arrivalDay}"`. | `P2-02` trong `frontend/src/test/demo-clock-freeze.test.tsx` (station `23:45` +30p gửi đúng `"00:15 ngày mai"`, không chứa `"hôm nay"`) | **PASS** |
+| **P2-03** | Workspace clock status chưa authoritative | `DemoWorkspace.tsx` nhận status qua callback drawer; khi drawer đóng thì đặt `null` và mặc định hiện `"Đang chạy"`. | Thêm hook `useLiveClockStatus` poll `GET /api/v1/demo/clock` khi ở Live (có in-flight guard, timeout `6s`, stale threshold `15s`, Replay không poll); phân biệt rõ `⏳ Chưa xác minh đồng hồ`, `🛑 Giữ an toàn`, `⏸ Đã tạm dừng`, `▶ Đang chạy`; `clock_status()` backend trả `simulator.now` khi `safety_hold` chặn physics. | `F1 + P1-03 + P2-03` trong `frontend/src/test/demo-page-ui.test.tsx` (đóng drawer nhưng backend còn hold khác ⇒ workspace vẫn hiển thị `Đã tạm dừng`) & `test_acquire_interrupted_by_safety_rolls_back_without_losing_events` | **PASS** |
+
+### 12.3. Kiểm tra bảo toàn năng lực (Mục 16)
+- **Booking & AI-1 (`test_frozen_primary_runtime_supports_real_ai1_and_ai4_what_if_how_to`):** Tạo booking thật (`charging_service.book`), chạy `NegotiationCoordinator.run_scan(rt, booking_id)` và `expire_overdue_proposals(rt)` khi Primary Runtime đang frozen → hoàn tất sạch, `simulator.now` đứng yên, không bypass quote TTL.
+- **AI-4 (`test_frozen_primary_runtime_supports_real_ai1_and_ai4_what_if_how_to`):** Chạy `capture_atomic_snapshot(rt)` → `run_what_if(...)` (`completed`) và `run_recommendation(...)` (`MaxSocByDeadline`, đánh giá `9` nhánh) khi Primary Runtime frozen → thời gian, trạng thái vật lý và interaction hold của Primary Runtime hoàn toàn bất biến.
+- **Safety (`test_frozen_primary_runtime_processes_hard_safety_event`):** Đưa `EventType.HARD_LIMIT_VIOLATED` (`AGGREGATE_POWER`) qua `control_loop.on_event(hard_event, rt)` khi frozen → xử lý an toàn & acknowledge sạch mà không làm tiến physics và không mất interaction hold.
+
+### 12.4. Danh sách file thay đổi trong G2 v2
+- **Backend:** [`src/services/runtime.py`](file:///home/lehieu/Projects/P-019/src/services/runtime.py) (`acquire_clock_hold` tôn trọng `_read_clock_paused` + 1 target boundary + rollback; `clock_status()` trả `simulator.now` khi `safety_hold`).
+- **Frontend:**
+  - [`frontend/src/lib/demo/interactionBusy.tsx`](file:///home/lehieu/Projects/P-019/frontend/src/lib/demo/interactionBusy.tsx) *(mới)*: context báo trạng thái mutation đang chạy.
+  - [`frontend/src/lib/demo/useLiveClockStatus.ts`](file:///home/lehieu/Projects/P-019/frontend/src/lib/demo/useLiveClockStatus.ts) *(mới)*: polling `GET /api/v1/demo/clock` ở cấp Workspace cho Live mode.
+  - [`frontend/src/lib/demo/clockClient.ts`](file:///home/lehieu/Projects/P-019/frontend/src/lib/demo/clockClient.ts): viết lại vòng đời lease (per-activation `holdId`/token, conservative deadline + watchdog, heartbeat tuần tự có timeout, `visibilitychange`, explicit `release()`).
+  - [`frontend/src/components/demo/DemoAssistantDrawer.tsx`](file:///home/lehieu/Projects/P-019/frontend/src/components/demo/DemoAssistantDrawer.tsx): `InteractionBusyProvider`, `handleLogout()` release trước khi clear session, chặn đóng/đổi role khi busy, mặc định tab `real` khi Live.
+  - [`frontend/src/components/demo/DemoWorkspace.tsx`](file:///home/lehieu/Projects/P-019/frontend/src/components/demo/DemoWorkspace.tsx): tách `sourceMode` khỏi `part`, giữ Live khi đổi sang Resident, ẩn bar Operator-only với Resident, hiển thị authoritative clock status từ `useLiveClockStatus`.
+  - [`frontend/src/components/resident/ChatPanel.tsx`](file:///home/lehieu/Projects/P-019/frontend/src/components/resident/ChatPanel.tsx): báo `resume.isPending` qua `useReportInteractionBusy`, lưu `arrivalDay` + `dayForHHMM`, ẩn link standalone khi `embedded`.
+  - [`frontend/src/components/resident/NegotiationCard.tsx`](file:///home/lehieu/Projects/P-019/frontend/src/components/resident/NegotiationCard.tsx): báo `busy` qua `useReportInteractionBusy`.
+- **Tests & Docs:**
+  - [`tests/test_services/test_simulation_clock.py`](file:///home/lehieu/Projects/P-019/tests/test_services/test_simulation_clock.py) (+5 tests: P1-01, P1-02 slow step, P1-02 safety rollback, AI-1/AI-4 WHAT-IF+HOW-TO frozen, Hard Safety frozen).
+  - [`frontend/src/test/demo-clock-freeze.test.tsx`](file:///home/lehieu/Projects/P-019/frontend/src/test/demo-clock-freeze.test.tsx) (+4 tests: T03 heartbeat treo, T04/T05 reactivate & late acquire race, T06/T07 logout JWT & busy guard, P2-02 cross-midnight quick-fill).
+  - [`frontend/src/test/demo-page-ui.test.tsx`](file:///home/lehieu/Projects/P-019/frontend/src/test/demo-page-ui.test.tsx) (cập nhật F1 cho P1-03 Resident Live + P2-03 S1).
+  - [`docs/handoff/PRODUCT_FINALIZATION_G2_REPORT.md`](file:///home/lehieu/Projects/P-019/docs/handoff/PRODUCT_FINALIZATION_G2_REPORT.md), [`docs/handoff/HANDOFF.md`](file:///home/lehieu/Projects/P-019/docs/handoff/HANDOFF.md).
+
+### 12.5. Bảng kiểm chứng cuối G2 v2
+
+| Bộ kiểm tra | Kết quả | Thời gian |
+|---|---|---|
+| **Backend (`tests/`, gồm `test_architecture.py`)** | **`1114 passed, 1 warning`** (`0` failed, `0` skipped; +5 tests từ `1109`) | `214.47s` (`0:03:34`) |
+| **Simulator (`src/simulator/tests/`)** | **`180 passed`** (`0` failed, `0` skipped) | `8.58s` |
+| **Frontend (`lint`, `typecheck`, `vitest`, `next build`)** | **PASS** (`eslint` 0 errors, `tsc` 0 errors, **`26 files / 111 passed`** (+4 từ `107`), `next build` 18/18 routes) | `vitest` `8.82s` |
+| **Static & Contract** | `ruff check` PASS, `ruff format --check` (`273` files) PASS, `check_docs.py` (`50` md, `131` links) PASS, `export_openapi.py --check` PASS, `git diff --check` PASS; `0` thay đổi tại `src/optimizer/`, `src/guard/`, `src/simulator/core/`, `eval/evidence/` | < 3s |
+| **AC01–AC12** | **12/12 PASS** (bảo toàn toàn bộ AC G2 v1 + đóng 7/7 finding P1/P2) | — |
+| **NOT_RUN** | PostgreSQL CI, Docker, Real LLM smoke, Browser E2E (môi trường host không có Postgres/Docker/`OPENAI_API_KEY` thật/browser harness) | — |
+
+### 12.6. Rủi ro còn lại và backlog ngoài phạm vi G2
+- Giao diện điện thoại hoàn chỉnh và form đặt lịch Live chuyên biệt thuộc **G5**; load Interactive Scenario thuộc **G3**; Battle Mode mới thuộc **G4**; xoá Replay/standalone dashboards thuộc **G6**.
+- Pause lease nằm trong RAM 1 worker theo invariant hiện hành (đa worker nằm ngoài phạm vi G2).
+
+```text
+G2_V2_IMPLEMENTATION_COMPLETE
+READY_FOR_INDEPENDENT_REVIEW
+HANDOFF_READY
+```

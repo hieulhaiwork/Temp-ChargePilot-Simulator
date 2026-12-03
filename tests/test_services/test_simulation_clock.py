@@ -231,3 +231,214 @@ def test_pending_safety_blocks_consistent_pause_and_reports_safety_hold(clean_db
     rt.acknowledge_safety([hard_event])
     assert rt.clock_status().safety_hold is False
     assert catalog.station_profile_id() == "hybrid_9port"
+
+
+def _fake_clock_runtime(mono: FakeMonotonic):
+    rt = runtime.get_runtime()
+    sim_clock = SimulationClock(
+        origin_station_time=rt.simulator.now, time_scale=60.0, monotonic=mono, hold_ttl_seconds=300.0
+    )
+    rt.simulation_clock = sim_clock
+    rt.clock = sim_clock.now
+    return rt
+
+
+async def test_acquire_respects_decision_lock_and_is_retryable_without_phantom_hold(clean_db):
+    mono = FakeMonotonic(100.0)
+    rt = _fake_clock_runtime(mono)
+    before = rt.simulator.now
+
+    # P1-01: a decision is in progress -> acquire must not step physics; it fails retryably and creates no hold.
+    async with rt.decision_lock():
+        mono.advance(3.0)  # 3 real sec x 60 = 3 simulated minutes of pressure
+        assert rt.sync_clock() == []
+        with pytest.raises(DomainError) as exc_info:
+            rt.acquire_clock_hold(owner_user_id="op-1", owner_role="operator")
+        assert exc_info.value.code == ErrorCode.COPILOT_NOT_READY
+        assert rt.simulator.now == before
+        assert rt.simulation_clock.active_hold_count() == 0
+        assert rt.is_interaction_frozen() is False
+
+    # After the decision ends, acquire succeeds normally and syncs the physics to the frozen target.
+    hold, status = rt.acquire_clock_hold(owner_user_id="op-1", owner_role="operator")
+    assert status.paused and status.active_hold_count == 1
+    assert 0 <= (status.station_now - rt.simulator.now).total_seconds() < 60
+    assert rt.simulator.now == before + timedelta(minutes=3)
+    rt.release_clock_hold(hold.hold_id, owner_user_id="op-1", owner_role="operator")
+
+
+async def test_acquire_freezes_at_one_target_even_when_step_is_slow_and_does_not_catch_up(clean_db):
+    mono = FakeMonotonic(100.0)
+    rt = _fake_clock_runtime(mono)
+    mono.advance(10.5)  # 630 simulated seconds: 10 whole minutes + 30 s remainder
+    target = rt.clock()
+    real_step = rt.simulator.step
+
+    def slow_step(minutes):
+        mono.advance(2.5)  # processing time of the real step (= 150 simulated seconds at 60x)
+        return real_step(minutes)
+
+    rt.simulator.step = slow_step
+    hold, status = rt.acquire_clock_hold(owner_user_id="res-1", owner_role="resident")
+    rt.simulator.step = real_step
+
+    # P1-02: the frozen instant is the SAME target the simulator was synced to (no re-read after step()).
+    assert status.station_now == target
+    gap = (status.station_now - rt.simulator.now).total_seconds()
+    assert 0 <= gap < 60 and gap == 30  # only the sub-minute remainder, no skipped physical minute
+    frozen_physics = rt.simulator.now
+
+    # Paused: nothing moves, including decision time.
+    mono.advance(200.0)  # within the 300 s lease
+    assert rt.clock() == target and rt.advance_clock() == [] and rt.sync_clock() == []
+    assert rt.simulator.now == frozen_physics
+    assert negotiation_lifecycle._decision_now(rt) == frozen_physics
+
+    # Resume: only elapsed-after-resume counts (2 s x 60 = 2 min) on top of the preserved 30 s remainder.
+    rt.release_clock_hold(hold.hold_id, owner_user_id="res-1", owner_role="resident")
+    mono.advance(2.0)
+    rt.advance_clock()
+    assert rt.clock() == target + timedelta(minutes=2)
+    assert rt.simulator.now == frozen_physics + timedelta(minutes=2)
+
+
+async def test_acquire_interrupted_by_safety_rolls_back_without_losing_events(clean_db):
+    mono = FakeMonotonic(100.0)
+    rt = _fake_clock_runtime(mono)
+    ordinary = StationEvent(type=EventType.TICK, occurred_at=rt.simulator.now)
+    rt.queue_events([ordinary])
+    hard = StationEvent(type=EventType.HARD_LIMIT_VIOLATED, occurred_at=rt.simulator.now, detail="probe")
+    real_step = rt.simulator.step
+    mono.advance(2.0)
+
+    def step_with_safety(minutes):
+        return [*real_step(minutes), hard]
+
+    rt.simulator.step = step_with_safety
+    with pytest.raises(DomainError) as exc_info:
+        rt.acquire_clock_hold(owner_user_id="op-1", owner_role="operator")
+    rt.simulator.step = real_step
+
+    assert exc_info.value.code == ErrorCode.COPILOT_NOT_READY
+    assert rt.simulation_clock.active_hold_count() == 0 and rt.is_interaction_frozen() is False
+    assert [e.event_id for e in rt.inspect_pending_safety()] == [hard.event_id]  # safety kept for emergency handling
+    assert ordinary.event_id in {e.event_id for e in rt.inspect_ordinary_outbox()}  # ordinary outbox kept
+    status = rt.clock_status()
+    assert status.safety_hold and status.pause_reason == "safety_hold"
+    assert status.station_now == rt.simulator.now  # reports processed physics, not the running clock target
+
+
+async def test_frozen_primary_runtime_supports_real_ai1_and_ai4_what_if_how_to(clean_db):
+    from src.models.copilot import ActorContext
+    from src.models.recommendation import MaxSocByDeadline
+    from src.models.what_if import ReviseVehicle
+    from src.services.copilot.negotiation_lifecycle import NegotiationCoordinator
+    from src.services.copilot.recommendation import run_recommendation
+    from src.services.copilot.snapshot import capture_atomic_snapshot
+    from src.services.copilot.what_if import run_what_if
+
+    mono = FakeMonotonic(100.0)
+    rt = _fake_clock_runtime(mono)
+    repository.upsert_user(
+        repository.UserRecord(
+            user_id="res-cap",
+            email="res-cap@test.local",
+            password_hash="x",
+            role=Role.RESIDENT,
+            display_name="Resident Cap",
+            vehicle_model="VF8_NEW_2026",
+            created_at=rt.simulator.now,
+        )
+    )
+    # Acquire freeze BEFORE creating booking and running AI-1 + AI-4
+    hold, status = rt.acquire_clock_hold(owner_user_id="res-cap", owner_role="resident", reason="resident_interaction")
+    assert status.paused and status.active_hold_count == 1
+    frozen_now = rt.simulator.now
+
+    booking = await charging_service.book(
+        ChargeRequest(
+            mode="walk_in",
+            vehicle_model="VF8_NEW_2026",
+            zone="AC",
+            soc_now=20,
+            soc_target=80,
+            deadline=frozen_now + timedelta(hours=5),
+        ),
+        resident_id="res-cap",
+    )
+    mono.advance(120.0)
+    rt.renew_clock_hold(hold.hold_id, owner_user_id="res-cap", owner_role="resident")
+    state_before = rt.simulator.state()
+
+    # 16.1: Real AI-1 negotiation scan lifecycle runs cleanly while frozen without advancing physics
+    coordinator = NegotiationCoordinator()
+    try:
+        scan = await coordinator.run_scan(rt, booking.booking_id)
+    finally:
+        await coordinator.close()
+    assert scan is not None
+    assert rt.simulator.now == frozen_now
+    assert negotiation_lifecycle.expire_overdue_proposals(rt) == []
+
+    # 16.2: Real AI-4 snapshot + WHAT-IF + HOW-TO complete independently while Primary Runtime stays frozen
+    snapshot = await capture_atomic_snapshot(rt)
+    actor = ActorContext(actor_id="res-cap", role=Role.RESIDENT, station_id=rt.config.station_id)
+    what_if_res = await run_what_if(
+        snapshot,
+        actor,
+        ReviseVehicle(op="revise_vehicle", booking_id=booking.booking_id, target_soc=65.0),
+    )
+    assert what_if_res.status == "completed"
+
+    how_to_res = await run_recommendation(
+        snapshot,
+        actor,
+        MaxSocByDeadline(
+            goal="max_soc_by_deadline",
+            booking_id=booking.booking_id,
+            deadline=frozen_now + timedelta(hours=3),
+            min_target_soc=30.0,
+            max_target_soc=80.0,
+            allow_lower_target=True,
+            allow_later_deadline=False,
+            allow_subject_original_sla_regression=True,
+        ),
+    )
+    assert how_to_res.search_status in {"found", "partial", "no_feasible_candidate"}
+    assert len(how_to_res.candidates) > 0 and how_to_res.branch_execution_count > 0
+
+    # Primary Runtime time, physical state, and interaction hold remain untouched
+    assert rt.simulator.now == frozen_now
+    state_after = rt.simulator.state()
+    assert [(c.connector_id, c.power_kw, c.status) for c in state_after.connectors] == [
+        (c.connector_id, c.power_kw, c.status) for c in state_before.connectors
+    ]
+    assert rt.is_interaction_frozen() is True
+    assert rt.clock_status().active_hold_count == 1
+    rt.release_clock_hold(hold.hold_id, owner_user_id="res-cap", owner_role="resident")
+
+
+async def test_frozen_primary_runtime_processes_hard_safety_event(clean_db):
+    from src.models.events import ViolationKind
+
+    mono = FakeMonotonic(100.0)
+    rt = _fake_clock_runtime(mono)
+    hold, status = rt.acquire_clock_hold(owner_user_id="op-1", owner_role="operator", reason="operator_copilot")
+    assert status.paused and status.active_hold_count == 1
+    frozen_now = rt.simulator.now
+    mono.advance(90.0)
+
+    # 16.3: Hard safety event is delivered and handled via control_loop while Primary Runtime is frozen
+    hard_event = StationEvent(
+        type=EventType.HARD_LIMIT_VIOLATED,
+        occurred_at=frozen_now,
+        detail="Over-limit aggregate power during interaction freeze",
+        violation_kinds=[ViolationKind.AGGREGATE_POWER],
+    )
+    plan = await control_loop.on_event(hard_event, rt)
+    assert plan is not None
+    assert rt.simulator.now == frozen_now  # physics never stepped during freeze
+    assert rt.has_pending_safety() is False  # emergency handling processed & acknowledged safety event
+    assert rt.is_interaction_frozen() is True
+    assert rt.clock_status().active_hold_count == 1
+    rt.release_clock_hold(hold.hold_id, owner_user_id="op-1", owner_role="operator")

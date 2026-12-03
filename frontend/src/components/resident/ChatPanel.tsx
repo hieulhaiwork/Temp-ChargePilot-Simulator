@@ -27,6 +27,7 @@ import type { Role } from "@/lib/auth/session";
 import { useSessionScope } from "@/lib/auth/sessionScope";
 import { API_URL } from "@/lib/env";
 import { formatDate, formatKwh, formatTime, formatVnd } from "@/lib/format";
+import { useReportInteractionBusy } from "@/lib/demo/interactionBusy";
 import { getStationLocalParts, useStationClock } from "@/lib/stationClock";
 
 type ChatResponse = components["schemas"]["ChatResponse"];
@@ -83,6 +84,8 @@ function blobToBase64(blob: Blob, onReader?: (reader: FileReader | null) => void
 
 interface ChatPanelProps {
   role?: Role;
+  /** Nhúng trong Live Demo: không dẫn sang trang độc lập (/resident/book, /resident/plan) để không bỏ qua interaction freeze. */
+  embedded?: boolean;
   onBookingConfirmed?: (booking: components["schemas"]["Booking"]) => void;
 }
 
@@ -91,7 +94,7 @@ export function ChatPanel(props: ChatPanelProps = {}) {
   return <ChatConversation key={session?.generation ?? "anonymous"} {...props} />;
 }
 
-function ChatConversation({ role = "resident", onBookingConfirmed }: ChatPanelProps) {
+function ChatConversation({ role = "resident", embedded = false, onBookingConfirmed }: ChatPanelProps) {
   const { getSession, clearSessionIfCurrent, fetcher } = useSessionScope();
   const api = useApiClient();
   const resident = role === "resident";
@@ -315,6 +318,8 @@ function ChatConversation({ role = "resident", onBookingConfirmed }: ChatPanelPr
       setSessionId((current) => current === card.session_id ? undefined : current);
     },
   });
+  // Xác nhận booking đang chạy: Live Demo không được release freeze / đóng tương tác trước khi server xử lý xong.
+  useReportInteractionBusy(resume.isPending);
 
   function startBrowserSpeech(epoch: number, capturedGeneration: number | undefined): boolean {
     if (typeof window === "undefined") return false;
@@ -582,7 +587,7 @@ function ChatConversation({ role = "resident", onBookingConfirmed }: ChatPanelPr
             <div key={l.id} className={`chat-line ${l.who}`}>
               <p style={{ whiteSpace: "pre-line", margin: 0 }}>{l.text}</p>
               {l.reply?.advisory?.length ? <ChatAdvisory advisory={l.reply.advisory} sessionId={l.reply.session_id} /> : null}
-              {resident && l.reply?.advisory?.some((item) => item.kind === "job" && item.job.job_kind === "how_to") ? (
+              {resident && !embedded && l.reply?.advisory?.some((item) => item.kind === "job" && item.job.job_kind === "how_to") ? (
                 <Link href="/resident/plan" className="textbtn">Mở lịch sạc để yêu cầu chỉnh sửa</Link>
               ) : null}
               {l.reply?.request ? (
@@ -642,6 +647,7 @@ function ChatConversation({ role = "resident", onBookingConfirmed }: ChatPanelPr
           draft={draft}
           sliderSoc={sliderSoc}
           onSliderSocChange={setSliderSoc}
+          embedded={embedded}
           onSubmit={(msg) => submit(msg)}
         />
       ) : null}
@@ -652,10 +658,12 @@ function ChatConversation({ role = "resident", onBookingConfirmed }: ChatPanelPr
             <span>
               {resume.error.detail} Gửi lại yêu cầu sạc để lấy thẻ mới.
               <br />
-              <Link href="/resident/book" className="btn btn-primary small" style={{ display: "inline-flex", marginTop: 8 }}>
-                Đặt lịch bằng biểu mẫu
-                <Icon name="arrow" />
-              </Link>
+              {embedded ? null : (
+                <Link href="/resident/book" className="btn btn-primary small" style={{ display: "inline-flex", marginTop: 8 }}>
+                  Đặt lịch bằng biểu mẫu
+                  <Icon name="arrow" />
+                </Link>
+              )}
             </span>
           </Notice>
         </div>
@@ -667,7 +675,7 @@ function ChatConversation({ role = "resident", onBookingConfirmed }: ChatPanelPr
           ) : (
             <ErrorPanel error={error} />
           )}
-          {resident && (llmDown || (error instanceof ApiError && error.status === 409)) ? (
+          {resident && !embedded && (llmDown || (error instanceof ApiError && error.status === 409)) ? (
             <p style={{ marginTop: 8 }}>
               <Link href="/resident/book" className="textbtn">
                 Đặt lịch bằng biểu mẫu
@@ -815,15 +823,30 @@ function shiftSelectedTime(
   return { hhmm: `${hh}:${mm}`, dayLabel: nextDay };
 }
 
-function MissingSlotsQuickFill({
+/** Giờ HH:MM đã qua so với giờ trạm hiện tại ⇒ hiểu là ngày mai (người dùng đặt lịch tương lai). */
+function dayForHHMM(hhmm: string, stationNowIso?: string | null): "hôm nay" | "ngày mai" {
+  const [hStr, mStr] = hhmm.split(":");
+  const total = (Number.parseInt(hStr ?? "0", 10) || 0) * 60 + (Number.parseInt(mStr ?? "0", 10) || 0);
+  const nowTotal = stationNowIso
+    ? getStationLocalParts(stationNowIso).totalMinutesInDay
+    : (() => {
+        const now = new Date();
+        return now.getHours() * 60 + now.getMinutes();
+      })();
+  return total < nowTotal ? "ngày mai" : "hôm nay";
+}
+
+export function MissingSlotsQuickFill({
   draft,
   sliderSoc,
   onSliderSocChange,
+  embedded = false,
   onSubmit,
 }: {
   draft: DraftSlots;
   sliderSoc: number;
   onSliderSocChange: (v: number) => void;
+  embedded?: boolean;
   onSubmit: (message: string) => void;
 }) {
   const needSocNow = draft.soc_now === undefined;
@@ -838,7 +861,14 @@ function MissingSlotsQuickFill({
   const [socTarget, setSocTarget] = useState<number>(80);
   const [zone, setZone] = useState<"AC" | "DC" | null>(null);
   const [mode, setMode] = useState<"walk_in" | "reservation" | null>(null);
-  const [arrivalHHMM, setArrivalHHMM] = useState(() => addMinutesHHMM(30, stationClock?.stationNowIso).hhmm);
+  const [initialArrival] = useState(() => addMinutesHHMM(30, stationClock?.stationNowIso));
+  const [arrivalHHMM, setArrivalHHMM] = useState(initialArrival.hhmm);
+  // Ngày của giờ đến luôn đi cùng giờ (qua nửa đêm ⇒ "ngày mai"), tính theo giờ TRẠM chứ không mặc định "hôm nay".
+  const [arrivalDay, setArrivalDay] = useState<"hôm nay" | "ngày mai">(initialArrival.dayLabel);
+  const onArrivalChange = (hhmm: string) => {
+    setArrivalHHMM(hhmm);
+    setArrivalDay(dayForHHMM(hhmm, stationClock?.stationNowIso));
+  };
   const [deadlineHHMM, setDeadlineHHMM] = useState("07:00");
   const [deadlineDay, setDeadlineDay] = useState<"hôm nay" | "ngày mai">("ngày mai");
 
@@ -851,10 +881,10 @@ function MissingSlotsQuickFill({
       if (mode === "walk_in") {
         parts.push("đang ở bãi");
       } else {
-        parts.push(`đặt lịch hẹn đến lúc ${arrivalHHMM} hôm nay`);
+        parts.push(`đặt lịch hẹn đến lúc ${arrivalHHMM} ${arrivalDay}`);
       }
     } else if (needArrival) {
-      parts.push(`đến bãi lúc ${arrivalHHMM} hôm nay`);
+      parts.push(`đến bãi lúc ${arrivalHHMM} ${arrivalDay}`);
     }
     if (needDeadline && deadlineHHMM) {
       parts.push(`cần lấy xe lúc ${deadlineHHMM} ${deadlineDay}`);
@@ -888,9 +918,11 @@ function MissingSlotsQuickFill({
         <span className="hint" style={{ fontWeight: 600 }}>
           Điền nhanh phần còn thiếu (gửi 1 lần để tiết kiệm lượt)
         </span>
-        <Link href="/resident/book" className="textbtn" style={{ fontSize: "0.8rem" }}>
-          Mở form đầy đủ
-        </Link>
+        {embedded ? null : (
+          <Link href="/resident/book" className="textbtn" style={{ fontSize: "0.8rem" }}>
+            Mở form đầy đủ
+          </Link>
+        )}
       </div>
 
       {needSocNow ? (
@@ -971,7 +1003,7 @@ function MissingSlotsQuickFill({
               type="time"
               aria-label="Giờ dự kiến đến bãi"
               value={arrivalHHMM}
-              onChange={(e) => setArrivalHHMM(e.target.value)}
+              onChange={(e) => onArrivalChange(e.target.value)}
               style={{ width: 105 }}
             />
           ) : null}
@@ -983,7 +1015,7 @@ function MissingSlotsQuickFill({
             type="time"
             aria-label="Giờ dự kiến đến bãi"
             value={arrivalHHMM}
-            onChange={(e) => setArrivalHHMM(e.target.value)}
+            onChange={(e) => onArrivalChange(e.target.value)}
             style={{ width: 105 }}
           />
         </div>
