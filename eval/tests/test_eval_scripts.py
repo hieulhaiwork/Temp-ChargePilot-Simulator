@@ -1,7 +1,13 @@
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
+
+from eval import run_eval
+from src.config import get_settings
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -89,14 +95,14 @@ def test_agent_eval_online_passes_thresholds_with_mock_llm(tmp_path):
     assert (tmp_path / "report.md").is_file()
 
 
-def test_run_eval_offline_executes_pipeline_without_modifying_tracked_report(tmp_path):
-    """F02 / I10: `eval/run_eval.py --out <tmp>` runs the real offline pipeline and leaves eval/results/report.md untouched."""
-    tracked_report = ROOT / "eval" / "results" / "report.md"
-    before_bytes = tracked_report.read_bytes() if tracked_report.exists() else None
+def test_run_eval_offline_smoke_passes_and_preserves_default_report(tmp_path):
+    """R1 / R2: `--smoke --out <tmp>` runs the real offline pipeline, validates report, and protects default report."""
+    default_report = run_eval.REPORT_PATH
+    before = run_eval.snapshot_default_report(default_report)
     out_file = tmp_path / "eval-report.md"
 
     proc = subprocess.run(
-        [sys.executable, "eval/run_eval.py", "--out", str(out_file)],
+        [sys.executable, "eval/run_eval.py", "--smoke", "--out", str(out_file)],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -104,12 +110,199 @@ def test_run_eval_offline_executes_pipeline_without_modifying_tracked_report(tmp
         env={**os.environ, "PYTHONIOENCODING": "utf-8", "OPENAI_API_KEY": "", "LANGCHAIN_TRACING_V2": "false"},
     )
     assert proc.returncode == 0, proc.stderr + "\n" + proc.stdout
+    summary = run_eval.validate_report(out_file, expected_cases=10, require_offline=True)
+    assert summary["total"] == 10
+    assert summary["errors"] == 0
+    run_eval.verify_default_report_unchanged(default_report, before)
+
+
+async def test_run_eval_smoke_fails_on_injected_execution_exceptions(tmp_path, monkeypatch):
+    """R1 negative regression: injected execution errors in every case cannot pass smoke."""
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
+    get_settings.cache_clear()
+
+    async def boom(graph, case):
+        raise RuntimeError(f"injected failure for {case['id']}")
+
+    monkeypatch.setattr(run_eval, "run_case", boom)
+    out_file = tmp_path / "failed-report.md"
+    default_absent = tmp_path / "default-report.md"
+
+    try:
+        rc = await run_eval.run_smoke(
+            run_eval.DATASET_DEFAULT,
+            threshold=0.8,
+            strict=False,
+            out=out_file,
+            default_report=default_absent,
+        )
+    finally:
+        get_settings.cache_clear()
+
+    assert rc == 2
     assert out_file.is_file()
-    report_text = out_file.read_text(encoding="utf-8")
-    assert "# Evaluation Report" in report_text
-    assert "OFFLINE STUB" in report_text
-    assert "## 3. Metrics" in report_text
-    assert "Pass rate" in report_text
-    assert "## 5. Feedback từng case" in report_text
-    if before_bytes is not None:
-        assert tracked_report.read_bytes() == before_bytes
+    assert not default_absent.exists()
+    with pytest.raises(ValueError, match="execution errors"):
+        run_eval.validate_report(out_file, expected_cases=10, require_offline=True)
+
+
+def test_run_eval_smoke_fails_on_empty_dataset_and_malformed_reports(tmp_path):
+    """R1: empty dataset, missing report, or malformed/exception reports must fail validation."""
+    empty_ds = tmp_path / "empty.jsonl"
+    empty_ds.write_text("\n   \n", encoding="utf-8")
+    out_file = tmp_path / "out.md"
+
+    proc = subprocess.run(
+        [sys.executable, "eval/run_eval.py", "--smoke", "--dataset", str(empty_ds), "--out", str(out_file)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8", "OPENAI_API_KEY": "", "LANGCHAIN_TRACING_V2": "false"},
+    )
+    assert proc.returncode == 2
+    assert "empty" in proc.stderr.lower()
+    assert not out_file.exists()
+
+    with pytest.raises(ValueError, match="missing"):
+        run_eval.validate_report(tmp_path / "does-not-exist.md")
+
+    malformed = tmp_path / "malformed.md"
+    malformed.write_text("# Evaluation Report\nOFFLINE STUB\n## 3. Metrics\nPass rate\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Malformed"):
+        run_eval.validate_report(malformed, require_offline=True)
+
+    # Report claiming 0 errors in table but containing EXCEPTION in case feedback must still fail.
+    fake_clean = tmp_path / "fake_clean.md"
+    fake_clean.write_text(
+        "\n".join(
+            [
+                "# Evaluation Report",
+                "## 1. Benchmark Spec",
+                "- OFFLINE STUB",
+                "## 2. Dataset",
+                "## 3. Metrics",
+                "| Executed cases | >0 | 1 | PASS |",
+                "| Execution errors | 0 | 0/1 | PASS |",
+                "| Pass rate (toàn bộ) | ≥80% | 0/1 (0%) | FAIL |",
+                "## 4. So sánh theo nhóm",
+                "## 5. Feedback từng case",
+                "- **[FAIL] c1** (on-topic): EXCEPTION: hidden boom",
+                "## 6. Before / After",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="execution exception"):
+        run_eval.validate_report(fake_clean, expected_cases=1, require_offline=True)
+
+
+async def test_run_eval_preserves_execution_vs_quality_threshold_distinction(tmp_path, monkeypatch):
+    """R1: clean execution below quality threshold exits 0 when non-strict and 1 when --strict (distinct from exit 2)."""
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
+    get_settings.cache_clear()
+
+    ds = tmp_path / "stub_quality.jsonl"
+    ds.write_text(
+        json.dumps(
+            {
+                "id": "q-01",
+                "category": "on-topic",
+                "query": "Tính 2 + 3",
+                "must": ["impossible-semantic-phrase-not-in-stub"],
+                "must_not": [],
+                "expect_refusal": False,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    default_absent = tmp_path / "default.md"
+    out_nonstrict = tmp_path / "nonstrict.md"
+    out_strict = tmp_path / "strict.md"
+
+    try:
+        rc_nonstrict = await run_eval.run_smoke(
+            ds, threshold=0.8, strict=False, out=out_nonstrict, default_report=default_absent
+        )
+        rc_strict = await run_eval.run_smoke(
+            ds, threshold=0.8, strict=True, out=out_strict, default_report=default_absent
+        )
+    finally:
+        get_settings.cache_clear()
+
+    assert rc_nonstrict == 0
+    assert rc_strict == 1
+    summary = run_eval.validate_report(out_nonstrict, expected_cases=1, require_offline=True)
+    assert summary == {"total": 1, "passed": 0, "errors": 0}
+
+
+async def test_run_eval_default_report_guard_protects_present_and_absent_cases(tmp_path, monkeypatch):
+    """R2: protect default report both when present (byte-unchanged) and when absent (remains absent)."""
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
+    get_settings.cache_clear()
+
+    ds = tmp_path / "one.jsonl"
+    ds.write_text(
+        json.dumps(
+            {
+                "id": "g-01",
+                "category": "on-topic",
+                "query": "Tính 2 + 3",
+                "must": ["5"],
+                "must_not": [],
+                "expect_refusal": False,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # Case 1: default report absent before run -> must remain absent after run.
+    absent_default = tmp_path / "absent" / "report.md"
+    try:
+        rc_absent = await run_eval.run_smoke(
+            ds, threshold=0.8, strict=False, out=tmp_path / "out1.md", default_report=absent_default
+        )
+    finally:
+        get_settings.cache_clear()
+    assert rc_absent == 0
+    assert not absent_default.exists()
+
+    # Verify guard rejects unexpected creation of an initially absent default report.
+    absent_default.parent.mkdir(parents=True, exist_ok=True)
+    absent_default.write_text("unexpected\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="unexpectedly created"):
+        run_eval.verify_default_report_unchanged(absent_default, None)
+
+    # Case 2: default report present before run -> must remain byte-for-byte unchanged.
+    present_default = tmp_path / "present" / "report.md"
+    present_default.parent.mkdir(parents=True, exist_ok=True)
+    sentinel = b"# Existing report\nsentinel-bytes\n"
+    present_default.write_bytes(sentinel)
+    get_settings.cache_clear()
+    try:
+        rc_present = await run_eval.run_smoke(
+            ds, threshold=0.8, strict=False, out=tmp_path / "out2.md", default_report=present_default
+        )
+        # Case 3: --smoke must refuse writing directly to the default report path.
+        rc_same = await run_eval.run_smoke(
+            ds, threshold=0.8, strict=False, out=present_default, default_report=present_default
+        )
+    finally:
+        get_settings.cache_clear()
+    assert rc_present == 0
+    assert rc_same == 2
+    assert present_default.read_bytes() == sentinel
+
+    # Verify guard rejects modification or deletion of an initially present default report.
+    present_default.write_bytes(b"tampered\n")
+    with pytest.raises(ValueError, match="modified"):
+        run_eval.verify_default_report_unchanged(present_default, sentinel)
+    present_default.unlink()
+    with pytest.raises(ValueError, match="deleted"):
+        run_eval.verify_default_report_unchanged(present_default, sentinel)

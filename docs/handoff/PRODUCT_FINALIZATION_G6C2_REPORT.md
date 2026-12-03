@@ -3,9 +3,10 @@
 - **Date:** 2026-12-03
 - **Branch / Base HEAD:** `feature/demo-showcase` @ `bc1bae14bd1a80bc818d234ee42d9c1a37872129`
 - **Accepted Input Checkpoint (G6-C.1):** mirror `5e28d0a946c351d7f53053369fc7cc61edb539f6`
+- **G6-C.2 v1 Independent Review Mirror:** `debd8abb0dc7b481080204f9a62f9a2260c8e6ac` (all core checks PASS; targeted remediation R1–R2 + clean-mirror docs discrepancy recorded in §11)
 - **Primary Manifest:** [G6C_CLEANUP_MANIFEST.md](G6C_CLEANUP_MANIFEST.md)
-- **Executor:** Gemini (G6-C.2 Technical Cleanup only; G6-C.3 left to Hydrogen; no commit/push/merge)
-- **Status:** `G6_C2_READY_FOR_REVIEW` · `HANDOFF_READY`
+- **Executor:** Gemini (G6-C.2 v2 Targeted Remediation only; G6-C.3 left to Hydrogen; no commit/push/merge)
+- **Status:** `G6_C2_V2_READY_FOR_REVIEW` · `HANDOFF_READY`
 
 ---
 
@@ -194,7 +195,7 @@ Running `.local/phase01-backend/bin/python scripts/check_docs.py --product` chec
 | `src/simulator/README.md` | 114 | `src/evaluation/metrics.py` | Legacy pre-Phase-4 path (now `src/simulator/evaluation/metrics.py`) |
 | `src/simulator/README.md` | 174 | `src/algorithms.py` | Legacy pre-Phase-4 path (now `src/simulator/core/algorithms.py`) |
 
-**CI Activation Handoff:** Once Hydrogen resolves the 26 findings above during G6-C.3 and `python scripts/check_docs.py --all` exits 0, switch the `Check docs` step in `.github/workflows/ci.yml` from `python scripts/check_docs.py` to `python scripts/check_docs.py --all`.
+**CI Activation Handoff:** Once Hydrogen resolves all findings on a **clean checkout** (see §11.3 — clean mirror reported **40 findings across 8 documents**, vs 26 across 5 locally due to leftover gitignored/pycache paths) during G6-C.3 and `python scripts/check_docs.py --all` exits 0, switch the `Check docs` step in `.github/workflows/ci.yml` from `python scripts/check_docs.py` to `python scripts/check_docs.py --all`.
 
 ---
 
@@ -257,3 +258,47 @@ Running `.local/phase01-backend/bin/python scripts/check_docs.py --product` chec
 | Frontend default Turbopack build | `cd frontend && npm run build` | **PASS** (Next.js 16.4.6 Turbopack, `18/18` routes) |
 | Diff whitespace hygiene | `git diff --check` | **PASS** (fixed 1 trailing blank line in `.dockerignore`) |
 | Live LLM / Browser E2E / GitHub Actions CI | — | **`NOT_RUN`** (no live API key, no browser runner, no push/CI trigger in scope) |
+
+---
+
+## 11. G6-C.2 v2 Targeted Remediation (after Independent Review @ `debd8abb0dc7b481080204f9a62f9a2260c8e6ac`)
+
+Independent verification of G6-C.2 v1 passed all core suites (`1115/1115` backend, `26/26` eval, `180/180` minimal simulator, `107/107` frontend, `18/18` default Turbopack, clean backend/simulator dependency profiles, OpenAPI/TS, Ruff, simulator CLI export, frozen baseline & `12/12` G6-B checksums, staged production runtime benchmark smoke) and requested targeted remediation for **R1**, **R2**, and a **clean-mirror docs discrepancy handoff note**.
+
+### 11.1 R1 — Fail Offline Eval Smoke on Execution Errors & Consolidate Validation
+- **Files modified:** `eval/run_eval.py`, `eval/tests/test_eval_scripts.py`, `.github/workflows/ci.yml` (0 changes to production `src/`, `frontend/`, `config/`, `migrations/`, `tests/`, or `eval/evidence/`).
+- **Execution correctness vs quality threshold separation (`eval/run_eval.py`):**
+  - Added `load_cases(dataset)` failing fast with exit code **`2`** on missing, empty (0 cases), or malformed JSONL datasets.
+  - Added `Executed cases` and `Execution errors` (`0/{total}`) rows to `## 3. Metrics`.
+  - After writing the report (preserving per-case diagnostics), `main()` now **always returns exit code `2`** whenever `error_count > 0` (any case raised an unexpected exception), regardless of `--strict`.
+  - Clean execution (`error_count == 0`) preserves existing quality-threshold semantics: exit `1` when `--strict` and `pass_rate < threshold`, exit `0` with `REGRESSION:` warning when non-strict (offline stub results are never confused with execution crashes or real AI quality).
+- **Consolidated validator (`eval/run_eval.py`):**
+  - Added shared `validate_report(report_path, *, expected_cases, require_offline)` checking file existence/non-empty content, all 6 required headings, `OFFLINE STUB` mode marker when offline, `Executed cases > 0`, `Execution errors == 0/<total>` (`PASS`), consistent totals across metrics & per-case feedback count, and zero `EXCEPTION:` entries.
+  - Added `--smoke` CLI entrypoint (`run_smoke(...)`) reused by both CI (`.github/workflows/ci.yml`: single command `python eval/run_eval.py --smoke --out "$RUNNER_TEMP/eval-report.md"`) and `eval/tests/test_eval_scripts.py`, eliminating duplicated inline shell/Python assertions.
+
+### 11.2 R2 — Protect Default Generated Report (`eval/results/report.md`) When Present OR Absent
+- `eval/results/report.md` is matched by `.gitignore` (`/eval/results/*`) and is absent in clean checkouts; relying on `git diff --exit-code` fails to detect modifications/creation of ignored or untracked files.
+- Added filesystem-level `snapshot_default_report()` and `verify_default_report_unchanged()` inside `eval/run_eval.py` and invoked them automatically in `run_smoke()` (and in pytest):
+  1. If `eval/results/report.md` **existed** before execution -> fails unless byte-for-byte unchanged after execution.
+  2. If `eval/results/report.md` was **absent** before execution -> fails if the file is created during execution.
+  3. `--smoke` also refuses (exit `2`) if `--out` resolves to the default report path itself.
+
+### 11.3 Handoff Correction for G6-C.3 (Hydrogen)
+- **Clean-mirror vs local working-tree discrepancy:** Independent execution of `scripts/check_docs.py --product` on a clean mirror checkout (`debd8ab`) reported **40 findings across 8 documents**, whereas our local working tree reported **26 findings across 5 documents**.
+- **Root cause:** Leftover local gitignored/untracked directories and files on disk (e.g., `__pycache__`-only directories such as `src/agents/tools/`, `src/simulator/src/`, `src/simulator/src/{dispatch,coordination,optimizers}/`, plus gitignored `eval/results/report.md` and local artifacts) satisfied local `Path.exists()` checks even though they do not exist in a clean checkout.
+- **Action for Hydrogen (G6-C.3):** Run `python scripts/check_docs.py --product` on a **clean checkout** (free of leftover `__pycache__` / gitignored files) as the authoritative baseline for resolving all 40 findings across 8 documents before enabling `scripts/check_docs.py --all` in CI. No legacy documentation was modified and no dummy files were created in this hotfix.
+
+### 11.4 G6-C.2 v2 Targeted Verification
+
+| Check | Exact Command | Outcome |
+|---|---|---|
+| Ruff lint & format (affected files) | `.local/phase01-backend/bin/ruff check eval/run_eval.py eval/tests/test_eval_scripts.py && ruff format --check ...` | **PASS** (0 errors, 2 files formatted) |
+| CI workflow YAML syntax | `.local/phase01-backend/bin/python -c 'import yaml; yaml.safe_load(open(".github/workflows/ci.yml"))'` | **PASS** |
+| Focused eval regression tests (R1 + R2) | `.local/phase01-backend/bin/python -m pytest eval/tests/test_eval_scripts.py -v` | **PASS** (`11 passed in 22.17s`, covering offline smoke, 10/10 injected exceptions, empty dataset & malformed reports, execution vs `--strict` quality distinction, and present+absent default report guard) |
+| Revised CI eval smoke equivalent | `OPENAI_API_KEY="" LANGCHAIN_TRACING_V2=false .local/phase01-backend/bin/python eval/run_eval.py --smoke --out /tmp/g6c2v2-ci-smoke.md` | **PASS** (`10 cases executed, 0 execution errors, stub pass=10/10`) |
+| Explicit negative execution-error probe | Inject `RuntimeError` in all 10/10 cases -> `run_eval.run_smoke(..., strict=False)` & `validate_report(...)` | **PASS (correctly failed)**: exit code `2` + `ValueError: Evaluation report contains execution errors: 10/10 (status=FAIL)` |
+| Clean-checkout report absence probe | Copy repo to `/tmp/r2-clean-checkout-*` with `eval/results/report.md` absent -> `python eval/run_eval.py --smoke --out <tmp>/ci-out.md` | **PASS**: exit code `0`, report written to `<tmp>`, `eval/results/report.md` remained absent |
+| Complete `eval/tests/` suite | `make eval-test PYTHON=.local/phase01-backend/bin/python` | **PASS** (`30 passed in 54.01s`) |
+| Evidence & diff hygiene | `git diff --check`, `git diff --exit-code -- eval/results/report.md`, SHA-256 check on G5 + `12/12` G6-B + frozen baseline | **PASS** (all checksums intact, `eval/results/report.md` unchanged) |
+| Real Docker build/run | — | **`NOT_RUN`** (pending G6-C.4; public Showcase deployment & Battle provenance remain deferred) |
+

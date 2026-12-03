@@ -72,18 +72,8 @@ jobs:
         env:
           OPENAI_API_KEY: ""
 
-      - name: Template eval (offline stub pipeline)
-        run: |
-          python eval/run_eval.py --out "$RUNNER_TEMP/eval-report.md"
-          python -c '
-          import os
-          from pathlib import Path
-          report = Path(os.environ["RUNNER_TEMP"]) / "eval-report.md"
-          text = report.read_text(encoding="utf-8")
-          for marker in ("# Evaluation Report", "OFFLINE STUB", "## 3. Metrics", "Pass rate"):
-              assert marker in text, f"Missing expected marker in eval report: {marker}"
-          '
-          git diff --exit-code -- eval/results/report.md
+      - name: Template eval (offline stub pipeline smoke)
+        run: python eval/run_eval.py --smoke --out "$RUNNER_TEMP/eval-report.md"
         env:
           OPENAI_API_KEY: ""
 

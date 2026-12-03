@@ -180,6 +180,29 @@ async def run_case(graph, case: dict) -> dict:
     return result
 
 
+def load_cases(dataset: Path) -> list[dict[str, Any]]:
+    """Load and validate evaluation cases from a JSONL dataset (fail on missing/empty/malformed)."""
+    if not dataset.is_file():
+        raise ValueError(f"Dataset file not found: {dataset}")
+    cases: list[dict[str, Any]] = []
+    for lineno, raw in enumerate(dataset.read_text(encoding="utf-8").splitlines(), start=1):
+        if not raw.strip():
+            continue
+        try:
+            item = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Malformed JSON in {dataset}:{lineno}: {exc}") from exc
+        if not isinstance(item, dict):
+            raise ValueError(f"Expected JSON object in {dataset}:{lineno}")
+        for key in ("id", "query", "category"):
+            if key not in item or not str(item[key]).strip():
+                raise ValueError(f"Missing required field {key!r} in {dataset}:{lineno}")
+        cases.append(item)
+    if not cases:
+        raise ValueError(f"Dataset is empty (0 cases): {dataset}")
+    return cases
+
+
 async def main(dataset: Path, threshold: float, strict: bool, out: Path = REPORT_PATH) -> int:
     settings = get_settings()
     offline = not settings.openai_api_key
@@ -189,7 +212,12 @@ async def main(dataset: Path, threshold: float, strict: bool, out: Path = REPORT
         else f"LLM thật (generate={settings.model_generate}, judge={settings.model_judge})"
     )
 
-    cases = [json.loads(line) for line in dataset.read_text(encoding="utf-8").splitlines() if line.strip()]
+    try:
+        cases = load_cases(dataset)
+    except ValueError as exc:
+        print(f"EXECUTION ERROR: {exc}", file=sys.stderr)
+        return 2
+
     graph = build_graph() if not offline else build_graph(reason_fn=stub_reason, generate_fn=stub_generate)
     judge = rule_judge if offline else llm_judge
 
@@ -208,7 +236,7 @@ async def main(dataset: Path, threshold: float, strict: bool, out: Path = REPORT
                     "error": None,
                 }
             )
-        except Exception as exc:  # lỗi case = fail case đó, không giết cả eval run
+        except Exception as exc:  # lỗi case = ghi nhận vào report, rồi fail thực thi ở cuối run
             logger.error("FAILED case %s — %s", case["id"], exc)
             rows.append(
                 {
@@ -226,7 +254,15 @@ async def main(dataset: Path, threshold: float, strict: bool, out: Path = REPORT
     print(report)
     print(f"\n==> Đã ghi report: {out}")
 
-    pass_rate = sum(1 for r in rows if r["verdict"].passed) / len(rows) if rows else 0.0
+    error_count = sum(1 for r in rows if r["error"] is not None)
+    if error_count > 0:
+        print(
+            f"EXECUTION ERROR: {error_count}/{len(rows)} evaluation cases raised unexpected exceptions.",
+            file=sys.stderr,
+        )
+        return 2
+
+    pass_rate = sum(1 for r in rows if r["verdict"].passed) / len(rows)
     if pass_rate < threshold:
         print(f"REGRESSION: pass_rate={pass_rate:.2f} < threshold={threshold:.2f}")
         return 1 if strict else 0
@@ -237,6 +273,7 @@ def render_report(mode: str, cases: list[dict], rows: list[dict], threshold: flo
     now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     total = len(rows)
     passed = sum(1 for r in rows if r["verdict"].passed)
+    error_count = sum(1 for r in rows if r["error"] is not None)
     pass_rate = passed / total if total else 0.0
 
     def cat_rate(cat: str) -> str:
@@ -274,6 +311,8 @@ def render_report(mode: str, cases: list[dict], rows: list[dict], threshold: flo
     lines.append("")
     lines.append("| Metric | Target | Actual | Status |")
     lines.append("|---|---|---|---|")
+    lines.append(f"| Executed cases | >0 | {total} | {'PASS' if total > 0 else 'FAIL'} |")
+    lines.append(f"| Execution errors | 0 | {error_count}/{total} | {'PASS' if error_count == 0 else 'FAIL'} |")
     lines.append(
         f"| Pass rate (toàn bộ) | ≥{threshold:.0%} | {passed}/{total} ({pass_rate:.0%}) | {'PASS' if pass_rate >= threshold else 'FAIL'} |"
     )
@@ -327,17 +366,170 @@ def render_report(mode: str, cases: list[dict], rows: list[dict], threshold: flo
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------------------
+# Phần 4 — Shared smoke & report validation (reused by CI and eval/tests)
+# ---------------------------------------------------------------------------
+
+_REQUIRED_HEADINGS = (
+    "# Evaluation Report",
+    "## 1. Benchmark Spec",
+    "## 2. Dataset",
+    "## 3. Metrics",
+    "## 4. So sánh theo nhóm",
+    "## 5. Feedback từng case",
+    "## 6. Before / After",
+)
+_EXECUTED_RE = re.compile(r"^\|\s*Executed cases\s*\|\s*>0\s*\|\s*(\d+)\s*\|\s*(PASS|FAIL)\s*\|$", re.MULTILINE)
+_ERRORS_RE = re.compile(r"^\|\s*Execution errors\s*\|\s*0\s*\|\s*(\d+)/(\d+)\s*\|\s*(PASS|FAIL)\s*\|$", re.MULTILINE)
+_PASS_RATE_RE = re.compile(
+    r"^\|\s*Pass rate \(toàn bộ\)\s*\|[^|]+\|\s*(\d+)/(\d+)\s*\(\d+%\)\s*\|\s*(PASS|FAIL)\s*\|$", re.MULTILINE
+)
+_CASE_LINE_RE = re.compile(r"^- \*\*\[(PASS|FAIL)\] ([^*]+)\*\* \(([^)]+)\): (.*)$", re.MULTILINE)
+
+
+def validate_report(
+    report_path: Path,
+    *,
+    expected_cases: int | None = None,
+    require_offline: bool = False,
+) -> dict[str, int]:
+    """Validate structure, execution completeness, and zero execution errors in an eval report."""
+    if not report_path.is_file():
+        raise ValueError(f"Evaluation report missing: {report_path}")
+    text = report_path.read_text(encoding="utf-8")
+    if not text.strip():
+        raise ValueError(f"Evaluation report is empty: {report_path}")
+
+    for heading in _REQUIRED_HEADINGS:
+        if heading not in text:
+            raise ValueError(f"Malformed evaluation report (missing heading {heading!r}): {report_path}")
+
+    if require_offline and "OFFLINE STUB" not in text:
+        raise ValueError(f"Offline smoke report missing OFFLINE STUB mode marker: {report_path}")
+
+    m_exec = _EXECUTED_RE.search(text)
+    m_err = _ERRORS_RE.search(text)
+    m_pass = _PASS_RATE_RE.search(text)
+    if not (m_exec and m_err and m_pass):
+        raise ValueError(f"Malformed evaluation report metrics table: {report_path}")
+
+    executed = int(m_exec.group(1))
+    exec_status = m_exec.group(2)
+    errors = int(m_err.group(1))
+    err_total = int(m_err.group(2))
+    err_status = m_err.group(3)
+    passed = int(m_pass.group(1))
+    pass_total = int(m_pass.group(2))
+
+    if executed <= 0 or exec_status != "PASS":
+        raise ValueError(f"Evaluation report executed zero cases: executed={executed}, status={exec_status}")
+    if not (executed == err_total == pass_total):
+        raise ValueError(
+            f"Inconsistent case totals in evaluation report: executed={executed}, err_total={err_total}, pass_total={pass_total}"
+        )
+    if expected_cases is not None and executed != expected_cases:
+        raise ValueError(f"Expected {expected_cases} executed cases, got {executed}")
+    if errors > 0 or err_status != "PASS":
+        raise ValueError(f"Evaluation report contains execution errors: {errors}/{err_total} (status={err_status})")
+
+    case_matches = _CASE_LINE_RE.findall(text)
+    if len(case_matches) != executed:
+        raise ValueError(f"Case feedback count mismatch: expected {executed}, found {len(case_matches)}")
+    for _, case_id, _, reason in case_matches:
+        if "EXCEPTION:" in reason:
+            raise ValueError(f"Case {case_id!r} recorded execution exception: {reason}")
+
+    return {"total": executed, "passed": passed, "errors": errors}
+
+
+def snapshot_default_report(default_report: Path = REPORT_PATH) -> bytes | None:
+    """Capture pre-run state of default report (exact bytes if present, None if absent)."""
+    return default_report.read_bytes() if default_report.is_file() else None
+
+
+def verify_default_report_unchanged(default_report: Path, before: bytes | None) -> None:
+    """Ensure default report stays unchanged when present or stays absent when absent before execution."""
+    if before is None:
+        if default_report.exists():
+            raise ValueError(f"Default report was unexpectedly created during isolated run: {default_report}")
+        return
+    if not default_report.is_file():
+        raise ValueError(f"Default report was deleted during isolated run: {default_report}")
+    if default_report.read_bytes() != before:
+        raise ValueError(f"Default report was modified during isolated run: {default_report}")
+
+
+async def run_smoke(
+    dataset: Path,
+    threshold: float,
+    strict: bool,
+    out: Path,
+    *,
+    default_report: Path = REPORT_PATH,
+) -> int:
+    """Run offline eval pipeline smoke, validate report integrity, and protect the default report path."""
+    if out.resolve() == default_report.resolve():
+        print(
+            f"EXECUTION ERROR: --smoke requires --out distinct from default report path ({default_report}).",
+            file=sys.stderr,
+        )
+        return 2
+    if get_settings().openai_api_key:
+        print("EXECUTION ERROR: --smoke requires offline mode (OPENAI_API_KEY must be empty).", file=sys.stderr)
+        return 2
+
+    before = snapshot_default_report(default_report)
+    try:
+        cases = load_cases(dataset)
+    except ValueError as exc:
+        print(f"EXECUTION ERROR: {exc}", file=sys.stderr)
+        try:
+            verify_default_report_unchanged(default_report, before)
+        except ValueError as guard_exc:
+            print(f"EXECUTION ERROR: {guard_exc}", file=sys.stderr)
+        return 2
+
+    rc = await main(dataset, threshold, strict, out)
+    try:
+        verify_default_report_unchanged(default_report, before)
+    except ValueError as exc:
+        print(f"EXECUTION ERROR: {exc}", file=sys.stderr)
+        return 2
+
+    if rc != 0:
+        return rc
+
+    try:
+        summary = validate_report(out, expected_cases=len(cases), require_offline=True)
+    except ValueError as exc:
+        print(f"EXECUTION ERROR: {exc}", file=sys.stderr)
+        return 2
+
+    print(
+        f"OK — offline template eval smoke passed ({summary['total']} cases executed, "
+        f"{summary['errors']} execution errors, stub pass={summary['passed']}/{summary['total']})."
+    )
+    return 0
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="AI20K eval harness")
     parser.add_argument("--dataset", type=Path, default=DATASET_DEFAULT)
     parser.add_argument("--threshold", type=float, default=0.8)
     parser.add_argument("--strict", action="store_true", help="Exit 1 nếu dưới threshold (dùng CI)")
     parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help="Chế độ smoke offline: bắt buộc --out khác đường dẫn mặc định, kiểm report hợp lệ, 0 lỗi thực thi và bảo vệ eval/results/report.md",
+    )
+    parser.add_argument(
         "--out",
         type=Path,
         default=REPORT_PATH,
-        help="Nơi ghi report. Mặc định eval/results/report.md (file được track) — chạy thử thì trỏ ra thư mục tạm",
+        help="Nơi ghi report. Mặc định eval/results/report.md — chạy thử thì trỏ ra thư mục tạm",
     )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    if args.smoke:
+        raise SystemExit(asyncio.run(run_smoke(args.dataset, args.threshold, args.strict, args.out)))
     raise SystemExit(asyncio.run(main(args.dataset, args.threshold, args.strict, args.out)))
