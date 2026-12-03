@@ -142,6 +142,8 @@ thời. Các phần này phục vụ F2 / F4 / F9.
 
 Product Finalization G3 bổ sung một đường vận hành Interactive cho F2, F3, F4 và F5. Nhu cầu nền và sự cố theo giờ đi qua Primary Runtime cùng với booking của cư dân. Bằng chứng tự kiểm và trạng thái nghiệm thu được ghi trong [báo cáo G3](handoff/PRODUCT_FINALIZATION_G3_REPORT.md).
 
+Product Finalization G4 bổ sung chế độ **Independent Battle Mode & Dynamic Policy Selection** (`POST /api/v1/demo/battle`, `BattleModeModal`) cho F5 và F9: Ban quản lý trên Live Workspace chọn động kịch bản `battle` từ catalog và bất kỳ 2 policy phân biệt từ registry để chạy 2 simulator tách biệt trên cùng workload/config/tariff/seed/incidents, phát 2 cảnh 3D đồng bộ và đối chiếu KPI chính thức mà không ảnh hưởng Primary Live Runtime. Bằng chứng tự kiểm được ghi trong [báo cáo G4](handoff/PRODUCT_FINALIZATION_G4_REPORT.md).
+
 ### 3.1 Mục tiêu nghiệp vụ (PRD §7) → chức năng → bằng chứng hiện có
 
 | Mục tiêu | Chức năng | Ngưỡng PRD | Bằng chứng hiện có | Kết luận |

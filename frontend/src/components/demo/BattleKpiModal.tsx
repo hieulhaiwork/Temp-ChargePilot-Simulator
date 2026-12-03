@@ -1,9 +1,9 @@
 "use client";
 
-import type { BattleComparisonBundle } from "@/lib/demo/contract";
+import type { BattleKpiBundle } from "@/lib/demo/contract";
 
 interface BattleKpiModalProps {
-  bundle: BattleComparisonBundle;
+  bundle: BattleKpiBundle;
   onClose: () => void;
 }
 
@@ -97,7 +97,7 @@ export function BattleKpiModal({ bundle, onClose }: BattleKpiModalProps) {
       role="dialog"
       aria-modal="true"
       aria-label="Bảng đối chiếu KPI Battle Mode"
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
     >
       <div className="w-full max-w-3xl overflow-hidden rounded-2xl border border-white/20 bg-[#0f171e] text-[#eef3f5] shadow-2xl">
         <div className="flex items-start justify-between border-b border-white/10 px-5 py-4">

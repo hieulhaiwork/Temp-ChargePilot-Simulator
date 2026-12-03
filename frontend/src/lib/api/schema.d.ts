@@ -245,6 +245,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/demo/battle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Battle
+         * @description Thực thi hai lượt mô phỏng Battle độc lập trên cùng kịch bản và workload cho Operator (G4).
+         */
+        post: operations["battle_api_v1_demo_battle_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/demo/capability": {
         parameters: {
             query?: never;
@@ -1368,6 +1388,42 @@ export interface components {
          * @enum {string}
          */
         ApprovalStatus: "pending" | "approved" | "rejected" | "expired";
+        /** BattleRequest */
+        BattleRequest: {
+            /** Left Policy Id */
+            left_policy_id: string;
+            /** Right Policy Id */
+            right_policy_id: string;
+            /** Scenario Id */
+            scenario_id: string;
+        };
+        /** BattleRunResponse */
+        BattleRunResponse: {
+            /** Horizonminutes */
+            horizonMinutes: number;
+            /** Incidents */
+            incidents: components["schemas"]["ScheduledIncident"][];
+            left: components["schemas"]["DemoTraceResponse"];
+            right: components["schemas"]["DemoTraceResponse"];
+            /** Scenariodescription */
+            scenarioDescription: string;
+            /** Scenarioid */
+            scenarioId: string;
+            /** Scenarioname */
+            scenarioName: string;
+            /** Scenariostartiso */
+            scenarioStartIso: string;
+            /** Seed */
+            seed: number;
+            /**
+             * Sourcekind
+             * @default battle
+             * @constant
+             */
+            sourceKind: "battle";
+            /** Stationprofileid */
+            stationProfileId: string;
+        };
         /**
          * BayLayout
          * @description Một ô đỗ trên mặt bằng. Toạ độ theo khung 1000 × 600 (ngang) hoặc 360 × 640 (dọc) — G22.
@@ -2301,16 +2357,13 @@ export interface components {
             profileId: string;
             /** Queuebookingids */
             queueBookingIds: string[];
-            /**
-             * Scenarioid
-             * @enum {string}
-             */
-            scenarioId: "hybrid_evening" | "hybrid_power_drop";
+            /** Scenarioid */
+            scenarioId: string;
             /**
              * Sourcekind
              * @enum {string}
              */
-            sourceKind: "replay" | "recomputed_replay";
+            sourceKind: "replay" | "recomputed_replay" | "battle";
             /** Sourcelabel */
             sourceLabel: string;
             /** Stationnowiso */
@@ -2399,11 +2452,8 @@ export interface components {
             runId: string;
             /** Scenariohash */
             scenarioHash: string;
-            /**
-             * Scenarioid
-             * @enum {string}
-             */
-            scenarioId: "hybrid_evening" | "hybrid_power_drop";
+            /** Scenarioid */
+            scenarioId: string;
             /** Seed */
             seed: number;
             /** Stationconfighash */
@@ -2471,11 +2521,8 @@ export interface components {
             socTargetPct: number;
             /** Sourcebookingid */
             sourceBookingId?: string | null;
-            /**
-             * Vehiclemodel
-             * @enum {string}
-             */
-            vehicleModel: "VF3" | "VF8_NEW_2026" | "VF9_123";
+            /** Vehiclemodel */
+            vehicleModel: string;
             /**
              * Zone
              * @enum {string}
@@ -6248,6 +6295,102 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    battle_api_v1_demo_battle_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BattleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BattleRunResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Not Implemented */

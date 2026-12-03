@@ -301,6 +301,24 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
           }
           if (url.includes("/api/v1/operator/bookings")) return Response.json([]);
           if (url.includes("/api/v1/operator/events")) return Response.json([]);
+          if (url.endsWith("/api/v1/simulation/scenarios")) {
+            return Response.json([
+              {
+                scenario_id: "hybrid_evening",
+                name: "Đỉnh sạc tối · S9",
+                description: "Kịch bản Battle đỉnh tối",
+                duration_hours: 12,
+                start_time: "2026-11-23T18:00:00+07:00",
+                seed: 42,
+              },
+            ]);
+          }
+          if (url.endsWith("/api/v1/simulation/policies")) {
+            return Response.json([
+              { policy_id: "B0", name: "FCFS", description: "Baseline", primary: false, ac_algorithm: "fcfs", dc_algorithm: "fcfs", coordinator_mode: "none" },
+              { policy_id: "M3a", name: "Global-Coord", description: "Primary", primary: true, ac_algorithm: "mpc", dc_algorithm: "milp", coordinator_mode: "global" },
+            ]);
+          }
           if (url.includes("/api/v1/demo/clock/holds") && method === "POST") {
             const body = init?.body ? JSON.parse(String(init.body)) : {};
             clockHoldEvents.push({ method, auth });
@@ -476,9 +494,22 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
       });
       await waitFor(() => expect(btnDrop40().disabled).toBe(false));
 
-      // P1-03: Switching to Resident stays in LIVE (same socket kept open), hides Operator-only incident bar
+      // G4: Operator Live shows Battle Mode trigger; opening & closing modal keeps Live WS & clock untouched
+      const battleTrigger = screen.getByRole("button", { name: /⚔️ Battle Mode/i });
+      fireEvent.click(battleTrigger);
+      await screen.findByRole("dialog", { name: /Battle Mode — Đối chứng thuật toán độc lập/i });
+      await screen.findByText("Kịch bản Battle đỉnh tối");
+      expect(sockets[1].close).not.toHaveBeenCalled();
+      expect(clockHoldEvents).toHaveLength(0);
+      fireEvent.click(screen.getByRole("button", { name: /Đóng ×/i }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: /Battle Mode — Đối chứng thuật toán độc lập/i })).toBeNull());
+      expect(sockets[1].close).not.toHaveBeenCalled();
+      expect(screen.getByText("Sự cố trạm LIVE:")).toBeTruthy();
+
+      // P1-03: Switching to Resident stays in LIVE (same socket kept open), hides Operator-only incident bar & Battle trigger
       fireEvent.click(screen.getByRole("button", { name: /1\. Cư dân/i }));
       await waitFor(() => expect(screen.queryByText("Sự cố trạm LIVE:")).toBeNull());
+      expect(screen.queryByRole("button", { name: /⚔️ Battle Mode/i })).toBeNull();
       expect(sockets[1].close).not.toHaveBeenCalled();
       expect(screen.getByText(/Trạm LIVE \(Góc nhìn Cư dân\)/)).toBeTruthy();
       expect(screen.getByText(/Ngày điển hình · S9 \(typical_day\).*480\/1440 phút/)).toBeTruthy();

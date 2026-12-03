@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { BattleKpiModal } from "@/components/demo/BattleKpiModal";
+import { BattleModeModal } from "@/components/demo/BattleModeModal";
 import { DemoAssistantDrawer } from "@/components/demo/DemoAssistantDrawer";
 import { useLiveClockStatus } from "@/lib/demo/useLiveClockStatus";
 import { DemoSceneViewport } from "@/components/demo/DemoSceneViewport";
@@ -172,6 +173,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
   const [speedMode, setSpeedMode] = useState<"auto" | number>("auto");
   const [storyChapterIdx, setStoryChapterIdx] = useState<number | null>(null);
   const [showKpiModal, setShowKpiModal] = useState(false);
+  const [battleModalOpen, setBattleModalOpen] = useState(false);
   const [showTour, setShowTour] = useState(false);
 
   const [presetMode, setPresetMode] = useState<GraphicsPresetMode>("auto");
@@ -204,6 +206,8 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
       currentLive.socketStatus === "open" &&
       currentLive.snapshot !== null,
   );
+  const showBattleModal =
+    battleModalOpen && sourceMode === "live" && part === "operator" && operatorSession !== null;
   const liveClock = useLiveClockStatus(liveActionReady, operatorGeneration);
   const liveNeedsAuth = operatorGeneration === undefined ||
     currentLive?.socketStatus === "unauthorized" || currentLive?.socketStatus === "forbidden";
@@ -783,7 +787,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#0d1318] text-[#eef3f5] select-none">
       {/* 1 WebGLRenderer duy nhất cho Single / Battle */}
-      {activeSnap && <DemoSceneViewport
+      {activeSnap && !showBattleModal && <DemoSceneViewport
         layout={activeLayout}
         left={
           sourceMode === "live"
@@ -919,6 +923,16 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
             >
               {sourceMode === "live" ? "🟢 Live (Thoát về Replay)" : "📡 Kết nối Live"}
             </button>)}
+            {sourceMode === "live" && part === "operator" && operatorSession !== null && (
+              <button
+                type="button"
+                disabled={interactionBusy}
+                onClick={() => setBattleModalOpen(true)}
+                className="rounded-lg bg-amber-500/25 px-2.5 py-1.5 font-semibold text-amber-100 hover:bg-amber-500/40 disabled:opacity-50"
+              >
+                ⚔️ Battle Mode
+              </button>
+            )}
             {sourceMode === "live" && (liveNeedsAuth ? part !== "operator" || !drawerOpen : liveDisconnected) && (
               <button
                 type="button"
@@ -1576,6 +1590,12 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
       </div>
 
       {sourceMode === "replay" && showKpiModal && bundle && <BattleKpiModal bundle={bundle} onClose={() => setShowKpiModal(false)} />}
+      {showBattleModal && (
+        <BattleModeModal
+          stationProfileId={displayLiveSnapshot?.profileId ?? activeSnap?.profileId ?? "hybrid_9port"}
+          onClose={() => setBattleModalOpen(false)}
+        />
+      )}
       <DemoSpotlightTour open={showTour} steps={TOUR_STEPS} onClose={() => setShowTour(false)} />
     </div>
   );

@@ -243,6 +243,101 @@
         "title": "ApprovalStatus",
         "type": "string"
       },
+      "BattleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "left_policy_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Left Policy Id",
+            "type": "string"
+          },
+          "right_policy_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Right Policy Id",
+            "type": "string"
+          },
+          "scenario_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Scenario Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scenario_id",
+          "left_policy_id",
+          "right_policy_id"
+        ],
+        "title": "BattleRequest",
+        "type": "object"
+      },
+      "BattleRunResponse": {
+        "properties": {
+          "horizonMinutes": {
+            "title": "Horizonminutes",
+            "type": "integer"
+          },
+          "incidents": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduledIncident"
+            },
+            "title": "Incidents",
+            "type": "array"
+          },
+          "left": {
+            "$ref": "#/components/schemas/DemoTraceResponse"
+          },
+          "right": {
+            "$ref": "#/components/schemas/DemoTraceResponse"
+          },
+          "scenarioDescription": {
+            "title": "Scenariodescription",
+            "type": "string"
+          },
+          "scenarioId": {
+            "title": "Scenarioid",
+            "type": "string"
+          },
+          "scenarioName": {
+            "title": "Scenarioname",
+            "type": "string"
+          },
+          "scenarioStartIso": {
+            "title": "Scenariostartiso",
+            "type": "string"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
+          },
+          "sourceKind": {
+            "const": "battle",
+            "default": "battle",
+            "title": "Sourcekind",
+            "type": "string"
+          },
+          "stationProfileId": {
+            "title": "Stationprofileid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stationProfileId",
+          "scenarioId",
+          "scenarioName",
+          "scenarioDescription",
+          "scenarioStartIso",
+          "seed",
+          "horizonMinutes",
+          "incidents",
+          "left",
+          "right"
+        ],
+        "title": "BattleRunResponse",
+        "type": "object"
+      },
       "BayLayout": {
         "description": "Một ô đỗ trên mặt bằng. Toạ độ theo khung 1000 × 600 (ngang) hoặc 360 × 640 (dọc) — G22.",
         "properties": {
@@ -2591,17 +2686,14 @@
             "type": "array"
           },
           "scenarioId": {
-            "enum": [
-              "hybrid_evening",
-              "hybrid_power_drop"
-            ],
             "title": "Scenarioid",
             "type": "string"
           },
           "sourceKind": {
             "enum": [
               "replay",
-              "recomputed_replay"
+              "recomputed_replay",
+              "battle"
             ],
             "title": "Sourcekind",
             "type": "string"
@@ -2835,10 +2927,6 @@
             "type": "string"
           },
           "scenarioId": {
-            "enum": [
-              "hybrid_evening",
-              "hybrid_power_drop"
-            ],
             "title": "Scenarioid",
             "type": "string"
           },
@@ -3043,11 +3131,6 @@
             "title": "Sourcebookingid"
           },
           "vehicleModel": {
-            "enum": [
-              "VF3",
-              "VF8_NEW_2026",
-              "VF9_123"
-            ],
             "title": "Vehiclemodel",
             "type": "string"
           },
@@ -10947,6 +11030,123 @@
         "summary": "Why",
         "tags": [
           "copilot"
+        ]
+      }
+    },
+    "/api/v1/demo/battle": {
+      "post": {
+        "description": "Thực thi hai lượt mô phỏng Battle độc lập trên cùng kịch bản và workload cho Operator (G4).",
+        "operationId": "battle_api_v1_demo_battle_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BattleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BattleRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Battle",
+        "tags": [
+          "demo"
         ]
       }
     },

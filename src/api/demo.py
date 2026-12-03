@@ -14,7 +14,8 @@ from src.api.deps import CurrentUser, OperatorUser
 from src.config import demo_backend_enabled, get_settings
 from src.models.api import ErrorResponse, LoginRequest, TokenResponse
 from src.models.simulation import Incident, ScheduledIncident
-from src.services import simulation_service
+from src.services import catalog, simulation_service
+from src.services.battle_service import BattleRequest, BattleValidationError, run_battle
 from src.services.demo_scenario import DemoReplaySpec, DemoVehicleSpec, run_demo_battle, trace_revision
 from src.services.runtime import get_runtime, primary_station_config, primary_station_profile_id
 from src.services.simulation_clock import MAX_HOLD_TTL_SECONDS, MIN_HOLD_TTL_SECONDS, ClockStatus
@@ -54,7 +55,7 @@ class DemoTraceProvenance(_CamelModel):
     policy_version: str
     policy_description: str
     profile_id: str
-    scenario_id: Literal["hybrid_evening", "hybrid_power_drop"]
+    scenario_id: str
     seed: int
     scenario_hash: str
     workload_hash: str
@@ -82,7 +83,7 @@ class DemoVehicleResponse(_CamelModel):
     is_hero: bool
     display_name: str
     source_booking_id: str | None = None
-    vehicle_model: Literal["VF3", "VF8_NEW_2026", "VF9_123"]
+    vehicle_model: str
     paint_hex: int
     zone: Literal["AC", "DC"]
     connector_id: str | None = None
@@ -107,10 +108,10 @@ class DemoEventResponse(_CamelModel):
 
 
 class DemoFrameResponse(_CamelModel):
-    source_kind: Literal["replay", "recomputed_replay"]
+    source_kind: Literal["replay", "recomputed_replay", "battle"]
     source_label: str
     profile_id: str
-    scenario_id: Literal["hybrid_evening", "hybrid_power_drop"]
+    scenario_id: str
     policy_id: str
     timezone: str
     minute_index: int
@@ -166,6 +167,20 @@ class DemoBattleResponse(_CamelModel):
     seed: int
     urgent_minutes: list[int]
     hero: DemoVehicleSpec
+    incidents: list[ScheduledIncident]
+    left: DemoTraceResponse
+    right: DemoTraceResponse
+
+
+class BattleRunResponse(_CamelModel):
+    source_kind: Literal["battle"] = "battle"
+    station_profile_id: str
+    scenario_id: str
+    scenario_name: str
+    scenario_description: str
+    scenario_start_iso: str
+    seed: int
+    horizon_minutes: int
     incidents: list[ScheduledIncident]
     left: DemoTraceResponse
     right: DemoTraceResponse
@@ -325,6 +340,26 @@ async def demo_incident(body: Incident, user: OperatorUser) -> dict[str, str]:
         raise HTTPException(422, "Giới hạn nguồn vượt cấu hình trạm LIVE demo")
     await simulation_service.inject_incident(body)
     return {"status": "accepted"}
+
+
+@router.post("/battle", response_model=BattleRunResponse, responses={429: {"model": ErrorResponse}})
+def battle(body: BattleRequest, user: OperatorUser, response: Response) -> dict:
+    """Thực thi hai lượt mô phỏng Battle độc lập trên cùng kịch bản và workload cho Operator (G4)."""
+    require_demo_backend()
+    if not _run_slot.acquire(blocking=False):
+        raise HTTPException(429, "Một lượt mô phỏng Battle/Replay khác đang chạy", headers={"Retry-After": "2"})
+    try:
+        result = run_battle(body, trace_revision())
+    except catalog.UnknownScenarioError as exc:
+        raise HTTPException(404, f"Không tìm thấy kịch bản Battle: {body.scenario_id!r}") from exc
+    except (BattleValidationError, ValueError, InvalidIncidentError) as exc:
+        raise HTTPException(422, f"Yêu cầu Battle không hợp lệ: {exc}") from exc
+    except (OSError, SubprocessError) as exc:
+        raise HTTPException(503, "Máy chủ demo thiếu thông tin phiên bản mã") from exc
+    finally:
+        _run_slot.release()
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
 @router.post("/replay", response_model=DemoBattleResponse, responses={429: {"model": ErrorResponse}})

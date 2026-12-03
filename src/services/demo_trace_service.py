@@ -36,7 +36,7 @@ class DemoTraceCollector:
         *,
         profile_id: str,
         revision: TraceRevision,
-        source_kind: Literal["replay", "recomputed_replay"],
+        source_kind: Literal["replay", "recomputed_replay", "battle"],
         hero_booking_id: str | None = None,
         hero_name: str | None = None,
         hero_source_id: str | None = None,
@@ -134,10 +134,15 @@ class DemoTraceCollector:
             )
 
         tariff_period = next(period for period in self._tariff.periods if period.contains(now.time()))
+        source_labels = {
+            "replay": "Replay đóng gói",
+            "recomputed_replay": "Replay tính lại",
+            "battle": "Battle mô phỏng",
+        }
         self._frames.append(
             {
                 "sourceKind": self._source_kind,
-                "sourceLabel": "Replay đóng gói" if self._source_kind == "replay" else "Replay tính lại",
+                "sourceLabel": source_labels[self._source_kind],
                 "profileId": self._profile_id,
                 "scenarioId": self._scenario.scenario_id,
                 "policyId": self._policy.policy_id,

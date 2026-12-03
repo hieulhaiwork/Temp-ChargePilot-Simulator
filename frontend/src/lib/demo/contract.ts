@@ -13,8 +13,8 @@ export type SceneBayId =
   | "DC-03-A"
   | "DC-03-B";
 export type ConnectorStatus = "idle" | "charging" | "throttled" | "paused" | "finished" | "fault";
-export type DataSourceKind = "mock_g1" | "replay" | "recomputed_replay" | "live";
-export type VehicleModelCode = "VF3" | "VF8_NEW_2026" | "VF9_123";
+export type DataSourceKind = "mock_g1" | "replay" | "recomputed_replay" | "live" | "battle";
+export type VehicleModelCode = string;
 export type VehiclePhysicalState =
   | "queued"
   | "plugged_charging"
@@ -117,7 +117,7 @@ export interface TraceProvenance {
   readonly policyVersion: string;
   readonly policyDescription: string;
   readonly profileId: string;
-  readonly scenarioId: "hybrid_evening" | "hybrid_power_drop";
+  readonly scenarioId: string;
   readonly seed: number;
   readonly scenarioHash: string;
   readonly workloadHash: string;
@@ -197,15 +197,28 @@ export interface DemoTraceBundle {
   readonly finalKpis: DemoKpiSummaryV2;
 }
 
-export interface BattleComparisonBundle {
-  readonly scenarioId: "hybrid_evening" | "hybrid_power_drop";
+export interface BattleKpiBundle {
+  readonly scenarioId: string;
   readonly scenarioName: string;
+  readonly seed: number;
+  readonly left: DemoTraceBundle;
+  readonly right: DemoTraceBundle;
+}
+
+export interface BattleRunBundle extends BattleKpiBundle {
+  readonly sourceKind: "battle";
+  readonly stationProfileId: string;
+  readonly scenarioDescription: string;
+  readonly scenarioStartIso: string;
+  readonly horizonMinutes: number;
+  readonly incidents: readonly DemoScheduledIncident[];
+}
+
+export interface BattleComparisonBundle extends BattleKpiBundle {
+  readonly scenarioId: "hybrid_evening" | "hybrid_power_drop";
   readonly scenarioStartIso: string;
   readonly revision: number;
-  readonly seed: number;
   readonly urgentMinutes: readonly number[];
   readonly hero: DemoVehicleSpecDto;
   readonly incidents: readonly DemoScheduledIncident[];
-  readonly left: DemoTraceBundle;
-  readonly right: DemoTraceBundle;
 }

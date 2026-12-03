@@ -120,3 +120,11 @@ NEXT_PUBLIC_API_URL=http://127.0.0.1:8000 NEXT_PUBLIC_WS_URL=ws://127.0.0.1:8000
 ```
 
 Mở `http://localhost:3000/demo`, chọn **Kết nối Live**, rồi dùng tài khoản Operator vừa tạo. Sau khi snapshot WebSocket được xác minh, giao diện hiện kịch bản, thời điểm bắt đầu và số phút đã chạy. Chuyển sang Cư dân và dùng tài khoản Resident trong trợ lý Live để đặt lịch trên cùng trạm.
+
+## 6. Chạy Battle Mode độc lập (Product Finalization G4)
+
+Trên giao diện Live của Ban quản lý (Operator), nút **⚔️ Battle Mode** mở popup đối chứng hai thuật toán độc lập hoàn toàn với Primary Live Runtime:
+
+- Danh sách kịch bản lấy động từ `GET /api/v1/simulation/scenarios` (chỉ các tệp trong `config/scenarios/<STATION_PROFILE>/battle/*.yaml`, tự động loại trừ kịch bản `interactive`).
+- Danh sách policy lấy động từ `GET /api/v1/simulation/policies` (mọi policy đã đăng ký trong `src/optimizer/registry.py`).
+- Khi Operator chọn một kịch bản Battle và hai policy khác nhau rồi bấm **Bắt đầu Battle**, `POST /api/v1/demo/battle` khởi tạo hai simulator mới tách biệt trên cùng cấu hình trạm, cùng biểu giá, cùng workload tổng hợp (tạo một lần rồi sao chép sâu cho hai bên) và cùng chuỗi sự cố (`strict_incidents=True`), không đụng tới DB Live, WebSocket hay đồng hồ Live.
