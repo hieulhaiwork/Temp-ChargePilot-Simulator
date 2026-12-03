@@ -11,7 +11,6 @@
  * 503 llm_unavailable → mời dùng form đặt lịch (NFR khả dụng). Task: T3.3.
  */
 import { useMutation } from "@tanstack/react-query";
-import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { ChatAdvisory } from "@/components/copilot/ChatAdvisory";
@@ -27,7 +26,7 @@ import type { Role } from "@/lib/auth/session";
 import { useSessionScope } from "@/lib/auth/sessionScope";
 import { API_URL } from "@/lib/env";
 import { formatDate, formatKwh, formatTime, formatVnd } from "@/lib/format";
-import { useReportInteractionBusy } from "@/lib/demo/interactionBusy";
+import { useReportInteractionBusy } from "@/lib/interactive/interactionBusy";
 import { getStationLocalParts, useStationClock } from "@/lib/stationClock";
 
 type ChatResponse = components["schemas"]["ChatResponse"];
@@ -84,9 +83,11 @@ function blobToBase64(blob: Blob, onReader?: (reader: FileReader | null) => void
 
 interface ChatPanelProps {
   role?: Role;
-  /** Nhúng trong Live Demo: không dẫn sang trang độc lập (/resident/book, /resident/plan) để không bỏ qua interaction freeze. */
+  /** Nhúng trong Interactive Showcase: không dẫn sang route cũ đã retire để giữ nguyên interaction freeze. */
   embedded?: boolean;
   onBookingConfirmed?: (booking: components["schemas"]["Booking"]) => void;
+  onOpenBook?: () => void;
+  onOpenPlan?: () => void;
 }
 
 export function ChatPanel(props: ChatPanelProps = {}) {
@@ -94,7 +95,7 @@ export function ChatPanel(props: ChatPanelProps = {}) {
   return <ChatConversation key={session?.generation ?? "anonymous"} {...props} />;
 }
 
-function ChatConversation({ role = "resident", embedded = false, onBookingConfirmed }: ChatPanelProps) {
+function ChatConversation({ role = "resident", embedded = false, onBookingConfirmed, onOpenBook, onOpenPlan }: ChatPanelProps) {
   const { getSession, clearSessionIfCurrent, fetcher } = useSessionScope();
   const api = useApiClient();
   const resident = role === "resident";
@@ -587,8 +588,8 @@ function ChatConversation({ role = "resident", embedded = false, onBookingConfir
             <div key={l.id} className={`chat-line ${l.who}`}>
               <p style={{ whiteSpace: "pre-line", margin: 0 }}>{l.text}</p>
               {l.reply?.advisory?.length ? <ChatAdvisory advisory={l.reply.advisory} sessionId={l.reply.session_id} /> : null}
-              {resident && !embedded && l.reply?.advisory?.some((item) => item.kind === "job" && item.job.job_kind === "how_to") ? (
-                <Link href="/resident/plan" className="textbtn">Mở lịch sạc để yêu cầu chỉnh sửa</Link>
+              {resident && onOpenPlan && l.reply?.advisory?.some((item) => item.kind === "job" && item.job.job_kind === "how_to") ? (
+                <button type="button" className="textbtn" onClick={onOpenPlan}>Mở lịch sạc để yêu cầu chỉnh sửa</button>
               ) : null}
               {l.reply?.request ? (
                 <p className="hint" style={{ marginTop: 4 }}>
@@ -658,12 +659,12 @@ function ChatConversation({ role = "resident", embedded = false, onBookingConfir
             <span>
               {resume.error.detail} Gửi lại yêu cầu sạc để lấy thẻ mới.
               <br />
-              {embedded ? null : (
-                <Link href="/resident/book" className="btn btn-primary small" style={{ display: "inline-flex", marginTop: 8 }}>
+              {onOpenBook ? (
+                <button type="button" onClick={onOpenBook} className="btn btn-primary small" style={{ display: "inline-flex", marginTop: 8 }}>
                   Đặt lịch bằng biểu mẫu
                   <Icon name="arrow" />
-                </Link>
-              )}
+                </button>
+              ) : null}
             </span>
           </Notice>
         </div>
@@ -675,12 +676,12 @@ function ChatConversation({ role = "resident", embedded = false, onBookingConfir
           ) : (
             <ErrorPanel error={error} />
           )}
-          {resident && !embedded && (llmDown || (error instanceof ApiError && error.status === 409)) ? (
+          {resident && onOpenBook && (llmDown || (error instanceof ApiError && error.status === 409)) ? (
             <p style={{ marginTop: 8 }}>
-              <Link href="/resident/book" className="textbtn">
+              <button type="button" onClick={onOpenBook} className="textbtn">
                 Đặt lịch bằng biểu mẫu
                 <Icon name="arrow" />
-              </Link>
+              </button>
             </p>
           ) : null}
         </div>
@@ -840,7 +841,6 @@ export function MissingSlotsQuickFill({
   draft,
   sliderSoc,
   onSliderSocChange,
-  embedded = false,
   onSubmit,
 }: {
   draft: DraftSlots;
@@ -918,11 +918,6 @@ export function MissingSlotsQuickFill({
         <span className="hint" style={{ fontWeight: 600 }}>
           Điền nhanh phần còn thiếu (gửi 1 lần để tiết kiệm lượt)
         </span>
-        {embedded ? null : (
-          <Link href="/resident/book" className="textbtn" style={{ fontSize: "0.8rem" }}>
-            Mở form đầy đủ
-          </Link>
-        )}
       </div>
 
       {needSocNow ? (

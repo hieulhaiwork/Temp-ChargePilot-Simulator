@@ -14,7 +14,7 @@ afterEach(() => {
 
 const quoteId = "b".repeat(32);
 
-function showBookingCard() {
+function showBookingCard(onOpenBook?: () => void) {
   const result = {
     response: "Xác nhận phương án VF8",
     session_id: "test-session-123",
@@ -24,7 +24,7 @@ function showBookingCard() {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
     new Response(`data: ${JSON.stringify({ type: "done", data: result })}\n\n`),
   ));
-  render(<ChatPanel />, { wrapper });
+  render(<ChatPanel onOpenBook={onOpenBook} />, { wrapper });
   fireEvent.change(screen.getByLabelText("Tin nhắn cho Trợ lý sạc"), { target: { value: "Đặt lịch sạc" } });
   fireEvent.click(screen.getByRole("button", { name: "Gửi" }));
   return screen.findByRole("button", { name: /Xác nhận lịch/ });
@@ -47,13 +47,17 @@ describe("ChatPanel resume (S2 S3 G1 G4)", () => {
       return { error: { detail: "not found" }, response: new Response(null, { status: 404 }) } as never;
     });
 
-    const approveBtn = await showBookingCard();
+    const onOpenBook = vi.fn();
+    const approveBtn = await showBookingCard(onOpenBook);
     fireEvent.click(approveBtn);
 
     await waitFor(() => {
       expect(screen.getByText(/Chưa đặt được lịch qua Trợ lý/)).toBeTruthy();
     });
-    expect(screen.getByRole("link", { name: /Đặt lịch bằng biểu mẫu/ })).toBeTruthy();
+    const bookBtn = screen.getByRole("button", { name: /Đặt lịch bằng biểu mẫu/ });
+    expect(bookBtn).toBeTruthy();
+    fireEvent.click(bookBtn);
+    expect(onOpenBook).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/Gửi lại yêu cầu sạc để lấy thẻ mới/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Xác nhận lịch/ })).toBeNull();
     expect(patch).toHaveBeenCalledExactlyOnceWith("/api/v1/chat/sessions/{session_id}", {

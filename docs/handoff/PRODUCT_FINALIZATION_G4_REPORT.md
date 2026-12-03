@@ -281,4 +281,3 @@ Endpoint mới tại [`src/api/demo.py`](../../src/api/demo.py):
 - Khi đóng popup trong lúc `POST /api/v1/demo/battle` đang chạy, `AbortController` chỉ dừng chờ phía client; theo đúng thiết kế G4 v1/v2, backend vẫn hoàn tất tính toán và tự nhả `_run_slot` an toàn mà không ghi vào Primary Live Runtime.
 - UI chưa kiểm thử E2E trên trình duyệt thật với WebGL canvas (`NOT_RUN`); toàn bộ hành vi được kiểm chứng bằng Vitest + Testing Library + Turbopack production build.
 - Dừng tại **G4 v2** (`HANDOFF_READY`); không mở rộng sang G5, không dọn dẹp legacy Replay, không tự commit/push/merge.
-

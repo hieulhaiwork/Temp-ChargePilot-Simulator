@@ -6,13 +6,12 @@ import {
   getDemoRoleSession,
   resetAllDemoSessions,
   setDemoRoleSession,
-} from "@/lib/demo/demoSessionStore";
+} from "@/lib/interactive/sessionStore";
 import {
   DemoLiveAdapter,
-  injectLiveDemoIncident,
   mapLiveOverviewToSnapshot,
-} from "@/lib/demo/liveAdapter";
-import { getDemoConnection } from "@/lib/demo/demoConnection";
+} from "@/lib/interactive/liveAdapter";
+import { getDemoConnection } from "@/lib/interactive/connection";
 import type { SocketLike } from "@/lib/ws/client";
 
 import { s9IdleConnectors, s9StationConfig } from "./s9-station-fixture";
@@ -233,7 +232,6 @@ describe("Demo LiveAdapter (G5)", () => {
     });
     await expect(adapter.start()).rejects.toThrow(/Operator/);
     expect(onError).toHaveBeenCalledTimes(1);
-    await expect(injectLiveDemoIncident({ type: "connector_fault", connector_id: "DC-01-2" })).rejects.toThrow(/Operator/);
   });
 
   it("never starts a socket when capability or the authenticated initial REST snapshot fails", async () => {
@@ -392,13 +390,6 @@ describe("Demo LiveAdapter (G5)", () => {
       }),
     });
     expect(snapshots[snapshots.length - 1].events[0]?.eventId).toBe("evt-ws-2");
-
-    await injectLiveDemoIncident({ type: "power_limit_change", new_power_limit_kw: 40 });
-    expect(
-      fetchMock.mock.calls.some(([u]) =>
-        (u instanceof Request ? u.url : String(u)).includes("/api/v1/demo/incidents"),
-      ),
-    ).toBe(true);
 
     // 4401 đóng terminal từ server phải xóa phiên Operator trong RAM và báo lỗi
     created[0].onclose?.({ code: 4401, reason: "Token expired" });

@@ -7,10 +7,12 @@ import { ErrorPanel } from "@/components/system/ErrorPanel";
 import { NotImplementedPanel } from "@/components/system/NotImplementedPanel";
 import { KeyValues, Notice, SectionHead, Tag } from "@/components/ui/blocks";
 import { Icon } from "@/components/ui/Icon";
-import { api, unwrap } from "@/lib/api/client";
+import { useApiClient } from "@/lib/api/apiScope";
+import { unwrap } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import type { components } from "@/lib/api/schema";
 import { formatKwh, formatTime, formatVnd } from "@/lib/format";
+import { useReportInteractionBusy } from "@/lib/interactive/interactionBusy";
 import { useVehicleName } from "@/lib/vehicles";
 
 type Booking = components["schemas"]["Booking"];
@@ -23,6 +25,7 @@ interface Props {
 }
 
 export function ChangeBookingDialog({ booking, onClose, onUpdated }: Props) {
+  const api = useApiClient();
   const queryClient = useQueryClient();
   const vehicleName = useVehicleName(booking.request.vehicle_model);
   const minSoc = Math.min(100, Math.floor(booking.request.soc_now) + 1);
@@ -63,6 +66,8 @@ export function ChangeBookingDialog({ booking, onClose, onUpdated }: Props) {
       onClose();
     },
   });
+
+  useReportInteractionBusy(quoteMutation.isPending || applyMutation.isPending);
 
   const hasChanges = socTarget !== booking.request.soc_target || deadline !== booking.request.deadline;
 

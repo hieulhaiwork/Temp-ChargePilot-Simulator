@@ -1,0 +1,285 @@
+"use client";
+
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { flushSync } from "react-dom";
+
+import { CopilotPanel } from "@/components/copilot/CopilotPanel";
+import { RoleLoginForm } from "@/components/interactive/RoleLoginForm";
+import { OperatorApprovalsView } from "@/components/operator/OperatorApprovalsView";
+import { OperatorStationView } from "@/components/operator/OperatorStationView";
+import { ChatPanel } from "@/components/resident/ChatPanel";
+import { RoleSessionProvider } from "@/lib/interactive/RoleSessionProvider";
+import { useDemoClockFreeze, type DemoClockStatus } from "@/lib/interactive/clockClient";
+import type { DemoWorldSnapshot } from "@/lib/interactive/contract";
+import { formatStationClock } from "@/lib/interactive/formatters";
+import { InteractionBusyProvider } from "@/lib/interactive/interactionBusy";
+import { clearDemoRoleIfCurrent, useDemoRoleSession } from "@/lib/interactive/sessionStore";
+import { StationClockContext, type StationClockSnapshot } from "@/lib/stationClock";
+
+type OperatorTab = "station" | "approvals" | "copilot";
+
+export interface OperatorControlPanelProps {
+  liveReady: boolean;
+  snapshot: DemoWorldSnapshot | null;
+  canOpenBattle: boolean;
+  onOpenBattle: () => void;
+  onClose: () => void;
+  onSwitchToResident: () => void;
+  onClockStatusChange?: (status: DemoClockStatus) => void;
+  onClockRefresh?: () => void;
+  onInteractionBusyChange?: (busy: boolean) => void;
+}
+
+export function OperatorControlPanel(props: OperatorControlPanelProps) {
+  const session = useDemoRoleSession("operator");
+  return <ScopedOperatorPanel key={`operator:${session?.generation ?? "anonymous"}`} {...props} />;
+}
+
+function ScopedOperatorPanel({
+  liveReady,
+  snapshot,
+  canOpenBattle,
+  onOpenBattle,
+  onClose,
+  onSwitchToResident,
+  onClockStatusChange,
+  onClockRefresh,
+  onInteractionBusyChange,
+}: OperatorControlPanelProps) {
+  const operatorSession = useDemoRoleSession("operator");
+  const [tab, setTab] = useState<OperatorTab>("copilot");
+  const [interactionBusy, setInteractionBusy] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const exitBlocked = interactionBusy || loggingOut;
+  useEffect(() => {
+    onInteractionBusyChange?.(exitBlocked);
+    return () => onInteractionBusyChange?.(false);
+  }, [exitBlocked, onInteractionBusyChange]);
+
+  const needsLiveFreeze = operatorSession !== null;
+  const holdActive = needsLiveFreeze && (liveReady || interactionBusy);
+  const freeze = useDemoClockFreeze({
+    active: holdActive,
+    role: "operator",
+    sessionGeneration: operatorSession?.generation,
+    reason: "operator_copilot",
+  });
+
+  const reportClock = useEffectEvent((clock: DemoClockStatus) => {
+    if (holdActive && liveReady && !loggingOut) onClockStatusChange?.(clock);
+  });
+  useEffect(() => {
+    if (freeze.clock) reportClock(freeze.clock);
+  }, [freeze.clock]);
+
+  useEffect(() => {
+    if (!holdActive) return;
+    return () => {
+      onClockRefresh?.();
+    };
+  }, [holdActive, onClockRefresh]);
+
+  const handleLogout = async () => {
+    if (exitBlocked || !operatorSession) return;
+    flushSync(() => setLoggingOut(true));
+    try {
+      if (holdActive) await freeze.release();
+    } finally {
+      clearDemoRoleIfCurrent("operator", operatorSession.generation);
+      onClockRefresh?.();
+      setLoggingOut(false);
+    }
+  };
+
+  const stationClock = useMemo<StationClockSnapshot | null>(() => {
+    if (!freeze.clock) return null;
+    return {
+      stationNowIso: freeze.clock.station_now,
+      timezone: snapshot?.timezone ?? "Asia/Ho_Chi_Minh",
+      paused: freeze.clock.paused,
+      timeScale: freeze.clock.time_scale,
+      state: freeze.clock.state,
+      pauseReason: freeze.clock.pause_reason ?? null,
+      activeHoldCount: freeze.clock.active_hold_count,
+      safetyHold: freeze.clock.safety_hold,
+    };
+  }, [freeze.clock, snapshot?.timezone]);
+
+  const unavailableMessage = loggingOut
+    ? "Đang kết thúc phiên tương tác…"
+    : !liveReady
+      ? "Chờ xác minh kết nối trạm LIVE để mở thao tác vận hành."
+      : null;
+  const interactionReady = !unavailableMessage && (!needsLiveFreeze || freeze.phase === "frozen");
+  const keepContentMounted = interactionReady || interactionBusy;
+
+  return (
+    <aside
+      aria-label="Bảng điều khiển Ban quản lý"
+      className="pointer-events-auto flex h-[calc(100vh-148px)] w-[430px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-sky-400/35 bg-[#0f171ef5] text-xs text-[#eef3f5] shadow-2xl backdrop-blur-md"
+    >
+      {/* Header */}
+      <div className="flex items-start justify-between gap-2 border-b border-white/10 px-4 py-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2 text-[10px] font-bold tracking-wider uppercase">
+            <span className="text-sky-300">🛠️ Ban quản lý · Trạm LIVE</span>
+            {operatorSession && (
+              <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9.5px] text-emerald-200">
+                {operatorSession.displayName}
+              </span>
+            )}
+          </div>
+          <h2 className="mt-0.5 text-sm font-bold text-white">Điều khiển & Giám sát trạm</h2>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {operatorSession && (
+            <button
+              type="button"
+              disabled={exitBlocked}
+              onClick={() => void handleLogout()}
+              className="rounded-lg bg-white/10 px-2 py-1 text-[10.5px] font-semibold text-slate-200 hover:bg-rose-500/30 disabled:opacity-45"
+            >
+              Đăng xuất Operator
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={exitBlocked}
+            onClick={onClose}
+            aria-label="Đóng bảng ban quản lý"
+            className="rounded-lg bg-white/10 px-2.5 py-1 font-bold hover:bg-white/20 disabled:opacity-45"
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+
+      {/* Freeze status banner */}
+      {operatorSession && (
+        <div
+          data-testid="live-freeze-banner"
+          className={`flex items-center justify-between gap-2 border-b border-white/10 px-3 py-1.5 text-[11px] ${
+            freeze.phase === "frozen"
+              ? "bg-sky-500/15 text-sky-100"
+              : freeze.phase === "error"
+                ? "bg-rose-950/70 text-rose-100"
+                : "bg-amber-500/15 text-amber-100"
+          }`}
+        >
+          <span>
+            {unavailableMessage
+              ? `⏳ ${unavailableMessage}`
+              : freeze.phase === "frozen" && freeze.clock
+                ? `⏸ Thời gian trạm đã tạm dừng (${formatStationClock(freeze.clock.station_now, snapshot?.timezone)} · ${freeze.clock.active_hold_count} hold)`
+                : freeze.phase === "error"
+                  ? `Không tạm dừng được đồng hồ trạm: ${freeze.error ?? "lỗi kết nối"}`
+                  : "⏳ Đang tạm dừng thời gian trạm…"}
+          </span>
+          {freeze.phase === "error" && !unavailableMessage && (
+            <button
+              type="button"
+              onClick={freeze.retry}
+              className="shrink-0 rounded bg-white/15 px-2 py-0.5 text-[10.5px] font-bold hover:bg-white/25"
+            >
+              Thử lại
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Tabs */}
+      {operatorSession && (
+        <div role="tablist" aria-label="Chức năng ban quản lý" className="grid grid-cols-3 gap-1 border-b border-white/10 bg-black/25 p-1.5 text-[11px]">
+          {(
+            [
+              ["station", "📊 Trạm & Lịch"],
+              ["approvals", "🛡️ Duyệt HITL"],
+              ["copilot", "🤖 AI Copilot"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              disabled={exitBlocked}
+              onClick={() => setTab(id)}
+              className={`rounded-lg py-1.5 font-semibold disabled:opacity-50 ${
+                tab === id ? "bg-sky-500 text-slate-950" : "bg-white/5 text-slate-200 hover:bg-white/15"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Body */}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {!operatorSession ? (
+          <RoleLoginForm role="operator" />
+        ) : (
+          <>
+            {!interactionReady && (
+              <div
+                role={freeze.phase === "error" && !unavailableMessage ? "alert" : "status"}
+                className="m-3 rounded-xl border border-amber-400/35 bg-amber-500/10 p-3 text-[11px] text-amber-100"
+              >
+                {unavailableMessage ??
+                  (freeze.phase === "error"
+                    ? "Không thể xác nhận tạm dừng đồng hồ trạm. Hãy bấm Thử lại hoặc đóng bảng điều khiển."
+                    : "Đang xác nhận đóng băng đồng hồ mô phỏng trước khi mở thao tác vận hành…")}
+              </div>
+            )}
+            {keepContentMounted && (
+              <div hidden={!interactionReady} inert={!interactionReady}>
+                <InteractionBusyProvider onBusyChange={setInteractionBusy}>
+                  <StationClockContext.Provider value={stationClock}>
+                    <RoleSessionProvider role="operator">
+                      {tab === "station" && <OperatorStationView snapshot={snapshot} />}
+                      {tab === "approvals" && <OperatorApprovalsView />}
+                      {tab === "copilot" && (
+                        <div className="flex flex-col gap-2 bg-white/95 text-slate-900">
+                          <ChatPanel role="operator" embedded />
+                          <details className="border-t border-slate-200 p-2 text-xs">
+                            <summary className="cursor-pointer font-semibold text-slate-700">
+                              Biểu mẫu phân tích AI-4 (WHY / WHAT-IF)
+                            </summary>
+                            <div className="mt-2">
+                              <CopilotPanel role="operator" structuredOnly />
+                            </div>
+                          </details>
+                        </div>
+                      )}
+                    </RoleSessionProvider>
+                  </StationClockContext.Provider>
+                </InteractionBusyProvider>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Footer */}
+      <div className="flex items-center justify-between gap-2 border-t border-white/10 bg-black/30 px-3 py-2 text-[10.5px] text-slate-300">
+        <button
+          type="button"
+          disabled={!canOpenBattle}
+          onClick={onOpenBattle}
+          className="rounded bg-amber-500/25 px-2 py-1 font-semibold text-amber-100 hover:bg-amber-500/40 disabled:opacity-45"
+        >
+          ⚔️ Mở Battle Mode
+        </button>
+        <button
+          type="button"
+          disabled={exitBlocked}
+          onClick={onSwitchToResident}
+          className="font-semibold text-emerald-300 hover:underline disabled:opacity-45"
+        >
+          ← Sang giao diện Cư dân
+        </button>
+      </div>
+    </aside>
+  );
+}

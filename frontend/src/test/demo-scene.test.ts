@@ -1,9 +1,9 @@
 import type { Object3D } from "three";
 import { describe, expect, it, vi } from "vitest";
 
-import { StationScene3D, GRAPHICS_PRESETS } from "@/components/demo/engine/StationScene3D";
-import { indexSnapshot, resolveSceneLayout } from "@/components/demo/engine/sceneLayout";
-import type { DemoBayState, DemoVehicleState, DemoWorldSnapshot } from "@/lib/demo/contract";
+import { StationScene3D, GRAPHICS_PRESETS } from "@/components/station/engine/StationScene3D";
+import { indexSnapshot, resolveSceneLayout } from "@/components/station/engine/sceneLayout";
+import type { DemoBayState, DemoVehicleState, DemoWorldSnapshot } from "@/lib/interactive/contract";
 
 const bay: DemoBayState = {
   connectorId: "test-connector",
@@ -33,7 +33,7 @@ const vehicle: DemoVehicleState = {
 
 function snapshot(minuteIndex: number, currentBay = bay, car?: DemoVehicleState): DemoWorldSnapshot {
   return {
-    sourceKind: "mock_g1",
+    sourceKind: "live",
     sourceLabel: "Dữ liệu kiểm thử",
     profileId: "test-profile",
     scenarioId: "test-scenario",

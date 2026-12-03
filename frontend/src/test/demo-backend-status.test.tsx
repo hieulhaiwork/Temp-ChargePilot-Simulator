@@ -16,14 +16,18 @@ vi.mock("@/lib/api/queries", () => ({
 
 afterEach(cleanup);
 
-it("starts the global backend health check only outside the independent demo route", async () => {
+it("skips the global backend health check on canonical / and /demo Interactive Showcase routes", async () => {
   const client = new QueryClient();
   const banner = <QueryClientProvider client={client}><BackendStatusBanner /></QueryClientProvider>;
-  usePathname.mockReturnValue("/demo");
+  usePathname.mockReturnValue("/");
   const page = render(banner);
   expect(checkHealth).not.toHaveBeenCalled();
 
-  usePathname.mockReturnValue("/operator");
+  usePathname.mockReturnValue("/demo");
+  page.rerender(<QueryClientProvider client={client}><BackendStatusBanner /></QueryClientProvider>);
+  expect(checkHealth).not.toHaveBeenCalled();
+
+  usePathname.mockReturnValue("/other");
   page.rerender(<QueryClientProvider client={client}><BackendStatusBanner /></QueryClientProvider>);
   await waitFor(() => expect(checkHealth).toHaveBeenCalledTimes(1));
 });

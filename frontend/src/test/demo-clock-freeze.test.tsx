@@ -2,17 +2,17 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DemoAssistantDrawer } from "@/components/demo/DemoAssistantDrawer";
+import { OperatorControlPanel } from "@/components/operator/OperatorControlPanel";
 import { nowRoundedMinutes, slotToIso } from "@/components/resident/BookingControls";
 import { MissingSlotsQuickFill } from "@/components/resident/ChatPanel";
 import { NegotiationCard } from "@/components/resident/NegotiationCard";
 import type { components } from "@/lib/api/schema";
 import { ApiClientContext } from "@/lib/api/apiScope";
-import type { DemoClockStatus } from "@/lib/demo/clockClient";
-import { useReportInteractionBusy } from "@/lib/demo/interactionBusy";
-import { getDemoRoleSession, resetAllDemoSessions, setDemoRoleSession } from "@/lib/demo/demoSessionStore";
-import type { DemoWorldSnapshot } from "@/lib/demo/contract";
-import { useLiveClockStatus } from "@/lib/demo/useLiveClockStatus";
+import type { DemoClockStatus } from "@/lib/interactive/clockClient";
+import { useReportInteractionBusy } from "@/lib/interactive/interactionBusy";
+import { getDemoRoleSession, resetAllDemoSessions, setDemoRoleSession } from "@/lib/interactive/sessionStore";
+import type { DemoWorldSnapshot } from "@/lib/interactive/contract";
+import { useLiveClockStatus } from "@/lib/interactive/useLiveClockStatus";
 import { StationClockContext, type StationClockSnapshot } from "@/lib/stationClock";
 
 let mockChatBusy = false;
@@ -111,26 +111,20 @@ describe("G2 Demo clock freeze & station time helpers", () => {
     });
 
     const { unmount } = render(
-      <DemoAssistantDrawer
-        role="operator"
-        sourceMode="live"
+      <OperatorControlPanel
         liveReady
         snapshot={BASE_SNAPSHOT}
-        bundle={null}
-        activeHeroOverride={null}
-        pendingHeroOverride={null}
-        onJumpToMinute={vi.fn()}
-        onApplyHeroClone={vi.fn()}
-        onClearHeroClone={vi.fn()}
+        canOpenBattle={false}
+        onOpenBattle={vi.fn()}
         onClose={vi.fn()}
-        onSwitchRole={vi.fn()}
+        onSwitchToResident={vi.fn()}
       />,
     );
 
     await waitFor(() => {
       expect(screen.getByTestId("mock-chat-operator")).toBeTruthy();
     });
-    expect(screen.getByText(/Đã tạm dừng/)).toBeTruthy();
+    expect(screen.getByText(/đã tạm dừng/i)).toBeTruthy();
 
     unmount();
     await waitFor(() => {
@@ -141,40 +135,6 @@ describe("G2 Demo clock freeze & station time helpers", () => {
       });
       expect(deleteCall).toBeTruthy();
     });
-  });
-
-  it("C5: Replay mode NEVER calls /api/v1/demo/clock/holds", async () => {
-    setDemoRoleSession({
-      role: "operator",
-      userId: "op-1",
-      displayName: "Operator",
-      token: "op-jwt-token",
-    });
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(makeJsonResponse({}));
-
-    render(
-      <DemoAssistantDrawer
-        role="operator"
-        sourceMode="replay"
-        liveReady={false}
-        snapshot={{ ...BASE_SNAPSHOT, sourceKind: "replay" }}
-        bundle={null}
-        activeHeroOverride={null}
-        pendingHeroOverride={null}
-        onJumpToMinute={vi.fn()}
-        onApplyHeroClone={vi.fn()}
-        onClearHeroClone={vi.fn()}
-        onClose={vi.fn()}
-        onSwitchRole={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByTestId("mock-chat-operator")).toBeTruthy();
-    const clockCalls = fetchMock.mock.calls.filter(([req]) => {
-      const url = typeof req === "string" ? req : req instanceof Request ? req.url : String(req);
-      return url.includes("/api/v1/demo/clock");
-    });
-    expect(clockCalls).toHaveLength(0);
   });
 
   it("C6: Failed acquire shows error alert and does NOT show fake pause or open ChatPanel", async () => {
@@ -193,19 +153,13 @@ describe("G2 Demo clock freeze & station time helpers", () => {
     });
 
     render(
-      <DemoAssistantDrawer
-        role="operator"
-        sourceMode="live"
+      <OperatorControlPanel
         liveReady
         snapshot={BASE_SNAPSHOT}
-        bundle={null}
-        activeHeroOverride={null}
-        pendingHeroOverride={null}
-        onJumpToMinute={vi.fn()}
-        onApplyHeroClone={vi.fn()}
-        onClearHeroClone={vi.fn()}
+        canOpenBattle={false}
+        onOpenBattle={vi.fn()}
         onClose={vi.fn()}
-        onSwitchRole={vi.fn()}
+        onSwitchToResident={vi.fn()}
       />,
     );
 
@@ -213,7 +167,7 @@ describe("G2 Demo clock freeze & station time helpers", () => {
       expect(screen.getByRole("alert").textContent).toContain("Không thể xác nhận tạm dừng");
     });
     expect(screen.queryByTestId("mock-chat-operator")).toBeNull();
-    expect(screen.queryByText(/Đã tạm dừng/)).toBeNull();
+    expect(screen.queryByText(/đã tạm dừng/i)).toBeNull();
   });
 
   it("C8: BookingControls and NegotiationCard ExpiryCountdown follow authoritative station time & pause", () => {
@@ -285,19 +239,13 @@ describe("G2 Demo clock freeze & station time helpers", () => {
     });
 
     render(
-      <DemoAssistantDrawer
-        role="operator"
-        sourceMode="live"
+      <OperatorControlPanel
         liveReady
         snapshot={BASE_SNAPSHOT}
-        bundle={null}
-        activeHeroOverride={null}
-        pendingHeroOverride={null}
-        onJumpToMinute={vi.fn()}
-        onApplyHeroClone={vi.fn()}
-        onClearHeroClone={vi.fn()}
+        canOpenBattle={false}
+        onOpenBattle={vi.fn()}
         onClose={vi.fn()}
-        onSwitchRole={vi.fn()}
+        onSwitchToResident={vi.fn()}
       />,
     );
 
@@ -347,27 +295,21 @@ describe("G2 Demo clock freeze & station time helpers", () => {
     });
 
     const props = {
-      role: "operator" as const,
-      liveReady: true,
       snapshot: BASE_SNAPSHOT,
-      bundle: null,
-      activeHeroOverride: null,
-      pendingHeroOverride: null,
-      onJumpToMinute: vi.fn(),
-      onApplyHeroClone: vi.fn(),
-      onClearHeroClone: vi.fn(),
+      canOpenBattle: false,
+      onOpenBattle: vi.fn(),
       onClose: vi.fn(),
-      onSwitchRole: vi.fn(),
+      onSwitchToResident: vi.fn(),
     };
-    const { rerender, unmount } = render(<DemoAssistantDrawer {...props} sourceMode="live" />);
+    const { rerender, unmount } = render(<OperatorControlPanel {...props} liveReady />);
     await waitFor(() => expect(screen.getByTestId("mock-chat-operator")).toBeTruthy());
 
-    // Deactivate (e.g. exit Live) -> releases first hold
-    rerender(<DemoAssistantDrawer {...props} sourceMode="replay" />);
+    // Deactivate (Live unverified) -> releases first hold
+    rerender(<OperatorControlPanel {...props} liveReady={false} />);
     await waitFor(() => expect(deletedHolds.length).toBe(1));
 
     // Reactivate with same session while second POST is pending -> MUST be acquiring (NOT stale frozen!)
-    rerender(<DemoAssistantDrawer {...props} sourceMode="live" />);
+    rerender(<OperatorControlPanel {...props} liveReady />);
     expect(screen.queryByTestId("mock-chat-operator")).toBeNull();
     expect(screen.getByText(/Đang xác nhận đóng băng/)).toBeTruthy();
 
@@ -417,26 +359,20 @@ describe("G2 Demo clock freeze & station time helpers", () => {
     const onClose = vi.fn();
     const onSwitchRole = vi.fn();
     const drawerProps = {
-      role: "operator" as const,
-      sourceMode: "live" as const,
       snapshot: BASE_SNAPSHOT,
-      bundle: null,
-      activeHeroOverride: null,
-      pendingHeroOverride: null,
-      onJumpToMinute: vi.fn(),
-      onApplyHeroClone: vi.fn(),
-      onClearHeroClone: vi.fn(),
+      canOpenBattle: false,
+      onOpenBattle: vi.fn(),
       onClose,
-      onSwitchRole,
+      onSwitchToResident: onSwitchRole,
       onClockStatusChange,
     };
-    const { rerender } = render(<DemoAssistantDrawer {...drawerProps} liveReady />);
+    const { rerender } = render(<OperatorControlPanel {...drawerProps} liveReady />);
 
     await waitFor(() => expect(screen.getByTestId("mock-chat-operator")).toBeTruthy());
     // While mutation busy: close, logout, and switch-role are disabled and do not fire
-    const closeBtn = screen.getByRole("button", { name: "Đóng bảng trợ lý" }) as HTMLButtonElement;
+    const closeBtn = screen.getByRole("button", { name: "Đóng bảng ban quản lý" }) as HTMLButtonElement;
     const logoutBtn = screen.getByRole("button", { name: /Đăng xuất Operator/ }) as HTMLButtonElement;
-    const switchBtn = screen.getByRole("button", { name: /Quay lại góc nhìn Cư dân/ }) as HTMLButtonElement;
+    const switchBtn = screen.getByRole("button", { name: /Sang giao diện Cư dân/ }) as HTMLButtonElement;
     await waitFor(() => expect(closeBtn.disabled).toBe(true));
     expect(logoutBtn.disabled).toBe(true);
     expect(switchBtn.disabled).toBe(true);
@@ -446,16 +382,16 @@ describe("G2 Demo clock freeze & station time helpers", () => {
     expect(onSwitchRole).not.toHaveBeenCalled();
 
     // Disconnection blocks new input while a protected mutation still owns the lease.
-    rerender(<DemoAssistantDrawer {...drawerProps} liveReady={false} />);
+    rerender(<OperatorControlPanel {...drawerProps} liveReady={false} />);
     expect(screen.getByTestId("mock-chat-operator").closest("[hidden][inert]")).toBeTruthy();
     expect(closeBtn.disabled).toBe(true);
     expect(deleteAuthHeaders).toHaveLength(0);
-    rerender(<DemoAssistantDrawer {...drawerProps} liveReady />);
+    rerender(<OperatorControlPanel {...drawerProps} liveReady />);
     expect(screen.getByTestId("mock-chat-operator").closest("[hidden]")).toBeNull();
 
     // Mutation finishes -> logout releases hold using exact session JWT BEFORE clearing session
     mockChatBusy = false;
-    rerender(<DemoAssistantDrawer {...drawerProps} liveReady snapshot={{ ...BASE_SNAPSHOT, minuteIndex: 1 }} />);
+    rerender(<OperatorControlPanel {...drawerProps} liveReady snapshot={{ ...BASE_SNAPSHOT, minuteIndex: 1 }} />);
     await waitFor(() => expect(logoutBtn.disabled).toBe(false));
     fireEvent(document, new Event("visibilitychange"));
     await waitFor(() => expect(resolveHeartbeat).toBeDefined());

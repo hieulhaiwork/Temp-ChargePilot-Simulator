@@ -18,7 +18,11 @@ vi.mock("@/lib/api/client", () => ({
   api: { GET: calls.get, POST: calls.post, DELETE: calls.cancel },
   unwrap: (call: Promise<unknown>) => call,
 }));
-vi.mock("@/lib/auth/session", () => ({ useSession: () => calls.session }));
+vi.mock("@/lib/auth/session", () => ({
+  useSession: () => calls.session,
+  getSession: () => calls.session,
+  clearSessionIfCurrent: vi.fn(),
+}));
 
 const when = "2026-11-23T12:01:00+07:00";
 const context = {

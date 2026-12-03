@@ -1,0 +1,673 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { BattleModeModal } from "@/components/battle/BattleModeModal";
+import { SpotlightTour, type TourStep } from "@/components/interactive/SpotlightTour";
+import { OperatorControlPanel } from "@/components/operator/OperatorControlPanel";
+import { ResidentPhonePanel } from "@/components/resident/ResidentPhonePanel";
+import { StationSceneViewport } from "@/components/station/StationSceneViewport";
+import type {
+  CameraPresetKey,
+  DualCanvasRenderer,
+  GraphicsPresetMode,
+  HardwareStats,
+} from "@/components/station/engine/DualCanvasRenderer";
+import { type GraphicsTier, type PickedObjectInfo } from "@/components/station/engine/StationScene3D";
+import { resolveSceneLayout, type SceneLayout } from "@/components/station/engine/sceneLayout";
+import { ApiError } from "@/lib/api/errors";
+import type { DemoWorldSnapshot } from "@/lib/interactive/contract";
+import {
+  describeStationSituation,
+  eventToToast,
+  formatStationClock,
+  formatStationDateTime,
+  isStationNightHour,
+  type StationToast,
+} from "@/lib/interactive/formatters";
+import { LiveStationAdapter } from "@/lib/interactive/liveAdapter";
+import { clearDemoRoleIfCurrent, useDemoRoleSession } from "@/lib/interactive/sessionStore";
+import { useLiveClockStatus } from "@/lib/interactive/useLiveClockStatus";
+import type { SocketStatus } from "@/lib/ws/client";
+
+type WorkspaceRole = "resident" | "operator";
+
+const EMPTY_LAYOUT: SceneLayout = resolveSceneLayout([]);
+
+function layoutSignature(layout: SceneLayout): string {
+  return [...layout.byConnector.values()]
+    .map((b) => `${b.connectorId}:${b.cabinetId}:${b.sceneBayId}:${b.zone}:${b.maxPowerKw}`)
+    .sort()
+    .join("|");
+}
+
+interface LiveConnectionState {
+  attemptId: number;
+  generation: number;
+  snapshot: DemoWorldSnapshot | null;
+  layout: SceneLayout;
+  socketStatus: SocketStatus;
+  actionReady: boolean;
+}
+
+const TOUR_STEPS: readonly TourStep[] = [
+  {
+    id: "scene",
+    target: "scene",
+    title: "Không gian trạm sạc 3D LIVE",
+    description:
+      "Mọi xe, đầu nối, công suất lưới và hàng đợi trong khung 3D đều phản ánh trực tiếp Primary Live Runtime. Nhấn vào xe hoặc trụ sạc để xem chi tiết.",
+    showLedLegend: true,
+  },
+  {
+    id: "roles",
+    target: "role-tabs",
+    title: "Chuyển đổi 2 vai trò trên cùng trạm LIVE",
+    description:
+      "Cư dân có giao diện điện thoại (đặt lịch form, trợ lý AI, xem lịch, thông báo & thương lượng, hồ sơ) và đóng băng đồng hồ khi tương tác. Ban quản lý giám sát trạm, duyệt HITL, hỏi AI Copilot và mở Battle Mode.",
+  },
+  {
+    id: "battle",
+    target: "battle-btn",
+    title: "Battle Mode độc lập (chỉ Ban quản lý)",
+    description:
+      "Chạy 2 simulator hoàn toàn tách biệt với trạm LIVE trên cùng kịch bản và workload để đối chứng bất kỳ 2 policy nào từ registry.",
+  },
+];
+
+export function InteractiveShowcase() {
+  const operatorSession = useDemoRoleSession("operator");
+  const operatorGeneration = operatorSession?.generation;
+
+  const [role, setRole] = useState<WorkspaceRole>("operator");
+  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [interactionBusy, setInteractionBusy] = useState(false);
+
+  const [liveAttemptId, setLiveAttemptId] = useState(1);
+  const [liveState, setLiveState] = useState<LiveConnectionState | null>(null);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<readonly StationToast[]>([]);
+
+  const [battleModalOwner, setBattleModalOwner] = useState<{ generation: number; attemptId: number } | null>(null);
+  const [showTour, setShowTour] = useState(false);
+
+  const [presetMode, setPresetMode] = useState<GraphicsPresetMode>("auto");
+  const [effectiveTier, setEffectiveTier] = useState<GraphicsTier | "custom">("medium");
+  const [gfxMenuOpen, setGfxMenuOpen] = useState(false);
+  const [nightOverride, setNightOverride] = useState<boolean | null>(null);
+  const [labelsOn, setLabelsOn] = useState(true);
+  const [stats, setStats] = useState<HardwareStats | null>(null);
+  const [pickedTarget, setPickedTarget] = useState<{
+    side: "left" | "right";
+    kind: "vehicle" | "charger";
+    id: string;
+  } | null>(null);
+
+  const engineRef = useRef<DualCanvasRenderer | null>(null);
+  const seenEventIdsRef = useRef<Set<string>>(new Set());
+
+  const currentLive =
+    operatorGeneration !== undefined &&
+    liveState !== null &&
+    liveState.attemptId === liveAttemptId &&
+    liveState.generation === operatorGeneration
+      ? liveState
+      : null;
+
+  const displayLiveSnapshot = currentLive?.snapshot ?? null;
+  const liveActionReady = Boolean(
+    currentLive &&
+      currentLive.actionReady &&
+      currentLive.socketStatus === "open" &&
+      currentLive.snapshot !== null,
+  );
+  const liveClock = useLiveClockStatus(liveActionReady, operatorGeneration);
+
+  const canOpenBattle =
+    role === "operator" && operatorGeneration !== undefined && liveActionReady && !interactionBusy;
+  const showBattleModal =
+    battleModalOwner !== null &&
+    role === "operator" &&
+    operatorGeneration !== undefined &&
+    battleModalOwner.generation === operatorGeneration &&
+    battleModalOwner.attemptId === liveAttemptId &&
+    liveActionReady;
+
+  const liveNeedsAuth =
+    operatorGeneration === undefined ||
+    currentLive?.socketStatus === "unauthorized" ||
+    currentLive?.socketStatus === "forbidden";
+  const liveDisconnected = currentLive?.socketStatus === "closed" || currentLive?.socketStatus === "not_implemented";
+  const isStaleDisplay = displayLiveSnapshot !== null && !liveActionReady;
+
+  const liveStatusLabel = liveActionReady
+    ? "LIVE · Đã xác minh"
+    : liveNeedsAuth
+      ? "LIVE · Cần đăng nhập Operator"
+      : liveDisconnected
+        ? "LIVE · Mất kết nối"
+        : currentLive?.socketStatus === "reconnecting"
+          ? "LIVE · Đang kết nối lại WS"
+          : "LIVE · Đang xác thực…";
+
+  // Kết nối duy nhất tới Primary Live Runtime khi Operator đã xác thực.
+  useEffect(() => {
+    if (operatorGeneration === undefined) return;
+    let active = true;
+    const attempt = liveAttemptId;
+    const generation = operatorGeneration;
+    let socketStatus: SocketStatus = "connecting";
+    let ready = false;
+    let latest: { snapshot: DemoWorldSnapshot; layout: SceneLayout } | null = null;
+
+    const publish = () => {
+      const verified = ready ? latest : null;
+      const status = socketStatus;
+      setLiveState((prev) => {
+        const sameAttempt = prev?.attemptId === attempt && prev.generation === generation;
+        const previousLayout = sameAttempt ? prev.layout : EMPTY_LAYOUT;
+        return {
+          attemptId: attempt,
+          generation,
+          snapshot: verified?.snapshot ?? (sameAttempt ? prev.snapshot : null),
+          layout:
+            verified && layoutSignature(previousLayout) !== layoutSignature(verified.layout)
+              ? verified.layout
+              : previousLayout,
+          socketStatus: status,
+          actionReady: verified !== null,
+        };
+      });
+    };
+
+    const adapter = new LiveStationAdapter({
+      onSnapshot: (snap, nextLayout) => {
+        if (!active) return;
+        latest = { snapshot: snap, layout: nextLayout };
+        if (ready) {
+          publish();
+          setLiveError(null);
+          const freshToasts: StationToast[] = [];
+          for (const ev of snap.events) {
+            if (seenEventIdsRef.current.has(ev.eventId)) continue;
+            seenEventIdsRef.current.add(ev.eventId);
+            const toast = eventToToast(ev, snap.policyId, snap.timezone);
+            if (toast) freshToasts.push(toast);
+          }
+          if (freshToasts.length > 0) {
+            setToasts((prev) => [...freshToasts, ...prev].slice(0, 3));
+          }
+        }
+      },
+      onReady: (nextReady) => {
+        if (!active) return;
+        ready = nextReady;
+        if (!ready) setBattleModalOwner(null);
+        if (ready) setLiveError(null);
+        publish();
+      },
+      onStatus: (status) => {
+        if (!active) return;
+        socketStatus = status;
+        if (status !== "open") {
+          ready = false;
+          setBattleModalOwner(null);
+        }
+        publish();
+      },
+      onError: (msg) => {
+        if (active) setLiveError(msg);
+      },
+    });
+
+    void adapter.start().catch((error: unknown) => {
+      if (!active) return;
+      setLiveError(error instanceof Error ? error.message : "Không kết nối được tới Primary Live Runtime.");
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        clearDemoRoleIfCurrent("operator", generation);
+      }
+      socketStatus = "closed";
+      ready = false;
+      setBattleModalOwner(null);
+      publish();
+      adapter.stop();
+    });
+
+    return () => {
+      active = false;
+      adapter.stop();
+    };
+  }, [operatorGeneration, liveAttemptId]);
+
+  const handleSwitchRole = (nextRole: WorkspaceRole) => {
+    if (interactionBusy) return;
+    if (nextRole !== "operator") setBattleModalOwner(null);
+    setRole(nextRole);
+  };
+
+  const handleOpenBattle = () => {
+    if (!canOpenBattle || operatorGeneration === undefined) return;
+    setBattleModalOwner({ generation: operatorGeneration, attemptId: liveAttemptId });
+  };
+
+  const handleLiveRecovery = () => {
+    if (interactionBusy) return;
+    setLiveError(null);
+    setBattleModalOwner(null);
+    if (liveNeedsAuth) {
+      clearDemoRoleIfCurrent("operator", operatorGeneration);
+      setRole("operator");
+      setDrawerOpen(true);
+      return;
+    }
+    setLiveAttemptId((id) => id + 1);
+    setLiveState(null);
+  };
+
+  const handlePick = useCallback((picked: { side: "left" | "right"; info: PickedObjectInfo } | null) => {
+    if (!picked) {
+      setPickedTarget(null);
+      return;
+    }
+    setPickedTarget({ side: picked.side, kind: picked.info.kind, id: picked.info.id });
+  }, []);
+
+  const inspectedDetail = useMemo(() => {
+    if (!pickedTarget || !displayLiveSnapshot) return null;
+    const snap = displayLiveSnapshot;
+    if (pickedTarget.kind === "vehicle") {
+      const v = snap.vehicles.find((x) => x.bookingId === pickedTarget.id);
+      if (!v) return null;
+      return {
+        title: v.displayName,
+        subtitle: `${v.vehicleModelLabel ?? v.vehicleModel} · ${snap.policyId} · Hạn ${formatStationDateTime(v.deadlineIso, snap.timezone)}`,
+        details: [
+          `Trạng thái: ${v.physicalState}${v.atRisk ? " (nguy cơ trễ hạn)" : ""}`,
+          v.socNowPct === null
+            ? "Pin: chưa có dữ liệu"
+            : `Pin: ${v.socEvidence === "estimated" ? "ước tính " : ""}${v.socNowPct.toFixed(1)}% → ${v.socTargetPct}%`,
+          `Công suất: ${v.powerKw} kW`,
+          `Cổng: ${v.connectorId ?? "Đang xếp hàng"}`,
+        ],
+      };
+    }
+    const bays = snap.bays.filter((b) => b.cabinetId === pickedTarget.id);
+    if (bays.length === 0) return null;
+    return {
+      title: `Trụ sạc ${pickedTarget.id}`,
+      subtitle: `${snap.policyId} · Profile ${snap.profileId}`,
+      details: bays.map(
+        (b) => `${b.connectorId}: ${b.status} (${b.powerKw}/${b.maxPowerKw} kW) · Xe: ${b.occupiedBookingId ?? "Trống"}`,
+      ),
+    };
+  }, [pickedTarget, displayLiveSnapshot]);
+
+  const activeLayout = displayLiveSnapshot && currentLive ? currentLive.layout : EMPTY_LAYOUT;
+  const effectiveNight =
+    nightOverride !== null
+      ? nightOverride
+      : displayLiveSnapshot
+        ? isStationNightHour(displayLiveSnapshot.stationNowIso, displayLiveSnapshot.timezone)
+        : false;
+  const interactiveScenario = liveActionReady ? displayLiveSnapshot?.interactiveScenario : undefined;
+  const clockStatus = liveClock.status;
+
+  return (
+    <div className="relative h-screen w-screen overflow-hidden bg-[#0d1318] text-[#eef3f5] select-none">
+      {/* Fullscreen 3D Live Station Scene */}
+      <div className="absolute inset-0" data-tour="scene">
+        <StationSceneViewport
+          layout={activeLayout}
+          left={showBattleModal ? null : displayLiveSnapshot}
+          mode="single"
+          graphics={presetMode}
+          labelsVisible={labelsOn}
+          night={effectiveNight}
+          showControls={false}
+          onEngineReady={(engine) => {
+            engineRef.current = engine;
+          }}
+          onStats={setStats}
+          onPick={handlePick}
+          onConfigSync={(_cfg, tier) => setEffectiveTier(tier)}
+        />
+      </div>
+
+      {/* Top HUD */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col gap-2 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Station identity & Live scenario status */}
+          <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-white/15 bg-[#10171de0] px-3 py-2 backdrop-blur-md">
+            <div>
+              <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                <span>ChargePilot</span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
+                    liveActionReady
+                      ? "bg-emerald-500/25 text-emerald-200"
+                      : liveNeedsAuth
+                        ? "bg-amber-500/25 text-amber-200"
+                        : "bg-rose-500/25 text-rose-200"
+                  }`}
+                >
+                  {liveStatusLabel}
+                </span>
+                {displayLiveSnapshot && (
+                  <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10.5px] text-slate-200">
+                    {displayLiveSnapshot.profileId}
+                    {displayLiveSnapshot.stationId && displayLiveSnapshot.stationId !== displayLiveSnapshot.profileId
+                      ? ` (${displayLiveSnapshot.stationId})`
+                      : ""}{" "}
+                    · {displayLiveSnapshot.bays.length} cổng
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-300">
+                {interactiveScenario
+                  ? `${interactiveScenario.name} (${interactiveScenario.scenario_id}) · Bắt đầu ${formatStationDateTime(interactiveScenario.started_at, displayLiveSnapshot?.timezone)} · ${interactiveScenario.elapsed_minutes}/${interactiveScenario.duration_minutes} phút`
+                  : liveActionReady && displayLiveSnapshot
+                    ? `Trạm LIVE (${role === "resident" ? "Góc nhìn Cư dân" : "Góc nhìn Ban quản lý"}) · ${describeStationSituation(displayLiveSnapshot)}`
+                    : "Primary Live Runtime là nguồn dữ liệu duy nhất · Chưa xác minh WebSocket Live"}
+              </p>
+            </div>
+          </div>
+
+          {/* Role switch, Battle Mode, Drawer toggle */}
+          <div
+            className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-xl border border-white/15 bg-[#10171de0] p-1 text-xs backdrop-blur-md"
+            data-tour="role-tabs"
+          >
+            <button
+              type="button"
+              disabled={interactionBusy}
+              onClick={() => handleSwitchRole("resident")}
+              className={`rounded-lg px-2.5 py-1.5 font-semibold disabled:opacity-50 ${
+                role === "resident" ? "bg-emerald-500 text-slate-950" : "text-slate-200 hover:bg-white/15"
+              }`}
+            >
+              1. Cư dân
+            </button>
+            <button
+              type="button"
+              disabled={interactionBusy}
+              onClick={() => handleSwitchRole("operator")}
+              className={`rounded-lg px-2.5 py-1.5 font-semibold disabled:opacity-50 ${
+                role === "operator" ? "bg-sky-400 text-slate-950" : "text-slate-200 hover:bg-white/15"
+              }`}
+            >
+              2. Ban quản lý
+            </button>
+
+            {role === "operator" && operatorSession !== null && (
+              <button
+                type="button"
+                data-tour="battle-btn"
+                disabled={!canOpenBattle}
+                title={
+                  canOpenBattle
+                    ? "Mở đối chứng Battle Mode độc lập"
+                    : "Cần kết nối Live WebSocket đã xác minh trước khi mở Battle Mode"
+                }
+                onClick={handleOpenBattle}
+                className="rounded-lg bg-amber-500/25 px-2.5 py-1.5 font-semibold text-amber-100 hover:bg-amber-500/40 disabled:opacity-50"
+              >
+                ⚔️ Battle Mode
+              </button>
+            )}
+
+            {(liveNeedsAuth ? role !== "operator" || !drawerOpen : liveDisconnected) && (
+              <button
+                type="button"
+                disabled={interactionBusy}
+                onClick={handleLiveRecovery}
+                className="rounded-lg bg-amber-400 px-2.5 py-1.5 font-semibold text-slate-950 disabled:opacity-50"
+              >
+                {liveNeedsAuth ? "Đăng nhập Operator" : "Thử kết nối lại Live"}
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={interactionBusy && drawerOpen}
+              onClick={() => {
+                if (!interactionBusy || !drawerOpen) setDrawerOpen((o) => !o);
+              }}
+              className={`rounded-lg px-2.5 py-1.5 font-semibold disabled:opacity-50 ${
+                drawerOpen
+                  ? "bg-white/20 text-white"
+                  : role === "resident"
+                    ? "bg-emerald-500/25 text-emerald-100 hover:bg-emerald-500/40"
+                    : "bg-sky-500/25 text-sky-100 hover:bg-sky-500/40"
+              }`}
+            >
+              {role === "resident" ? "📱 Giao diện Cư dân" : "🛠️ Bảng Ban quản lý"}
+            </button>
+          </div>
+
+          {/* Graphics & View controls */}
+          <div className="pointer-events-auto relative flex flex-wrap items-center gap-1.5 rounded-xl border border-white/15 bg-[#10171de0] p-1.5 text-xs backdrop-blur-md">
+            <button
+              type="button"
+              onClick={() => setGfxMenuOpen((o) => !o)}
+              className="rounded-lg bg-white/10 px-2 py-1.5 font-semibold hover:bg-white/20"
+            >
+              ⚙ {presetMode === "auto" ? `Tự động (${effectiveTier === "high" ? "Cao" : effectiveTier === "low" ? "Thấp" : "Trung"})` : presetMode}
+            </button>
+            {gfxMenuOpen && (
+              <div className="absolute top-11 right-0 z-30 flex w-44 flex-col gap-1 rounded-xl border border-white/15 bg-[#0f171ef5] p-2 shadow-xl">
+                {(["auto", "low", "medium", "high"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => {
+                      setPresetMode(mode);
+                      setGfxMenuOpen(false);
+                    }}
+                    className={`rounded-lg px-2.5 py-1.5 text-left text-xs ${
+                      presetMode === mode ? "bg-emerald-500 font-bold text-slate-950" : "hover:bg-white/10"
+                    }`}
+                  >
+                    {mode === "auto" ? "Tự động" : mode === "low" ? "Thấp" : mode === "medium" ? "Trung bình" : "Cao"}
+                  </button>
+                ))}
+                {stats && (
+                  <div className="border-t border-white/10 pt-1 text-[10px] text-slate-400">
+                    {stats.fps} FPS · {stats.drawCalls} draw calls
+                  </div>
+                )}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setNightOverride((n) => (n === null ? !effectiveNight : !n))}
+              className="rounded-lg bg-white/10 px-2 py-1.5 hover:bg-white/20"
+            >
+              {effectiveNight ? "🌙 Đêm" : "☀ Ngày"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setLabelsOn((l) => !l)}
+              className="rounded-lg bg-white/10 px-2 py-1.5 hover:bg-white/20"
+            >
+              {labelsOn ? "Ẩn nhãn" : "Hiện nhãn"}
+            </button>
+            <button
+              type="button"
+              aria-label="Hướng dẫn từng bước"
+              onClick={() => setShowTour(true)}
+              className="flex h-7 w-7 items-center justify-center rounded-full bg-white/15 font-bold hover:bg-emerald-500 hover:text-slate-950"
+            >
+              ?
+            </button>
+          </div>
+        </div>
+
+        {/* Live Telemetry & Authoritative Clock Strip */}
+        <div className="flex flex-wrap items-center gap-2">
+          {displayLiveSnapshot && (
+            <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-emerald-400/30 bg-[#10171dd9] px-3 py-1.5 text-xs backdrop-blur-md">
+              <span className="font-bold text-emerald-300">{displayLiveSnapshot.policyId}</span>
+              <span className="text-slate-200">
+                Lưới: <b>{displayLiveSnapshot.gridInputKw.toFixed(1)}</b> / {displayLiveSnapshot.gridInputLimitKw} kW
+              </span>
+              <span className="text-slate-300">· {describeStationSituation(displayLiveSnapshot)}</span>
+              {isStaleDisplay && (
+                <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[10.5px] font-bold text-amber-200">
+                  Dữ liệu cũ (chưa xác minh lại WS)
+                </span>
+              )}
+            </div>
+          )}
+
+          <div
+            data-testid="workspace-clock-status"
+            className="pointer-events-auto rounded-xl border border-white/15 bg-[#10171dd9] px-3 py-1.5 font-mono text-[11px] text-slate-200 backdrop-blur-md"
+          >
+            {clockStatus
+              ? clockStatus.paused
+                ? `⏸ Đã tạm dừng · ${formatStationClock(clockStatus.station_now, displayLiveSnapshot?.timezone)} (${clockStatus.active_hold_count} hold)`
+                : `▶ Đang chạy ${clockStatus.time_scale}× · ${formatStationClock(clockStatus.station_now, displayLiveSnapshot?.timezone)}`
+              : "⏳ Chưa xác minh đồng hồ trạm"}
+          </div>
+        </div>
+
+        {liveError && (
+          <div
+            role="alert"
+            className="pointer-events-auto max-w-xl rounded-xl border border-rose-400/40 bg-rose-950/85 px-3 py-2 text-xs text-rose-100 backdrop-blur-md"
+          >
+            {liveError}
+          </div>
+        )}
+      </div>
+
+      {/* Unverified / Disconnected Live Overlay (when no snapshot yet) */}
+      {!displayLiveSnapshot && !drawerOpen && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4">
+          <div className="pointer-events-auto max-w-md rounded-2xl border border-white/20 bg-[#0f171ef0] p-5 text-center text-xs shadow-2xl backdrop-blur-md">
+            <h2 className="text-base font-bold text-white">Chưa kết nối tới Primary Live Runtime</h2>
+            <p className="mt-2 text-slate-300">
+              {liveNeedsAuth
+                ? "Đăng nhập tài khoản Ban quản lý (Operator) để xác minh kết nối WebSocket Live và hiển thị trạng thái trạm sạc 3D."
+                : "Đang chờ xác minh snapshot WebSocket từ máy chủ Live. Không sử dụng dữ liệu mẫu hoặc Replay fallback."}
+            </p>
+            <button
+              type="button"
+              onClick={handleLiveRecovery}
+              className="mt-4 rounded-lg bg-emerald-500 px-4 py-2 font-bold text-slate-950 hover:bg-emerald-400"
+            >
+              {liveNeedsAuth ? "Mở đăng nhập Operator" : "Thử kết nối lại Live"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Right Role Panel Host (Resident Phone OR Operator Control Panel) */}
+      {drawerOpen && (
+        <div className="pointer-events-none fixed top-[84px] right-3 z-30">
+          {role === "resident" ? (
+            <ResidentPhonePanel
+              liveReady={liveActionReady}
+              snapshot={displayLiveSnapshot}
+              onClose={() => {
+                if (!interactionBusy) setDrawerOpen(false);
+              }}
+              onSwitchToOperator={() => handleSwitchRole("operator")}
+              onClockStatusChange={liveClock.apply}
+              onClockRefresh={liveClock.refresh}
+              onInteractionBusyChange={setInteractionBusy}
+            />
+          ) : (
+            <OperatorControlPanel
+              liveReady={liveActionReady}
+              snapshot={displayLiveSnapshot}
+              canOpenBattle={canOpenBattle}
+              onOpenBattle={handleOpenBattle}
+              onClose={() => {
+                if (!interactionBusy) setDrawerOpen(false);
+              }}
+              onSwitchToResident={() => handleSwitchRole("resident")}
+              onClockStatusChange={liveClock.apply}
+              onClockRefresh={liveClock.refresh}
+              onInteractionBusyChange={setInteractionBusy}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Live event toasts */}
+      {toasts.length > 0 && (
+        <div className="pointer-events-none fixed bottom-16 left-3 z-20 flex w-80 flex-col gap-1.5">
+          {toasts.map((t) => (
+            <div
+              key={t.id}
+              className="pointer-events-auto rounded-xl border border-white/15 bg-[#10171de8] px-3 py-2 text-xs shadow-lg backdrop-blur-md"
+            >
+              <div className="font-bold text-white">{t.title}</div>
+              <div className="text-[11px] text-slate-300">{t.detail}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Inspected 3D vehicle / charger card */}
+      {inspectedDetail && (
+        <div className="pointer-events-auto fixed bottom-16 left-1/2 z-20 w-80 -translate-x-1/2 rounded-xl border border-white/20 bg-[#0f171ef0] p-3 text-xs shadow-2xl backdrop-blur-md">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="font-bold text-white">{inspectedDetail.title}</div>
+              <div className="text-[10.5px] text-slate-300">{inspectedDetail.subtitle}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPickedTarget(null)}
+              className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] hover:bg-white/20"
+            >
+              ✕
+            </button>
+          </div>
+          <ul className="mt-2 flex flex-col gap-0.5 text-[11px] text-slate-200">
+            {inspectedDetail.details.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Bottom camera preset bar */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-end p-3">
+        <div className="pointer-events-auto flex gap-1 rounded-xl border border-white/15 bg-[#10171de0] p-1.5 text-xs backdrop-blur-md">
+          {(
+            [
+              ["aerial", "Toàn cảnh"],
+              ["top", "Từ trên"],
+              ["ac", "Khu AC"],
+              ["dc", "Khu DC"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => engineRef.current?.applyPreset(key as CameraPresetKey)}
+              className="rounded-lg px-2.5 py-1.5 font-medium text-slate-200 hover:bg-white/15"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Independent Battle Mode Modal (G4 v2 contract preserved) */}
+      {showBattleModal && operatorGeneration !== undefined && (
+        <BattleModeModal
+          key={`battle-${operatorGeneration}-${liveAttemptId}`}
+          stationProfileId={displayLiveSnapshot?.profileId ?? "hybrid_9port"}
+          sessionGeneration={operatorGeneration}
+          onClose={() => setBattleModalOwner(null)}
+        />
+      )}
+
+      <SpotlightTour open={showTour} steps={TOUR_STEPS} onClose={() => setShowTour(false)} />
+    </div>
+  );
+}

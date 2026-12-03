@@ -4,15 +4,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatPanel } from "@/components/resident/ChatPanel";
 import type { components } from "@/lib/api/schema";
 import { clearSession, getSession, setSession } from "@/lib/auth/session";
-import { DemoRoleSessionProvider } from "@/lib/demo/DemoRoleSessionProvider";
-import { mapBookingToDemoHeroSpec } from "@/lib/demo/bookingMapper";
+import { RoleSessionProvider as DemoRoleSessionProvider } from "@/lib/interactive/RoleSessionProvider";
 import {
   getDemoApiClient,
   getDemoRoleSession,
   loginDemoRole,
   resetAllDemoSessions,
   setDemoRoleSession,
-} from "@/lib/demo/demoSessionStore";
+} from "@/lib/interactive/sessionStore";
 
 type Booking = components["schemas"]["Booking"];
 
@@ -28,28 +27,9 @@ function makeBooking(overrides: Partial<Booking> = {}): Booking {
     schedule_version: 1,
     created_at: "2026-11-23T19:30:00+07:00",
     max_charge_power_kw: 11,
-    consent: {
-      max_start_delay_minutes: 90,
-      allow_power_reduction: true,
-      emergency_curtailment: true,
-    },
-    energy: {
-      vehicle_model: "VF8_NEW_2026",
-      soc_now: 52,
-      soc_target: 85,
-      battery_energy_kwh: 19.84,
-      grid_energy_kwh: 20.24,
-      efficiency: 0.98,
-    },
-    request: {
-      vehicle_model: "VF8_NEW_2026",
-      soc_now: 52,
-      soc_target: 85,
-      arrival_time: "2026-11-23T20:00:00+07:00",
-      deadline: "2026-11-24T06:30:00+07:00",
-      mode: "reservation",
-      zone: "AC",
-    },
+    consent: { max_start_delay_minutes: 90, allow_power_reduction: true, emergency_curtailment: true },
+    energy: { vehicle_model: "VF8_NEW_2026", soc_now: 52, soc_target: 85, battery_energy_kwh: 19.84, grid_energy_kwh: 20.24, efficiency: 0.98 },
+    request: { vehicle_model: "VF8_NEW_2026", soc_now: 52, soc_target: 85, arrival_time: "2026-11-23T20:00:00+07:00", deadline: "2026-11-24T06:30:00+07:00", mode: "reservation", zone: "AC" },
     ...overrides,
   };
 }
@@ -202,67 +182,5 @@ describe("Demo dual-role RAM auth & ChatPanel boundary isolation (G4)", () => {
     expect(getDemoRoleSession("operator")).toBeNull();
     expect(getDemoRoleSession("resident")?.token).toBe(resSession.token);
     expect(opSession.token).toBe("scoped-op-token");
-  });
-
-  it("maps valid cross-midnight booking to S9 window and rejects overflow or invalid models without clamping", () => {
-    const overnight = mapBookingToDemoHeroSpec(makeBooking(), "res-1", "Nguyễn Minh Anh");
-    expect(overnight).toEqual({
-      ok: true,
-      heroSpec: {
-        display_name: "Nguyễn Minh Anh",
-        vehicle_model: "VF8_NEW_2026",
-        zone: "AC",
-        mode: "reservation",
-        soc_now: 52,
-        soc_target: 85,
-        arrival_minute: 480,
-        deadline_minute: 1110,
-        source_booking_id: "CP-TEST01",
-        consent_max_delay_minutes: 90,
-        allow_power_reduction: true,
-        emergency_curtailment: true,
-      },
-    });
-
-    // Overflow past 12:00 noon day 2 -> fail closed without clamping
-    const overflow = mapBookingToDemoHeroSpec(
-      makeBooking({
-        request: {
-          vehicle_model: "VF8_NEW_2026",
-          soc_now: 40,
-          soc_target: 90,
-          arrival_time: "2026-11-23T20:00:00+07:00",
-          deadline: "2026-11-24T13:30:00+07:00",
-          mode: "reservation",
-          zone: "AC",
-        },
-      }),
-      "res-1",
-      "Minh Anh",
-    );
-    expect(overflow.ok).toBe(false);
-    if (!overflow.ok) expect(overflow.error).toMatch(/không tự cắt xén/i);
-
-    // Unsupported model DEMO-60 rejected
-    const demo60 = mapBookingToDemoHeroSpec(
-      makeBooking({
-        request: {
-          vehicle_model: "DEMO-60",
-          soc_now: 40,
-          soc_target: 80,
-          arrival_time: "2026-11-23T20:00:00+07:00",
-          deadline: "2026-11-24T06:00:00+07:00",
-          mode: "reservation",
-          zone: "AC",
-        },
-      }),
-      "res-1",
-      "Test",
-    );
-    expect(demo60.ok).toBe(false);
-
-    // Wrong resident rejected
-    const wrongOwner = mapBookingToDemoHeroSpec(makeBooking(), "other-resident", "Other");
-    expect(wrongOwner.ok).toBe(false);
   });
 });

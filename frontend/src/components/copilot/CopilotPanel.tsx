@@ -5,9 +5,10 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { ErrorPanel } from "@/components/system/ErrorPanel";
 import { Notice, Panel, SectionHead, Tag } from "@/components/ui/blocks";
-import { api, unwrap } from "@/lib/api/client";
+import { useApiClient } from "@/lib/api/apiScope";
+import { unwrap } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
-import { useSession } from "@/lib/auth/session";
+import { useSessionScope } from "@/lib/auth/sessionScope";
 
 type Schema = components["schemas"];
 type Reply = Schema["WhyReply"] | Schema["JobReply"] | Schema["CopilotNotice"];
@@ -188,7 +189,7 @@ export function active(job?: Schema["CopilotJob"]) {
 }
 
 export function CopilotPanel({ role, structuredOnly = false }: { role: Schema["CopilotContext"]["role"]; structuredOnly?: boolean }) {
-  const session = useSession();
+  const { session } = useSessionScope();
   const cache = useQueryClient();
   useEffect(() => {
     if (!session) {
@@ -213,6 +214,7 @@ function CopilotForActor({
   structuredOnly: boolean;
 }) {
   const id = useId();
+  const api = useApiClient();
   const cache = useQueryClient();
   const mountedRef = useRef(true);
   const submitEpochRef = useRef(0);

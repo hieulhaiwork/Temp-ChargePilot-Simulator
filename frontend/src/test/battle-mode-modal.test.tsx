@@ -1,15 +1,15 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BattleKpiModal } from "@/components/demo/BattleKpiModal";
-import { BattleModeModal } from "@/components/demo/BattleModeModal";
-import type { BattleKpiBundle } from "@/lib/demo/contract";
-import { getDemoRoleSession, resetAllDemoSessions, setDemoRoleSession } from "@/lib/demo/demoSessionStore";
+import { BattleKpiModal } from "@/components/battle/BattleKpiModal";
+import { BattleModeModal } from "@/components/battle/BattleModeModal";
+import type { BattleKpiBundle } from "@/lib/interactive/contract";
+import { getDemoRoleSession, resetAllDemoSessions, setDemoRoleSession } from "@/lib/interactive/sessionStore";
 
 const viewportPropsSpy = vi.fn();
 
-vi.mock("@/components/demo/DemoSceneViewport", () => ({
-  DemoSceneViewport: (props: {
+vi.mock("@/components/station/StationSceneViewport", () => ({
+  StationSceneViewport: (props: {
     mode: string;
     left: { policyId: string; minuteIndex: number; sourceKind: string } | null;
     right?: { policyId: string; minuteIndex: number; sourceKind: string };

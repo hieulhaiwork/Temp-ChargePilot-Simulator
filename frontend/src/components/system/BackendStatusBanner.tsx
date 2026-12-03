@@ -19,7 +19,7 @@ export function BackendStatusBanner() {
 
 function RoutedStatusCheck() {
   const pathname = usePathname();
-  if (pathname === "/demo") return null;
+  if (pathname === "/" || pathname === "/demo") return null;
   return <BackendHealthCheck />;
 }
 
