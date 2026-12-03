@@ -1,7 +1,7 @@
 """Cửa DUY NHẤT của tầng ứng dụng tới dữ liệu bền vững (ADR-005).
 
 Vì sao một module: mọi chỗ ghi/đọc dữ liệu đi qua đây; bên dưới là SQLAlchemy 2 (src/db/),
-SQLite ở máy local/CI và Postgres (Neon) khi deploy. Đáp ứng NFR "simulator mất trạng thái:
+SQLite cho dữ liệu cần lưu. Đáp ứng NFR "simulator mất trạng thái:
 giữ lịch gần nhất và cảnh báo" — lịch và booking được khôi phục từ đây.
 
 Quy ước (docs/plan/40-database.md §5):
@@ -24,7 +24,6 @@ from typing import Literal
 
 from alembic.script import ScriptDirectory
 from sqlalchemy import delete, or_, select, text, update
-from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
@@ -181,6 +180,15 @@ def insert_background_resident(record: UserRecord) -> None:
         s.add(mappers.user_to_row(record))
 
 
+def seed_demo_personas(records: list[UserRecord]) -> None:
+    """Create run-owned persona identities while retaining edits and deleted-account records."""
+    _ensure()
+    with db_session.session_scope() as s:
+        for record in records:
+            if s.get(UserRow, record.user_id) is None:
+                s.add(mappers.user_to_row(record))
+
+
 def anonymize_user(user_id: str, at: datetime) -> None:
     """NFR riêng tư: email → giá trị vô nghĩa, xoá password_hash, đặt deleted_at. Giữ user_id giả danh."""
     _ensure()
@@ -226,20 +234,12 @@ def save_booking(booking: Booking, *, idempotency_key: str | None = None, reques
         raise DomainError(ErrorCode.BOOKING_CONFLICT, "Bạn đang có một lịch sạc hiệu lực khác") from exc
 
 
-UNIQUE_VIOLATION_SQLSTATE = "23505"  # Postgres: unique_violation
-
-
 def is_unique_violation(exc: IntegrityError) -> bool:
-    """Nhận diện vi phạm UNIQUE theo mã lỗi của driver, không dựa vào nội dung thông báo.
-
-    Postgres (psycopg3 `sqlstate` / psycopg2 `pgcode`) có mã SQLSTATE chuẩn. SQLite không có SQLSTATE nên
-    dùng thông báo của `sqlite3` ("UNIQUE constraint failed") — đây là chỗ duy nhất còn phụ thuộc chuỗi.
-    """
-    orig = exc.orig
-    sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
-    if sqlstate:
-        return sqlstate == UNIQUE_VIOLATION_SQLSTATE
-    return "unique constraint failed" in str(orig).lower()
+    """Identify SQLite UNIQUE/PRIMARY KEY conflicts without masking other integrity errors."""
+    return getattr(exc.orig, "sqlite_errorcode", None) in {
+        sqlite3.SQLITE_CONSTRAINT_UNIQUE,
+        sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY,
+    }
 
 
 def get_booking(booking_id: str) -> Booking | None:
@@ -397,8 +397,7 @@ def save_decision_trace(summary: DecisionTraceSummary, full_payload: dict | None
     else:
         values["full_payload"] = full_payload
     with db_session.session_scope() as s:
-        insert = postgres_insert if s.get_bind().dialect.name == "postgresql" else sqlite_insert
-        stmt = insert(DecisionTraceRow.__table__).values(**values)
+        stmt = sqlite_insert(DecisionTraceRow.__table__).values(**values)
         written = s.execute(
             stmt.on_conflict_do_update(
                 index_elements=[DecisionTraceRow.correlation_id],
@@ -409,7 +408,7 @@ def save_decision_trace(summary: DecisionTraceSummary, full_payload: dict | None
         booking_ids = full_payload.get("booking_ids", []) if full_payload else []
         if written and booking_ids:
             s.execute(
-                insert(DecisionTraceBookingRow.__table__)
+                sqlite_insert(DecisionTraceBookingRow.__table__)
                 .values(
                     [
                         {"booking_id": booking_id, "correlation_id": written, "decided_at": summary.decided_at}
@@ -722,12 +721,13 @@ def append_event(event: StationEvent) -> None:
         if event.type != EventType.HARD_LIMIT_VIOLATED:
             s.add(row)
             return
-        insert = postgres_insert if s.get_bind().dialect.name == "postgresql" else sqlite_insert
         values = {
             column.key: getattr(row, column.key) for column in StationEventRow.__table__.columns if column.key != "seq"
         }
         s.execute(
-            insert(StationEventRow.__table__).values(**values).on_conflict_do_nothing(index_elements=["event_id"])
+            sqlite_insert(StationEventRow.__table__)
+            .values(**values)
+            .on_conflict_do_nothing(index_elements=["event_id"])
         )
 
 

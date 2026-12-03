@@ -1,6 +1,6 @@
 """services/repository.py — cửa duy nhất tới dữ liệu bền vững (ADR-005, T1.6).
 
-Chạy trên SQLite tạm (local) và Postgres thật (job `backend-postgres` của CI đặt TEST_DATABASE_URL).
+Chạy trên SQLite tạm có migration và foreign keys.
 """
 
 import inspect

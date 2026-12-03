@@ -2,16 +2,8 @@ from datetime import datetime
 
 import pytest
 
-from src.models.charging import BookingStatus, ChargeMode, ChargeRequest
-from src.models.simulation import IncidentType, ScheduledIncident
 from src.services import catalog, repository, runtime, simulation_service
-from src.services.demo_scenario import (
-    DemoReplaySpec,
-    DemoVehicleSpec,
-    demo_station_config,
-    run_demo_battle,
-    trace_revision,
-)
+from src.services.battle_service import BattleRequest, run_battle
 from src.services.demo_trace_service import DemoTraceCollector, TraceRevision
 
 
@@ -33,7 +25,7 @@ def test_collector_preserves_runner_cost_events_and_workload(scenario_id):
             slots,
             profile_id="test-configuration",
             revision=TraceRevision("a" * 40, "b" * 64),
-            source_kind="replay",
+            source_kind="battle",
         )
         result = simulation_service.run_scenario(scenario, policy, strict_incidents=True, trace_observer=trace)
         bundle = trace.bundle
@@ -85,57 +77,18 @@ def test_collector_preserves_runner_cost_events_and_workload(scenario_id):
     assert left["experimentFingerprint"] != right["experimentFingerprint"]
 
 
-def test_s9_battle_isolates_primary_runtime_and_enforces_power_drop_and_hero_continuity(clean_db):
-    primary = catalog.load_station_config()
-    s9 = demo_station_config()
-    assert len(s9.connectors) == 9
-    assert s9.grid_input_limit_kw == 260.0
-    assert s9.power_conversion_efficiency == 0.95
-    assert s9 == primary and s9 is not primary
-
+def test_s9_battle_matches_incident_schedule_and_preserves_live(clean_db):
     rt = runtime.get_runtime()
-    before_live_bookings = len(rt.store.active_bookings())
-    before_db_bookings = len(repository.list_bookings())
-
-    custom_hero = DemoVehicleSpec(
-        display_name="Cư dân kiểm thử",
-        vehicle_model="VF8_NEW_2026",
-        zone="DC",
-        soc_now=25,
-        soc_target=80,
-        arrival_minute=300,
-        deadline_minute=540,
-        source_booking_id="CP-REAL-999",
-        consent_max_delay_minutes=30,
-        allow_power_reduction=True,
-        emergency_curtailment=True,
-    )
-    battle = run_demo_battle(
-        DemoReplaySpec(
-            scenario_id="hybrid_power_drop",
-            seed=42,
-            revision=2,
-            urgent_minutes=(400,),
-            hero_override=custom_hero,
-        ),
+    before = rt.simulator.state()
+    bookings = repository.list_bookings()
+    battle = run_battle(
+        BattleRequest(scenario_id="hybrid_power_drop", left_policy_id="B0", right_policy_id="M3a"),
         TraceRevision("a" * 40, None),
-        source_kind="recomputed_replay",
     )
 
-    assert len(rt.store.active_bookings()) == before_live_bookings
-    assert len(repository.list_bookings()) == before_db_bookings
-    assert rt.config == primary
-    assert rt.simulator.available_power_kw == 260.0
-
-    assert battle["scenarioId"] == "hybrid_power_drop"
-    assert battle["revision"] == 2
-    assert battle["hero"]["source_booking_id"] == "CP-REAL-999"
-
-    left = battle["left"]
-    right = battle["right"]
-    assert left["provenance"]["policyId"] == "B0"
-    assert right["provenance"]["policyId"] == "M3a"
-    assert left["provenance"]["profileId"] == right["provenance"]["profileId"] == "S9"
+    assert rt.simulator.state() == before
+    assert repository.list_bookings() == bookings
+    left, right = battle["left"], battle["right"]
     assert left["provenance"]["workloadHash"] == right["provenance"]["workloadHash"]
     assert (
         left["provenance"]["incidents"]
@@ -146,55 +99,12 @@ def test_s9_battle_isolates_primary_runtime_and_enforces_power_drop_and_hero_con
             "skipped": 0,
         }
     )
-    assert "106" not in left["scenarioDescription"]
     assert len(left["frames"]) == len(right["frames"]) == 1_441
-
-    # Kiểm tra các mốc power-drop & fault trong S9 power_drop
     assert right["frames"][420]["gridInputLimitKw"] == 150.0
     dc012_at_480 = next(bay for bay in right["frames"][480]["bays"] if bay["connectorId"] == "DC-01-2")
-    assert dc012_at_480["status"] == "fault"
-    assert dc012_at_480["powerKw"] == 0
+    assert dc012_at_480["status"] == "fault" and dc012_at_480["powerKw"] == 0
     assert right["frames"][540]["gridInputLimitKw"] == 260.0
     dc012_at_600 = next(bay for bay in right["frames"][600]["bays"] if bay["connectorId"] == "DC-01-2")
     assert dc012_at_600["status"] != "fault"
-
-    # Hero custom giữ sourceBookingId, và xe gấp mang ID demo-urgent-400 tách biệt hoàn toàn
-    hero_rows = [v for v in right["frames"][305]["vehicles"] if v["bookingId"] == "demo-hero"]
-    urgent_rows = [v for v in right["frames"][405]["vehicles"] if v["bookingId"] == "demo-urgent-400"]
-    assert len(hero_rows) == 1 and hero_rows[0]["isHero"] is True
-    assert hero_rows[0]["sourceBookingId"] == "CP-REAL-999"
-    assert len(urgent_rows) == 1 and urgent_rows[0]["isHero"] is False
-    assert urgent_rows[0]["sourceBookingId"] is None
-
-    # Kiểm tra keyEvents hợp lệ và tăng đơn điệu
     assert right["keyEventMinutes"] == sorted(set(right["keyEventMinutes"]))
-    assert 420 in right["keyEventMinutes"]
-    assert 480 in right["keyEventMinutes"]
-    assert 400 in right["keyEventMinutes"]
-
-    # Đảm bảo tính nhất quán strict incidents trên custom incident hợp lệ
-    custom_incident_battle = run_demo_battle(
-        DemoReplaySpec(
-            scenario_id="hybrid_evening",
-            incidents=(
-                ScheduledIncident(at_minute=450, type=IncidentType.POWER_LIMIT_CHANGE, new_power_limit_kw=180.0),
-            ),
-        ),
-        trace_revision(),
-        source_kind="recomputed_replay",
-    )
-    assert custom_incident_battle["right"]["provenance"]["incidents"] == {"planned": 1, "applied": 1, "skipped": 0}
-    assert custom_incident_battle["right"]["frames"][450]["gridInputLimitKw"] == 180.0
-
-    # Đảm bảo ChargeRequest/BookingStatus vẫn giữ hợp đồng chuẩn khi tạo xe mẫu
-    req = ChargeRequest(
-        vehicle_model="VF3",
-        soc_now=20,
-        soc_target=80,
-        arrival_time=datetime.fromisoformat("2026-11-23T18:00:00+07:00"),
-        deadline=datetime.fromisoformat("2026-11-23T21:00:00+07:00"),
-        mode=ChargeMode.RESERVATION,
-        zone="AC",
-    )
-    assert req.zone == "AC"
-    assert BookingStatus.CONFIRMED.value == "confirmed"
+    assert {420, 480} <= set(right["keyEventMinutes"])

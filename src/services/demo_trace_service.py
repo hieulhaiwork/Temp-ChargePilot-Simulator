@@ -1,8 +1,11 @@
-"""Tạo dữ liệu replay từ các mốc quan sát của runner mô phỏng."""
+"""Capture Battle frames, KPIs and provenance from the simulation runner."""
 
+import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
+from hashlib import sha256
+from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -21,6 +24,29 @@ _TARIFF_LABELS = {"off_peak": "Thấp điểm", "normal": "Bình thường", "pe
 class TraceRevision:
     base_commit: str
     working_tree_fingerprint: str | None = None
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def trace_revision() -> TraceRevision:
+    """Identify the source and configuration used for a Battle trace."""
+    scope = ("src", "config")
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=REPO_ROOT, stderr=subprocess.DEVNULL)
+
+    base = git("rev-parse", "HEAD").decode().strip()
+    if not git("status", "--porcelain=v1", "--untracked-files=all", "--", *scope):
+        return TraceRevision(base)
+    files = sorted(set(git("ls-files", "-z", "-co", "--exclude-standard", "--", *scope).split(b"\0")) - {b""})
+    fingerprint = sha256()
+    for filename in files:
+        path = REPO_ROOT / filename.decode()
+        fingerprint.update(filename + b"\0")
+        if path.is_file():
+            fingerprint.update(sha256(path.read_bytes()).digest())
+    return TraceRevision(base, fingerprint.hexdigest())
 
 
 class DemoTraceCollector:

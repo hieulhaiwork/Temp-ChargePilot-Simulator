@@ -334,24 +334,24 @@ export interface paths {
         patch: operations["demo_clock_renew_hold_api_v1_demo_clock_holds__hold_id__patch"];
         trace?: never;
     };
-    "/api/v1/demo/incidents": {
+    "/api/v1/demo/personas": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Personas */
+        get: operations["personas_api_v1_demo_personas_get"];
         put?: never;
-        /** Demo Incident */
-        post: operations["demo_incident_api_v1_demo_incidents_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/demo/login": {
+    "/api/v1/demo/session": {
         parameters: {
             query?: never;
             header?: never;
@@ -360,25 +360,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Demo Login */
-        post: operations["demo_login_api_v1_demo_login_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/demo/replay": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Replay */
-        post: operations["replay_api_v1_demo_replay_post"];
+        /** Demo Session */
+        post: operations["demo_session_api_v1_demo_session_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1095,26 +1078,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/simulation/incidents": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Inject Incident
-         * @description US6 — bơm sự cố (trụ hỏng / nguồn giảm) vào simulator đang chạy để demo trực tiếp.
-         */
-        post: operations["inject_incident_api_v1_simulation_incidents_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/simulation/policies": {
         parameters: {
             query?: never;
@@ -1129,26 +1092,6 @@ export interface paths {
         get: operations["policies_api_v1_simulation_policies_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/simulation/runs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Run
-         * @description S8 nút "▶ Chạy" — một kịch bản × một chiến lược → bảng KPI.
-         */
-        post: operations["run_api_v1_simulation_runs_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2152,29 +2095,6 @@ export interface components {
              */
             code: "missing_data" | "non_comparable_sample";
         };
-        /** DemoBattleResponse */
-        DemoBattleResponse: {
-            hero: components["schemas"]["DemoVehicleSpec"];
-            /** Incidents */
-            incidents: components["schemas"]["ScheduledIncident"][];
-            left: components["schemas"]["DemoTraceResponse"];
-            /** Revision */
-            revision: number;
-            right: components["schemas"]["DemoTraceResponse"];
-            /**
-             * Scenarioid
-             * @enum {string}
-             */
-            scenarioId: "hybrid_evening" | "hybrid_power_drop";
-            /** Scenarioname */
-            scenarioName: string;
-            /** Scenariostartiso */
-            scenarioStartIso: string;
-            /** Seed */
-            seed: number;
-            /** Urgentminutes */
-            urgentMinutes: number[];
-        };
         /** DemoBayResponse */
         DemoBayResponse: {
             /** Cabinetid */
@@ -2361,9 +2281,9 @@ export interface components {
             scenarioId: string;
             /**
              * Sourcekind
-             * @enum {string}
+             * @constant
              */
-            sourceKind: "replay" | "recomputed_replay" | "battle";
+            sourceKind: "battle";
             /** Sourcelabel */
             sourceLabel: string;
             /** Stationnowiso */
@@ -2398,31 +2318,23 @@ export interface components {
             /** Minuteindex */
             minuteIndex: number;
         };
-        /** DemoReplaySpec */
-        DemoReplaySpec: {
-            hero_override?: components["schemas"]["DemoVehicleSpec"] | null;
-            /** Incidents */
-            incidents?: components["schemas"]["ScheduledIncident"][] | null;
-            /**
-             * Revision
-             * @default 0
-             */
-            revision: number;
-            /**
-             * Scenario Id
-             * @enum {string}
-             */
-            scenario_id: "hybrid_evening" | "hybrid_power_drop";
-            /**
-             * Seed
-             * @default 42
-             */
-            seed: number;
-            /**
-             * Urgent Minutes
-             * @default []
-             */
-            urgent_minutes: number[];
+        /** DemoPersona */
+        DemoPersona: {
+            /** Default Soc Target */
+            default_soc_target?: number | null;
+            /** Display Name */
+            display_name: string;
+            /** Persona Id */
+            persona_id: string;
+            role: components["schemas"]["Role"];
+            /** Vehicle Model */
+            vehicle_model?: string | null;
+        };
+        /** DemoSessionRequest */
+        DemoSessionRequest: {
+            /** Persona Id */
+            persona_id: string;
+            role: components["schemas"]["Role"];
         };
         /** DemoTariffInfo */
         DemoTariffInfo: {
@@ -2523,44 +2435,6 @@ export interface components {
             sourceBookingId?: string | null;
             /** Vehiclemodel */
             vehicleModel: string;
-            /**
-             * Zone
-             * @enum {string}
-             */
-            zone: "AC" | "DC";
-        };
-        /** DemoVehicleSpec */
-        DemoVehicleSpec: {
-            /**
-             * Allow Power Reduction
-             * @default true
-             */
-            allow_power_reduction: boolean;
-            /** Arrival Minute */
-            arrival_minute: number;
-            /** Consent Max Delay Minutes */
-            consent_max_delay_minutes?: number | null;
-            /** Deadline Minute */
-            deadline_minute: number;
-            /** Display Name */
-            display_name: string;
-            /**
-             * Emergency Curtailment
-             * @default true
-             */
-            emergency_curtailment: boolean;
-            mode?: components["schemas"]["ChargeMode"] | null;
-            /** Soc Now */
-            soc_now: number;
-            /** Soc Target */
-            soc_target: number;
-            /** Source Booking Id */
-            source_booking_id?: string | null;
-            /**
-             * Vehicle Model
-             * @enum {string}
-             */
-            vehicle_model: "VF3" | "VF8_NEW_2026" | "VF9_123";
             /**
              * Zone
              * @enum {string}
@@ -2832,17 +2706,6 @@ export interface components {
             result: components["schemas"]["RecommendationResult"];
             /** Summary */
             summary: string;
-        };
-        /**
-         * Incident
-         * @description Sự cố bơm vào mô phỏng (US6, FR18, AC5) — dùng cả trong kịch bản lẫn API.
-         */
-        Incident: {
-            /** Connector Id */
-            connector_id?: string | null;
-            /** New Power Limit Kw */
-            new_power_limit_kw?: number | null;
-            type: components["schemas"]["IncidentType"];
         };
         /**
          * IncidentCounts
@@ -4017,32 +3880,6 @@ export interface components {
          * @enum {string}
          */
         SessionSource: "synthetic" | "norway_2024" | "norway_2021" | "acn";
-        /**
-         * SimulationRunRequest
-         * @description S8 — chạy một kịch bản với một chiến lược; field None = giữ giá trị của kịch bản.
-         */
-        SimulationRunRequest: {
-            /** N Vehicles */
-            n_vehicles?: number | null;
-            /**
-             * Policy Id
-             * @description Id policy trong registry (GET /simulation/policies) — chọn được policy mới không có trong enum
-             */
-            policy_id?: string | null;
-            /** Power Limit Kw */
-            power_limit_kw?: number | null;
-            /** Scenario Id */
-            scenario_id: string;
-            /** Seed */
-            seed?: number | null;
-            /** @description Policy enum cũ (B0 / M2b / M3a / M3b). Client cũ chỉ gửi trường này */
-            strategy?: components["schemas"]["StrategyName"] | null;
-            /**
-             * Strict Incidents
-             * @description Chế độ nghiên cứu: sự cố trỏ đầu nối không tồn tại ⇒ lỗi thay vì bỏ qua. None / false = như cũ
-             */
-            strict_incidents?: boolean | null;
-        };
         /** SimulationRunResult */
         SimulationRunResult: {
             /** @description Cấu hình thí nghiệm đã resolve + fingerprint (Final Acceptance §3.2) */
@@ -6822,28 +6659,24 @@ export interface operations {
             };
         };
     };
-    demo_incident_api_v1_demo_incidents_post: {
+    personas_api_v1_demo_personas_get: {
         parameters: {
-            query?: never;
+            query: {
+                role: components["schemas"]["Role"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Incident"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
-            202: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
+                    "application/json": components["schemas"]["DemoPersona"][];
                 };
             };
             /** @description Unauthorized */
@@ -6911,7 +6744,7 @@ export interface operations {
             };
         };
     };
-    demo_login_api_v1_demo_login_post: {
+    demo_session_api_v1_demo_session_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -6920,7 +6753,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LoginRequest"];
+                "application/json": components["schemas"]["DemoSessionRequest"];
             };
         };
         responses: {
@@ -6976,102 +6809,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    replay_api_v1_demo_replay_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DemoReplaySpec"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DemoBattleResponse"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-            /** @description Too Many Requests */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Not Implemented */
@@ -10431,95 +10168,6 @@ export interface operations {
             };
         };
     };
-    inject_incident_api_v1_simulation_incidents_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Incident"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     policies_api_v1_simulation_policies_get: {
         parameters: {
             query?: never;
@@ -10572,93 +10220,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    run_api_v1_simulation_runs_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SimulationRunRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SimulationRunResult"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
             /** @description Not Implemented */

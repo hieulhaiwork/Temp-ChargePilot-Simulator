@@ -6,6 +6,7 @@ from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_DATABASE_URL = "sqlite:///./data/app.db"
+DEMO_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 class Settings(BaseSettings):
@@ -77,7 +78,6 @@ class Settings(BaseSettings):
     # ChargePilot — tham số trạm/xe/giá nằm ở config/*.yaml (services/catalog.py),
     # ở đây chỉ còn lựa chọn hạ tầng.
     simulator_backend: Literal["ev2gym", "acnsim"] = "ev2gym"  # FR11 — ACN-Sim dự phòng (Go/No-Go T1.4)
-    forecast_model_path: str = "src/forecast/artifacts/departure_lgbm.txt"  # F6 — artifact nhỏ, commit được
     # FR1 / T1.7 — bắt buộc ở production (validator dưới + render.yaml/render.test.yaml + docker-smoke trong CI).
     jwt_secret: str = ""
     jwt_ttl_minutes: int = Field(
@@ -110,7 +110,7 @@ class Settings(BaseSettings):
     @classmethod
     def _empty_database_url_means_default(cls, value: object) -> object:
         # Hosting hay để biến "chưa điền" thành chuỗi rỗng (Render `sync: false`). Coi như chưa đặt → SQLite mặc định,
-        # thay vì để `alembic upgrade head` nổ với URL rỗng. Lưu ý: SQLite trên Render free KHÔNG bền (ADR-005).
+        # để migration và runtime dùng cùng SQLite mặc định.
         return value or DEFAULT_DATABASE_URL
 
     @model_validator(mode="after")
@@ -141,3 +141,7 @@ def get_settings() -> Settings:
 
 def demo_backend_enabled(settings: Settings) -> bool:
     return settings.app_env != "production" and getenv("CHARGEPILOT_DEMO_ENABLED") == "1"
+
+
+def local_demo_personas_enabled(settings: Settings) -> bool:
+    return demo_backend_enabled(settings) and settings.app_host in DEMO_LOOPBACK_HOSTS

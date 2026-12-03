@@ -13,9 +13,12 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
+from pydantic import TypeAdapter
 
 from src.config import get_settings
+from src.models.api import DemoPersona
 from src.models.charging import VehicleSpec
+from src.models.control import Role
 from src.models.negotiation import NegotiationConfig
 from src.models.simulation import IncidentType, Scenario, ScenarioPurpose, SessionSource
 from src.models.station import StationConfig, SupplyMode, Tariff
@@ -150,8 +153,18 @@ def load_negotiation_config() -> NegotiationConfig:
     return _load_negotiation_profile(get_settings().negotiation_profile)
 
 
-def read_demo_replay_config() -> dict:
-    return _read_yaml(_product_path("demo", "s9.yaml"))
+@lru_cache(maxsize=1)
+def load_demo_personas() -> tuple[DemoPersona, ...]:
+    items = _read_yaml(CONFIG_DIR / "demo_personas.yaml").get("personas")
+    personas = TypeAdapter(tuple[DemoPersona, ...]).validate_python(items)
+    if {persona.role for persona in personas} != set(Role):
+        raise ValueError("demo_personas.yaml cần persona cho cả Resident và Operator")
+    if len({persona.persona_id for persona in personas}) != len(personas):
+        raise ValueError("demo_personas.yaml có persona_id trùng")
+    for persona in personas:
+        if persona.vehicle_model is not None:
+            get_vehicle(persona.vehicle_model)
+    return personas
 
 
 @lru_cache(maxsize=2)

@@ -25,11 +25,9 @@ services:
       # (nhiều domain thì phân cách bằng dấu phẩy).
       - key: CORS_ORIGINS
         sync: false
-      # Chuỗi kết nối Neon (postgresql://…?sslmode=require). CHƯA đặt thì backend dùng SQLite trên đĩa KHÔNG BỀN
-      # của Render free: booking, phê duyệt, nhật ký quyết định mất mỗi lần restart (ADR-005).
+      # SQLite nằm trên filesystem của dịch vụ. Hosting cần đĩa bền trước khi đưa dữ liệu thật vào.
       - key: DATABASE_URL
-        sync: false
-      # ADR-006 — cần khi auth chạy thật (T1.7). Chuỗi ngẫu nhiên ≥ 32 byte, KHÁC với bản test.
+        value: sqlite:///./data/app.db
       - key: JWT_SECRET
         sync: false
       # Tài khoản demo (JSON một dòng, xem .env.example). Seed lúc khởi động.

@@ -130,7 +130,6 @@ async def test_chat_confirmation_still_rejects_operator(client, as_role):
         ("get", "/api/v1/operator/bookings", Role.OPERATOR, None),
         ("post", "/api/v1/operator/schedule/replans", Role.OPERATOR, None),
         ("patch", "/api/v1/operator/approvals/a1", Role.OPERATOR, {"decision": "reject"}),
-        ("post", "/api/v1/simulation/incidents", Role.OPERATOR, {"type": "connector_fault", "connector_id": "A05"}),
     ],
 )
 async def test_endpoints_are_wired_to_real_services(client, as_role, clean_db, method, path, role, body):

@@ -202,7 +202,6 @@ def test_planning_parameters_reach_the_optimizer():
 
 def test_policy_fields_are_backward_compatible():
     from src.db.mappers import plan_to_row
-    from src.models.api import SimulationRunRequest
     from tests.factories import NOW
 
     old = SchedulePlan(version=1, strategy=StrategyName.SIM_M3A, created_at=NOW, horizon_start=NOW, step_minutes=15)
@@ -220,11 +219,6 @@ def test_policy_fields_are_backward_compatible():
         SchedulePlan(version=1, strategy="M3a", policy_id="B0", created_at=NOW, horizon_start=NOW, step_minutes=15)
     with pytest.raises(ValueError):
         SchedulePlan(version=1, created_at=NOW, horizon_start=NOW, step_minutes=15)
-    request = SimulationRunRequest.model_validate({"scenario_id": "hybrid_evening", "strategy": "M3a"})
-    assert (request.strategy, request.policy_id, request.strict_incidents) == (StrategyName.SIM_M3A, "M3a", None)
-    assert SimulationRunRequest(scenario_id="x", policy_id=NEW_ID).strategy is None
-    with pytest.raises(ValueError):
-        SimulationRunRequest(scenario_id="x")
 
 
 # ---- API ---------------------------------------------------------------------------------------------------------------
@@ -260,14 +254,14 @@ async def test_policies_endpoint_needs_operator(client, as_role):
     assert response.status_code == 403
 
 
-async def test_run_endpoint_accepts_a_new_policy_id(client, as_role, new_policy):
+async def test_battle_endpoint_accepts_a_new_policy_id(client, as_role, new_policy, monkeypatch):
+    monkeypatch.setenv("CHARGEPILOT_DEMO_ENABLED", "1")
     as_role(Role.OPERATOR)
-    body = {"scenario_id": "hybrid_evening", "policy_id": NEW_ID, "n_vehicles": 3}
-    response = await client.post("/api/v1/simulation/runs", json=body)
-    assert response.status_code == 201, response.text
-    data = response.json()
-    assert (data["policy_id"], data["policy_version"], data["strategy"]) == (NEW_ID, NEW_VERSION, None)
-    assert data["kpis"]["power_limit_violations"] == 0
-    unknown = await client.post("/api/v1/simulation/runs", json={"scenario_id": "hybrid_evening", "policy_id": "zz"})
-    assert unknown.status_code == 404
-    assert unknown.json()["code"] == "not_found"
+    body = {"scenario_id": "hybrid_evening", "left_policy_id": "B0", "right_policy_id": NEW_ID}
+    response = await client.post("/api/v1/demo/battle", json=body)
+    assert response.status_code == 200, response.text
+    run = response.json()["right"]
+    assert (run["provenance"]["policyId"], run["provenance"]["policyVersion"]) == (NEW_ID, NEW_VERSION)
+    assert run["finalKpis"]["powerLimitViolations"] == 0
+    unknown = await client.post("/api/v1/demo/battle", json={**body, "right_policy_id": "zz"})
+    assert unknown.status_code == 422

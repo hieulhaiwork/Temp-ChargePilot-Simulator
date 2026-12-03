@@ -276,9 +276,10 @@ async def test_power_drop_is_curtailed_before_replan(client, station_clock, resi
         assert (await client.post("/api/v1/resident/bookings", json=_dc_request())).status_code == 201
     rt = runtime.get_runtime()
     assert rt.simulator.state().total_power_kw > 70
-    as_role(Role.OPERATOR, user_id="op-1")
-    r = await client.post("/api/v1/simulation/incidents", json={"type": "power_limit_change", "new_power_limit_kw": 40})
-    assert r.status_code == 202
+    from src.models.simulation import Incident
+    from src.services.simulation_service import apply_live_incident
+
+    await apply_live_incident(rt, Incident(type="power_limit_change", new_power_limit_kw=40))
     state = rt.simulator.state()
     assert state.available_power_kw == 40
     assert state.total_power_kw / rt.config.power_conversion_efficiency <= 40 + 1e-6

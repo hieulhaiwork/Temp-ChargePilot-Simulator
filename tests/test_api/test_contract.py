@@ -23,7 +23,9 @@ PLANNED_PATHS = {
     "/api/v1/operator/commands/blocked",
     "/api/v1/operator/decision-log",
     "/api/v1/simulation/scenarios",
-    "/api/v1/simulation/runs",
+    "/api/v1/demo/battle",
+    "/api/v1/demo/personas",
+    "/api/v1/demo/session",
     "/api/v1/simulation/benchmark",
     # Bổ sung ở Pha B (docs/plan/10-backend.md §3)
     "/api/v1/auth/me",
@@ -44,7 +46,6 @@ PLANNED_PATHS = {
     "/api/v1/operator/schedule/replans",
     "/api/v1/operator/bookings/{booking_id}/assignments",
     "/api/v1/operator/approvals/{approval_id}",
-    "/api/v1/simulation/incidents",
     "/health",
     "/ready",
 }
@@ -117,31 +118,14 @@ async def test_scenarios_listed_for_operator(client, as_role):
     assert {s["scenario_id"] for s in response.json()} == {"hybrid_evening", "hybrid_power_drop"}
 
 
-async def test_simulation_run_returns_201(client, as_role):
+@pytest.mark.parametrize(
+    "path", ["/demo/replay", "/demo/incidents", "/demo/login", "/simulation/runs", "/simulation/incidents"]
+)
+async def test_retired_product_routes_are_gone(client, as_role, monkeypatch, path):
+    monkeypatch.setenv("CHARGEPILOT_DEMO_ENABLED", "1")
     as_role(Role.OPERATOR)
-    response = await client.post(
-        "/api/v1/simulation/runs",
-        json={"scenario_id": "hybrid_evening", "policy_id": "B0", "n_vehicles": 2, "seed": 1},
-    )
-    assert response.status_code == 201
-    assert response.json()["policy_id"] == "B0"
-
-
-@pytest.mark.parametrize("scenario_id", ["khong_co", "peak_evening", "connector_failure", "power_drop"])
-async def test_simulation_run_unknown_scenario_is_404(client, as_role, scenario_id):
-    as_role(Role.OPERATOR)
-    response = await client.post("/api/v1/simulation/runs", json={"scenario_id": scenario_id, "strategy": "M3a"})
-    assert response.status_code == 404
-
-
-@pytest.mark.parametrize("strategy", ["A_fcfs", "A_edf", "B", "C", "D"])
-async def test_simulation_run_rejects_removed_lp_strategies(client, as_role, strategy):
-    """Phase 4 quyết định 1: A–D không còn trong hợp đồng → 422 ở lớp validate, không tới service."""
-    as_role(Role.OPERATOR)
-    response = await client.post(
-        "/api/v1/simulation/runs", json={"scenario_id": "hybrid_evening", "strategy": strategy}
-    )
-    assert response.status_code == 422
+    assert f"/api/v1{path}" not in app.openapi()["paths"]
+    assert (await client.post(f"/api/v1{path}", json={})).status_code == 404
 
 
 async def test_benchmark_returns_versioned_baseline_without_removed_strategies(client, as_role):

@@ -7,11 +7,11 @@ phần riêng của API.
 """
 
 from enum import StrEnum
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from src.models.charging import Booking, ConsentScope, SessionPlan, StrategyName, resolve_policy_fields
+from src.models.charging import Booking, ConsentScope, SessionPlan
 from src.models.control import DecisionLogEntry, Role
 from src.models.station import ConnectorState, SessionProgress, StationState, ZoneUsage
 
@@ -67,6 +67,26 @@ class TokenResponse(BaseModel):
     role: Role
     user_id: str
     display_name: str
+
+
+DemoPersonaId = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]*$", max_length=40)]
+
+
+class DemoPersona(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    persona_id: DemoPersonaId
+    display_name: str = Field(min_length=1, max_length=80)
+    role: Role
+    vehicle_model: str | None = None
+    default_soc_target: float | None = Field(default=None, gt=0, le=100)
+
+
+class DemoSessionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    persona_id: DemoPersonaId
+    role: Role
 
 
 class UserProfile(BaseModel):
@@ -162,35 +182,6 @@ class StationOverview(BaseModel):
     grid_input_limit_kw: float | None = Field(default=None, ge=0, description="Giới hạn đầu vào lưới (kW) — G14")
     zones: list[ZoneUsage] = Field(default_factory=list, description="Công suất theo từng vùng AC/DC — G14")
     interactive_scenario: InteractiveScenarioStatus | None = None
-
-
-class SimulationRunRequest(BaseModel):
-    """S8 — chạy một kịch bản với một chiến lược; field None = giữ giá trị của kịch bản."""
-
-    scenario_id: str = Field(min_length=1)
-    strategy: StrategyName | None = Field(
-        default=None, description="Policy enum cũ (B0 / M2b / M3a / M3b). Client cũ chỉ gửi trường này"
-    )
-    policy_id: str | None = Field(
-        default=None,
-        min_length=1,
-        max_length=64,
-        description="Id policy trong registry (GET /simulation/policies) — chọn được policy mới không có trong enum",
-    )
-    n_vehicles: int | None = Field(default=None, gt=0, le=500)
-    power_limit_kw: float | None = Field(default=None, gt=0)
-    seed: int | None = None
-    strict_incidents: bool | None = Field(
-        default=None,
-        description="Chế độ nghiên cứu: sự cố trỏ đầu nối không tồn tại ⇒ lỗi thay vì bỏ qua. None / false = như cũ",
-    )
-
-    @model_validator(mode="after")
-    def _one_policy(self) -> "SimulationRunRequest":
-        self.strategy, self.policy_id = resolve_policy_fields(self.strategy, self.policy_id)
-        if self.policy_id is None:
-            raise ValueError("cần strategy hoặc policy_id")
-        return self
 
 
 class ResidentProfile(BaseModel):

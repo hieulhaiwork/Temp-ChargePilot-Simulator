@@ -150,8 +150,8 @@ async def test_be_core_ai2_05_body_limit_and_07_08_upper_bounds(client):
     """be-core-ai2-05/-07/-08 Tier 1+3: oversized body returns 413; upper bounds on power_limit_change & n_vehicles."""
     from pydantic import ValidationError
 
-    from src.models.api import SimulationRunRequest
     from src.models.simulation import Incident, IncidentType
+    from src.services.battle_service import BattleRequest
 
     big_payload = "x" * (11 * 1024 * 1024)
     resp = await client.post(
@@ -164,7 +164,7 @@ async def test_be_core_ai2_05_body_limit_and_07_08_upper_bounds(client):
     with pytest.raises(ValidationError):
         Incident(type=IncidentType.POWER_LIMIT_CHANGE, new_power_limit_kw=1_000_000.0)
     with pytest.raises(ValidationError):
-        SimulationRunRequest(policy_id="B0", n_vehicles=10_000)
+        BattleRequest(scenario_id="hybrid_evening", left_policy_id="B0", right_policy_id="M3a", n_vehicles=10_000)
 
 
 @pytest.mark.parametrize("error", ["guardrail", "value", "schema", "timeout"])

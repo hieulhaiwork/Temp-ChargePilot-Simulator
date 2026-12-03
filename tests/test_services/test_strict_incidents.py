@@ -91,9 +91,10 @@ def test_benchmark_cli_rejects_unknown_policy(capsys):
     assert "khong-co" in capsys.readouterr().err
 
 
-async def test_run_endpoint_rejects_historical_incident_scenario(client, as_role):
+async def test_battle_rejects_historical_incident_scenario(client, as_role, monkeypatch):
     as_role(Role.OPERATOR)
-    body = {"scenario_id": "connector_failure", "strategy": "B0", "n_vehicles": 2, "strict_incidents": True}
-    response = await client.post("/api/v1/simulation/runs", json=body)
+    monkeypatch.setenv("CHARGEPILOT_DEMO_ENABLED", "1")
+    body = {"scenario_id": "connector_failure", "left_policy_id": "B0", "right_policy_id": "M3a"}
+    response = await client.post("/api/v1/demo/battle", json=body)
     assert response.status_code == 404
     assert response.json()["code"] == "not_found" and "connector_failure" in response.json()["detail"]

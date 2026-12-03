@@ -146,7 +146,11 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
         if (url.endsWith("/api/v1/demo/capability")) {
           return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
         }
-        if (url.endsWith("/api/v1/demo/login")) {
+        if (url.includes("/api/v1/demo/personas?role=operator")) {
+          return Response.json([{ persona_id: "operator-an", display_name: "An", role: "operator" }]);
+        }
+        if (url.endsWith("/api/v1/demo/session")) {
+          expect(JSON.parse(String(init?.body))).toEqual({ persona_id: "operator-an", role: "operator" });
           return Response.json({ access_token: "op-g5-relogin", role: "operator", user_id: "op-g5", display_name: "Operator G5" });
         }
         if (url.endsWith("/api/v1/station/config")) return Response.json(s9StationConfig);
@@ -370,9 +374,8 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
 
     // Re-login Operator -> reconnects Live WS -> Battle stays closed until explicitly clicked
     fireEvent.click(screen.getByRole("button", { name: "Đăng nhập Operator" }));
-    fireEvent.change(screen.getByLabelText("Email Operator"), { target: { value: "op@example.invalid" } });
-    fireEvent.change(screen.getByLabelText("Mật khẩu"), { target: { value: "demo" } });
-    const submitLogin = screen.getByRole("button", { name: "Đăng nhập Operator" }) as HTMLButtonElement;
+    const submitLogin = await screen.findByRole<HTMLButtonElement>("button", { name: "Vào vai Operator" });
+    expect(screen.queryByLabelText(/Email|Mật khẩu/)).toBeNull();
     await waitFor(() => expect(submitLogin.disabled).toBe(false));
     fireEvent.click(submitLogin);
     await waitFor(() => expect(sockets).toHaveLength(2));

@@ -27,7 +27,7 @@ from uuid import uuid4
 import jwt
 
 from src.config import get_settings
-from src.models.api import ErrorCode, ProfileUpdateRequest, ResidentProfile, TokenResponse, UserProfile
+from src.models.api import DemoPersona, ErrorCode, ProfileUpdateRequest, ResidentProfile, TokenResponse, UserProfile
 from src.models.charging import BookingStatus
 from src.models.control import Role
 from src.models.identity import UserRecord
@@ -96,6 +96,39 @@ def _issue_token(user: UserRecord) -> str:
         "exp": now + timedelta(minutes=get_settings().jwt_ttl_minutes),
     }
     return jwt.encode(claims, _secret(), algorithm=_ALGORITHM)
+
+
+def ensure_demo_personas() -> None:
+    now = datetime.now(UTC)
+    repository.seed_demo_personas(
+        [
+            UserRecord(
+                user_id=f"demo-{persona.persona_id}",
+                email=f"{persona.persona_id}@persona.invalid",
+                role=persona.role,
+                display_name=persona.display_name,
+                vehicle_model=persona.vehicle_model,
+                default_soc_target=persona.default_soc_target,
+                created_at=now,
+            )
+            for persona in catalog.load_demo_personas()
+        ]
+    )
+
+
+def start_demo_session(persona: DemoPersona) -> TokenResponse:
+    user = repository.get_user(f"demo-{persona.persona_id}")
+    if (
+        user is None
+        or user.deleted_at is not None
+        or user.role != persona.role
+        or user.email != f"{persona.persona_id}@persona.invalid"
+        or user.password_hash is not None
+    ):
+        raise DomainError(ErrorCode.NOT_FOUND, "Nhân vật demo không khả dụng")
+    return TokenResponse(
+        access_token=_issue_token(user), role=user.role, user_id=user.user_id, display_name=user.display_name
+    )
 
 
 def authenticate(email: str, password: str) -> TokenResponse:

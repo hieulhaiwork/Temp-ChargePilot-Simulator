@@ -90,6 +90,8 @@ vẫn ghi nhận trạng thái của lượt 25/11.
 
 ### 1.2 Kế hoạch và phạm vi đã được duyệt
 
+**03/12 — Product Finalization G6-A.** Chủ dự án giao A1–A5 trên Interactive Showcase sau nghiệm thu G5 mirror `599050e`: kiểm kê, đo baseline trước sửa, SQLite-only (gồm loại job PostgreSQL), persona demo cục bộ, retire Forecast và legacy product mode đã xác nhận. Phạm vi dừng ở G6-A.
+
 **03/12 — G5 v3 Hotfix R13.** Review độc lập tại mirror `2edd9f9` xác nhận R10–R12 đạt và yêu cầu xử lý việc thẻ AI-1 nhận thao tác thứ hai sau reconnect khi request đầu còn pending. Chủ dự án giao sửa một điều kiện frontend, thêm một test hồi quy và cập nhật hai tài liệu bàn giao.
 
 **03/12 — Product Finalization G5 v3.** Chủ dự án giao khắc phục R9–R12 sau review độc lập mirror `d5dee56`. Phạm vi gồm frontend Demo Showcase, các test tập trung và hai tài liệu bàn giao G5.
@@ -161,6 +163,8 @@ tạo tài liệu song song thay vì sửa tài liệu cũ.
 Đề xuất đồng bộ PRD/ADR-015 chờ nhóm duyệt. Dừng trước G6B. [Master Plan](../ai4/AI-4_MASTER_IMPLEMENTATION_PLAN.md)
 
 ### 1.3 Task Phase 1
+
+**G6-A — Đang triển khai.** Codex tiếp nhận baseline G5 đã nghiệm thu và chuẩn bị đo trước khi sửa runtime.
 
 **G5 v3 Hotfix R13 — `READY_FOR_FINAL_ACCEPTANCE` · `HANDOFF_READY`.** Test trước sửa tái hiện hai idempotency key cho hai request pending đồng thời. Sau sửa chỉ có một request và lease được nhả sau khi settle. 37 test tập trung, 107 test frontend, lint, typecheck, default Turbopack build 18/18 route, docs và diff check đạt. [Báo cáo R13](PRODUCT_FINALIZATION_G5_REPORT.md#g5-v3-hotfix-r13--reconnect-khi-thương-lượng-còn-pending)
 
@@ -441,6 +445,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.8 Trạng thái Git
 
+**G6-A lúc tiếp nhận.** `feature/demo-showcase` tại `bb8c4a9` cùng working tree G5/R13. Toàn bộ bốn tệp delta mirror `599050e` và tám điểm đối chiếu runtime/config/deps/frontend khớp blob. Đã lưu trạng thái Git, diff và SHA-256 của working tree ban đầu.
+
 **G5 v3 Hotfix R13 — `feature/demo-showcase`, HEAD `bb8c4a9` cùng working tree G5 v3.** Bốn tệp trong phạm vi khớp blob của mirror `2edd9f9` khi tiếp nhận. Delta hotfix gồm `ResidentNotificationsView.tsx`, `demo-clock-freeze.test.tsx`, báo cáo G5 và HANDOFF.
 
 **G5 v3 — `feature/demo-showcase`, HEAD `bb8c4a9` + working tree G5 v2/v3.** Checkpoint G5 v1 tại `25e7f15` là sai lệch RECOVERABLE. Kiểm SHA-256 cho thấy cả 20 tệp frontend trong phạm vi khớp mirror `d5dee56` khi tiếp nhận. Báo cáo G5 v3 §D–E ghi phạm vi delta và danh sách tệp của lượt này.
@@ -525,6 +531,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 - **Targeted Independent Re-review sau P1-12e (25/11, Codex):** bốn hash §1.4 khớp và vẫn khớp cuối lượt; chỉ cập nhật báo cáo hiện có và checkpoint được cấp quyền trong HANDOFF. Không thêm file repo, không sửa tài liệu review/source/test/baseline/CI. Technical Acceptance **PASS**, Formal Closure **NOT_READY**; evidence hiện hành ở báo cáo §T0–T5. Đã render thực tế đủ5 sơ đồ bằng Mermaid CLI12.2.0 trong cache tạm riêng, ảnh nằm ngoài repo trong Temp (đường dẫn/hash/lệnh ở §T3); không đổi dependency dự án. Trạng thái render chưa kiểm ở §1.4/P1-12e là evidence lịch sử, được thay bởi kết quả độc lập này.
 
 ### 1.9 Agent và khoá chỉnh sửa
+
+**G6-A — Codex nhận khóa A1–A5 lúc 15:48 +07 ngày 03/12/2026** trên `feature/demo-showcase` (`bb8c4a9` + working tree G5 đã nghiệm thu).
 
 **G5 v3 Hotfix R13 — Codex đã nhả khóa lúc 14:58 +07 ngày 03/12/2026** trên `feature/demo-showcase` (`bb8c4a9` + working tree G5 v3/R13). Tech Lead nhận review độc lập.
 
@@ -617,6 +625,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.10 Việc Agent tiếp theo cần làm
 
+**G6-A — Codex đang đo baseline và xác định phạm vi đơn giản hóa backend.** G6-B/G6-C ở trạng thái chờ.
+
 **G5 v3 Hotfix R13 — Tech Lead nhận review độc lập trên working tree hiện tại.** G6 tiếp tục ở trạng thái chờ. [Bằng chứng G5](PRODUCT_FINALIZATION_G5_REPORT.md)
 
 **G5 v3 trước hotfix — Review độc lập tại mirror `2edd9f9`.** R10–R12 đạt. R9 còn ca reconnect R13, đã xử lý ở lượt hotfix trên.
@@ -667,6 +677,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
    (chỉ kế hoạch, implementation chưa duyệt).
 
 ### 1.11 Nhật ký checkpoint
+
+- **03/12, Codex, `bb8c4a9`.** Đối chiếu working tree với mirror G5 `599050e`, lưu baseline diff và tiếp nhận khóa G6-A.
 
 - **03/12, Codex, `bb8c4a9`, R13 — `HANDOFF_READY`.** Xác nhận RED/GREEN của reconnect probe. 37 test tập trung, 107 test frontend, lint, typecheck và default Turbopack build, docs và diff check đạt. Đối chiếu phạm vi xác nhận 4 tệp, 0 tệp ngoài phạm vi. Bàn giao review độc lập tại G5. [Báo cáo G5](PRODUCT_FINALIZATION_G5_REPORT.md)
 

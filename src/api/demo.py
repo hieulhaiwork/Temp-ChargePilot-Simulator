@@ -1,23 +1,24 @@
-"""Operator-only replay endpoint for the opt-in local demo backend."""
+"""Interactive Showcase personas, simulation clock and isolated Battle."""
 
 from datetime import datetime
 from subprocess import SubprocessError
 from threading import Lock
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
-from src.api.auth import login as login_with_rate_limit
 from src.api.deps import CurrentUser, OperatorUser
-from src.config import demo_backend_enabled, get_settings
-from src.models.api import ErrorResponse, LoginRequest, TokenResponse
-from src.models.simulation import Incident, ScheduledIncident
-from src.services import catalog, simulation_service
+from src.config import DEMO_LOOPBACK_HOSTS, demo_backend_enabled, get_settings, local_demo_personas_enabled
+from src.models.api import DemoPersona, DemoSessionRequest, ErrorResponse, TokenResponse
+from src.models.control import Role
+from src.models.simulation import ScheduledIncident
+from src.services import auth, catalog
 from src.services.battle_service import BattleRequest, BattleValidationError, run_battle
-from src.services.demo_scenario import DemoReplaySpec, DemoVehicleSpec, run_demo_battle, trace_revision
-from src.services.runtime import get_runtime, primary_station_config, primary_station_profile_id
+from src.services.demo_trace_service import trace_revision
+from src.services.runtime import get_runtime, primary_station_profile_id
 from src.services.simulation_clock import MAX_HOLD_TTL_SECONDS, MIN_HOLD_TTL_SECONDS, ClockStatus
 from src.services.simulation_service import InvalidIncidentError
 
@@ -108,7 +109,7 @@ class DemoEventResponse(_CamelModel):
 
 
 class DemoFrameResponse(_CamelModel):
-    source_kind: Literal["replay", "recomputed_replay", "battle"]
+    source_kind: Literal["battle"]
     source_label: str
     profile_id: str
     scenario_id: str
@@ -157,19 +158,6 @@ class DemoTraceResponse(_CamelModel):
     key_event_minutes: list[int]
     frames: list[DemoFrameResponse]
     final_kpis: DemoFinalKpisResponse
-
-
-class DemoBattleResponse(_CamelModel):
-    scenario_id: Literal["hybrid_evening", "hybrid_power_drop"]
-    scenario_name: str
-    scenario_start_iso: str
-    revision: int
-    seed: int
-    urgent_minutes: list[int]
-    hero: DemoVehicleSpec
-    incidents: list[ScheduledIncident]
-    left: DemoTraceResponse
-    right: DemoTraceResponse
 
 
 class BattleRunResponse(_CamelModel):
@@ -326,20 +314,46 @@ def demo_clock_release_hold(
     )
 
 
-@router.post("/login", response_model=TokenResponse)
-def demo_login(body: LoginRequest, request: Request, response: Response) -> TokenResponse:
-    require_demo_backend()
+def require_local_personas(request: Request) -> None:
+    settings = get_settings()
+    if not local_demo_personas_enabled(settings):
+        raise HTTPException(404, "Phiên demo chỉ khả dụng trên Showcase cục bộ")
+    if (
+        request.client is None
+        or request.client.host not in DEMO_LOOPBACK_HOSTS
+        or request.url.hostname not in DEMO_LOOPBACK_HOSTS
+        or any(
+            header.startswith("x-forwarded-") or header in {"forwarded", "via", "x-real-ip"}
+            for header in request.headers
+        )
+    ):
+        raise HTTPException(403, "Phiên demo yêu cầu kết nối loopback trực tiếp")
+    origin = request.headers.get("origin")
+    if origin is not None:
+        if origin not in {item.strip() for item in settings.cors_origins.split(",")}:
+            raise HTTPException(403, "Origin không được cấp quyền chọn nhân vật demo")
+        parsed = urlsplit(origin)
+        if parsed.scheme not in {"http", "https"} or parsed.hostname not in DEMO_LOOPBACK_HOSTS:
+            raise HTTPException(403, "Origin demo phải dùng loopback")
+
+
+@router.get("/personas", response_model=list[DemoPersona])
+def personas(role: Role, request: Request, response: Response) -> list[DemoPersona]:
+    require_local_personas(request)
     response.headers["Cache-Control"] = "no-store"
-    return login_with_rate_limit(body, request)
+    return [persona for persona in catalog.load_demo_personas() if persona.role == role]
 
 
-@router.post("/incidents", status_code=202)
-async def demo_incident(body: Incident, user: OperatorUser) -> dict[str, str]:
-    require_demo_backend()
-    if body.new_power_limit_kw is not None and body.new_power_limit_kw > primary_station_config().grid_input_limit_kw:
-        raise HTTPException(422, "Giới hạn nguồn vượt cấu hình trạm LIVE demo")
-    await simulation_service.inject_incident(body)
-    return {"status": "accepted"}
+@router.post("/session", response_model=TokenResponse)
+def demo_session(body: DemoSessionRequest, request: Request, response: Response) -> TokenResponse:
+    require_local_personas(request)
+    response.headers["Cache-Control"] = "no-store"
+    persona = next((item for item in catalog.load_demo_personas() if item.persona_id == body.persona_id), None)
+    if persona is None:
+        raise HTTPException(404, "Không tìm thấy nhân vật demo")
+    if body.role != persona.role:
+        raise HTTPException(403, "Nhân vật demo không thuộc vai trò đã chọn")
+    return auth.start_demo_session(persona)
 
 
 @router.post("/battle", response_model=BattleRunResponse, responses={429: {"model": ErrorResponse}})
@@ -347,30 +361,13 @@ def battle(body: BattleRequest, user: OperatorUser, response: Response) -> dict:
     """Thực thi hai lượt mô phỏng Battle độc lập trên cùng kịch bản và workload cho Operator (G4)."""
     require_demo_backend()
     if not _run_slot.acquire(blocking=False):
-        raise HTTPException(429, "Một lượt mô phỏng Battle/Replay khác đang chạy", headers={"Retry-After": "2"})
+        raise HTTPException(429, "Một lượt mô phỏng Battle khác đang chạy", headers={"Retry-After": "2"})
     try:
         result = run_battle(body, trace_revision())
     except catalog.UnknownScenarioError as exc:
         raise HTTPException(404, f"Không tìm thấy kịch bản Battle: {body.scenario_id!r}") from exc
     except (BattleValidationError, ValueError, InvalidIncidentError) as exc:
         raise HTTPException(422, f"Yêu cầu Battle không hợp lệ: {exc}") from exc
-    except (OSError, SubprocessError) as exc:
-        raise HTTPException(503, "Máy chủ demo thiếu thông tin phiên bản mã") from exc
-    finally:
-        _run_slot.release()
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@router.post("/replay", response_model=DemoBattleResponse, responses={429: {"model": ErrorResponse}})
-def replay(body: DemoReplaySpec, user: OperatorUser, response: Response) -> dict:
-    require_demo_backend()
-    if not _run_slot.acquire(blocking=False):
-        raise HTTPException(429, "Một lượt tính replay đang chạy", headers={"Retry-After": "2"})
-    try:
-        result = run_demo_battle(body, trace_revision(), source_kind="recomputed_replay")
-    except (ValueError, InvalidIncidentError) as exc:
-        raise HTTPException(422, f"Thông số kịch bản demo không hợp lệ: {exc}") from exc
     except (OSError, SubprocessError) as exc:
         raise HTTPException(503, "Máy chủ demo thiếu thông tin phiên bản mã") from exc
     finally:

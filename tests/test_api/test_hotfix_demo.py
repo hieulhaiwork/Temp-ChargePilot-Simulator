@@ -165,18 +165,9 @@ async def test_power_drop_demo_uses_startup_hook_and_explicit_resident_approval(
         target_soc=40.0,
         soc_now=25.0,
     )
-    operator = UserRecord(
-        user_id="demo-operator",
-        email="demo-operator@example.invalid",
-        display_name="Demo operator",
-        role=Role.OPERATOR,
-        created_at=start,
-    )
-    repository.upsert_user(operator)
     resident = repository.get_user(subject.resident_id)
     assert resident is not None
     resident_headers = {"Authorization": f"Bearer {auth._issue_token(resident)}"}
-    operator_headers = {"Authorization": f"Bearer {auth._issue_token(operator)}"}
 
     await control_loop.on_event(StationEvent(type=EventType.TICK, occurred_at=start), rt)
     async with main.lifespan(main.app):
@@ -195,12 +186,10 @@ async def test_power_drop_demo_uses_startup_hook_and_explicit_resident_approval(
         monkeypatch.setattr(coord, "submit_scan", observe_submission)
         ac_share = rt.config.zone_budgets_kw["AC"] / sum(rt.config.zone_budgets_kw.values())
         s9_drop_kw = round(9.405 / ac_share / rt.config.power_conversion_efficiency, 1)
-        dropped = await client.post(
-            "/api/v1/simulation/incidents",
-            headers=operator_headers,
-            json={"type": "power_limit_change", "new_power_limit_kw": s9_drop_kw},
-        )
-        assert dropped.status_code == 202, dropped.text
+        from src.models.simulation import Incident
+        from src.services.simulation_service import apply_live_incident
+
+        await apply_live_incident(rt, Incident(type="power_limit_change", new_power_limit_kw=s9_drop_kw))
         assert incident_futures
         await asyncio.wait_for(asyncio.gather(*incident_futures), timeout=60)
 

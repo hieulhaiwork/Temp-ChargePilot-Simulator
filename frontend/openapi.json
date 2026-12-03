@@ -2143,71 +2143,6 @@
         "title": "DeltaUnavailableReason",
         "type": "object"
       },
-      "DemoBattleResponse": {
-        "properties": {
-          "hero": {
-            "$ref": "#/components/schemas/DemoVehicleSpec"
-          },
-          "incidents": {
-            "items": {
-              "$ref": "#/components/schemas/ScheduledIncident"
-            },
-            "title": "Incidents",
-            "type": "array"
-          },
-          "left": {
-            "$ref": "#/components/schemas/DemoTraceResponse"
-          },
-          "revision": {
-            "title": "Revision",
-            "type": "integer"
-          },
-          "right": {
-            "$ref": "#/components/schemas/DemoTraceResponse"
-          },
-          "scenarioId": {
-            "enum": [
-              "hybrid_evening",
-              "hybrid_power_drop"
-            ],
-            "title": "Scenarioid",
-            "type": "string"
-          },
-          "scenarioName": {
-            "title": "Scenarioname",
-            "type": "string"
-          },
-          "scenarioStartIso": {
-            "title": "Scenariostartiso",
-            "type": "string"
-          },
-          "seed": {
-            "title": "Seed",
-            "type": "integer"
-          },
-          "urgentMinutes": {
-            "items": {
-              "type": "integer"
-            },
-            "title": "Urgentminutes",
-            "type": "array"
-          }
-        },
-        "required": [
-          "scenarioId",
-          "scenarioName",
-          "scenarioStartIso",
-          "revision",
-          "seed",
-          "urgentMinutes",
-          "hero",
-          "incidents",
-          "left",
-          "right"
-        ],
-        "title": "DemoBattleResponse",
-        "type": "object"
-      },
       "DemoBayResponse": {
         "properties": {
           "cabinetId": {
@@ -2690,11 +2625,7 @@
             "type": "string"
           },
           "sourceKind": {
-            "enum": [
-              "replay",
-              "recomputed_replay",
-              "battle"
-            ],
+            "const": "battle",
             "title": "Sourcekind",
             "type": "string"
           },
@@ -2801,70 +2732,75 @@
         "title": "DemoKeyEventResponse",
         "type": "object"
       },
-      "DemoReplaySpec": {
+      "DemoPersona": {
         "additionalProperties": false,
         "properties": {
-          "hero_override": {
+          "default_soc_target": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/DemoVehicleSpec"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "incidents": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/ScheduledIncident"
-                },
-                "maxItems": 12,
-                "type": "array"
+                "exclusiveMinimum": 0.0,
+                "maximum": 100.0,
+                "type": "number"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Incidents"
+            "title": "Default Soc Target"
           },
-          "revision": {
-            "default": 0,
-            "maximum": 2147483647.0,
-            "minimum": 0.0,
-            "title": "Revision",
-            "type": "integer"
-          },
-          "scenario_id": {
-            "enum": [
-              "hybrid_evening",
-              "hybrid_power_drop"
-            ],
-            "title": "Scenario Id",
+          "display_name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Display Name",
             "type": "string"
           },
-          "seed": {
-            "default": 42,
-            "maximum": 2147483647.0,
-            "minimum": 0.0,
-            "title": "Seed",
-            "type": "integer"
+          "persona_id": {
+            "maxLength": 40,
+            "pattern": "^[a-z0-9][a-z0-9_-]*$",
+            "title": "Persona Id",
+            "type": "string"
           },
-          "urgent_minutes": {
-            "default": [],
-            "items": {
-              "type": "integer"
-            },
-            "maxItems": 3,
-            "title": "Urgent Minutes",
-            "type": "array"
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "vehicle_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vehicle Model"
           }
         },
         "required": [
-          "scenario_id"
+          "persona_id",
+          "display_name",
+          "role"
         ],
-        "title": "DemoReplaySpec",
+        "title": "DemoPersona",
+        "type": "object"
+      },
+      "DemoSessionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "persona_id": {
+            "maxLength": 40,
+            "pattern": "^[a-z0-9][a-z0-9_-]*$",
+            "title": "Persona Id",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "persona_id",
+          "role"
+        ],
+        "title": "DemoSessionRequest",
         "type": "object"
       },
       "DemoTariffInfo": {
@@ -3158,115 +3094,6 @@
           "atRisk"
         ],
         "title": "DemoVehicleResponse",
-        "type": "object"
-      },
-      "DemoVehicleSpec": {
-        "additionalProperties": false,
-        "properties": {
-          "allow_power_reduction": {
-            "default": true,
-            "title": "Allow Power Reduction",
-            "type": "boolean"
-          },
-          "arrival_minute": {
-            "exclusiveMaximum": 1440.0,
-            "minimum": 0.0,
-            "title": "Arrival Minute",
-            "type": "integer"
-          },
-          "consent_max_delay_minutes": {
-            "anyOf": [
-              {
-                "maximum": 1440.0,
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Consent Max Delay Minutes"
-          },
-          "deadline_minute": {
-            "exclusiveMinimum": 0.0,
-            "maximum": 1440.0,
-            "title": "Deadline Minute",
-            "type": "integer"
-          },
-          "display_name": {
-            "maxLength": 80,
-            "minLength": 1,
-            "title": "Display Name",
-            "type": "string"
-          },
-          "emergency_curtailment": {
-            "default": true,
-            "title": "Emergency Curtailment",
-            "type": "boolean"
-          },
-          "mode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ChargeMode"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "soc_now": {
-            "exclusiveMaximum": 100.0,
-            "minimum": 0.0,
-            "title": "Soc Now",
-            "type": "number"
-          },
-          "soc_target": {
-            "exclusiveMinimum": 0.0,
-            "maximum": 100.0,
-            "title": "Soc Target",
-            "type": "number"
-          },
-          "source_booking_id": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Booking Id"
-          },
-          "vehicle_model": {
-            "enum": [
-              "VF3",
-              "VF8_NEW_2026",
-              "VF9_123"
-            ],
-            "title": "Vehicle Model",
-            "type": "string"
-          },
-          "zone": {
-            "enum": [
-              "AC",
-              "DC"
-            ],
-            "title": "Zone",
-            "type": "string"
-          }
-        },
-        "required": [
-          "display_name",
-          "vehicle_model",
-          "zone",
-          "soc_now",
-          "soc_target",
-          "arrival_minute",
-          "deadline_minute"
-        ],
-        "title": "DemoVehicleSpec",
         "type": "object"
       },
       "DerivationOp": {
@@ -3935,43 +3762,6 @@
           "summary"
         ],
         "title": "HowToReply",
-        "type": "object"
-      },
-      "Incident": {
-        "description": "Sự cố bơm vào mô phỏng (US6, FR18, AC5) — dùng cả trong kịch bản lẫn API.",
-        "properties": {
-          "connector_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Connector Id"
-          },
-          "new_power_limit_kw": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "maximum": 5000.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "New Power Limit Kw"
-          },
-          "type": {
-            "$ref": "#/components/schemas/IncidentType"
-          }
-        },
-        "required": [
-          "type"
-        ],
-        "title": "Incident",
         "type": "object"
       },
       "IncidentCounts": {
@@ -6792,94 +6582,6 @@
         ],
         "title": "SessionSource",
         "type": "string"
-      },
-      "SimulationRunRequest": {
-        "description": "S8 — chạy một kịch bản với một chiến lược; field None = giữ giá trị của kịch bản.",
-        "properties": {
-          "n_vehicles": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "maximum": 500.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "N Vehicles"
-          },
-          "policy_id": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Id policy trong registry (GET /simulation/policies) — chọn được policy mới không có trong enum",
-            "title": "Policy Id"
-          },
-          "power_limit_kw": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Power Limit Kw"
-          },
-          "scenario_id": {
-            "minLength": 1,
-            "title": "Scenario Id",
-            "type": "string"
-          },
-          "seed": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Seed"
-          },
-          "strategy": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/StrategyName"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Policy enum cũ (B0 / M2b / M3a / M3b). Client cũ chỉ gửi trường này"
-          },
-          "strict_incidents": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Chế độ nghiên cứu: sự cố trỏ đầu nối không tồn tại ⇒ lỗi thay vì bỏ qua. None / false = như cũ",
-            "title": "Strict Incidents"
-          }
-        },
-        "required": [
-          "scenario_id"
-        ],
-        "title": "SimulationRunRequest",
-        "type": "object"
       },
       "SimulationRunResult": {
         "properties": {
@@ -11652,29 +11354,29 @@
         ]
       }
     },
-    "/api/v1/demo/incidents": {
-      "post": {
-        "operationId": "demo_incident_api_v1_demo_incidents_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Incident"
-              }
+    "/api/v1/demo/personas": {
+      "get": {
+        "operationId": "personas_api_v1_demo_personas_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "role",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Role"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
-          "202": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
+                  "items": {
+                    "$ref": "#/components/schemas/DemoPersona"
                   },
-                  "title": "Response Demo Incident Api V1 Demo Incidents Post",
-                  "type": "object"
+                  "title": "Response Personas Api V1 Demo Personas Get",
+                  "type": "array"
                 }
               }
             },
@@ -11751,25 +11453,20 @@
             "description": "Service Unavailable"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Demo Incident",
+        "summary": "Personas",
         "tags": [
           "demo"
         ]
       }
     },
-    "/api/v1/demo/login": {
+    "/api/v1/demo/session": {
       "post": {
-        "operationId": "demo_login_api_v1_demo_login_post",
+        "operationId": "demo_session_api_v1_demo_session_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/LoginRequest"
+                "$ref": "#/components/schemas/DemoSessionRequest"
               }
             }
           },
@@ -11857,123 +11554,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Demo Login",
-        "tags": [
-          "demo"
-        ]
-      }
-    },
-    "/api/v1/demo/replay": {
-      "post": {
-        "operationId": "replay_api_v1_demo_replay_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DemoReplaySpec"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DemoBattleResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Too Many Requests"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Not Implemented"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Replay",
+        "summary": "Demo Session",
         "tags": [
           "demo"
         ]
@@ -16356,117 +15937,6 @@
         ]
       }
     },
-    "/api/v1/simulation/incidents": {
-      "post": {
-        "description": "US6 — bơm sự cố (trụ hỏng / nguồn giảm) vào simulator đang chạy để demo trực tiếp.",
-        "operationId": "inject_incident_api_v1_simulation_incidents_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Incident"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "title": "Response Inject Incident Api V1 Simulation Incidents Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Not Implemented"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Inject Incident",
-        "tags": [
-          "simulation"
-        ]
-      }
-    },
     "/api/v1/simulation/policies": {
       "get": {
         "description": "Policy hợp lệ của Planning Core — đọc từ registry (cùng nguồn với runtime / benchmark), không chép tay.",
@@ -16553,113 +16023,6 @@
           }
         ],
         "summary": "Policies",
-        "tags": [
-          "simulation"
-        ]
-      }
-    },
-    "/api/v1/simulation/runs": {
-      "post": {
-        "description": "S8 nút \"▶ Chạy\" — một kịch bản × một chiến lược → bảng KPI.",
-        "operationId": "run_api_v1_simulation_runs_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SimulationRunRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SimulationRunResult"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Not Implemented"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Run",
         "tags": [
           "simulation"
         ]

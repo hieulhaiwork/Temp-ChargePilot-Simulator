@@ -11,7 +11,7 @@ from alembic import context
 from src.config import get_settings
 from src.db import tables  # noqa: F401 — import để 9 bảng đăng ký vào Base.metadata
 from src.db.base import Base
-from src.db.session import make_engine, normalize_url
+from src.db.session import make_engine, sqlite_url
 from src.db.types import UtcDateTime
 
 config = context.config
@@ -38,7 +38,7 @@ def _render_item(type_: str, obj, autogen_context):
 
 def run_migrations_offline() -> None:
     context.configure(
-        url=normalize_url(_database_url()),
+        url=sqlite_url(_database_url()),
         target_metadata=target_metadata,
         literal_binds=True,
         render_as_batch=True,

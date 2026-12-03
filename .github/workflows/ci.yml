@@ -83,7 +83,7 @@ jobs:
 
   # Simulator (HybridSimulator + golden regression) — môi trường TỐI THIỂU riêng, giữ để bắt engine lỡ cần gói mà
   # backend có sẵn. Từ 2026-11-23 image backend cũng cài ev2gym (Dockerfile) để chạy trạm trên engine này.
-  # ev2gym cài --no-deps: engine chỉ cần ev2gym + gymnasium + numpy + scipy (src/simulator/requirements-ci.txt).
+  # ev2gym cài --no-deps: engine chỉ cần ev2gym + gymnasium + numpy + scipy (installer profile simulator).
   simulator:
     runs-on: [self-hosted, team-19]
     timeout-minutes: 20
@@ -109,54 +109,6 @@ jobs:
 
       - name: Simulator tests (golden regression included)
         run: pytest src/simulator/tests -q --tb=short -p no:cacheprovider
-
-  # Bắt khác biệt SQLite / Postgres trước khi lên Neon (ADR-005). Mật khẩu dưới đây chỉ là của container CI dùng một lần.
-  backend-postgres:
-    runs-on: [self-hosted, team-19]
-    timeout-minutes: 10
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      APP_ENV: test
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
-      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version-file: ".python-version"
-          cache: pip
-          cache-dependency-path: requirements.txt
-
-      - name: Install dependencies
-        run: |
-          venv="$RUNNER_TEMP/cp-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-          python -m venv "$venv"
-          "$venv/bin/python" scripts/dependencies.py install backend
-          echo "$venv/bin" >> "$GITHUB_PATH"
-          
-      - name: Migrate up, check drift, down, up again
-        run: |
-          alembic upgrade head
-          alembic check
-          alembic downgrade base
-          alembic upgrade head
-
-      - name: Repository tests on Postgres
-        run: pytest tests/test_services/test_repository.py -q --tb=short
 
   frontend:
     runs-on: [self-hosted, team-19]
@@ -242,7 +194,7 @@ jobs:
   # Chưa cấu hình (thiếu variable / secret) → bỏ qua có cảnh báo, không làm đỏ CI.
   deploy:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
-    needs: [backend, simulator, backend-postgres, frontend, docker-smoke]
+    needs: [backend, simulator, frontend, docker-smoke]
     runs-on: [self-hosted, team-19]
     timeout-minutes: 30
     # Hai lần merge liền nhau: deploy lần lượt, không huỷ giữa chừng (huỷ lúc đang push dễ để image dở dang).

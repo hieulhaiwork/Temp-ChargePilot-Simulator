@@ -20,7 +20,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from src.api import auth, catalog, copilot, demo, operations, resident, simulation, ws
 from src.api.paths import API_PREFIX
 from src.api.routes import router
-from src.config import get_settings
+from src.config import get_settings, local_demo_personas_enabled
 from src.models.api import ErrorCode, ErrorResponse, ReadinessReport
 from src.models.events import EventType, StationEvent
 from src.services import auth as auth_service
@@ -80,6 +80,12 @@ async def lifespan(app: FastAPI):
             repository.dispose()
             raise
         logger.exception("Seed tài khoản demo thất bại")
+    if local_demo_personas_enabled(settings):
+        try:
+            auth_service.ensure_demo_personas()
+        except Exception:
+            repository.dispose()
+            raise
     # T2.6: vòng nền (bước simulator, TICK, hết hạn phê duyệt) — chỉ khi CONTROL_LOOP_ENABLED. Tắt thì sự kiện vẫn
     # được xử lý ngay trong request (ADR-007), nhưng xe đến / rời theo giờ chỉ được thấy ở request kế tiếp.
     runtime.register_app_loop(asyncio.get_running_loop())  # sự kiện của đường đọc tới control_loop cả khi vòng nền tắt

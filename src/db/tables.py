@@ -55,7 +55,6 @@ class BookingRow(Base):
             "uq_bookings_one_active_per_resident",
             "resident_id",
             unique=True,
-            postgresql_where=_ACTIVE_BOOKING_SQL,
             sqlite_where=_ACTIVE_BOOKING_SQL,
         ),
     )
@@ -231,7 +230,6 @@ class NegotiationProposalRow(Base):
             "uq_negotiation_proposals_one_active_per_booking",
             "booking_id",
             unique=True,
-            postgresql_where=_ACTIVE_PROPOSAL_SQL,
             sqlite_where=_ACTIVE_PROPOSAL_SQL,
         ),
     )
@@ -272,7 +270,6 @@ class NegotiationConsentRow(Base):
             "resident_id",
             "idempotency_key",
             unique=True,
-            postgresql_where=_HAS_IDEMPOTENCY_KEY_SQL,
             sqlite_where=_HAS_IDEMPOTENCY_KEY_SQL,
         ),
     )

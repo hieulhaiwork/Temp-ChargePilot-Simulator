@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from src.db import tables
 from src.db.base import Base
-from src.db.session import make_engine, normalize_url
+from src.db.session import make_engine
 
 ROOT = Path(__file__).resolve().parents[2]
 NOW = datetime(2026, 11, 16, 19, 0, tzinfo=timezone(timedelta(hours=7)))
@@ -139,10 +139,12 @@ def test_naive_datetime_is_rejected_on_write(migrated_engine):
             session.commit()
 
 
-def test_neon_connection_string_is_normalized_to_psycopg3():
-    assert normalize_url("postgresql://u:p@host/db?sslmode=require").startswith("postgresql+psycopg://u:p@host/db")
-    assert normalize_url("postgres://u:p@host/db").startswith("postgresql+psycopg://")
-    assert normalize_url("sqlite:///./data/app.db") == "sqlite:///./data/app.db"
+@pytest.mark.parametrize("url", ["postgresql://db.invalid/station", "postgres://db.invalid/station"])
+def test_non_sqlite_database_is_rejected_before_connecting(url):
+    with pytest.raises(ValueError, match="DATABASE_URL phải dùng SQLite"):
+        make_engine(url)
+    with pytest.raises(ValueError, match="DATABASE_URL phải dùng SQLite"):
+        command.upgrade(_alembic_config(url), "head", sql=True)
 
 
 def test_utc_constant_used_in_tests_is_utc():

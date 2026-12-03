@@ -28,7 +28,6 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from src.config import get_settings
-from src.forecast.predict import DepartureForecaster
 from src.guard.dispatcher import DispatchSinks
 from src.models.api import ErrorCode, Notification, NotificationKind
 from src.models.charging import Booking, BookingStatus, SchedulePlan, StrategyName
@@ -94,7 +93,6 @@ class StationRuntime:
     tariff: Tariff
     simulator: StationSimulator  # HybridStation; đọc qua .state()/.step(); KHÔNG gọi phần ghi ở ngoài dispatcher
     scheduler: Scheduler  # SimulatorScheduler (Planning Core của kernel) — make_scheduler(strategy)
-    forecaster: DepartureForecaster | None  # chỉ chiến lược C (F6 hoãn — ADR-015 → None)
     clock: Callable[[], datetime]  # trả thời điểm hiện tại CÓ múi giờ
     sinks: DispatchSinks  # nơi dispatcher ghi nhật ký / phê duyệt / thông báo
     store: RuntimeStore
@@ -700,7 +698,6 @@ def get_runtime(*, interactive: "InteractiveScenario | None" = None) -> StationR
         tariff=catalog.load_tariff().model_copy(deep=True),
         simulator=station,
         scheduler=live_scheduler(config, station),
-        forecaster=None,
         clock=clock_fn,
         sinks=DispatchSinks(log_decision=log_decision, save_approval=repository.save_approval, notify=notify),
         store=store,
@@ -854,7 +851,6 @@ def _memory_runtime(
         tariff=tariff,
         simulator=simulator,
         scheduler=scheduler,
-        forecaster=None,
         clock=lambda: simulator.now,
         sinks=DispatchSinks(
             log_decision=lambda entry: _remember_executed(rt_ref, entry),

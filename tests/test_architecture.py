@@ -43,7 +43,6 @@ BOUNDARIES: dict[str, tuple[str, ...]] = {
     "guard": ("src.agents", "src.services.llm", "src.api", "src.db", "src.optimizer", "src.forecast", "src.simulator"),
     # Optimizer thuần: thuật toán của registry, chỉ phụ thuộc hợp đồng core (ADR-019)
     "optimizer": ("src.agents", "src.api", "src.services", "src.simulator", "src.guard", "src.db", "src.forecast"),
-    "forecast": ("src.agents", "src.api", "src.services", "src.simulator", "src.guard", "src.optimizer", "src.db"),
     # ADR-019: simulator dùng thuật toán của optimizer (dispatch/zones/coordination/registry) — không dùng LP backend cũ;
     # phạm vi được phép khoá chặt hơn ở test_simulator_uses_only_algorithm_packages
     # và chỉ Physical Guard gốc (guard.physical.validator) — khoá ở test_simulator_uses_only_the_physical_validator

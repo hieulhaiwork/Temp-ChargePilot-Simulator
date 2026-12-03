@@ -352,14 +352,13 @@ async def resolve_approval(
 
 
 def build_planning_context(rt: StationRuntime) -> PlanningContext:
-    """Gom dữ kiện cho optimizer: state, booking còn hiệu lực, giá, dự báo F6 (chỉ chiến lược C — đang hoãn)."""
+    """Gom dữ kiện cho optimizer: trạng thái, booking còn hiệu lực và biểu giá."""
     return PlanningContext(
         now=rt.clock(),
         state=rt.simulator.state(),
         bookings=tuple(rt.store.active_bookings()),
         config=rt.config,
         tariff=rt.tariff,
-        departure_forecast=None,
         hard_consent_booking_ids=frozenset(rt.rejected_booking_ids),
     )
 

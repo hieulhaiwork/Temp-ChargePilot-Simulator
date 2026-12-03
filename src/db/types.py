@@ -1,9 +1,8 @@
-"""Kiểu cột dùng chung cho SQLite và Postgres."""
+"""Kiểu cột SQLite."""
 
 from datetime import UTC, datetime
 
 from sqlalchemy import JSON, DateTime
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Dialect
 from sqlalchemy.types import TypeDecorator
 
@@ -34,6 +33,5 @@ class UtcDateTime(TypeDecorator):
         return value.astimezone(UTC)
 
 
-# JSON chung; trên Postgres dùng JSONB. KHÔNG viết truy vấn vào bên trong JSON: cần lọc theo
-# field nào thì thêm cột khoá + migration (docs/plan/40-database.md §4).
-JsonDoc = JSON().with_variant(JSONB(), "postgresql")
+# Mỗi trường cần lọc có cột riêng. JSON lưu tài liệu và bằng chứng có cấu trúc.
+JsonDoc = JSON()

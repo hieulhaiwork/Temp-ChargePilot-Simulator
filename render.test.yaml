@@ -26,9 +26,9 @@ services:
       # Regex cho URL preview của Vercel (đổi theo từng PR). CHỈ đặt ở bản test.
       - key: CORS_ORIGIN_REGEX
         sync: false
-      # Dùng database / nhánh Neon RIÊNG cho bản test — không dùng chung với production.
+      # SQLite nằm trên filesystem của dịch vụ. Hosting cần đĩa bền trước khi đưa dữ liệu thật vào.
       - key: DATABASE_URL
-        sync: false
+        value: sqlite:///./data/app.db
       - key: JWT_SECRET
         sync: false
       - key: SEED_USERS_JSON
