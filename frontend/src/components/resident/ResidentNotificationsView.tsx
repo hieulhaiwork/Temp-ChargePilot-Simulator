@@ -373,7 +373,7 @@ export function ResidentNotificationsView({
                     <NegotiationCard
                       proposal={proposal}
                       compact
-                      writeEnabled={liveReady}
+                      writeEnabled={liveReady && !interactionBusy}
                       onUpdated={(updated) => {
                         if (activeResponseId === negKey && updated.status !== "proposed") setActiveResponse(null);
                       }}

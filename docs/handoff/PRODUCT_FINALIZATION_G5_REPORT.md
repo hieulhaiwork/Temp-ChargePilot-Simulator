@@ -295,3 +295,35 @@ Môi trường Node `v22.23.5`, npm `10.9.9`, Python `3.12.3`. Các lệnh kiể
 - Khóa R9–R12 đã nhả. Tech Lead nhận review độc lập bản G5 v3 trên working tree hiện tại. G6 tiếp tục ở trạng thái chờ.
 - Phạm vi triển khai là Interactive Showcase. Normal Operation phát triển trên nhánh riêng và có 0 thay đổi tích hợp trong lượt này.
 - Nhật ký thao tác của lượt này có 0 commit, 0 push, 0 merge và 0 deploy.
+
+---
+
+## G5 v3 Hotfix R13 — Reconnect khi thương lượng còn pending
+
+**`READY_FOR_FINAL_ACCEPTANCE` · `HANDOFF_READY`**
+
+Review độc lập xác nhận R10–R12 đạt và tái hiện R13 trên baseline 106 test. Bốn tệp trong phạm vi hotfix khớp blob mirror lúc tiếp nhận trên nhánh `feature/demo-showcase`, HEAD cục bộ `bb8c4a9` cùng working tree G5 v3. [Mirror G5 v3](https://github.com/hieulhaiwork/Temp-ChargePilot-Simulator/commit/2edd9f94e5d881a967237d9b66280f319bcab4b0)
+
+### Nguyên nhân và bản vá
+
+Mất Live làm thẻ thương lượng unmount. Điện thoại vẫn giữ trạng thái busy và clock lease cho request đang pending. Khi Live khôi phục, thẻ mới có trạng thái mutation cục bộ rỗng và trước đây chỉ kiểm `liveReady` để cho phép ghi. Regression test mới tái hiện hai request với hai idempotency key khác nhau trước khi request đầu kết thúc.
+
+`ResidentNotificationsView.tsx` truyền `writeEnabled={liveReady && !interactionBusy}` cho thẻ AI-1. Điều kiện chung của thẻ áp dụng cho approve, reject và counter-offer. Trong `demo-clock-freeze.test.tsx`, test R13 giữ request reject pending bằng promise điều khiển được, giữ khung phản hồi mở qua reconnect và thử gửi lần hai. Test xác nhận đúng một request, cùng một lease trong lúc chờ, và sau phản hồi thành công thì thẻ hiển thị kết quả, khóa điều hướng được gỡ và lease đó được nhả.
+
+### Kiểm chứng
+
+| Lệnh | Kết quả |
+|---|---|
+| `npm run test -- src/test/demo-clock-freeze.test.tsx -t R13` trước bản vá | RED. Hai request, hai idempotency key khác nhau. |
+| `npm run test -- src/test/demo-clock-freeze.test.tsx -t R13` sau bản vá | PASS. 1/1 test được chọn. |
+| `npm run test -- src/test/demo-clock-freeze.test.tsx src/test/demo-page-ui.test.tsx src/test/negotiation-card.test.tsx src/test/operator-actions.test.tsx src/test/resident-plan.test.tsx` | PASS. 37/37 test trong 5 tệp. |
+| `npm run lint`, `npm run typecheck` | PASS. Cả hai lệnh exit 0. |
+| `npm run test` | PASS. 107/107 test trong 22 tệp. |
+| `npm run build` | PASS. `next build` mặc định, Next.js 16.4.6 Turbopack, 18/18 route. |
+| `python scripts/check_docs.py`, `git diff --check` | PASS. 50 tệp Markdown, 131 liên kết, 0 lỗi whitespace. |
+
+### Phạm vi và bàn giao
+
+Đối chiếu SHA-256 với working tree lúc tiếp nhận cho thấy delta R13 gồm đúng một dòng production, một test và hai tài liệu bàn giao. Kết quả có 0 tệp thay đổi ngoài phạm vi. Bộ test frontend gồm regression đã nghiệm thu ở các vòng trước. Browser E2E và kiểm thử xuyên tầng thuộc nghiệm thu cuối.
+
+Tech Lead nhận bàn giao để kiểm chứng độc lập R13. G6 tiếp tục ở trạng thái chờ. Phạm vi là Interactive Showcase, với 0 thay đổi tích hợp Normal Operation, 0 commit, 0 push và 0 deploy.

@@ -687,6 +687,66 @@ describe("G2 Demo clock freeze & station time helpers", () => {
     }
   });
 
+  it("R13: A negotiation remounted after reconnect stays locked until its pending decision settles", async () => {
+    setDemoRoleSession({ role: "resident", userId: "res-r13", displayName: "Resident R13", token: "res-jwt-r13" });
+    const mutation = deferredResponse();
+    const idempotencyKeys: (string | null)[] = [];
+    const holds: { method: string; id: string }[] = [];
+    let proposal = pendingProposal;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path.endsWith("/capability")) {
+        return makeJsonResponse({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
+      }
+      if (path.includes("/clock/holds")) {
+        const id = request.method === "POST" ? (await request.json()).hold_id : path.split("/").at(-1);
+        holds.push({ method: request.method, id });
+        return makeJsonResponse({ ...CLOCK_FROZEN_RESPONSE, hold_id: id });
+      }
+      if (path.endsWith("/reject")) {
+        idempotencyKeys.push(request.headers.get("Idempotency-Key"));
+        return mutation.promise;
+      }
+      if (path.endsWith("/negotiations")) return makeJsonResponse([proposal]);
+      return makeJsonResponse([]);
+    });
+
+    const props = { snapshot: BASE_SNAPSHOT, onClose: vi.fn(), onSwitchToOperator: vi.fn() };
+    const { rerender } = render(<ResidentPhonePanel {...props} liveReady />);
+    fireEvent.click(screen.getByRole("tab", { name: "Thông báo" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Phản hồi thương lượng" }));
+    const firstReject = await screen.findByRole("button", { name: "Từ chối đề xuất" });
+    fireEvent.click(firstReject);
+    await waitFor(() => expect(idempotencyKeys).toEqual([expect.any(String)]));
+    const [acquire] = holds;
+    expect(acquire).toEqual({ method: "POST", id: expect.any(String) });
+
+    rerender(<ResidentPhonePanel {...props} liveReady={false} />);
+    expect(firstReject.isConnected).toBe(false);
+    expect(screen.getByRole("button", { name: "Đóng phản hồi" })).toBeTruthy();
+
+    rerender(<ResidentPhonePanel {...props} liveReady />);
+    const remountedReject = await screen.findByRole<HTMLButtonElement>("button", { name: "Từ chối đề xuất" });
+    expect(remountedReject).not.toBe(firstReject);
+    await act(async () => { fireEvent.click(remountedReject); });
+    expect(idempotencyKeys).toEqual([expect.any(String)]);
+    expect(remountedReject.disabled).toBe(true);
+    expect(holds).toEqual([acquire]);
+    const planTab = screen.getByRole<HTMLButtonElement>("tab", { name: "Lịch sạc" });
+    expect(planTab.disabled).toBe(true);
+
+    await act(async () => {
+      proposal = { ...pendingProposal, status: "rejected" };
+      mutation.resolve(makeJsonResponse({ proposal, detail: "Đã từ chối đề xuất" }));
+    });
+    await screen.findByText("Đã từ chối");
+    await waitFor(() => expect(holds).toEqual([acquire, { method: "DELETE", id: acquire.id }]));
+    expect(planTab.disabled).toBe(false);
+    expect(screen.queryByRole("button", { name: "Đóng phản hồi" })).toBeNull();
+    expect(idempotencyKeys).toHaveLength(1);
+  });
+
   it("R10: Profile and both notification handlers block writes before Live verification, then recover", async () => {
     setDemoRoleSession({ role: "resident", userId: "res-r10", displayName: "Resident R10", token: "res-jwt-r10" });
     const profile = { display_name: "Resident R10", vehicle_model: null, default_soc_target: 80, consent: null };
