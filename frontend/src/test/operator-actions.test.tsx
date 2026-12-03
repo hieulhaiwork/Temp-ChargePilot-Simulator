@@ -81,4 +81,41 @@ describe("OperatorApprovalsView (consolidated inside Interactive Showcase)", () 
     await screen.findByText(/Chỉ cư dân được trả lời đề nghị này/);
     expect(screen.queryByRole("button", { name: "Duyệt" })).toBeNull();
   });
+
+  it("R8/R3: distinguishes Guard-blocked 2nd check vs pending execution vs expired and locks sub-tabs while deciding", async () => {
+    const patchResolvers: Array<(res: unknown) => void> = [];
+    vi.spyOn(api, "GET").mockImplementation(async (path: string) => {
+      if (path === "/api/v1/operator/approvals") return { data: [mockApproval], response: new Response() } as never;
+      return { error: { detail: "not found" }, response: new Response(null, { status: 404 }) } as never;
+    });
+    vi.spyOn(api, "PATCH").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          patchResolvers.push(resolve);
+        }) as never,
+    );
+
+    render(<OperatorApprovalsView />, { wrapper });
+    fireEvent.click(await screen.findByRole("button", { name: "Duyệt" }));
+
+    // Sub-tab buttons are disabled while PATCH is in flight
+    const blockedTab = screen.getByRole("button", { name: "Guard chặn" }) as HTMLButtonElement;
+    await waitFor(() => expect(blockedTab.disabled).toBe(true));
+    await waitFor(() => expect(patchResolvers).toHaveLength(1));
+
+    // Resolve as approved + executed: false (Guard blocked 2nd check)
+    patchResolvers[0]({ data: { ...mockApproval, status: "approved", executed: false }, response: new Response() });
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toContain("Safety Guard chặn ở lần kiểm tra thứ 2"),
+    );
+
+    // Resolve as approved + executed: null (pending execution confirmation)
+    await waitFor(() => expect((screen.getByRole("button", { name: "Duyệt" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Duyệt" }));
+    await waitFor(() => expect(patchResolvers).toHaveLength(2));
+    patchResolvers[1]({ data: { ...mockApproval, status: "approved", executed: null }, response: new Response() });
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toContain("đang chờ trạm xác nhận thực thi"),
+    );
+  });
 });

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChangeBookingDialog } from "@/components/resident/ChangeBookingDialog";
 import { api } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
+import { InteractionBusyProvider } from "@/lib/interactive/interactionBusy";
 
 afterEach(cleanup);
 
@@ -134,6 +135,61 @@ describe("ChangeBookingDialog (S3 G2)", () => {
 
     expect(await screen.findByText(/Trạm vừa thay đổi, phương án không còn khả thi/)).toBeTruthy();
     expect(screen.getByText(/Huỷ lịch rồi đặt lại/)).toBeTruthy();
+
+    postSpy.mockRestore();
+    patchSpy.mockRestore();
+  });
+
+  it("R3: không cho đóng dialog hoặc giữ lịch cũ khi PATCH/POST đang pending và giữ busy lock tới khi xong", async () => {
+    let resolvePatch!: (res: unknown) => void;
+    const postSpy = vi.spyOn(api, "POST").mockResolvedValue({ data: mockProposal, response: new Response() } as never);
+    const patchSpy = vi.spyOn(api, "PATCH").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePatch = resolve;
+        }) as never,
+    );
+
+    const onClose = vi.fn();
+    const onUpdated = vi.fn();
+    const busyChanges: boolean[] = [];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={client}>
+        <InteractionBusyProvider onBusyChange={(b) => busyChanges.push(b)}>
+          <ChangeBookingDialog booking={mockBooking} onClose={onClose} onUpdated={onUpdated} />
+        </InteractionBusyProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText(/Mức pin mục tiêu/), { target: { value: "90" } });
+    fireEvent.click(screen.getByRole("button", { name: /Xem trước phương án/ }));
+
+    const applyBtn = (await screen.findByRole("button", { name: /Áp dụng thay đổi/ })) as HTMLButtonElement;
+    fireEvent.click(applyBtn);
+
+    const closeBtn = screen.getByRole("button", { name: "Đóng" }) as HTMLButtonElement;
+    const keepBtn = screen.getByRole("button", { name: "Giữ lịch cũ" }) as HTMLButtonElement;
+    const socInput = screen.getByLabelText(/Mức pin mục tiêu/) as HTMLInputElement;
+    const deadlineInput = screen.getByLabelText(/Giờ lấy xe mong muốn/) as HTMLInputElement;
+
+    await waitFor(() => expect(closeBtn.disabled).toBe(true));
+    expect(keepBtn.disabled).toBe(true);
+    expect(applyBtn.disabled).toBe(true);
+    expect(socInput.disabled).toBe(true);
+    expect(deadlineInput.disabled).toBe(true);
+    await waitFor(() => expect(busyChanges[busyChanges.length - 1]).toBe(true));
+
+    // Clicking disabled close/keep buttons must NOT invoke onClose
+    fireEvent.click(closeBtn);
+    fireEvent.click(keepBtn);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Settling PATCH completes update and closes cleanly
+    resolvePatch({ data: { ...mockBooking, request: { ...mockBooking.request, soc_target: 90 } }, response: new Response() });
+    await waitFor(() => expect(onUpdated).toHaveBeenCalledTimes(1));
+    expect(onClose).toHaveBeenCalledTimes(1);
 
     postSpy.mockRestore();
     patchSpy.mockRestore();

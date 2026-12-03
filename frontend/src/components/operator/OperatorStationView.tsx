@@ -9,11 +9,23 @@ import { formatKw, formatTime } from "@/lib/format";
 import type { DemoWorldSnapshot } from "@/lib/interactive/contract";
 import { describeStationSituation, formatStationClock } from "@/lib/interactive/formatters";
 
-export function OperatorStationView({ snapshot }: { snapshot: DemoWorldSnapshot | null }) {
+const LIVE_POLL_MS = 4_000;
+
+export function OperatorStationView({
+  snapshot,
+  liveReady = false,
+}: {
+  snapshot: DemoWorldSnapshot | null;
+  liveReady?: boolean;
+}) {
   const api = useApiClient();
+  const pollInterval = liveReady ? LIVE_POLL_MS : false;
+
   const schedule = useQuery({
     queryKey: ["operator", "schedule"],
     queryFn: () => unwrap(api.GET("/api/v1/operator/schedule")),
+    refetchInterval: pollInterval,
+    refetchIntervalInBackground: false,
   });
   const bookings = useQuery({
     queryKey: ["operator", "bookings", "active"],
@@ -23,10 +35,14 @@ export function OperatorStationView({ snapshot }: { snapshot: DemoWorldSnapshot 
           params: { query: { status: ["queued", "confirmed", "charging"] } },
         }),
       ),
+    refetchInterval: pollInterval,
+    refetchIntervalInBackground: false,
   });
   const events = useQuery({
     queryKey: ["operator", "events", 15],
     queryFn: () => unwrap(api.GET("/api/v1/operator/events", { params: { query: { limit: 15 } } })),
+    refetchInterval: pollInterval,
+    refetchIntervalInBackground: false,
   });
 
   const activeCharging = snapshot?.vehicles.filter((v) => v.connectorId !== null && v.powerKw > 0).length ?? 0;
@@ -36,6 +52,14 @@ export function OperatorStationView({ snapshot }: { snapshot: DemoWorldSnapshot 
 
   return (
     <div className="flex flex-col gap-3 p-3 text-xs text-slate-100">
+      {!liveReady && (
+        <div role="status" className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-100">
+          {snapshot
+            ? "Dữ liệu hiển thị có thể đã cũ — đang chờ xác minh lại kết nối Live WebSocket."
+            : "Đang chờ xác minh snapshot đầu tiên từ Primary Live Runtime…"}
+        </div>
+      )}
+
       {/* Operational KPIs from verified Live snapshot */}
       {snapshot && (
         <section className="rounded-xl border border-white/15 bg-white/5 p-3">
@@ -87,13 +111,17 @@ export function OperatorStationView({ snapshot }: { snapshot: DemoWorldSnapshot 
       <section className="rounded-xl border border-white/15 bg-white/5 p-3">
         <div className="flex items-center justify-between gap-2">
           <span className="font-bold text-slate-200">Hàng đợi & Lịch sạc</span>
-          {schedule.data && (
+          {schedule.isPending ? (
+            <span className="text-[10px] text-slate-400">Đang tải lịch…</span>
+          ) : schedule.data ? (
             <span className="font-mono text-[10px] text-slate-400">
               Lịch v{schedule.data.version} · {schedule.data.sessions?.length ?? 0} phiên
             </span>
-          )}
+          ) : null}
         </div>
-        {bookings.isError ? (
+        {bookings.isPending ? (
+          <p role="status" className="mt-2 text-[11px] text-slate-400">Đang tải danh sách booking hoạt động…</p>
+        ) : bookings.isError ? (
           <div className="mt-2">
             <ErrorPanel error={bookings.error} onRetry={() => void bookings.refetch()} />
           </div>
@@ -121,7 +149,9 @@ export function OperatorStationView({ snapshot }: { snapshot: DemoWorldSnapshot 
       {/* Recent station events */}
       <section className="rounded-xl border border-white/15 bg-white/5 p-3">
         <div className="mb-2 font-bold text-slate-200">Sự kiện trạm gần nhất</div>
-        {events.isError ? (
+        {events.isPending ? (
+          <p role="status" className="text-[11px] text-slate-400">Đang tải sự kiện trạm…</p>
+        ) : events.isError ? (
           <ErrorPanel error={events.error} onRetry={() => void events.refetch()} />
         ) : (events.data?.length ?? 0) === 0 ? (
           <p className="text-[11px] text-slate-400">Chưa có sự kiện nào.</p>

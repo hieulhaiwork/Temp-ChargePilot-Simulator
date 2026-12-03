@@ -14,12 +14,12 @@ afterEach(() => {
 
 type Entry = components["schemas"]["DecisionLogEntry"];
 
-function makeEntry(seq: number, connector: string): Entry {
+function makeEntry(seq: number, connector: string, passed = false): Entry {
   return {
     entry_id: `entry-${seq}`,
     seq,
     timestamp: "2026-11-23T18:10:00+07:00",
-    executed: false,
+    executed: passed,
     note: "",
     command: {
       command_id: `cmd-${seq}`,
@@ -35,37 +35,83 @@ function makeEntry(seq: number, connector: string): Entry {
     },
     verdict: {
       command_id: `cmd-${seq}`,
-      passed: false,
+      passed,
       checked_at: "2026-11-23T18:10:00+07:00",
-      violations: [{ rule: "connector_power_limit", detail: "Vượt công suất tối đa đầu nối" }],
+      violations: passed ? [] : [{ rule: "connector_power_limit", detail: "Vượt công suất tối đa đầu nối" }],
     },
   } as Entry;
 }
 
-describe("OperatorApprovalsView Guard-blocked & decision log tabs", () => {
-  it("loads Guard-blocked commands and decision log entries inside the Operator panel", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function ok(data: unknown) {
+  return { data, response: new Response() } as never;
+}
+
+describe("R6: OperatorApprovalsView cursor pagination for Guard-blocked & Decision Log", () => {
+  it("uses refreshed first-page next_cursor on 'Tải thêm' (not stale cursor) and paginates Decision Log", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
     function wrapper({ children }: { children: ReactNode }) {
       return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
     }
 
-    vi.spyOn(api, "GET").mockImplementation(async (path: string) => {
-      if (path === "/api/v1/operator/approvals") return { data: [], response: new Response() } as never;
-      if (path === "/api/v1/operator/commands/blocked") {
-        return { data: { items: [makeEntry(10, "AC-01-1")], next_cursor: null, has_more: false }, response: new Response() } as never;
-      }
-      if (path === "/api/v1/operator/decision-log") {
-        return { data: { items: [makeEntry(11, "DC-01-1")], next_cursor: null, has_more: false }, response: new Response() } as never;
-      }
-      return { error: { detail: "not found" }, response: new Response(null, { status: 404 }) } as never;
-    });
+    let refreshed = false;
+    const getSpy = vi
+      .spyOn(api, "GET")
+      .mockImplementation(async (path: string, init?: { params?: { query?: { before?: number } } }) => {
+        if (path === "/api/v1/operator/approvals") return ok([]);
+        if (path === "/api/v1/operator/commands/blocked") {
+          const before = init?.params?.query?.before;
+          if (before === 10) {
+            return ok({ items: [makeEntry(9, "DC-01-1")], next_cursor: 8, has_more: true });
+          }
+          if (before === 12) {
+            return ok({ items: [makeEntry(11, "AC-02-1")], next_cursor: 10, has_more: false });
+          }
+          if (refreshed) {
+            return ok({ items: [makeEntry(13, "AC-01-1"), makeEntry(12, "AC-01-1")], next_cursor: 12, has_more: true });
+          }
+          return ok({ items: [makeEntry(10, "AC-01-1")], next_cursor: 10, has_more: true });
+        }
+        if (path === "/api/v1/operator/decision-log") {
+          const before = init?.params?.query?.before;
+          if (before === 20) {
+            return ok({ items: [makeEntry(19, "DC-02-1", true)], next_cursor: null, has_more: false });
+          }
+          return ok({ items: [makeEntry(20, "DC-01-1", true)], next_cursor: 20, has_more: true });
+        }
+        return { error: { detail: "not found" }, response: new Response(null, { status: 404 }) } as never;
+      });
 
     render(<OperatorApprovalsView />, { wrapper });
-    fireEvent.click(screen.getByRole("button", { name: "Guard chặn" }));
-    await waitFor(() => expect(screen.getByText(/set_power AC-01-1/)).toBeTruthy());
-    expect(screen.getByText(/connector_power_limit/)).toBeTruthy();
 
+    // 1. Guard-blocked cursor pagination + cursor refresh invariant
+    fireEvent.click(screen.getByRole("button", { name: "Guard chặn" }));
+    await waitFor(() => expect(screen.getAllByText(/set_power AC-01-1/).length).toBeGreaterThan(0));
+
+    fireEvent.click(screen.getByRole("button", { name: "Tải thêm" }));
+    await waitFor(() => expect(screen.getAllByText(/set_power DC-01-1/).length).toBeGreaterThan(0));
+
+    // First page refreshes with newer entries (next_cursor advances 10 -> 12)
+    refreshed = true;
+    await queryClient.invalidateQueries({ queryKey: ["operator", "blocked"] });
+    await waitFor(() => expect(screen.getAllByText(/set_power AC-01-1/).length).toBe(2));
+
+    fireEvent.click(screen.getByRole("button", { name: "Tải thêm" }));
+    await waitFor(() => expect(screen.getAllByText(/set_power AC-02-1/).length).toBeGreaterThan(0));
+
+    // Must query before: 12 (from refreshed first page), NOT stale before: 8
+    expect(getSpy).toHaveBeenCalledWith("/api/v1/operator/commands/blocked", { params: { query: { before: 12 } } });
+    expect(getSpy).not.toHaveBeenCalledWith("/api/v1/operator/commands/blocked", { params: { query: { before: 8 } } });
+    expect(screen.queryByRole("button", { name: "Tải thêm" })).toBeNull();
+
+    // 2. Decision Log cursor pagination
     fireEvent.click(screen.getByRole("button", { name: "Nhật ký" }));
     await waitFor(() => expect(screen.getByText(/set_power DC-01-1/)).toBeTruthy());
+
+    fireEvent.click(screen.getByRole("button", { name: "Tải thêm" }));
+    await waitFor(() => expect(screen.getByText(/set_power DC-02-1/)).toBeTruthy());
+    expect(getSpy).toHaveBeenCalledWith("/api/v1/operator/decision-log", { params: { query: { before: 20 } } });
+    expect(screen.queryByRole("button", { name: "Tải thêm" })).toBeNull();
   });
 });

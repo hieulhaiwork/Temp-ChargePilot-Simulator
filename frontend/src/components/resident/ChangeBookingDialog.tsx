@@ -22,9 +22,19 @@ interface Props {
   booking: Booking;
   onClose: () => void;
   onUpdated?: (booking: Booking) => void;
+  freezeReady?: boolean;
+  freezeError?: string | null;
+  onRetryFreeze?: () => void;
 }
 
-export function ChangeBookingDialog({ booking, onClose, onUpdated }: Props) {
+export function ChangeBookingDialog({
+  booking,
+  onClose,
+  onUpdated,
+  freezeReady = true,
+  freezeError = null,
+  onRetryFreeze,
+}: Props) {
   const api = useApiClient();
   const queryClient = useQueryClient();
   const vehicleName = useVehicleName(booking.request.vehicle_model);
@@ -67,14 +77,25 @@ export function ChangeBookingDialog({ booking, onClose, onUpdated }: Props) {
     },
   });
 
-  useReportInteractionBusy(quoteMutation.isPending || applyMutation.isPending);
+  const busy = quoteMutation.isPending || applyMutation.isPending;
+  useReportInteractionBusy(busy);
 
   const hasChanges = socTarget !== booking.request.soc_target || deadline !== booking.request.deadline;
 
+  function handleClose() {
+    if (busy) return;
+    onClose();
+  }
+
   function handleQuote(e: FormEvent) {
     e.preventDefault();
-    if (!hasChanges) return;
+    if (!hasChanges || busy || !freezeReady) return;
     quoteMutation.mutate();
+  }
+
+  function handleApply() {
+    if (!previewProposal?.feasible || busy || !freezeReady) return;
+    applyMutation.mutate();
   }
 
   const applyError = applyMutation.error;
@@ -112,7 +133,13 @@ export function ChangeBookingDialog({ booking, onClose, onUpdated }: Props) {
           title="Đổi yêu cầu sạc"
           icon="adjust"
           extra={
-            <button type="button" className="textbtn" onClick={onClose} aria-label="Đóng">
+            <button
+              type="button"
+              className="textbtn"
+              disabled={busy}
+              onClick={handleClose}
+              aria-label="Đóng"
+            >
               <Icon name="close" />
             </button>
           }
@@ -120,6 +147,21 @@ export function ChangeBookingDialog({ booking, onClose, onUpdated }: Props) {
         <p className="subcopy" style={{ marginTop: 4 }}>
           Mã đặt lịch: <strong className="num">{booking.booking_id}</strong> ({vehicleName})
         </p>
+
+        {!freezeReady && (
+          <div style={{ marginTop: 10 }}>
+            <Notice title={freezeError ? "Chưa tạm dừng được đồng hồ trạm" : "Đang tạm dừng đồng hồ trạm…"} tone="gold" icon="alert">
+              <span>
+                {freezeError ?? "Đang xác nhận đóng băng đồng hồ mô phỏng trước khi gửi yêu cầu thay đổi."}
+              </span>
+              {freezeError && onRetryFreeze ? (
+                <button type="button" className="btn btn-secondary small" style={{ marginLeft: 8 }} onClick={onRetryFreeze}>
+                  Thử lại
+                </button>
+              ) : null}
+            </Notice>
+          </div>
+        )}
 
         <form onSubmit={handleQuote} className="stack" style={{ gap: 14, marginTop: 16 }}>
           <div className="field">
@@ -129,6 +171,7 @@ export function ChangeBookingDialog({ booking, onClose, onUpdated }: Props) {
               type="number"
               min={minSoc}
               max={100}
+              disabled={busy}
               value={socTarget}
               onChange={(e) => {
                 setSocTarget(Number(e.target.value));
@@ -144,6 +187,7 @@ export function ChangeBookingDialog({ booking, onClose, onUpdated }: Props) {
             <input
               id="change-deadline"
               type="datetime-local"
+              disabled={busy}
               value={deadline.slice(0, 16)}
               onChange={(e) => {
                 const val = e.target.value;
@@ -160,7 +204,7 @@ export function ChangeBookingDialog({ booking, onClose, onUpdated }: Props) {
             <button
               type="submit"
               className="btn btn-secondary"
-              disabled={!hasChanges || quoteMutation.isPending}
+              disabled={!hasChanges || busy || !freezeReady}
             >
               <Icon name="activity" />
               {quoteMutation.isPending ? "Đang tính phương án…" : "Xem trước phương án"}
@@ -214,13 +258,18 @@ export function ChangeBookingDialog({ booking, onClose, onUpdated }: Props) {
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={!previewProposal.feasible || applyMutation.isPending}
-                onClick={() => applyMutation.mutate()}
+                disabled={!previewProposal.feasible || busy || !freezeReady}
+                onClick={handleApply}
               >
                 <Icon name="check" />
                 {applyMutation.isPending ? "Đang áp dụng…" : "Áp dụng thay đổi"}
               </button>
-              <button type="button" className="btn btn-secondary" onClick={onClose}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busy}
+                onClick={handleClose}
+              >
                 Giữ lịch cũ
               </button>
             </div>

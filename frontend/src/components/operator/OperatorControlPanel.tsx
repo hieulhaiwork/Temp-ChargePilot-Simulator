@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 
 import { CopilotPanel } from "@/components/copilot/CopilotPanel";
 import { RoleLoginForm } from "@/components/interactive/RoleLoginForm";
-import { OperatorApprovalsView } from "@/components/operator/OperatorApprovalsView";
+import { OperatorApprovalsView, type OperatorApprovalsSubTab } from "@/components/operator/OperatorApprovalsView";
 import { OperatorStationView } from "@/components/operator/OperatorStationView";
 import { ChatPanel } from "@/components/resident/ChatPanel";
 import { RoleSessionProvider } from "@/lib/interactive/RoleSessionProvider";
@@ -21,6 +21,8 @@ type OperatorTab = "station" | "approvals" | "copilot";
 export interface OperatorControlPanelProps {
   liveReady: boolean;
   snapshot: DemoWorldSnapshot | null;
+  clockStatus?: DemoClockStatus | null;
+  battleOpen?: boolean;
   canOpenBattle: boolean;
   onOpenBattle: () => void;
   onClose: () => void;
@@ -38,6 +40,8 @@ export function OperatorControlPanel(props: OperatorControlPanelProps) {
 function ScopedOperatorPanel({
   liveReady,
   snapshot,
+  clockStatus,
+  battleOpen = false,
   canOpenBattle,
   onOpenBattle,
   onClose,
@@ -47,7 +51,8 @@ function ScopedOperatorPanel({
   onInteractionBusyChange,
 }: OperatorControlPanelProps) {
   const operatorSession = useDemoRoleSession("operator");
-  const [tab, setTab] = useState<OperatorTab>("copilot");
+  const [tab, setTab] = useState<OperatorTab>("station");
+  const [approvalsSubTab, setApprovalsSubTab] = useState<OperatorApprovalsSubTab>("pending");
   const [interactionBusy, setInteractionBusy] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -57,7 +62,10 @@ function ScopedOperatorPanel({
     return () => onInteractionBusyChange?.(false);
   }, [exitBlocked, onInteractionBusyChange]);
 
-  const needsLiveFreeze = operatorSession !== null;
+  // Chỉ đóng băng đồng hồ khi Ban quản lý ở quy trình tương tác (AI Copilot hoặc duyệt HITL chờ xử lý) hoặc có mutation đang chạy.
+  // Quan sát "Trạm & Lịch", "Guard chặn", "Nhật ký" hoặc khi mở Battle Mode KHÔNG tạo clock hold.
+  const tabRequiresFreeze = tab === "copilot" || (tab === "approvals" && approvalsSubTab === "pending");
+  const needsLiveFreeze = operatorSession !== null && !battleOpen && (tabRequiresFreeze || interactionBusy);
   const holdActive = needsLiveFreeze && (liveReady || interactionBusy);
   const freeze = useDemoClockFreeze({
     active: holdActive,
@@ -93,26 +101,39 @@ function ScopedOperatorPanel({
   };
 
   const stationClock = useMemo<StationClockSnapshot | null>(() => {
-    if (!freeze.clock) return null;
-    return {
-      stationNowIso: freeze.clock.station_now,
-      timezone: snapshot?.timezone ?? "Asia/Ho_Chi_Minh",
-      paused: freeze.clock.paused,
-      timeScale: freeze.clock.time_scale,
-      state: freeze.clock.state,
-      pauseReason: freeze.clock.pause_reason ?? null,
-      activeHoldCount: freeze.clock.active_hold_count,
-      safetyHold: freeze.clock.safety_hold,
-    };
-  }, [freeze.clock, snapshot?.timezone]);
+    const activeClock = freeze.clock ?? clockStatus ?? null;
+    if (activeClock) {
+      return {
+        stationNowIso: activeClock.station_now,
+        timezone: snapshot?.timezone ?? "Asia/Ho_Chi_Minh",
+        paused: activeClock.paused,
+        timeScale: activeClock.time_scale,
+        state: activeClock.state,
+        pauseReason: activeClock.pause_reason ?? null,
+        activeHoldCount: activeClock.active_hold_count,
+        safetyHold: activeClock.safety_hold,
+      };
+    }
+    if (snapshot) {
+      return {
+        stationNowIso: snapshot.stationNowIso,
+        timezone: snapshot.timezone,
+        paused: false,
+        timeScale: 1,
+        state: "running",
+      };
+    }
+    return null;
+  }, [freeze.clock, clockStatus, snapshot]);
 
   const unavailableMessage = loggingOut
     ? "Đang kết thúc phiên tương tác…"
     : !liveReady
       ? "Chờ xác minh kết nối trạm LIVE để mở thao tác vận hành."
       : null;
-  const interactionReady = !unavailableMessage && (!needsLiveFreeze || freeze.phase === "frozen");
-  const keepContentMounted = interactionReady || interactionBusy;
+  const freezeReady = !unavailableMessage && freeze.phase === "frozen";
+  const copilotReady = !unavailableMessage && freeze.phase === "frozen";
+  const keepCopilotMounted = copilotReady || interactionBusy;
 
   return (
     <aside
@@ -155,28 +176,38 @@ function ScopedOperatorPanel({
         </div>
       </div>
 
-      {/* Freeze status banner */}
+      {/* Freeze / Live monitoring status banner */}
       {operatorSession && (
         <div
           data-testid="live-freeze-banner"
           className={`flex items-center justify-between gap-2 border-b border-white/10 px-3 py-1.5 text-[11px] ${
-            freeze.phase === "frozen"
-              ? "bg-sky-500/15 text-sky-100"
-              : freeze.phase === "error"
-                ? "bg-rose-950/70 text-rose-100"
+            !needsLiveFreeze
+              ? liveReady
+                ? "bg-emerald-500/15 text-emerald-100"
                 : "bg-amber-500/15 text-amber-100"
+              : freeze.phase === "frozen"
+                ? "bg-sky-500/15 text-sky-100"
+                : freeze.phase === "error"
+                  ? "bg-rose-950/70 text-rose-100"
+                  : "bg-amber-500/15 text-amber-100"
           }`}
         >
           <span>
-            {unavailableMessage
-              ? `⏳ ${unavailableMessage}`
-              : freeze.phase === "frozen" && freeze.clock
-                ? `⏸ Thời gian trạm đã tạm dừng (${formatStationClock(freeze.clock.station_now, snapshot?.timezone)} · ${freeze.clock.active_hold_count} hold)`
-                : freeze.phase === "error"
-                  ? `Không tạm dừng được đồng hồ trạm: ${freeze.error ?? "lỗi kết nối"}`
-                  : "⏳ Đang tạm dừng thời gian trạm…"}
+            {!needsLiveFreeze
+              ? battleOpen
+                ? "⚔️ Battle Mode độc lập đang mở (không giữ clock hold trên trạm LIVE)"
+                : liveReady
+                  ? "▶ Quan sát trạm LIVE (đồng hồ đang chạy, không tạm dừng)"
+                  : "⏳ Chờ xác minh kết nối trạm LIVE…"
+              : unavailableMessage
+                ? `⏳ ${unavailableMessage}`
+                : freeze.phase === "frozen" && freeze.clock
+                  ? `⏸ Thời gian trạm đã tạm dừng (${formatStationClock(freeze.clock.station_now, snapshot?.timezone)} · ${freeze.clock.active_hold_count} hold)`
+                  : freeze.phase === "error"
+                    ? `Không tạm dừng được đồng hồ trạm: ${freeze.error ?? "lỗi kết nối"}`
+                    : "⏳ Đang tạm dừng thời gian trạm…"}
           </span>
-          {freeze.phase === "error" && !unavailableMessage && (
+          {needsLiveFreeze && freeze.phase === "error" && !unavailableMessage && (
             <button
               type="button"
               onClick={freeze.retry}
@@ -220,26 +251,43 @@ function ScopedOperatorPanel({
         {!operatorSession ? (
           <RoleLoginForm role="operator" />
         ) : (
-          <>
-            {!interactionReady && (
-              <div
-                role={freeze.phase === "error" && !unavailableMessage ? "alert" : "status"}
-                className="m-3 rounded-xl border border-amber-400/35 bg-amber-500/10 p-3 text-[11px] text-amber-100"
-              >
-                {unavailableMessage ??
-                  (freeze.phase === "error"
-                    ? "Không thể xác nhận tạm dừng đồng hồ trạm. Hãy bấm Thử lại hoặc đóng bảng điều khiển."
-                    : "Đang xác nhận đóng băng đồng hồ mô phỏng trước khi mở thao tác vận hành…")}
-              </div>
-            )}
-            {keepContentMounted && (
-              <div hidden={!interactionReady} inert={!interactionReady}>
-                <InteractionBusyProvider onBusyChange={setInteractionBusy}>
-                  <StationClockContext.Provider value={stationClock}>
-                    <RoleSessionProvider role="operator">
-                      {tab === "station" && <OperatorStationView snapshot={snapshot} />}
-                      {tab === "approvals" && <OperatorApprovalsView />}
-                      {tab === "copilot" && (
+          <InteractionBusyProvider onBusyChange={setInteractionBusy}>
+            <StationClockContext.Provider value={stationClock}>
+              <RoleSessionProvider role="operator">
+                {tab === "station" && <OperatorStationView snapshot={snapshot} liveReady={liveReady} />}
+                {tab === "approvals" && (
+                  <OperatorApprovalsView
+                    liveReady={liveReady}
+                    subTab={approvalsSubTab}
+                    onSubTabChange={(next) => {
+                      if (!exitBlocked) setApprovalsSubTab(next);
+                    }}
+                    freezeReady={freezeReady}
+                    freezeError={freeze.phase === "error" && !unavailableMessage}
+                    freezeMessage={
+                      unavailableMessage ??
+                      (freeze.phase === "error"
+                        ? "Không thể xác nhận tạm dừng đồng hồ trạm. Hãy bấm Thử lại trước khi duyệt HITL."
+                        : "Đang xác nhận đóng băng đồng hồ mô phỏng trước khi mở thao tác duyệt HITL…")
+                    }
+                    onRetryFreeze={freeze.retry}
+                  />
+                )}
+                {tab === "copilot" && (
+                  <>
+                    {!copilotReady && (
+                      <div
+                        role={freeze.phase === "error" && !unavailableMessage ? "alert" : "status"}
+                        className="m-3 rounded-xl border border-amber-400/35 bg-amber-500/10 p-3 text-[11px] text-amber-100"
+                      >
+                        {unavailableMessage ??
+                          (freeze.phase === "error"
+                            ? "Không thể xác nhận tạm dừng đồng hồ trạm. Hãy bấm Thử lại hoặc đóng bảng điều khiển."
+                            : "Đang xác nhận đóng băng đồng hồ mô phỏng trước khi mở thao tác vận hành…")}
+                      </div>
+                    )}
+                    {keepCopilotMounted && (
+                      <div hidden={!copilotReady} inert={!copilotReady}>
                         <div className="flex flex-col gap-2 bg-white/95 text-slate-900">
                           <ChatPanel role="operator" embedded />
                           <details className="border-t border-slate-200 p-2 text-xs">
@@ -251,13 +299,13 @@ function ScopedOperatorPanel({
                             </div>
                           </details>
                         </div>
-                      )}
-                    </RoleSessionProvider>
-                  </StationClockContext.Provider>
-                </InteractionBusyProvider>
-              </div>
-            )}
-          </>
+                      </div>
+                    )}
+                  </>
+                )}
+              </RoleSessionProvider>
+            </StationClockContext.Provider>
+          </InteractionBusyProvider>
         )}
       </div>
 

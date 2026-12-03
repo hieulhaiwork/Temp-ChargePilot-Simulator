@@ -18,11 +18,26 @@ import { newIdempotencyKey, unwrap } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
 import { formatDate, formatKwh, formatTime, formatVnd } from "@/lib/format";
 import { useReportInteractionBusy } from "@/lib/interactive/interactionBusy";
-import { useStationClock } from "@/lib/stationClock";
+import { getStationLocalParts, useStationClock } from "@/lib/stationClock";
 
 type ChargeRequest = components["schemas"]["ChargeRequest"];
 type ScheduleProposal = components["schemas"]["ScheduleProposal"];
+type Alternative = components["schemas"]["Alternative"];
 type Booking = components["schemas"]["Booking"];
+
+const MIN_WINDOW_MINUTES = 15;
+
+function defaultDurationForZone(zone: "AC" | "DC"): number {
+  return zone === "DC" ? 30 : 60;
+}
+
+function isoToClockSlot(iso: string | null | undefined, stationNowIso?: string | null): ClockSlot | null {
+  if (!iso || Number.isNaN(Date.parse(iso))) return null;
+  const target = getStationLocalParts(iso);
+  const today = getStationLocalParts(stationNowIso, 0);
+  const dayOffset: 0 | 1 = target.ymd > today.ymd ? 1 : 0;
+  return slotFromTotal(dayOffset * 24 * 60 + target.hour * 60 + target.minute);
+}
 
 export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking) => void }) {
   const api = useApiClient();
@@ -52,6 +67,7 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
   const [mode, setMode] = useState<"reservation" | "walk_in">("walk_in");
   const [arrivalSlot, setArrivalSlot] = useState<ClockSlot>(() => slotFromTotal(nowRoundedMinutes(clockRef) + 30));
   const [deadlineSlot, setDeadlineSlot] = useState<ClockSlot>(() => slotFromTotal(nowRoundedMinutes(clockRef) + 60));
+  const [timeAdjustNotice, setTimeAdjustNotice] = useState<string | null>(null);
   const [proposal, setProposal] = useState<{ request: ChargeRequest; proposal: ScheduleProposal; key: string } | null>(null);
   const [confirmed, setConfirmed] = useState<Booking | null>(null);
 
@@ -60,7 +76,28 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
   const nowTotal = nowRoundedMinutes(clockRef);
   const minArrivalTotal = nowTotal + 5;
   const startTotal = mode === "reservation" ? Math.max(minArrivalTotal, slotToTotal(arrivalSlot)) : nowTotal;
-  const minDeadlineTotal = startTotal + 15;
+  const minDeadlineTotal = startTotal + MIN_WINDOW_MINUTES;
+
+  const arrivalIso = mode === "reservation" ? slotToIso(arrivalSlot, clockRef) : null;
+  const deadlineIso = slotToIso(deadlineSlot, clockRef);
+
+  // R2: Kiểm tra ràng buộc thời gian theo giờ trạm trước khi cho phép gửi quote.
+  const nowMs = clockRef ? Date.parse(clockRef) : Number.NaN;
+  const arrivalMs = arrivalIso ? Date.parse(arrivalIso) : nowMs;
+  const deadlineMs = Date.parse(deadlineIso);
+
+  let timeValidationError: string | null = null;
+  if (!Number.isFinite(deadlineMs) || (arrivalIso !== null && !Number.isFinite(arrivalMs))) {
+    timeValidationError = "Mốc thời gian không hợp lệ.";
+  } else if (mode === "reservation" && Number.isFinite(nowMs) && arrivalMs < nowMs) {
+    timeValidationError = "Giờ dự kiến đến bãi phải sau thời điểm hiện tại của trạm.";
+  } else if (mode === "reservation" && deadlineMs <= arrivalMs) {
+    timeValidationError = "Giờ lấy xe (hạn) phải sau giờ dự kiến đến bãi.";
+  } else if (mode === "reservation" && deadlineMs - arrivalMs < MIN_WINDOW_MINUTES * 60_000) {
+    timeValidationError = `Khoảng thời gian sạc tối thiểu là ${MIN_WINDOW_MINUTES} phút tính từ giờ dự kiến đến bãi.`;
+  } else if (mode === "walk_in" && Number.isFinite(nowMs) && deadlineMs - nowMs < MIN_WINDOW_MINUTES * 60_000) {
+    timeValidationError = `Giờ lấy xe (hạn) phải sau thời điểm hiện tại ít nhất ${MIN_WINDOW_MINUTES} phút.`;
+  }
 
   const request: ChargeRequest = {
     vehicle_model: model,
@@ -68,8 +105,8 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
     soc_target: socTarget,
     mode,
     zone,
-    arrival_time: mode === "reservation" ? slotToIso(arrivalSlot, clockRef) : null,
-    deadline: slotToIso(deadlineSlot, clockRef),
+    arrival_time: arrivalIso,
+    deadline: deadlineIso,
   };
 
   const estimate = useQuery({
@@ -107,13 +144,86 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
     },
   });
 
-  useReportInteractionBusy(quote.isPending || confirm.isPending);
+  const busy = quote.isPending || confirm.isPending;
+  useReportInteractionBusy(busy);
+
+  const handleArrivalChange = (next: ClockSlot) => {
+    const normalized = slotToTotal(next) < minArrivalTotal ? slotFromTotal(minArrivalTotal) : next;
+    const nextArrivalTotal = slotToTotal(normalized);
+    setArrivalSlot(normalized);
+    if (slotToTotal(deadlineSlot) < nextArrivalTotal + MIN_WINDOW_MINUTES) {
+      const adjusted = slotFromTotal(nextArrivalTotal + Math.max(MIN_WINDOW_MINUTES, defaultDurationForZone(zone)));
+      setDeadlineSlot(adjusted);
+      setTimeAdjustNotice("Đã tự động lùi giờ lấy xe sau giờ dự kiến đến bãi.");
+    } else {
+      setTimeAdjustNotice(null);
+    }
+  };
+
+  const handleDeadlineChange = (next: ClockSlot) => {
+    setTimeAdjustNotice(null);
+    setDeadlineSlot(next);
+  };
+
+  const handleModeChange = (nextMode: "reservation" | "walk_in") => {
+    setMode(nextMode);
+    setTimeAdjustNotice(null);
+    const offset = defaultDurationForZone(zone);
+    if (nextMode === "reservation") {
+      const normalizedArrival = slotToTotal(arrivalSlot) < minArrivalTotal ? slotFromTotal(minArrivalTotal) : arrivalSlot;
+      setArrivalSlot(normalizedArrival);
+      const arrTotal = slotToTotal(normalizedArrival);
+      if (slotToTotal(deadlineSlot) < arrTotal + MIN_WINDOW_MINUTES) {
+        setDeadlineSlot(slotFromTotal(arrTotal + Math.max(MIN_WINDOW_MINUTES, offset)));
+        setTimeAdjustNotice("Đã điều chỉnh giờ lấy xe phù hợp với lịch đặt trước.");
+      }
+    } else if (slotToTotal(deadlineSlot) < nowTotal + MIN_WINDOW_MINUTES) {
+      setDeadlineSlot(slotFromTotal(nowTotal + Math.max(MIN_WINDOW_MINUTES, offset)));
+    }
+  };
+
+  const handleZoneChange = (nextZone: "AC" | "DC") => {
+    setZone(nextZone);
+    if (slotToTotal(deadlineSlot) < minDeadlineTotal) {
+      setDeadlineSlot(slotFromTotal(startTotal + Math.max(MIN_WINDOW_MINUTES, defaultDurationForZone(nextZone))));
+      setTimeAdjustNotice("Đã điều chỉnh giờ lấy xe phù hợp với vùng sạc đã chọn.");
+    }
+  };
+
+  const handleApplyAlternative = (alt: Alternative) => {
+    if (busy) return;
+    if (alt.request) {
+      if (alt.request.vehicle_model) setVehicle(alt.request.vehicle_model);
+      setSocNow(alt.request.soc_now);
+      setSocTarget(alt.request.soc_target);
+      setZone(alt.request.zone);
+      setMode(alt.request.mode);
+      const altArrival = isoToClockSlot(alt.request.arrival_time, clockRef);
+      if (altArrival) setArrivalSlot(altArrival);
+      const altDeadline = isoToClockSlot(alt.request.deadline, clockRef);
+      if (altDeadline) setDeadlineSlot(altDeadline);
+    } else {
+      if (alt.soc_target != null) {
+        setSocTarget(Math.max(minTarget, Math.min(100, alt.soc_target)));
+      }
+      const altDeadline = isoToClockSlot(alt.deadline, clockRef);
+      if (altDeadline) setDeadlineSlot(altDeadline);
+    }
+    // Luôn yêu cầu tính lại phương án (quote) trước khi xác nhận, không bao giờ tự động confirm.
+    setProposal(null);
+    setTimeAdjustNotice("Đã áp dụng gợi ý vào biểu mẫu — hãy bấm Xem phương án sạc để kiểm tra lại.");
+  };
 
   const handleSubmitQuote = (e: FormEvent) => {
     e.preventDefault();
-    if (!model || socTarget <= socNow) return;
+    if (!model || socTarget <= socNow || timeValidationError || busy) return;
     quote.mutate(request);
   };
+
+  const activeProposal = proposal?.proposal ?? null;
+  const reasons = activeProposal?.reasons ?? [];
+  const assumptions = activeProposal?.assumptions ?? [];
+  const alternatives = activeProposal?.alternatives ?? [];
 
   return (
     <div className="flex flex-col gap-3 p-3 text-xs text-slate-100">
@@ -130,41 +240,140 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
         </div>
       )}
 
-      {proposal ? (
+      {proposal && activeProposal ? (
         <div className="flex flex-col gap-2.5 rounded-xl border border-emerald-400/35 bg-white/5 p-3">
           <div className="flex items-center justify-between gap-2">
             <span className="font-bold text-white">Phương án đề xuất</span>
             <span
               className={`rounded px-2 py-0.5 text-[10px] font-bold ${
-                proposal.proposal.feasible ? "bg-emerald-500/20 text-emerald-200" : "bg-rose-500/20 text-rose-200"
+                activeProposal.feasible ? "bg-emerald-500/20 text-emerald-200" : "bg-rose-500/20 text-rose-200"
               }`}
             >
-              {proposal.proposal.feasible ? "Kịp giờ lấy xe" : "Chưa kịp hạn"}
+              {activeProposal.feasible ? "Ước tính kịp giờ lấy xe" : "Chưa kịp giờ lấy xe"}
             </span>
           </div>
+
           <div className="grid grid-cols-2 gap-1.5 text-[11px] text-slate-300">
-            <span>Đầu nối: <b className="text-white">{proposal.proposal.connector_id ?? "Hàng chờ"}</b></span>
-            <span>Chi phí: <b className="text-white">{formatVnd(proposal.proposal.estimated_cost_vnd)}</b></span>
-            <span>Bắt đầu: <b className="text-white">{formatTime(proposal.proposal.planned_start)}</b></span>
-            <span>Đạt {proposal.request.soc_target}%: <b className="text-white">{formatTime(proposal.proposal.planned_end)}</b></span>
-            <span>Điện pin: <b className="text-white">{formatKwh(proposal.proposal.energy.battery_energy_kwh)}</b></span>
-            <span>Hạn: <b className="text-white">{formatTime(proposal.request.deadline)} {formatDate(proposal.request.deadline)}</b></span>
+            <span>
+              Đầu nối:{" "}
+              <b className="text-white">
+                {activeProposal.connector_id ??
+                  (activeProposal.queue_position != null ? `Hàng chờ #${activeProposal.queue_position}` : "Hàng chờ")}
+              </b>
+            </span>
+            <span>Chi phí ước tính: <b className="text-white">{formatVnd(activeProposal.estimated_cost_vnd)}</b></span>
+            <span>Bắt đầu dự kiến: <b className="text-white">{formatTime(activeProposal.planned_start)}</b></span>
+            <span>Đạt {proposal.request.soc_target}% dự kiến: <b className="text-white">{formatTime(activeProposal.planned_end)}</b></span>
+            <span>Điện vào pin: <b className="text-white">{formatKwh(activeProposal.energy.battery_energy_kwh)}</b></span>
+            <span>Điện lấy từ lưới: <b className="text-white">{formatKwh(activeProposal.energy.grid_energy_kwh)}</b></span>
+            <span>Hạn lấy xe: <b className="text-white">{formatTime(proposal.request.deadline)} {formatDate(proposal.request.deadline)}</b></span>
+            {activeProposal.slack_minutes != null && (
+              <span>
+                Độ dư hạn:{" "}
+                <b className="text-white">
+                  {activeProposal.slack_minutes >= 0 ? `+${activeProposal.slack_minutes} phút` : `${activeProposal.slack_minutes} phút`}
+                </b>
+              </span>
+            )}
           </div>
+
+          {/* R4: Certainty = conditional */}
+          {activeProposal.certainty === "conditional" && (
+            <div
+              role="status"
+              data-testid="proposal-conditional"
+              className="rounded-lg border border-amber-400/40 bg-amber-500/15 p-2.5 text-[11px] text-amber-100"
+            >
+              <div className="font-bold">Phương án có điều kiện (chưa phải cam kết cố định)</div>
+              <p className="mt-1 text-amber-50/90">
+                Kế hoạch này phụ thuộc vào phê duyệt HITL đang chờ xử lý: {activeProposal.approvals_pending_for_booking} đề nghị cho xe của bạn và{" "}
+                {activeProposal.approvals_pending_for_others} đề nghị khác trong trạm.
+              </p>
+            </div>
+          )}
+
+          {/* R4: Reasons */}
+          {reasons.length > 0 && (
+            <div className="rounded-lg border border-white/10 bg-black/25 p-2.5 text-[11px]">
+              <div className="font-semibold text-slate-200">Lý do từ bộ lập lịch</div>
+              <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-300">
+                {reasons.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {/* R4: Assumptions */}
+          {assumptions.length > 0 && (
+            <div className="rounded-lg border border-white/10 bg-black/20 p-2.5 text-[10.5px] text-slate-300">
+              <div className="font-semibold text-slate-200">Giả định tính toán (ước tính, không phải SLA)</div>
+              <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                {assumptions.map((a) => (
+                  <li key={a}>{a}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {/* R4: Alternatives when infeasible or provided */}
+          {alternatives.length > 0 && (
+            <div
+              data-testid="proposal-alternatives"
+              className="flex flex-col gap-2 rounded-lg border border-sky-400/35 bg-sky-500/10 p-2.5 text-[11px]"
+            >
+              <div className="font-bold text-sky-200">Phương án thay thế gợi ý</div>
+              {alternatives.map((alt, idx) => (
+                <div
+                  key={`${alt.kind}-${alt.description}-${idx}`}
+                  className="flex flex-col gap-1.5 rounded-lg border border-white/10 bg-black/25 p-2"
+                >
+                  <div className="font-medium text-white">{alt.description}</div>
+                  <div className="flex flex-wrap gap-2 text-[10.5px] text-slate-300">
+                    {alt.soc_target != null && <span>Mục tiêu: <b>{alt.soc_target}%</b></span>}
+                    {alt.deadline && (
+                      <span>
+                        Hạn mới: <b>{formatTime(alt.deadline)} {formatDate(alt.deadline)}</b>
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleApplyAlternative(alt)}
+                    className="self-start rounded bg-sky-400/25 px-2.5 py-1 text-[10.5px] font-semibold text-sky-100 hover:bg-sky-400/40 disabled:opacity-45"
+                  >
+                    Áp dụng để tính lại
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {!activeProposal.feasible && alternatives.length === 0 && (
+            <p className="text-[11px] text-amber-200">
+              Yêu cầu hiện tại chưa kịp giờ lấy xe. Hãy bấm Sửa yêu cầu để giảm mức pin mục tiêu hoặc lùi hạn lấy xe.
+            </p>
+          )}
+
           {confirm.isError && <ErrorPanel error={confirm.error} />}
           <div className="flex items-center gap-2 pt-1">
             <button
               type="button"
-              disabled={!proposal.proposal.feasible || confirm.isPending}
-              onClick={() => confirm.mutate({ request: proposal.request, key: proposal.key })}
+              disabled={!activeProposal.feasible || busy}
+              onClick={() => {
+                if (!activeProposal.feasible || busy) return;
+                confirm.mutate({ request: proposal.request, key: proposal.key });
+              }}
               className="flex-1 rounded-lg bg-emerald-500 px-3 py-2 font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-45"
             >
               {confirm.isPending ? "Đang xác nhận…" : "Xác nhận đặt lịch"}
             </button>
             <button
               type="button"
-              disabled={confirm.isPending}
+              disabled={busy}
               onClick={() => setProposal(null)}
-              className="rounded-lg bg-white/10 px-3 py-2 font-semibold text-slate-200 hover:bg-white/20"
+              className="rounded-lg bg-white/10 px-3 py-2 font-semibold text-slate-200 hover:bg-white/20 disabled:opacity-45"
             >
               Sửa yêu cầu
             </button>
@@ -176,9 +385,10 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
             <span className="font-semibold text-slate-300">Mẫu xe</span>
             <select
               aria-label="Mẫu xe"
+              disabled={busy}
               value={model}
               onChange={(e) => setVehicle(e.target.value)}
-              className="rounded-lg border border-white/15 bg-[#16212b] px-2.5 py-2 text-xs text-white"
+              className="rounded-lg border border-white/15 bg-[#16212b] px-2.5 py-2 text-xs text-white disabled:opacity-50"
             >
               {vehicles.data?.map((v) => (
                 <option key={v.vehicle_model} value={v.vehicle_model}>
@@ -196,9 +406,10 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
                   <button
                     key={z}
                     type="button"
+                    disabled={busy}
                     aria-pressed={zone === z}
-                    onClick={() => setZone(z)}
-                    className={`rounded-lg py-1.5 font-bold ${
+                    onClick={() => handleZoneChange(z)}
+                    className={`rounded-lg py-1.5 font-bold disabled:opacity-50 ${
                       zone === z ? "bg-emerald-500 text-slate-950" : "bg-white/10 text-slate-200"
                     }`}
                   >
@@ -214,9 +425,10 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
                   <button
                     key={m}
                     type="button"
+                    disabled={busy}
                     aria-pressed={mode === m}
-                    onClick={() => setMode(m)}
-                    className={`rounded-lg py-1.5 font-bold ${
+                    onClick={() => handleModeChange(m)}
+                    className={`rounded-lg py-1.5 font-bold disabled:opacity-50 ${
                       mode === m ? "bg-sky-400 text-slate-950" : "bg-white/10 text-slate-200"
                     }`}
                   >
@@ -266,7 +478,7 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
                   value={arrivalSlot}
                   minAllowedTotal={minArrivalTotal}
                   tariffPeriods={tariff.data?.periods}
-                  onChange={setArrivalSlot}
+                  onChange={handleArrivalChange}
                 />
               </div>
             )}
@@ -275,15 +487,31 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
               value={deadlineSlot}
               minAllowedTotal={minDeadlineTotal}
               tariffPeriods={tariff.data?.periods}
-              onChange={setDeadlineSlot}
+              onChange={handleDeadlineChange}
             />
           </div>
+
+          {timeAdjustNotice && (
+            <div role="status" className="rounded-lg border border-sky-400/35 bg-sky-500/15 px-2.5 py-1.5 text-[11px] text-sky-100">
+              {timeAdjustNotice}
+            </div>
+          )}
+
+          {timeValidationError && (
+            <div
+              role="alert"
+              data-testid="booking-time-error"
+              className="rounded-lg border border-rose-400/40 bg-rose-950/75 px-2.5 py-2 text-[11px] text-rose-100"
+            >
+              {timeValidationError}
+            </div>
+          )}
 
           {quote.isError && <ErrorPanel error={quote.error} />}
 
           <button
             type="submit"
-            disabled={!model || quote.isPending || socTarget <= socNow}
+            disabled={!model || busy || socTarget <= socNow || timeValidationError !== null}
             className="rounded-lg bg-emerald-500 px-3 py-2 font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-45"
           >
             {quote.isPending ? "Đang tính phương án…" : "Xem phương án sạc"}

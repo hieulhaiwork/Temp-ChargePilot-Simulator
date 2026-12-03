@@ -6,6 +6,7 @@ import { OperatorControlPanel } from "@/components/operator/OperatorControlPanel
 import { nowRoundedMinutes, slotToIso } from "@/components/resident/BookingControls";
 import { MissingSlotsQuickFill } from "@/components/resident/ChatPanel";
 import { NegotiationCard } from "@/components/resident/NegotiationCard";
+import { ResidentPhonePanel } from "@/components/resident/ResidentPhonePanel";
 import type { components } from "@/lib/api/schema";
 import { ApiClientContext } from "@/lib/api/apiScope";
 import type { DemoClockStatus } from "@/lib/interactive/clockClient";
@@ -121,6 +122,18 @@ describe("G2 Demo clock freeze & station time helpers", () => {
       />,
     );
 
+    // R1: Default "Trạm & Lịch" is read-only monitoring and MUST NOT acquire a clock hold.
+    expect(screen.getByText(/Quan sát trạm LIVE/i)).toBeTruthy();
+    expect(
+      fetchMock.mock.calls.some(([req, init]) => {
+        const url = typeof req === "string" ? req : req instanceof Request ? req.url : String(req);
+        const method = init?.method ?? (req instanceof Request ? req.method : "GET");
+        return url.includes("/api/v1/demo/clock/holds") && method === "POST";
+      }),
+    ).toBe(false);
+
+    // Switching to AI Copilot acquires hold before rendering ChatPanel.
+    fireEvent.click(screen.getByRole("tab", { name: /AI Copilot/ }));
     await waitFor(() => {
       expect(screen.getByTestId("mock-chat-operator")).toBeTruthy();
     });
@@ -135,6 +148,99 @@ describe("G2 Demo clock freeze & station time helpers", () => {
       });
       expect(deleteCall).toBeTruthy();
     });
+  });
+
+  it("R1: Read-only Operator/Resident views & Battle Mode do not hold clock; switching off active tabs releases hold", async () => {
+    setDemoRoleSession({ role: "operator", userId: "op-1", displayName: "Operator", token: "op-jwt-r1" });
+    setDemoRoleSession({ role: "resident", userId: "res-1", displayName: "Resident", token: "res-jwt-r1" });
+    const holdCalls: { method: string; auth: string }[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+      const auth = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).get("Authorization") ?? "";
+      if (url.includes("/api/v1/demo/capability")) {
+        return makeJsonResponse({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
+      }
+      if (url.includes("/api/v1/demo/clock/holds") && method === "POST") {
+        holdCalls.push({ method, auth });
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        return makeJsonResponse({ ...CLOCK_FROZEN_RESPONSE, hold_id: body.hold_id });
+      }
+      if (url.includes("/api/v1/demo/clock/holds/") && method === "DELETE") {
+        holdCalls.push({ method, auth });
+        return makeJsonResponse({ hold_id: "x", released: true, clock: { ...CLOCK_FROZEN_RESPONSE.clock, paused: false, active_hold_count: 0 } });
+      }
+      if (url.includes("/api/v1/resident/session")) return makeJsonResponse({ booking: null });
+      if (url.includes("/api/v1/resident/queue")) return makeJsonResponse({ position: null, queue_length: 0 });
+      if (url.includes("/api/v1/resident/profile")) {
+        return makeJsonResponse({ display_name: "Resident", vehicle_model: null, default_soc_target: 80, consent: { max_start_delay_minutes: 30, allow_power_reduction: true, emergency_curtailment: true } });
+      }
+      if (url.includes("/api/v1/resident/notifications")) return makeJsonResponse([]);
+      if (url.includes("/api/v1/resident/negotiations")) return makeJsonResponse([]);
+      if (url.includes("/api/v1/resident/approvals")) return makeJsonResponse([]);
+      if (url.includes("/api/v1/vehicles")) return makeJsonResponse([]);
+      if (url.includes("/api/v1/tariff")) return makeJsonResponse({ currency: "VND", verified: false, source: "Synthetic", periods: [] });
+      if (url.includes("/api/v1/auth/me")) return makeJsonResponse({ user_id: "res-1", role: "resident", display_name: "Resident" });
+      if (url.includes("/api/v1/operator/")) return makeJsonResponse([]);
+      return makeJsonResponse({ items: [], has_more: false, next_cursor: null });
+    });
+
+    const opProps = {
+      liveReady: true,
+      snapshot: BASE_SNAPSHOT,
+      canOpenBattle: true,
+      onOpenBattle: vi.fn(),
+      onClose: vi.fn(),
+      onSwitchToResident: vi.fn(),
+    };
+    const { rerender, unmount } = render(<OperatorControlPanel {...opProps} />);
+
+    // Default "Trạm & Lịch" -> 0 holds
+    expect(holdCalls).toHaveLength(0);
+
+    // Copilot -> acquires hold; back to "Trạm & Lịch" -> releases hold
+    fireEvent.click(screen.getByRole("tab", { name: /AI Copilot/ }));
+    await waitFor(() => expect(screen.getByTestId("mock-chat-operator")).toBeTruthy());
+    expect(holdCalls).toEqual([{ method: "POST", auth: "Bearer op-jwt-r1" }]);
+
+    fireEvent.click(screen.getByRole("tab", { name: /Trạm & Lịch/ }));
+    await waitFor(() => expect(holdCalls).toHaveLength(2));
+    expect(holdCalls[1]).toEqual({ method: "DELETE", auth: "Bearer op-jwt-r1" });
+
+    // Copilot again, then Battle Mode opens -> immediately releases hold
+    fireEvent.click(screen.getByRole("tab", { name: /AI Copilot/ }));
+    await waitFor(() => expect(screen.getByTestId("mock-chat-operator")).toBeTruthy());
+    rerender(<OperatorControlPanel {...opProps} battleOpen />);
+    await waitFor(() => expect(holdCalls.filter((c) => c.method === "DELETE")).toHaveLength(2));
+    unmount();
+
+    // Resident phone panel: read-only tabs ("Lịch sạc", "Hồ sơ", "Thông báo") create 0 holds
+    const resStartCount = holdCalls.length;
+    const resRender = render(
+      <ResidentPhonePanel
+        liveReady
+        snapshot={BASE_SNAPSHOT}
+        onClose={vi.fn()}
+        onSwitchToOperator={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Hồ sơ" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Thông báo" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Lịch sạc" }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(holdCalls.slice(resStartCount)).toHaveLength(0);
+
+    // Switching to "Đặt lịch" acquires Resident hold; returning to "Lịch sạc" releases it
+    fireEvent.click(screen.getByRole("tab", { name: "Đặt lịch" }));
+    await waitFor(() =>
+      expect(holdCalls.slice(resStartCount)).toContainEqual({ method: "POST", auth: "Bearer res-jwt-r1" }),
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Lịch sạc" }));
+    await waitFor(() =>
+      expect(holdCalls.slice(resStartCount)).toContainEqual({ method: "DELETE", auth: "Bearer res-jwt-r1" }),
+    );
+    resRender.unmount();
   });
 
   it("C6: Failed acquire shows error alert and does NOT show fake pause or open ChatPanel", async () => {
@@ -162,6 +268,8 @@ describe("G2 Demo clock freeze & station time helpers", () => {
         onSwitchToResident={vi.fn()}
       />,
     );
+
+    fireEvent.click(screen.getByRole("tab", { name: /AI Copilot/ }));
 
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toContain("Không thể xác nhận tạm dừng");
@@ -249,6 +357,8 @@ describe("G2 Demo clock freeze & station time helpers", () => {
       />,
     );
 
+    fireEvent.click(screen.getByRole("tab", { name: /AI Copilot/ }));
+
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -302,6 +412,7 @@ describe("G2 Demo clock freeze & station time helpers", () => {
       onSwitchToResident: vi.fn(),
     };
     const { rerender, unmount } = render(<OperatorControlPanel {...props} liveReady />);
+    fireEvent.click(screen.getByRole("tab", { name: /AI Copilot/ }));
     await waitFor(() => expect(screen.getByTestId("mock-chat-operator")).toBeTruthy());
 
     // Deactivate (Live unverified) -> releases first hold
@@ -367,6 +478,7 @@ describe("G2 Demo clock freeze & station time helpers", () => {
       onClockStatusChange,
     };
     const { rerender } = render(<OperatorControlPanel {...drawerProps} liveReady />);
+    fireEvent.click(screen.getByRole("tab", { name: /AI Copilot/ }));
 
     await waitFor(() => expect(screen.getByTestId("mock-chat-operator")).toBeTruthy());
     // While mutation busy: close, logout, and switch-role are disabled and do not fire
@@ -417,6 +529,7 @@ describe("G2 Demo clock freeze & station time helpers", () => {
     act(() => {
       setDemoRoleSession({ role: "operator", userId: "op-1", displayName: "Op", token: "op-jwt-new" });
     });
+    fireEvent.click(screen.getByRole("tab", { name: /AI Copilot/ }));
     await screen.findByTestId("mock-chat-operator");
     expect(acquiredHolds).toHaveLength(2);
     expect(acquiredHolds[1]).not.toBe(acquiredHolds[0]);

@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -6,7 +7,10 @@ import DemoRedirectPage from "@/app/demo/page";
 import LoginRedirectPage from "@/app/login/page";
 import OperatorRedirectPage from "@/app/operator/page";
 import ResidentRedirectPage from "@/app/resident/page";
+import { ResidentBookingForm } from "@/components/resident/ResidentBookingForm";
+import { api } from "@/lib/api/client";
 import { getDemoRoleSession, resetAllDemoSessions, setDemoRoleSession } from "@/lib/interactive/sessionStore";
+import { StationClockContext } from "@/lib/stationClock";
 
 import { s9IdleConnectors, s9StationConfig } from "./s9-station-fixture";
 
@@ -307,31 +311,35 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
     await waitFor(() => expect(btnBattle().disabled).toBe(false));
     expect(screen.getByText(/Ngày điển hình · S9 \(typical_day\).*480\/1440 phút/)).toBeTruthy();
 
-    // 3. Operator HITL approvals tab uses strictly Operator JWT
+    // 3. R1: Default Operator "Trạm & Lịch" holds NO clock freeze; switching to HITL acquires Operator hold & approves with Operator JWT
+    expect(clockHoldEvents).toHaveLength(0);
     fireEvent.click(screen.getByRole("tab", { name: /Duyệt HITL/ }));
     const approveBtn = await screen.findByRole("button", { name: "Duyệt" });
+    expect(clockHoldEvents).toContainEqual({ method: "POST", auth: "Bearer op-g5-jwt" });
     fireEvent.click(approveBtn);
     await waitFor(() => expect(approvalAuthHeaders).toEqual(["Bearer op-g5-jwt"]));
 
-    // 4. Switch to Resident -> keeps SAME Live WebSocket open (no duplicate WS, no reset), hides Battle button, acquires Resident clock hold
+    // 4. Switch to Resident -> keeps SAME Live WebSocket open, releases Operator hold, hides Battle button, stays read-only on "Lịch sạc" with NO Resident hold yet
     fireEvent.click(screen.getByRole("button", { name: /1\. Cư dân/ }));
     expect(sockets).toHaveLength(1);
     expect(sockets[0].close).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /⚔️ Battle Mode/i })).toBeNull();
-    await waitFor(() => expect(clockHoldEvents).toContainEqual({ method: "POST", auth: "Bearer res-g5-jwt" }));
+    await waitFor(() => expect(clockHoldEvents).toContainEqual({ method: "DELETE", auth: "Bearer op-g5-jwt" }));
+    expect(clockHoldEvents.some((e) => e.auth === "Bearer res-g5-jwt")).toBe(false);
 
-    // 5. Resident structured booking form submits real quote & booking using strictly Resident JWT (never Operator JWT)
+    // 5. Opening "Đặt lịch" acquires Resident clock hold; confirming booking uses Resident JWT, switches back to "Lịch sạc" and releases Resident hold
     fireEvent.click(screen.getByRole("tab", { name: "Đặt lịch" }));
+    await waitFor(() => expect(clockHoldEvents).toContainEqual({ method: "POST", auth: "Bearer res-g5-jwt" }));
     const quoteBtn = await screen.findByRole("button", { name: "Xem phương án sạc" });
     await waitFor(() => expect((quoteBtn as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(quoteBtn);
     const confirmBtn = await screen.findByRole("button", { name: "Xác nhận đặt lịch" });
     fireEvent.click(confirmBtn);
     await waitFor(() => expect(bookingAuthHeaders).toEqual(["Bearer res-g5-jwt", "Bearer res-g5-jwt"]));
-
-    // 6. Close Resident phone -> releases Resident clock hold cleanly
-    fireEvent.click(screen.getByRole("button", { name: "Đóng bảng cư dân" }));
     await waitFor(() => expect(clockHoldEvents).toContainEqual({ method: "DELETE", auth: "Bearer res-g5-jwt" }));
+
+    // 6. Close Resident phone
+    fireEvent.click(screen.getByRole("button", { name: "Đóng bảng cư dân" }));
 
     // 7. Switch back to Operator -> same Live WS still active; Battle opens, WS 4401 closes it, re-login does NOT reopen, zero static replay fetch
     fireEvent.click(screen.getByRole("button", { name: /2\. Ban quản lý/ }));
@@ -368,5 +376,193 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
     }
     expect(redirectMock).toHaveBeenCalledTimes(4);
     expect(redirectMock).toHaveBeenCalledWith("/");
+  });
+
+  it("R2: ResidentBookingForm auto-adjusts deadline after arrival_time (including midnight rollover) and never submits arrival > deadline", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    vi.spyOn(api, "GET").mockImplementation(async (path: string) => {
+      if (path === "/api/v1/vehicles") {
+        return { data: [{ vehicle_model: "VF8_NEW_2026", display_name: "VinFast VF8", usable_capacity_kwh: 87.7 }], response: new Response() } as never;
+      }
+      if (path === "/api/v1/tariff") {
+        return { data: { currency: "VND", verified: false, source: "Synthetic", periods: [] }, response: new Response() } as never;
+      }
+      if (path === "/api/v1/auth/me") {
+        return { data: { user_id: "res-1", role: "resident", display_name: "Res", vehicle_model: "VF8_NEW_2026" }, response: new Response() } as never;
+      }
+      if (path === "/api/v1/energy-estimates") {
+        return { data: { vehicle_model: "VF8_NEW_2026", soc_now: 30, soc_target: 80, battery_energy_kwh: 43.8, grid_energy_kwh: 46.1, efficiency: 0.95 }, response: new Response() } as never;
+      }
+      return { error: { detail: "not found" }, response: new Response(null, { status: 404 }) } as never;
+    });
+    const submittedPayloads: Array<{ arrival_time?: string | null; deadline: string }> = [];
+    vi.spyOn(api, "POST").mockImplementation(async (path: string, init?: { body?: { arrival_time?: string | null; deadline: string } }) => {
+      if (path === "/api/v1/resident/quotes" && init?.body) {
+        submittedPayloads.push(init.body);
+        return {
+          data: {
+            feasible: true,
+            connector_id: "DC-01-1",
+            planned_start: init.body.arrival_time ?? "2026-11-23T22:30:00+07:00",
+            planned_end: init.body.deadline,
+            energy: { vehicle_model: "VF8_NEW_2026", soc_now: 30, soc_target: 80, battery_energy_kwh: 43.8, grid_energy_kwh: 46.1, efficiency: 0.95 },
+            estimated_cost_vnd: 120000,
+            certainty: "estimate",
+            approvals_pending_for_booking: 0,
+            approvals_pending_for_others: 0,
+          },
+          response: new Response(),
+        } as never;
+      }
+      return { error: { detail: "not found" }, response: new Response(null, { status: 404 }) } as never;
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <StationClockContext.Provider
+          value={{
+            stationNowIso: "2026-11-23T20:00:00+07:00",
+            timezone: "Asia/Ho_Chi_Minh",
+            paused: true,
+            timeScale: 60,
+            state: "paused",
+          }}
+        >
+          <ResidentBookingForm />
+        </StationClockContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    // Wait for vehicle catalog load, switch to reservation (initial arrival 20:30, deadline 21:00)
+    await screen.findByText(/VinFast VF8/);
+    fireEvent.click(screen.getByRole("button", { name: "Đặt trước" }));
+
+    // Advance arrival hour from 20:30 -> 22:30 (past 21:00 deadline)
+    const arrivalHour = screen.getByRole("spinbutton", { name: "Giờ dự kiến đến bãi — giờ" });
+    fireEvent.keyDown(arrivalHour, { key: "ArrowUp" });
+    fireEvent.keyDown(arrivalHour, { key: "ArrowUp" });
+
+    // Submit quote -> deadline must be strictly after arrival_time (auto-adjusted to 23:00)
+    fireEvent.click(screen.getByRole("button", { name: "Xem phương án sạc" }));
+    await waitFor(() => expect(submittedPayloads).toHaveLength(1));
+    expect(submittedPayloads[0].arrival_time).toBe("2026-11-23T22:30:00+07:00");
+    expect(submittedPayloads[0].deadline).toBe("2026-11-23T23:00:00+07:00");
+    expect(Date.parse(submittedPayloads[0].deadline)).toBeGreaterThan(Date.parse(submittedPayloads[0].arrival_time!));
+
+    // Return to form and push arrival to 23:30 -> deadline rolls over past midnight to 00:00 next day
+    fireEvent.click(screen.getByRole("button", { name: "Sửa yêu cầu" }));
+    const arrivalHourAgain = screen.getByRole("spinbutton", { name: "Giờ dự kiến đến bãi — giờ" });
+    fireEvent.keyDown(arrivalHourAgain, { key: "ArrowUp" });
+    fireEvent.click(screen.getByRole("button", { name: "Xem phương án sạc" }));
+    await waitFor(() => expect(submittedPayloads).toHaveLength(2));
+    expect(submittedPayloads[1].arrival_time).toBe("2026-11-23T23:30:00+07:00");
+    expect(submittedPayloads[1].deadline).toBe("2026-11-24T00:00:00+07:00");
+    expect(Date.parse(submittedPayloads[1].deadline)).toBeGreaterThan(Date.parse(submittedPayloads[1].arrival_time!));
+  });
+
+  it("R4: ResidentBookingForm renders infeasible alternatives (requiring re-quote) and certainty='conditional' approval dependency", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    vi.spyOn(api, "GET").mockImplementation(async (path: string) => {
+      if (path === "/api/v1/vehicles") {
+        return { data: [{ vehicle_model: "VF8_NEW_2026", display_name: "VinFast VF8", usable_capacity_kwh: 87.7 }], response: new Response() } as never;
+      }
+      if (path === "/api/v1/tariff") {
+        return { data: { currency: "VND", verified: false, source: "Synthetic", periods: [] }, response: new Response() } as never;
+      }
+      if (path === "/api/v1/auth/me") {
+        return { data: { user_id: "res-1", role: "resident", display_name: "Res", vehicle_model: "VF8_NEW_2026" }, response: new Response() } as never;
+      }
+      if (path === "/api/v1/energy-estimates") {
+        return { data: { vehicle_model: "VF8_NEW_2026", soc_now: 30, soc_target: 80, battery_energy_kwh: 43.8, grid_energy_kwh: 46.1, efficiency: 0.95 }, response: new Response() } as never;
+      }
+      return { error: { detail: "not found" }, response: new Response(null, { status: 404 }) } as never;
+    });
+
+    let quoteCall = 0;
+    const postSpy = vi.spyOn(api, "POST").mockImplementation(async (path: string) => {
+      if (path === "/api/v1/resident/quotes") {
+        quoteCall += 1;
+        if (quoteCall === 1) {
+          return {
+            data: {
+              feasible: false,
+              connector_id: null,
+              queue_position: 3,
+              planned_start: null,
+              planned_end: null,
+              energy: { vehicle_model: "VF8_NEW_2026", soc_now: 30, soc_target: 80, battery_energy_kwh: 43.8, grid_energy_kwh: 46.1, efficiency: 0.95 },
+              estimated_cost_vnd: null,
+              reasons: ["Công suất còn lại trước hạn không đủ cho 80%"],
+              assumptions: ["Tính theo tải hiện tại của trạm"],
+              certainty: "estimate",
+              approvals_pending_for_booking: 0,
+              approvals_pending_for_others: 0,
+              alternatives: [
+                { kind: "lower_target", description: "Giảm mục tiêu xuống 60%", soc_target: 60 },
+              ],
+            },
+            response: new Response(),
+          } as never;
+        }
+        return {
+          data: {
+            feasible: true,
+            connector_id: "DC-01-1",
+            planned_start: "2026-11-23T20:05:00+07:00",
+            planned_end: "2026-11-23T20:45:00+07:00",
+            slack_minutes: 15,
+            energy: { vehicle_model: "VF8_NEW_2026", soc_now: 30, soc_target: 60, battery_energy_kwh: 26.3, grid_energy_kwh: 27.7, efficiency: 0.95 },
+            estimated_cost_vnd: 75000,
+            reasons: ["Đủ công suất nếu đề nghị điều chỉnh được phê duyệt"],
+            assumptions: ["Không có sự cố sụt nguồn mới"],
+            certainty: "conditional",
+            approvals_pending_for_booking: 1,
+            approvals_pending_for_others: 2,
+            alternatives: [],
+          },
+          response: new Response(),
+        } as never;
+      }
+      return { error: { detail: "unexpected" }, response: new Response(null, { status: 500 }) } as never;
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <StationClockContext.Provider
+          value={{
+            stationNowIso: "2026-11-23T20:00:00+07:00",
+            timezone: "Asia/Ho_Chi_Minh",
+            paused: true,
+            timeScale: 60,
+            state: "paused",
+          }}
+        >
+          <ResidentBookingForm />
+        </StationClockContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText(/VinFast VF8/);
+    fireEvent.click(screen.getByRole("button", { name: "Xem phương án sạc" }));
+
+    // Infeasible proposal displays reasons and alternatives, confirm button disabled
+    await screen.findByTestId("proposal-alternatives");
+    expect(screen.getByText(/Chưa kịp giờ lấy xe/)).toBeTruthy();
+    expect(screen.getByText(/Công suất còn lại trước hạn không đủ cho 80%/)).toBeTruthy();
+    expect(screen.getByText("Giảm mục tiêu xuống 60%")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Xác nhận đặt lịch" }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Applying alternative fills form for re-quote (NEVER auto-confirms)
+    fireEvent.click(screen.getByRole("button", { name: "Áp dụng để tính lại" }));
+    expect(postSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Xem phương án sạc" })).toBeTruthy();
+
+    // Re-quoting returns conditional feasible proposal -> shows estimate wording & approval dependency counts
+    fireEvent.click(screen.getByRole("button", { name: "Xem phương án sạc" }));
+    const conditionalBox = await screen.findByTestId("proposal-conditional");
+    expect(screen.getByText("Ước tính kịp giờ lấy xe")).toBeTruthy();
+    expect(conditionalBox.textContent).toContain("1 đề nghị cho xe của bạn");
+    expect(conditionalBox.textContent).toContain("2 đề nghị khác trong trạm");
+    expect(screen.getByText(/Không có sự cố sụt nguồn mới/)).toBeTruthy();
   });
 });

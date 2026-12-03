@@ -569,6 +569,7 @@ export function InteractiveShowcase() {
             <ResidentPhonePanel
               liveReady={liveActionReady}
               snapshot={displayLiveSnapshot}
+              clockStatus={clockStatus}
               onClose={() => {
                 if (!interactionBusy) setDrawerOpen(false);
               }}
@@ -581,6 +582,8 @@ export function InteractiveShowcase() {
             <OperatorControlPanel
               liveReady={liveActionReady}
               snapshot={displayLiveSnapshot}
+              clockStatus={clockStatus}
+              battleOpen={showBattleModal}
               canOpenBattle={canOpenBattle}
               onOpenBattle={handleOpenBattle}
               onClose={() => {

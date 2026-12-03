@@ -161,3 +161,56 @@ Xác nhận **0 thay đổi mới trong G5** đối với mọi vùng cấm:
   2. Dọn các helper/component legacy không còn route nào gọi (`frontend/src/components/auth/AuthGate.tsx`, `frontend/src/lib/booking/draft.ts`, `frontend/src/lib/api/queries.ts` các mục thừa) nếu không còn test nào cần.
   3. Tinh gọn tài liệu tổng thể (`README.md`, `ARCHITECTURE.md`), backend tests lịch sử và eval/evidence theo phạm vi G6.
 - **Trạng thái bàn giao:** Đã nhả khoá chỉnh sửa tại [HANDOFF.md](HANDOFF.md) §1.9 (`HANDOFF_READY`). Dừng tại **G5**, chờ Tech Lead nghiệm thu độc lập.
+
+---
+
+## G5 v2 — Targeted Remediation R1–R8
+
+### A. Implementation Status
+
+- **Ngày:** 2026-12-03
+- **Vai trò triển khai:** Senior Implementation Engineer (Gemini)
+- **Repository / Nhánh / Local HEAD:** `/home/lehieu/Projects/P-019` · `feature/demo-showcase` · `bb8c4a9` (working tree G5 v1 + G5 v2 chưa commit; không commit/push/merge/reset)
+- **Baseline đối chiếu:** Tech Lead nghiệm thu độc lập **G5 v1** tại mirror commit `74d667e` (đối chiếu G4 v2 `a7feeb9`) — kiến trúc Unified Interactive Showcase và phạm vi **APPROVED**, verdict **REMEDIATION_REQUIRED** cho 8 findings frontend **R1–R8** (4 independent regression probes FAIL).
+- **Trạng thái G5 v2:** **`G5_V2_IMPLEMENTATION_COMPLETE` · `READY_FOR_INDEPENDENT_REVIEW` · `HANDOFF_READY`** (đã đóng đủ R1–R8, dừng tại G5 v2, không mở rộng sang G6).
+
+### B. Remediation Matrix (R1–R8)
+
+| ID | Mức độ | Vấn đề từ nghiệm thu G5 v1 | File đã sửa | Hành vi sau G5 v2 | Kiểm thử hồi quy (Vitest) |
+|---|---|---|---|---|---|
+| **R1** | P1 | Quan sát chỉ đọc (Operator "Trạm & Lịch", Resident "Lịch sạc"/"Thông báo"/"Hồ sơ") và Battle Mode giữ clock hold làm đóng băng Primary Live Runtime | `OperatorControlPanel.tsx`, `ResidentPhonePanel.tsx`, `InteractiveShowcase.tsx`, `OperatorApprovalsView.tsx`, `ResidentPlanView.tsx`, `ResidentNotificationsView.tsx` | Mặc định mở tab chỉ đọc (`station` cho Operator, `plan` cho Resident) **không tạo clock hold**. Chỉ acquire hold cho quy trình tương tác (`copilot`, `approvals` tab `pending`, Resident `chat`, `book`, mở `ChangeBookingDialog`/huỷ lịch, phản hồi HITL/thương lượng, hoặc khi `interactionBusy`). Chuyển về tab chỉ đọc hoặc mở `Battle Mode` (`battleOpen`) lập tức giải phóng hold; giữ nguyên toàn bộ bất biến lease G2 v3. | `demo-clock-freeze.test.tsx` (`C3/C4`, `R1` probe), `demo-page-ui.test.tsx` |
+| **R2** | P1 | `ResidentBookingForm.tsx` cho phép gửi `arrival_time` sau `deadline` (hoặc khoảng sạc < 15 phút) | `ResidentBookingForm.tsx` | Tự động đẩy `deadlineSlot` sau `arrivalSlot` (kể cả qua nửa đêm sang `dayOffset: 1`, mặc định +30p DC / +60p AC, tối thiểu 15p) khi đổi `arrivalSlot`, `mode` hoặc `zone`; kiểm tra lại chặt bằng mốc ISO theo giờ trạm (`clockRef`) trước khi bật nút submit và trong `handleSubmitQuote`, không bao giờ gửi `arrival_time >= deadline`. | `demo-page-ui.test.tsx` (`R2` probe: 20:00 → 20:30→22:30 auto-adjust 23:00; 23:30→00:00 ngày mai) |
+| **R3** | P1 | `ChangeBookingDialog.tsx` cho phép bấm Đóng (`✕`) hoặc "Giữ lịch cũ" khi `POST .../quotes` hoặc `PATCH` đang pending | `ChangeBookingDialog.tsx`, `ResidentPlanView.tsx`, `OperatorApprovalsView.tsx`, `ResidentNotificationsView.tsx`, `ResidentBookingForm.tsx` | Khoá nút Đóng (`✕`), "Giữ lịch cũ", input `socTarget`/`deadline`, nút submit khi `busy = quoteMutation.isPending \|\| applyMutation.isPending`; guard `handleClose`/`handleQuote`/`handleApply` chống đóng sớm & double-submit; giữ nguyên dialog mở trên `409 proposal_expired`; khoá chuyển sub-tab/huỷ khi mutation pending trên các view khác. | `change-booking.test.tsx` (`R3` probe), `operator-actions.test.tsx` |
+| **R4** | P1 | `ResidentBookingForm.tsx` thiếu hiển thị `alternatives` khi `feasible=false` và thiếu thông báo `certainty="conditional"` | `ResidentBookingForm.tsx` | Dùng nhãn trung thực `"Ước tính kịp giờ lấy xe"` (không phải SLA), hiển thị `reasons`, `assumptions`, `queue_position`, `slack_minutes`; hiển thị rõ hộp `data-testid="proposal-conditional"` với số `approvals_pending_for_booking` và `approvals_pending_for_others` (không lộ PII xe khác); khi `feasible=false` hiển thị toàn bộ `alternatives` cùng nút `"Áp dụng để tính lại"` điền lại form và buộc re-quote (không bao giờ tự confirm). | `demo-page-ui.test.tsx` (`R4` probe: `feasible=false` + `"Giảm mục tiêu xuống 60%"` + `certainty="conditional"`) |
+| **R5** | P2 | `ResidentPlanView.tsx` thiếu tiến độ sạc thực tế từ `GET /api/v1/resident/session` (`progress`, `soc_estimate`) | `ResidentPlanView.tsx` | Hiển thị khu vực tiến độ sạc tách bạch: `SOC lúc đăng ký`, `SOC hiện tại ước tính` (`soc_estimate` — hiển thị `"Chưa có dữ liệu"` khi `null`, tuyệt đối không giả `0%`), `SOC mục tiêu`, `Điện đã lấy từ lưới` (`progress.delivered_grid_kwh`, không gán nhầm là điện vào pin), `Điện dự kiến vào pin`, giờ cắm sạc, đầu nối/hàng chờ và `planned_end`. | `resident-plan.test.tsx` (`R5`: `soc_estimate=54.5`, `delivered_grid_kwh=12.4`, và case `null`) |
+| **R6** | P2 | `OperatorApprovalsView.tsx` cắt cứng `.slice(0, 15)` và bỏ phân trang cursor (`next_cursor`, `has_more`) cho Guard-blocked & Decision Log | `OperatorApprovalsView.tsx` | Khôi phục nút `"Tải thêm"` phân trang theo `before: next_cursor` cho cả tab `Guard chặn` và `Nhật ký`, chống trùng theo `entry_id ?? seq`, neo theo `firstPage.next_cursor` mới nhất để khi trang đầu làm mới không dùng cursor cũ bỏ sót mục. | `blocked-load-more.test.tsx` (`R6`: cursor `10 → 8`, refresh trang đầu `12`, tải thêm dùng `before: 12` không dùng `8` + phân trang `decision-log`) |
+| **R7** | P2 | Dữ liệu quan sát chỉ đọc không tự làm mới khi Live Runtime đang chạy | `OperatorStationView.tsx`, `OperatorApprovalsView.tsx`, `ResidentPlanView.tsx`, `ResidentNotificationsView.tsx` | Bật `refetchInterval: liveReady ? 4000 : false` (`refetchIntervalInBackground: false`, dừng khi đang tương tác/unmount, không tạo thêm WebSocket thứ 2); phân tách rõ trạng thái `Đang tải`, `Trống`, `Lỗi + Thử lại`, và cảnh báo dữ liệu cũ khi `!liveReady`. | `resident-plan.test.tsx` (`R7`: live refresh 50.0% → 62.5% sau 4s và dừng khi unmount) |
+| **R8** | P2 | `ResidentNotificationsView.tsx` không hiển thị rõ kết quả sau khi trả lời HITL (`approved` vs `executed`) và thiếu chi tiết tác động | `ResidentNotificationsView.tsx`, `OperatorApprovalsView.tsx` | Lưu và hiển thị banner kết quả `data-testid="resident-hitl-outcome"` phân biệt đủ 5 trạng thái: `approved + executed=true` (thực thi thành công), `approved + executed=false` (Guard chặn kiểm tra an toàn lần 2 — không áp dụng), `approved + executed=null` (đang chờ trạm xác nhận), `rejected` (từ chối), `expired` (hết hạn); hiển thị đủ `current_power_kw → power_kw`, `effective_from–effective_until`, `command.reason`. Đồng bộ tương tự cho `OperatorApprovalsView.tsx`. | `resident-plan.test.tsx` (`R8`: đủ 5 case Resident), `operator-actions.test.tsx` (`R8`: `executed=false` & `executed=null`) |
+
+### C. Verification (G5 v2)
+
+| Check | Command | Actual result | Status | Ghi chú / Nguồn |
+|---|---|---|---|---|
+| Frontend ESLint | `cd frontend && npm run lint` | `0` errors, `0` warnings | **PASS** | Gemini (G5 v2) |
+| Frontend TypeScript | `cd frontend && npm run typecheck` | `next typegen && tsc --noEmit` — `0` errors | **PASS** | Gemini (G5 v2) |
+| Full frontend Vitest | `cd frontend && npm run test` | **`22 passed (22)`, `99 passed (99)`** (`5.85s`, tăng +7 test hồi quy R1–R8 so với 92 ở G5 v1) | **PASS** | Gemini (G5 v2) |
+| Default Turbopack production build | `cd frontend && npm run build` | Next.js 16.4.6 Turbopack, compiled `1845ms`, TypeScript `5.0s`, `18/18` routes | **PASS** | Gemini (G5 v2) |
+| Docs check & Git diff hygiene | `.local/phase01-backend/bin/python scripts/check_docs.py && git diff --check` | Chạy sau khi hoàn tất báo cáo & HANDOFF (`doc-check PASS`, `0` diff whitespace errors) | **PASS** | Gemini (G5 v2) |
+| Runtime browser smoke | — | `NO_BROWSER_EXECUTABLE` (không có Chrome/Chromium/Playwright trong sandbox; không cài dependency mới) | **NOT_RUN** | Blocker môi trường sandbox |
+| Backend full (`1123`), Simulator (`180`), Ruff, OpenAPI | — | Baseline G4 v1/v2 **PASS**; không đổi backend/simulator/OpenAPI trong G5 v1 & G5 v2 | **NOT_RUN** | `NOT_RERUN — backend unchanged` |
+
+### D. Scope Verification (G5 v2)
+
+Xác nhận **0 thay đổi** đối với mọi vùng cấm:
+- Backend (`src/**`), Simulator core, Optimizer, Safety Guard, AI-1/AI-4, API/OpenAPI (`frontend/openapi.json`, `frontend/src/lib/api/schema.d.ts`), `config/**`, `package.json`/`package-lock.json`/`pyproject.toml`, `.github/**`, Docker, `eval/evidence/**`, `migrations/**`, 3D renderer (`components/station/engine/*`): **không đổi**.
+- Không khôi phục Replay/Experiment Mode hay dashboard route độc lập; không mở rộng sang G6; không commit/push/merge/reset.
+
+### E. Remaining Limitations
+
+- **Browser E2E smoke:** tiếp tục `NOT_RUN` (`NO_BROWSER_EXECUTABLE` trong sandbox); cần chạy smoke trình duyệt thật ở bước kiểm thử tích hợp/nghiệm thu cuối khi có môi trường browser.
+- **G6 Cleanup Backlog:** giữ nguyên như phần I ở trên, không thực hiện trong G5 v2.
+
+### F. Handoff
+
+- Đã nhả khoá chỉnh sửa tại [HANDOFF.md](HANDOFF.md) §1.9 ở trạng thái **`HANDOFF_READY`**.
+- Dừng tại **G5 v2**, bàn giao Tech Lead nghiệm thu độc lập R1–R8.

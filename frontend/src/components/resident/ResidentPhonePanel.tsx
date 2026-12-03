@@ -22,6 +22,7 @@ type ResidentTab = "chat" | "book" | "plan" | "notifications" | "profile";
 export interface ResidentPhonePanelProps {
   liveReady: boolean;
   snapshot: DemoWorldSnapshot | null;
+  clockStatus?: DemoClockStatus | null;
   onClose: () => void;
   onSwitchToOperator: () => void;
   onClockStatusChange?: (status: DemoClockStatus) => void;
@@ -37,6 +38,7 @@ export function ResidentPhonePanel(props: ResidentPhonePanelProps) {
 function ScopedResidentPhone({
   liveReady,
   snapshot,
+  clockStatus,
   onClose,
   onSwitchToOperator,
   onClockStatusChange,
@@ -44,7 +46,9 @@ function ScopedResidentPhone({
   onInteractionBusyChange,
 }: ResidentPhonePanelProps) {
   const residentSession = useDemoRoleSession("resident");
-  const [tab, setTab] = useState<ResidentTab>("chat");
+  const [tab, setTab] = useState<ResidentTab>("plan");
+  const [planNeedsFreeze, setPlanNeedsFreeze] = useState(false);
+  const [notifNeedsFreeze, setNotifNeedsFreeze] = useState(false);
   const [interactionBusy, setInteractionBusy] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -54,7 +58,21 @@ function ScopedResidentPhone({
     return () => onInteractionBusyChange?.(false);
   }, [exitBlocked, onInteractionBusyChange]);
 
-  const needsLiveFreeze = residentSession !== null;
+  const handleSelectTab = (next: ResidentTab) => {
+    if (exitBlocked) return;
+    if (next !== "plan") setPlanNeedsFreeze(false);
+    if (next !== "notifications") setNotifNeedsFreeze(false);
+    setTab(next);
+  };
+
+  // Chỉ đóng băng đồng hồ khi Cư dân ở quy trình tương tác: Trợ lý AI, Đặt lịch, đang sửa/huỷ lịch, đang phản hồi HITL/thương lượng, hoặc có mutation đang chạy.
+  // Xem "Lịch sạc", "Thông báo" (chỉ đọc), "Hồ sơ" (chỉ đọc) KHÔNG tạo clock hold.
+  const tabRequiresFreeze =
+    tab === "chat" ||
+    tab === "book" ||
+    (tab === "plan" && planNeedsFreeze) ||
+    (tab === "notifications" && notifNeedsFreeze);
+  const needsLiveFreeze = residentSession !== null && (tabRequiresFreeze || interactionBusy);
   // Giữ lease cho mutation đã gửi, kể cả khi kết nối trình chiếu bị gián đoạn.
   const holdActive = needsLiveFreeze && (liveReady || interactionBusy);
   const freeze = useDemoClockFreeze({
@@ -91,26 +109,41 @@ function ScopedResidentPhone({
   };
 
   const stationClock = useMemo<StationClockSnapshot | null>(() => {
-    if (!freeze.clock) return null;
-    return {
-      stationNowIso: freeze.clock.station_now,
-      timezone: snapshot?.timezone ?? "Asia/Ho_Chi_Minh",
-      paused: freeze.clock.paused,
-      timeScale: freeze.clock.time_scale,
-      state: freeze.clock.state,
-      pauseReason: freeze.clock.pause_reason ?? null,
-      activeHoldCount: freeze.clock.active_hold_count,
-      safetyHold: freeze.clock.safety_hold,
-    };
-  }, [freeze.clock, snapshot?.timezone]);
+    const activeClock = freeze.clock ?? clockStatus ?? null;
+    if (activeClock) {
+      return {
+        stationNowIso: activeClock.station_now,
+        timezone: snapshot?.timezone ?? "Asia/Ho_Chi_Minh",
+        paused: activeClock.paused,
+        timeScale: activeClock.time_scale,
+        state: activeClock.state,
+        pauseReason: activeClock.pause_reason ?? null,
+        activeHoldCount: activeClock.active_hold_count,
+        safetyHold: activeClock.safety_hold,
+      };
+    }
+    if (snapshot) {
+      return {
+        stationNowIso: snapshot.stationNowIso,
+        timezone: snapshot.timezone,
+        paused: false,
+        timeScale: 1,
+        state: "running",
+      };
+    }
+    return null;
+  }, [freeze.clock, clockStatus, snapshot]);
 
   const unavailableMessage = loggingOut
     ? "Đang kết thúc phiên tương tác…"
     : !liveReady
       ? "Chờ xác minh kết nối trạm LIVE để mở tương tác."
       : null;
-  const interactionReady = !unavailableMessage && (!needsLiveFreeze || freeze.phase === "frozen");
-  const keepContentMounted = interactionReady || interactionBusy;
+  const freezeReady = !unavailableMessage && freeze.phase === "frozen";
+  const freezeErrorText =
+    unavailableMessage ?? (freeze.phase === "error" ? (freeze.error ?? "Không thể xác nhận tạm dừng đồng hồ trạm.") : null);
+  const gatedTabReady = !unavailableMessage && freeze.phase === "frozen";
+  const keepGatedTabMounted = gatedTabReady || interactionBusy;
 
   return (
     <aside
@@ -153,28 +186,36 @@ function ScopedResidentPhone({
         </div>
       </div>
 
-      {/* Freeze status banner */}
+      {/* Freeze / Live monitoring status banner */}
       {residentSession && (
         <div
           data-testid="live-freeze-banner"
           className={`flex items-center justify-between gap-2 border-b border-white/10 px-3 py-1.5 text-[11px] ${
-            freeze.phase === "frozen"
-              ? "bg-sky-500/15 text-sky-100"
-              : freeze.phase === "error"
-                ? "bg-rose-950/70 text-rose-100"
+            !needsLiveFreeze
+              ? liveReady
+                ? "bg-emerald-500/15 text-emerald-100"
                 : "bg-amber-500/15 text-amber-100"
+              : freeze.phase === "frozen"
+                ? "bg-sky-500/15 text-sky-100"
+                : freeze.phase === "error"
+                  ? "bg-rose-950/70 text-rose-100"
+                  : "bg-amber-500/15 text-amber-100"
           }`}
         >
           <span>
-            {unavailableMessage
-              ? `⏳ ${unavailableMessage}`
-              : freeze.phase === "frozen" && freeze.clock
-                ? `⏸ Thời gian trạm đã tạm dừng (${formatStationClock(freeze.clock.station_now, snapshot?.timezone)} · ${freeze.clock.active_hold_count} hold)`
-                : freeze.phase === "error"
-                  ? `Không tạm dừng được đồng hồ trạm: ${freeze.error ?? "lỗi kết nối"}`
-                  : "⏳ Đang tạm dừng thời gian trạm…"}
+            {!needsLiveFreeze
+              ? liveReady
+                ? "▶ Chế độ xem trực tiếp (đồng hồ trạm đang chạy, không tạm dừng)"
+                : "⏳ Chờ xác minh kết nối trạm LIVE…"
+              : unavailableMessage
+                ? `⏳ ${unavailableMessage}`
+                : freeze.phase === "frozen" && freeze.clock
+                  ? `⏸ Thời gian trạm đã tạm dừng (${formatStationClock(freeze.clock.station_now, snapshot?.timezone)} · ${freeze.clock.active_hold_count} hold)`
+                  : freeze.phase === "error"
+                    ? `Không tạm dừng được đồng hồ trạm: ${freeze.error ?? "lỗi kết nối"}`
+                    : "⏳ Đang tạm dừng thời gian trạm…"}
           </span>
-          {freeze.phase === "error" && !unavailableMessage && (
+          {needsLiveFreeze && freeze.phase === "error" && !unavailableMessage && (
             <button
               type="button"
               onClick={freeze.retry}
@@ -191,9 +232,9 @@ function ScopedResidentPhone({
         <div role="tablist" aria-label="Chức năng cư dân" className="grid grid-cols-5 gap-1 border-b border-white/10 bg-black/25 p-1.5 text-[10.5px]">
           {(
             [
-              ["chat", "Trợ lý"],
-              ["book", "Đặt lịch"],
               ["plan", "Lịch sạc"],
+              ["book", "Đặt lịch"],
+              ["chat", "Trợ lý"],
               ["notifications", "Thông báo"],
               ["profile", "Hồ sơ"],
             ] as const
@@ -204,7 +245,7 @@ function ScopedResidentPhone({
               role="tab"
               aria-selected={tab === id}
               disabled={exitBlocked}
-              onClick={() => setTab(id)}
+              onClick={() => handleSelectTab(id)}
               className={`rounded-lg py-1.5 font-semibold disabled:opacity-50 ${
                 tab === id ? "bg-emerald-500 text-slate-950" : "bg-white/5 text-slate-200 hover:bg-white/15"
               }`}
@@ -220,43 +261,69 @@ function ScopedResidentPhone({
         {!residentSession ? (
           <RoleLoginForm role="resident" />
         ) : (
-          <>
-            {!interactionReady && (
-              <div
-                role={freeze.phase === "error" && !unavailableMessage ? "alert" : "status"}
-                className="m-3 rounded-xl border border-amber-400/35 bg-amber-500/10 p-3 text-[11px] text-amber-100"
-              >
-                {unavailableMessage ??
-                  (freeze.phase === "error"
-                    ? "Không thể xác nhận tạm dừng đồng hồ trạm. Hãy bấm Thử lại hoặc đóng bảng cư dân."
-                    : "Đang xác nhận đóng băng đồng hồ mô phỏng trước khi mở tương tác…")}
-              </div>
-            )}
-            {keepContentMounted && (
-              <div hidden={!interactionReady} inert={!interactionReady}>
-                <InteractionBusyProvider onBusyChange={setInteractionBusy}>
-                  <StationClockContext.Provider value={stationClock}>
-                    <RoleSessionProvider role="resident">
-                      {tab === "chat" && (
-                        <div className="bg-white/95 text-slate-900">
-                          <ChatPanel
-                            role="resident"
-                            embedded
-                            onOpenBook={() => setTab("book")}
-                            onOpenPlan={() => setTab("plan")}
+          <InteractionBusyProvider onBusyChange={setInteractionBusy}>
+            <StationClockContext.Provider value={stationClock}>
+              <RoleSessionProvider role="resident">
+                {(tab === "chat" || tab === "book") && (
+                  <>
+                    {!gatedTabReady && (
+                      <div
+                        role={freeze.phase === "error" && !unavailableMessage ? "alert" : "status"}
+                        className="m-3 rounded-xl border border-amber-400/35 bg-amber-500/10 p-3 text-[11px] text-amber-100"
+                      >
+                        {unavailableMessage ??
+                          (freeze.phase === "error"
+                            ? "Không thể xác nhận tạm dừng đồng hồ trạm. Hãy bấm Thử lại hoặc đóng bảng cư dân."
+                            : "Đang xác nhận đóng băng đồng hồ mô phỏng trước khi mở tương tác…")}
+                      </div>
+                    )}
+                    {keepGatedTabMounted && (
+                      <div hidden={!gatedTabReady} inert={!gatedTabReady}>
+                        {tab === "chat" && (
+                          <div className="bg-white/95 text-slate-900">
+                            <ChatPanel
+                              role="resident"
+                              embedded
+                              onOpenBook={() => handleSelectTab("book")}
+                              onOpenPlan={() => handleSelectTab("plan")}
+                            />
+                          </div>
+                        )}
+                        {tab === "book" && (
+                          <ResidentBookingForm
+                            onBooked={() => {
+                              setPlanNeedsFreeze(false);
+                              setTab("plan");
+                            }}
                           />
-                        </div>
-                      )}
-                      {tab === "book" && <ResidentBookingForm onBooked={() => setTab("plan")} />}
-                      {tab === "plan" && <ResidentPlanView onGoBook={() => setTab("book")} />}
-                      {tab === "notifications" && <ResidentNotificationsView />}
-                      {tab === "profile" && <ResidentProfileView />}
-                    </RoleSessionProvider>
-                  </StationClockContext.Provider>
-                </InteractionBusyProvider>
-              </div>
-            )}
-          </>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+                {tab === "plan" && (
+                  <ResidentPlanView
+                    liveReady={liveReady}
+                    freezeReady={freezeReady}
+                    freezeError={freezeErrorText}
+                    onRetryFreeze={freeze.retry}
+                    onNeedsFreezeChange={setPlanNeedsFreeze}
+                    onGoBook={() => handleSelectTab("book")}
+                  />
+                )}
+                {tab === "notifications" && (
+                  <ResidentNotificationsView
+                    liveReady={liveReady}
+                    freezeReady={freezeReady}
+                    freezeError={freezeErrorText}
+                    onRetryFreeze={freeze.retry}
+                    onNeedsFreezeChange={setNotifNeedsFreeze}
+                  />
+                )}
+                {tab === "profile" && <ResidentProfileView />}
+              </RoleSessionProvider>
+            </StationClockContext.Provider>
+          </InteractionBusyProvider>
         )}
       </div>
 
