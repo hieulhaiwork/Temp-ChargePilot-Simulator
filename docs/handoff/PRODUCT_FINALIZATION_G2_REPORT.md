@@ -208,3 +208,30 @@ G2_V2_IMPLEMENTATION_COMPLETE
 READY_FOR_INDEPENDENT_REVIEW
 HANDOFF_READY
 ```
+
+## 13. G2 v3 — Final Frontend Remediation
+
+Bản sửa dùng working tree G2 v2 tại `feature/demo-showcase` / `437bbb2`. Mirror nghiệm thu `fdbfa6e` không có trong Git cục bộ. Ba finding dưới đây đến từ lượt review G2 v2 có kết luận **CONDITIONAL PASS**.
+
+| Finding | Nguyên nhân gốc | Xử lý | Kiểm thử hồi quy |
+|---|---|---|---|
+| R1 · P1-03 · Live tự chuyển sang Replay | UI suy ra nguồn từ phiên Operator và một số nhánh lỗi ghi đè lựa chọn nguồn. | Giữ lựa chọn Live qua đổi vai, mất phiên và lỗi kết nối. Chỉ hiển thị dữ liệu đã qua xác minh WebSocket và đánh dấu rõ dữ liệu cũ khi kết nối gián đoạn. Tạm khóa tương tác Live, dùng form đăng nhập hiện có hoặc kết nối lại để phục hồi, và chỉ trở về Replay khi người dùng chọn thoát. | `demo-page-ui.test.tsx` kiểm hai phiên độc lập, WS rớt, mã 4401/4403, lỗi khởi động, đăng nhập/kết nối lại, trợ lý Cư dân bị khóa rồi phục hồi, và thoát Live chủ động. |
+| R2 · P1-04 · Trợ lý còn mở trong lúc nhả lease | Trợ lý dựa vào trạng thái freeze cũ cho tới khi DELETE trả về. Heartbeat đang chờ có thể cập nhật trạng thái và đặt lại timer. | Khóa UI trước khi gửi DELETE, dừng gia hạn ngay, bỏ qua phản hồi đến muộn và dùng JWT đã chốt của lease. Nếu kết nối mất trong lúc mutation được bảo vệ đang chạy, ẩn và khóa chat nhưng giữ lease cho tới khi mutation hoàn tất. | `demo-clock-freeze.test.tsx` giữ DELETE ở trạng thái chờ, trả heartbeat cũ rồi cho DELETE thất bại. Kiểm trợ lý bị khóa trước DELETE, JWT gốc, chặn đóng/đổi vai/đăng xuất khi bận, và lease mới sau lần đăng nhập tiếp theo. |
+| R3 · P2-03 · Đồng hồ có thể hiện trạng thái quá hạn | Chỉ polling thành công đặt timer hết hạn. Status qua `apply()` có thể tồn tại vô hạn. | Dùng chung thời điểm quan sát và hạn 15 giây cho GET và acquire/heartbeat. Timer chỉ có thể xóa status đã tạo ra nó. Bỏ kết quả từ kết nối hoặc phiên cũ. Khi thiếu xác nhận, hiển thị **Chưa xác minh đồng hồ**. | `demo-clock-freeze.test.tsx` dùng thời gian kỹ thuật giả để kiểm polling lỗi, hạn được làm mới, và phản hồi thuộc kết nối cũ. `demo-page-ui.test.tsx` kiểm đồng hồ có thể vẫn tạm dừng sau khi đóng trợ lý. |
+
+### Kiểm chứng G2 v3
+
+| Lệnh | Kết quả thực thi |
+|---|---|
+| `npx vitest run src/test/demo-clock-freeze.test.tsx src/test/demo-page-ui.test.tsx` | PASS · 12 ca trên 2 tệp |
+| `npm run lint` · `npm run typecheck` | PASS |
+| `npm run test` | PASS · 112 ca trên 26 tệp |
+| `npm run build` | BLOCKED · Turbopack không thể mở cổng nội bộ cho worker CSS (`EPERM`), kể cả khi chạy lại với quyền mở rộng |
+| `npm run build -- --webpack` | PASS với quyền mở rộng · tạo 18/18 trang. Build mặc định dùng bộ xử lý Tailwind riêng cho Turbopack, nên kết quả Webpack chỉ là kiểm tra bổ sung. |
+| `python scripts/check_docs.py` · `git diff --check` | PASS |
+| `git status --short` · `git diff --stat` | Đã đối chiếu với working tree lúc tiếp nhận. G2 v3 chỉ sửa bốn tệp frontend, hai tệp test và hai tệp handoff đã giao. |
+| Backend · simulator tối giản · G2/architecture | Chưa chạy lại. Baseline nghiệm thu G2 v2 do reviewer cung cấp lần lượt là 1114, 180 và 55 ca đạt. Hồi quy xuyên tầng thuộc cổng CI cuối. |
+
+Đã bảo toàn backend, API contract, simulator, optimizer, Guard, AI-1/AI-4, cấu hình, dependencies, CI, Docker và benchmark evidence theo đối chiếu với working tree đầu vào. Các probe G2 v3 dùng mô phỏng phản hồi mạng trong frontend. Khi nhả lease thất bại, TTL backend vẫn là cơ chế dọn cuối cùng.
+
+**BLOCKED tại bước xác minh bản build mặc định.** Cả ba bản sửa đã có kiểm thử hồi quy đạt. Chờ chạy `npm run build` trong môi trường cho phép worker Turbopack mở cổng nội bộ, sau đó chuyển Tech Lead nghiệm thu độc lập G2. G3 chưa bắt đầu.

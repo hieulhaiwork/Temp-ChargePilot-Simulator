@@ -88,6 +88,8 @@ vẫn ghi nhận trạng thái của lượt 25/11.
 
 ### 1.2 Kế hoạch và phạm vi đã được duyệt
 
+**03/12 — Product Finalization G2 v3.** Chủ dự án giao sửa ba lỗi frontend về lựa chọn nguồn Live, kết thúc freeze lease và hạn xác minh đồng hồ. Phạm vi gồm frontend demo, hai bộ kiểm thử hiện có và hai tài liệu handoff. Dừng tại G2.
+
 **02/12 — Product Finalization G1.** Chủ dự án xác nhận Phase 0.1 và G0 PASS, giao chuyển trạm sản phẩm sang cấu hình 9 cổng độc lập, tổ chức catalog kịch bản theo trạm và mục đích, kết nối chọn policy qua registry, bảo toàn bằng chứng và kiểm hồi quy S9. Phạm vi kết thúc sau bàn giao G1.
 
 **01/12 — Hotfix V2 Final Patch (AI-1 G3 P1).** Theo quyết định **CONDITIONAL GO** của Tech Lead trên Hotfix V2 (toàn bộ P0 và AI-4/Unified Core/Simulator/Optimizer/AI-1 G0–G2, G4 đã chấp nhận; còn duy nhất 1 lỗi P1 phạm vi phủ định trong AI-1 G3): chỉ sửa `src/services/copilot/negotiation_nl.py`, bổ sung regression tests trong `tests/test_services/test_ai1_g3_negotiation_nl.py`, chạy đủ Gate 1–4, viết báo cáo `docs/handoff/HOTFIX_V2_FINAL_PATCH_REPORT.md` và cập nhật `HANDOFF.md` về `HANDOFF_READY` (không sửa ngoài phạm vi, không tự commit/push/merge).
@@ -143,6 +145,8 @@ tạo tài liệu song song thay vì sửa tài liệu cũ.
 Đề xuất đồng bộ PRD/ADR-015 chờ nhóm duyệt. Dừng trước G6B. [Master Plan](../ai4/AI-4_MASTER_IMPLEMENTATION_PLAN.md)
 
 ### 1.3 Task Phase 1
+
+**Product Finalization G2 v3 (03/12, Codex) — Implemented · Tested · BLOCKED tại build mặc định.** R1–R3 đạt kiểm thử tập trung và hồi quy frontend. Lint, typecheck và build Webpack đạt. Turbopack bị môi trường chặn mở cổng nội bộ cho worker CSS, kể cả khi chạy lại với quyền mở rộng. Kết quả và bước xác minh còn lại ở [báo cáo G2 §13](PRODUCT_FINALIZATION_G2_REPORT.md#13-g2-v3--final-frontend-remediation).
 
 **Product Finalization G1 Remediation + G1-R2A (02/12, Gemini — tiếp quản từ Codex) — READY_FOR_REVIEW · HANDOFF_READY.** Đã hoàn tất G1-R1..G1-R4 và G1-R2A (tinh gọn test suite theo G1 Scope Correction) trên nền G1 v1 của Codex: chuẩn hoá `hybrid_9port` (SHA `c59e19...`) và 4-port fixture (`47a83f...`), tách validation thuần dữ liệu `validate_planning_config` sang `hybrid_planner.py`, khoá explicit 4-port fixture cho 4 script eval (`ai1_g4`, `ai4_g3`, `what_if`, `why`), đồng bộ `openapi.json`/`schema.d.ts` và pass toàn bộ frontend (`103` tests, `typecheck`, `lint`, `build`), S9 Benchmark/Replay giữ parity và cùng `workload_sha256`. Bộ test sản phẩm `tests/` đã tinh gọn từ `82 -> 73` file (`1,154` collected / `1,146 passed, 8 skipped` trong `290.35s` -> **`1,090 passed, 0 skipped, 0 failed` trong `208.56s`**) cộng **`eval/tests/` `26 passed in 57.05s`** (`3` files) và **`src/simulator/tests` `180 passed in 9.03s`**. Chi tiết tại [PRODUCT_FINALIZATION_G1_REPORT.md](PRODUCT_FINALIZATION_G1_REPORT.md).
 
@@ -401,6 +405,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.8 Trạng thái Git
 
+**Product Finalization G2 v3 (03/12, Codex).** Nhánh `feature/demo-showcase`, local HEAD `437bbb2` cộng working tree G2 v2. Sai lệch **RECOVERABLE**. Mirror `fdbfa6e` không có cục bộ và §1.8 trước đó dừng ở G1. Dùng working tree G2 v2 đã bàn giao ở §1.9 làm mốc. Phần G2 v3 chỉ gồm bốn tệp frontend demo, hai tệp test và hai tệp handoff đã giao. Bảo toàn thay đổi có sẵn ngoài phạm vi.
+
 **Product Finalization G1 Remediation + G1-R2A Test Suite Consolidation (02/12, Gemini — tiếp quản từ Codex).** Nhánh `feature/demo-showcase` tại HEAD `437bbb2` (`feat: Complete G0`), bảo toàn nguyên trạng toàn bộ thay đổi G1 v1 của Codex và hoàn thiện G1-R1..G1-R4 cùng G1-R2A trên working tree (không commit/push/merge/rebase). Phạm vi thay đổi hiện tại gồm phần G1 v1 của Codex (`config/stations/`, `config/scenarios/hybrid_9port/`, `config/demo/`, `tests/fixtures/stations/`, `tests/fixtures/scenarios/{hybrid_evening,hybrid_power_drop}.yaml`, `tests/test_services/test_product_configuration.py`, `frontend/src/test/s9-station-fixture.ts`, `src/**`, `tests/**`, `frontend/**`, `eval/run_benchmark.py`, `README.md`) cộng phần remediation của Gemini (`src/services/{catalog,hybrid_planner,runtime,simulation_service,demo_scenario,demo_trace_service}.py`, `src/api/{demo,routes}.py`, `tests/` phân loại & hợp nhất G1-R2A giữ 73 file, `eval/tests/` gồm 3 suite chuyển từ `tests/`, 4 script `eval/{ai1,ai4}/...`, `frontend/{openapi.json,src/lib/api/schema.d.ts,src/lib/demo/*,src/components/demo/DemoWorkspace.tsx,src/test/*}`, `ARCHITECTURE.md`, `README.md`, `config/README.md`, `docs/handoff/PRODUCT_FINALIZATION_G1_REPORT.md`, `docs/handoff/HANDOFF.md`). Trong G1-R2A giữ 0 byte thay đổi thêm tại `src/`. Toàn bộ đợt G1 giữ nguyên 0 byte thay đổi tại `src/optimizer/**`, `src/guard/**`, `src/simulator/core/**`, `eval/evidence/**` và `docs/handoff/g0-station-snapshots.json`. Sai lệch đầu vào đã xử lý thuộc nhóm RECOVERABLE.
 
 **Product Finalization G0 (02/12)** — Theo yêu cầu của Chủ dự án, checkout `P-019` đã chuyển từ `develop` sang `feature/demo-showcase`. Hai ref cùng ở `16bf89c9a00e49ebbf531e67c51e29af93021bdf`. Đối chiếu SHA-256 trước và sau chuyển nhánh cho thấy Git status, diff staged/unstaged, các mục trong index và nội dung 5 tệp untracked đều khớp trước khi cập nhật checkpoint. G0 và Phase 0.1 đều còn trong working tree/index dưới dạng thay đổi chưa commit. Thay đổi G0 gồm danh mục kịch bản, test/fixture liên quan, ví dụ CLI benchmark, checkpoint này và `docs/handoff/g0-station-snapshots.json`.
@@ -473,6 +479,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 - **Targeted Independent Re-review sau P1-12e (25/11, Codex):** bốn hash §1.4 khớp và vẫn khớp cuối lượt; chỉ cập nhật báo cáo hiện có và checkpoint được cấp quyền trong HANDOFF. Không thêm file repo, không sửa tài liệu review/source/test/baseline/CI. Technical Acceptance **PASS**, Formal Closure **NOT_READY**; evidence hiện hành ở báo cáo §T0–T5. Đã render thực tế đủ5 sơ đồ bằng Mermaid CLI12.2.0 trong cache tạm riêng, ảnh nằm ngoài repo trong Temp (đường dẫn/hash/lệnh ở §T3); không đổi dependency dự án. Trạng thái render chưa kiểm ở §1.4/P1-12e là evidence lịch sử, được thay bởi kết quả độc lập này.
 
 ### 1.9 Agent và khoá chỉnh sửa
+
+**Product Finalization G2 v3 (03/12/2026, Codex) — ĐÃ NHẢ KHOÁ.** Mã và bằng chứng tự kiểm đã lưu. Còn bước xác minh build mặc định do giới hạn môi trường.
 
 **Product Finalization G2 v2 — Targeted Remediation (03/12, Gemini, `437bbb2` + working tree G2 v2 — ĐÃ NHẢ KHOÁ · `HANDOFF_READY`).** Đã đóng đủ 7 finding (P1-01..P1-04, P2-01..P2-03) từ nghiệm thu độc lập mirror `ad52138` và kiểm chứng bảo toàn booking/AI-1/AI-4/safety khi frozen: backend **`1114 passed, 0 failed, 0 skipped` (`214.47s`)**, simulator **`180 passed` (`8.58s`)**, frontend `lint`/`typecheck`/`26 files, 111 passed`/`next build` PASS, ruff/format/docs/OpenAPI/`git diff --check` PASS; PostgreSQL/Docker/Live LLM/Browser E2E `NOT_RUN`. Cập nhật [PRODUCT_FINALIZATION_G2_REPORT.md](PRODUCT_FINALIZATION_G2_REPORT.md) §12, nhả khoá và **dừng lại tại G2 v2**.
 
@@ -549,6 +557,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.10 Việc Agent tiếp theo cần làm
 
+**Product Finalization G2 v3.** Chạy `npm run build` ở môi trường cho phép worker Turbopack mở cổng nội bộ để đóng bước xác minh mặc định. Sau đó Tech Lead nghiệm thu độc lập R1–R3 theo [báo cáo G2 §13](PRODUCT_FINALIZATION_G2_REPORT.md#13-g2-v3--final-frontend-remediation). Full cross-layer regression thuộc cổng CI cuối.
+
 **Product Finalization G2 v2 — Targeted Remediation (03/12 — `G2_V2_IMPLEMENTATION_COMPLETE` · `READY_FOR_INDEPENDENT_REVIEW` · `HANDOFF_READY`).** Gemini đã đóng toàn bộ 7 finding P1-01..P1-04, P2-01..P2-03 trên working tree `feature/demo-showcase` (`437bbb2`), cập nhật [PRODUCT_FINALIZATION_G2_REPORT.md](PRODUCT_FINALIZATION_G2_REPORT.md) §12, nhả khoá tại §1.9 và **dừng lại tại G2 v2**. **Bước tiếp theo:** Tech Lead nghiệm thu độc lập G2 v2 (backend `1114 passed, 0 skipped`, simulator `180 passed`, frontend `111 passed` & `next build`, ruff/OpenAPI/docs PASS; PostgreSQL CI, Docker, Live LLM và Browser E2E `NOT_RUN`). Sau khi Tech Lead ký PASS G2 và Project Owner duyệt, mới được mở Gate tiếp theo (G3).
 
 **Product Finalization G1 v3 Targeted Final Remediation (02/12 — READY_FOR_REVIEW · HANDOFF_READY).** Gemini đã hoàn tất T1–T6 trên working tree `feature/demo-showcase` (`437bbb2`), cập nhật [PRODUCT_FINALIZATION_G1_REPORT.md](PRODUCT_FINALIZATION_G1_REPORT.md) §12, nhả khoá tại §1.9 và **dừng lại tại G1**. **Bước tiếp theo:** Tech Lead nghiệm thu độc lập đóng G1 v3 (backend `1102 passed, 0 skipped` trong `204.43s`, `make eval-test` `26 passed`, simulator `180 passed`, ruff/docs/OpenAPI PASS, frontend tái dùng kết quả G1 v2 do không đổi source/contract; PostgreSQL CI & Live LLM `NOT RUN`). Sau khi Tech Lead ký PASS G1 và Project Owner duyệt commit G1, mới được mở Gate tiếp theo (G2 — Simulation Clock Pause/Resume).
@@ -589,6 +599,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
    (chỉ kế hoạch, implementation chưa duyệt).
 
 ### 1.11 Nhật ký checkpoint
+
+- **03/12, Codex, `437bbb2` + working tree G2 v3.** Hoàn tất R1–R3. Tự kiểm 12 ca tập trung, 112 ca frontend, lint, typecheck và build Webpack đều đạt. Build mặc định Turbopack bị giới hạn mở cổng worker CSS. Ghi kết quả ở báo cáo G2 §13, nhả khoá và dừng tại G2.
 
 - **03/12, Gemini, `437bbb2` (Product Finalization G2 v2 Targeted Remediation hoàn tất · `G2_V2_IMPLEMENTATION_COMPLETE` · `READY_FOR_INDEPENDENT_REVIEW` · `HANDOFF_READY`).** Đóng đủ 7 finding P1-01..P1-04, P2-01..P2-03 từ review độc lập mirror `ad52138`: (G2-R1) `acquire_clock_hold()` tôn trọng `_read_clock_paused`, freeze tại 1 target boundary duy nhất trước `simulator.step()` với rollback an toàn, `clock_status()` trả `simulator.now` khi `safety_hold`; (G2-R2) tách `sourceMode` khỏi `part` để Resident tương tác thật trên Live với resident JWT và ẩn bar Operator-only, viết lại `useDemoClockFreeze` (per-activation hold/token, deadline watchdog, heartbeat timeout, late-response cleanup), thêm `InteractionBusyProvider` chặn đóng/đổi role/logout khi booking/negotiation mutation đang chạy, sửa `handleLogout()` release đúng session trước khi clear; (G2-R3) sửa quick-fill qua nửa đêm (`arrivalDay` + `dayForHHMM`) và thêm `useLiveClockStatus` cho Workspace. Xác minh cuối: backend **`1114 passed, 0 failed, 0 skipped` (`214.47s`)** (gồm AI-1 scan, AI-4 WHAT-IF+HOW-TO 9 nhánh và Hard Safety khi frozen), simulator **`180 passed` (`8.58s`)**, frontend `lint`/`typecheck`/`111 passed`/`next build` PASS, ruff/format/docs/OpenAPI PASS; PostgreSQL/Docker/Live LLM/Browser E2E `NOT_RUN`. Cập nhật [PRODUCT_FINALIZATION_G2_REPORT.md](PRODUCT_FINALIZATION_G2_REPORT.md) §12, nhả khoá §1.9 và dừng tại G2 v2.
 

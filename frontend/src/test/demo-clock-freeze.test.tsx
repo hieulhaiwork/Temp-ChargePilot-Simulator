@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DemoAssistantDrawer } from "@/components/demo/DemoAssistantDrawer";
@@ -8,9 +8,11 @@ import { MissingSlotsQuickFill } from "@/components/resident/ChatPanel";
 import { NegotiationCard } from "@/components/resident/NegotiationCard";
 import type { components } from "@/lib/api/schema";
 import { ApiClientContext } from "@/lib/api/apiScope";
+import type { DemoClockStatus } from "@/lib/demo/clockClient";
 import { useReportInteractionBusy } from "@/lib/demo/interactionBusy";
 import { getDemoRoleSession, resetAllDemoSessions, setDemoRoleSession } from "@/lib/demo/demoSessionStore";
 import type { DemoWorldSnapshot } from "@/lib/demo/contract";
+import { useLiveClockStatus } from "@/lib/demo/useLiveClockStatus";
 import { StationClockContext, type StationClockSnapshot } from "@/lib/stationClock";
 
 let mockChatBusy = false;
@@ -112,6 +114,7 @@ describe("G2 Demo clock freeze & station time helpers", () => {
       <DemoAssistantDrawer
         role="operator"
         sourceMode="live"
+        liveReady
         snapshot={BASE_SNAPSHOT}
         bundle={null}
         activeHeroOverride={null}
@@ -153,6 +156,7 @@ describe("G2 Demo clock freeze & station time helpers", () => {
       <DemoAssistantDrawer
         role="operator"
         sourceMode="replay"
+        liveReady={false}
         snapshot={{ ...BASE_SNAPSHOT, sourceKind: "replay" }}
         bundle={null}
         activeHeroOverride={null}
@@ -192,6 +196,7 @@ describe("G2 Demo clock freeze & station time helpers", () => {
       <DemoAssistantDrawer
         role="operator"
         sourceMode="live"
+        liveReady
         snapshot={BASE_SNAPSHOT}
         bundle={null}
         activeHeroOverride={null}
@@ -283,6 +288,7 @@ describe("G2 Demo clock freeze & station time helpers", () => {
       <DemoAssistantDrawer
         role="operator"
         sourceMode="live"
+        liveReady
         snapshot={BASE_SNAPSHOT}
         bundle={null}
         activeHeroOverride={null}
@@ -342,6 +348,7 @@ describe("G2 Demo clock freeze & station time helpers", () => {
 
     const props = {
       role: "operator" as const,
+      liveReady: true,
       snapshot: BASE_SNAPSHOT,
       bundle: null,
       activeHeroOverride: null,
@@ -371,9 +378,16 @@ describe("G2 Demo clock freeze & station time helpers", () => {
     await waitFor(() => expect(deletedHolds).toContain(secondHoldId));
   });
 
-  it("T06 & T07 (P2-01 & busy guard): Logout releases with exact JWT; busy mutation blocks close/logout/switch", async () => {
+  it("R2: Busy mutation keeps the lease and logout blocks interaction before a delayed release", async () => {
     setDemoRoleSession({ role: "operator", userId: "op-1", displayName: "Op", token: "op-jwt-logout" });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     const deleteAuthHeaders: string[] = [];
+    const acquiredHolds: string[] = [];
+    const onClockStatusChange = vi.fn();
+    let resolveHeartbeat: ((response: Response) => void) | undefined;
+    let resolveDelete: ((response: Response) => void) | undefined;
+    let heartbeatCount = 0;
+    let chatWasOpenAtDelete = true;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
       const method = init?.method ?? (input instanceof Request ? input.method : "GET");
@@ -382,12 +396,19 @@ describe("G2 Demo clock freeze & station time helpers", () => {
       }
       if (url.includes("/api/v1/demo/clock/holds") && method === "POST") {
         const body = init?.body ? JSON.parse(String(init.body)) : {};
+        acquiredHolds.push(body.hold_id);
         return makeJsonResponse({ ...CLOCK_FROZEN_RESPONSE, hold_id: body.hold_id });
+      }
+      if (url.includes("/api/v1/demo/clock/holds/") && method === "PATCH") {
+        heartbeatCount += 1;
+        return new Promise<Response>((resolve) => { resolveHeartbeat = resolve; });
       }
       if (url.includes("/api/v1/demo/clock/holds/") && method === "DELETE") {
         const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
         deleteAuthHeaders.push(headers.get("Authorization") ?? "");
-        return makeJsonResponse({ hold_id: "x", released: true, clock: { ...CLOCK_FROZEN_RESPONSE.clock, paused: false } });
+        if (deleteAuthHeaders.length > 1) return makeJsonResponse({ released: true });
+        chatWasOpenAtDelete = screen.queryByTestId("mock-chat-operator") !== null;
+        return new Promise<Response>((resolve) => { resolveDelete = resolve; });
       }
       return makeJsonResponse({}, 404);
     });
@@ -395,21 +416,21 @@ describe("G2 Demo clock freeze & station time helpers", () => {
     mockChatBusy = true;
     const onClose = vi.fn();
     const onSwitchRole = vi.fn();
-    const { rerender } = render(
-      <DemoAssistantDrawer
-        role="operator"
-        sourceMode="live"
-        snapshot={BASE_SNAPSHOT}
-        bundle={null}
-        activeHeroOverride={null}
-        pendingHeroOverride={null}
-        onJumpToMinute={vi.fn()}
-        onApplyHeroClone={vi.fn()}
-        onClearHeroClone={vi.fn()}
-        onClose={onClose}
-        onSwitchRole={onSwitchRole}
-      />,
-    );
+    const drawerProps = {
+      role: "operator" as const,
+      sourceMode: "live" as const,
+      snapshot: BASE_SNAPSHOT,
+      bundle: null,
+      activeHeroOverride: null,
+      pendingHeroOverride: null,
+      onJumpToMinute: vi.fn(),
+      onApplyHeroClone: vi.fn(),
+      onClearHeroClone: vi.fn(),
+      onClose,
+      onSwitchRole,
+      onClockStatusChange,
+    };
+    const { rerender } = render(<DemoAssistantDrawer {...drawerProps} liveReady />);
 
     await waitFor(() => expect(screen.getByTestId("mock-chat-operator")).toBeTruthy());
     // While mutation busy: close, logout, and switch-role are disabled and do not fire
@@ -424,27 +445,103 @@ describe("G2 Demo clock freeze & station time helpers", () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(onSwitchRole).not.toHaveBeenCalled();
 
+    // Disconnection blocks new input while a protected mutation still owns the lease.
+    rerender(<DemoAssistantDrawer {...drawerProps} liveReady={false} />);
+    expect(screen.getByTestId("mock-chat-operator").closest("[hidden][inert]")).toBeTruthy();
+    expect(closeBtn.disabled).toBe(true);
+    expect(deleteAuthHeaders).toHaveLength(0);
+    rerender(<DemoAssistantDrawer {...drawerProps} liveReady />);
+    expect(screen.getByTestId("mock-chat-operator").closest("[hidden]")).toBeNull();
+
     // Mutation finishes -> logout releases hold using exact session JWT BEFORE clearing session
     mockChatBusy = false;
-    rerender(
-      <DemoAssistantDrawer
-        role="operator"
-        sourceMode="live"
-        snapshot={{ ...BASE_SNAPSHOT, minuteIndex: 1 }}
-        bundle={null}
-        activeHeroOverride={null}
-        pendingHeroOverride={null}
-        onJumpToMinute={vi.fn()}
-        onApplyHeroClone={vi.fn()}
-        onClearHeroClone={vi.fn()}
-        onClose={onClose}
-        onSwitchRole={onSwitchRole}
-      />,
-    );
+    rerender(<DemoAssistantDrawer {...drawerProps} liveReady snapshot={{ ...BASE_SNAPSHOT, minuteIndex: 1 }} />);
     await waitFor(() => expect(logoutBtn.disabled).toBe(false));
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(resolveHeartbeat).toBeDefined());
     fireEvent.click(logoutBtn);
+    expect(screen.queryByTestId("mock-chat-operator")).toBeNull();
     await waitFor(() => expect(deleteAuthHeaders).toContain("Bearer op-jwt-logout"));
+    expect(chatWasOpenAtDelete).toBe(false);
+    expect(getDemoRoleSession("operator")?.token).toBe("op-jwt-logout");
+
+    await act(async () => {
+      resolveHeartbeat?.(makeJsonResponse({ ...CLOCK_FROZEN_RESPONSE, hold_id: acquiredHolds[0] }));
+    });
+    await act(async () => { fireEvent(document, new Event("visibilitychange")); });
+    expect(heartbeatCount).toBe(1);
+    expect(onClockStatusChange).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("mock-chat-operator")).toBeNull();
+
+    await act(async () => { resolveDelete?.(makeJsonResponse({ detail: "release unavailable" }, 503)); });
     await waitFor(() => expect(getDemoRoleSession("operator")).toBeNull());
+    expect(screen.queryByTestId("mock-chat-operator")).toBeNull();
+    expect(deleteAuthHeaders).toEqual(["Bearer op-jwt-logout"]);
+
+    act(() => {
+      setDemoRoleSession({ role: "operator", userId: "op-1", displayName: "Op", token: "op-jwt-new" });
+    });
+    await screen.findByTestId("mock-chat-operator");
+    expect(acquiredHolds).toHaveLength(2);
+    expect(acquiredHolds[1]).not.toBe(acquiredHolds[0]);
+  });
+
+  it("R3: Clock confirmations share a 15-second freshness deadline scoped to the Live connection", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const { generation } = setDemoRoleSession({ role: "operator", userId: "op-1", displayName: "Op", token: "op-clock" });
+    const paused: DemoClockStatus = { ...CLOCK_FROZEN_RESPONSE.clock, state: "paused", pause_reason: "interaction_freeze" };
+    const running: DemoClockStatus = { ...paused, state: "running", paused: false, pause_reason: null, active_hold_count: 0 };
+    let pollResponse: DemoClockStatus | null = null;
+    let deferPoll = false;
+    let resolveOldPoll: ((response: Response) => void) | undefined;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith("/api/v1/demo/capability")) {
+        return makeJsonResponse({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
+      }
+      if (deferPoll) return new Promise<Response>((resolve) => { resolveOldPoll = resolve; });
+      return pollResponse ? makeJsonResponse(pollResponse) : makeJsonResponse({}, 503);
+    });
+    const { result, rerender } = renderHook(({ enabled }) => useLiveClockStatus(enabled, generation), {
+      initialProps: { enabled: true },
+    });
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+    expect(result.current.status).toBeNull();
+    act(() => result.current.apply(paused));
+    await advance(14_000);
+    expect(result.current.status).toEqual(paused);
+    const renewed = { ...paused, active_hold_count: 2 };
+    act(() => result.current.apply(renewed));
+    await advance(14_999);
+    expect(result.current.status).toEqual(renewed);
+    await advance(1);
+    expect(result.current.status).toBeNull();
+
+    act(() => result.current.apply(paused));
+    await advance(14_000);
+    pollResponse = running;
+    await act(async () => result.current.refresh());
+    expect(result.current.status).toEqual(running);
+    pollResponse = null;
+    await advance(14_999);
+    expect(result.current.status).toEqual(running);
+    await advance(1);
+    expect(result.current.status).toBeNull();
+
+    deferPoll = true;
+    await act(async () => result.current.refresh());
+    expect(resolveOldPoll).toBeDefined();
+    const oldApply = result.current.apply;
+    rerender({ enabled: false });
+    deferPoll = false;
+    rerender({ enabled: true });
+    act(() => result.current.apply(renewed));
+    await act(async () => {
+      oldApply(running);
+      resolveOldPoll?.(makeJsonResponse(running));
+    });
+    expect(result.current.status).toEqual(renewed);
   });
 
   it("P2-02: MissingSlotsQuickFill across midnight submits '00:15 ngày mai' and hides standalone link when embedded", () => {

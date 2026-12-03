@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 
 import { ChatPanel } from "@/components/resident/ChatPanel";
 import { unwrap } from "@/lib/api/client";
@@ -18,7 +19,7 @@ import type {
   DemoWorldSnapshot,
 } from "@/lib/demo/contract";
 import {
-  clearDemoRoleSession,
+  clearDemoRoleIfCurrent,
   getDemoApiClient,
   getDemoRoleSession,
   loginDemoRole,
@@ -35,6 +36,7 @@ type Booking = components["schemas"]["Booking"];
 export interface DemoAssistantDrawerProps {
   role: Role;
   sourceMode: "replay" | "live";
+  liveReady: boolean;
   snapshot: DemoWorldSnapshot | null;
   bundle: BattleComparisonBundle | null;
   activeHeroOverride: DemoVehicleSpecDto | null;
@@ -140,6 +142,7 @@ export function DemoAssistantDrawer(props: DemoAssistantDrawerProps) {
 function ScopedDrawer({
   role,
   sourceMode,
+  liveReady,
   snapshot,
   bundle,
   activeHeroOverride,
@@ -178,35 +181,37 @@ function ScopedDrawer({
   const activeSession = isResident ? residentSession : operatorSession;
   const needsLiveFreeze =
     sourceMode === "live" && activeSession !== null && (!isResident || residentTab === "real");
+  // Giữ lease cho mutation đã gửi, kể cả khi kết nối trình chiếu bị gián đoạn.
+  const holdActive = needsLiveFreeze && (liveReady || interactionBusy);
   const freeze = useDemoClockFreeze({
-    active: needsLiveFreeze,
+    active: holdActive,
     role,
     sessionGeneration: activeSession?.generation,
     reason: isResident ? "resident_interaction" : "operator_copilot",
   });
 
+  const reportClock = useEffectEvent((clock: DemoClockStatus) => {
+    if (holdActive && liveReady && !loggingOut) onClockStatusChange?.(clock);
+  });
   useEffect(() => {
-    if (needsLiveFreeze && freeze.clock) {
-      onClockStatusChange?.(freeze.clock);
-    }
-  }, [needsLiveFreeze, freeze.clock, onClockStatusChange]);
+    if (freeze.clock) reportClock(freeze.clock);
+  }, [freeze.clock]);
 
   useEffect(() => {
-    if (!needsLiveFreeze) return;
+    if (!holdActive) return;
     return () => {
       onClockRefresh?.();
     };
-  }, [needsLiveFreeze, onClockRefresh]);
+  }, [holdActive, onClockRefresh]);
 
   const handleLogout = async () => {
-    if (exitBlocked) return;
-    setLoggingOut(true);
+    if (exitBlocked || !activeSession) return;
+    // Commit the unavailable UI before sending DELETE, which can resume station time.
+    flushSync(() => setLoggingOut(true));
     try {
-      if (needsLiveFreeze) {
-        await freeze.release();
-      }
+      if (holdActive) await freeze.release();
     } finally {
-      clearDemoRoleSession(role);
+      clearDemoRoleIfCurrent(role, activeSession.generation);
       onClockRefresh?.();
       setLoggingOut(false);
     }
@@ -225,25 +230,42 @@ function ScopedDrawer({
         safetyHold: freeze.clock.safety_hold,
       };
     }
-    if (sourceMode === "live" && snapshot) {
-      return {
-        stationNowIso: snapshot.stationNowIso,
-        timezone: snapshot.timezone,
-        paused: false,
-        timeScale: 1,
-        state: "running",
-      };
-    }
     return null;
-  }, [freeze.clock, sourceMode, snapshot]);
+  }, [freeze.clock, snapshot?.timezone]);
 
-  const interactionReady = !needsLiveFreeze || freeze.phase === "frozen";
+  const unavailableMessage = loggingOut
+    ? "Đang kết thúc phiên tương tác…"
+    : sourceMode === "live" && !liveReady
+      ? "Chờ xác minh kết nối trạm LIVE để mở tương tác."
+      : null;
+  const interactionReady = !unavailableMessage && (!needsLiveFreeze || freeze.phase === "frozen");
+  // Giữ component đang xử lý mutation để theo dõi lúc hoàn tất, đồng thời chặn thao tác mới.
+  const keepChatMounted = interactionReady || interactionBusy;
+  const chat = keepChatMounted && (
+    <div hidden={!interactionReady} inert={!interactionReady}>
+      <InteractionBusyProvider onBusyChange={setInteractionBusy}>
+        <StationClockContext.Provider value={stationClock}>
+          <DemoRoleSessionProvider role={role}>
+            <ChatPanel
+              role={role}
+              embedded={sourceMode === "live"}
+              onBookingConfirmed={isResident ? (booking) => {
+                if (booking.resident_id !== getDemoRoleSession("resident")?.userId) return;
+                setConfirmedBooking(booking);
+                setCloneMessage(null);
+              } : undefined}
+            />
+          </DemoRoleSessionProvider>
+        </StationClockContext.Provider>
+      </InteractionBusyProvider>
+    </div>
+  );
   const heroSpec = bundle?.hero ?? null;
   const heroVehicle = snapshot?.vehicles.find((v) => v.isHero) ?? null;
   const tariff = snapshot?.tariffBand ? formatTariffBand(snapshot.tariffBand) : null;
 
   const fetchCurrentResidentBooking = async () => {
-    if (!residentSession) return;
+    if (!residentSession || unavailableMessage) return;
     bookingRequest.current?.abort();
     const controller = new AbortController();
     bookingRequest.current = controller;
@@ -273,7 +295,7 @@ function ScopedDrawer({
   };
 
   const handleCloneBookingToDemo = async () => {
-    if (!residentSession || !confirmedBooking) return;
+    if (!residentSession || !confirmedBooking || unavailableMessage) return;
     setCloneMessage(null);
     const mapped = mapBookingToDemoHeroSpec(
       confirmedBooking,
@@ -289,6 +311,7 @@ function ScopedDrawer({
   };
 
   const applyClone = async (hero: DemoVehicleSpecDto) => {
+    if (unavailableMessage) return;
     setCloneBusy(true);
     setCloneMessage(null);
     try {
@@ -389,7 +412,7 @@ function ScopedDrawer({
       )}
 
       {/* Live Interaction Freeze status banner */}
-      {needsLiveFreeze && (
+      {holdActive && !unavailableMessage && (
         <div
           role={freeze.phase === "error" ? "alert" : "status"}
           className={`flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2 text-[11px] ${
@@ -499,6 +522,7 @@ function ScopedDrawer({
                   <span>Đang dùng bản sao từ đơn: {activeHeroOverride.source_booking_id ?? "Custom"}</span>
                   <button
                     type="button"
+                    disabled={Boolean(unavailableMessage)}
                     onClick={() => void onClearHeroClone().catch((err: unknown) => setCloneMessage({ tone: "err", text: err instanceof Error ? err.message : "Không bỏ được bản sao." }))}
                     className="rounded bg-white/15 px-2 py-0.5 text-[10.5px] font-semibold"
                   >
@@ -517,7 +541,7 @@ function ScopedDrawer({
                   <span className="font-bold text-emerald-950">Đơn đã xác nhận của {residentSession.displayName}</span>
                   <button
                     type="button"
-                    disabled={bookingLoading}
+                    disabled={bookingLoading || Boolean(unavailableMessage)}
                     onClick={() => void fetchCurrentResidentBooking()}
                     className="rounded border border-emerald-700/30 bg-white px-2 py-1 font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
                   >
@@ -545,7 +569,7 @@ function ScopedDrawer({
                     </div>
                     <button
                       type="button"
-                      disabled={cloneBusy}
+                      disabled={cloneBusy || Boolean(unavailableMessage)}
                       onClick={() => void handleCloneBookingToDemo()}
                       className="mt-2 w-full rounded-lg bg-emerald-600 px-2.5 py-1.5 font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
                     >
@@ -572,27 +596,12 @@ function ScopedDrawer({
               </div>
 
               <div className="p-3">
-                {interactionReady ? (
-                  <InteractionBusyProvider onBusyChange={setInteractionBusy}>
-                    <StationClockContext.Provider value={stationClock}>
-                      <DemoRoleSessionProvider role="resident">
-                        <ChatPanel
-                          role="resident"
-                          embedded={sourceMode === "live"}
-                          onBookingConfirmed={(booking) => {
-                            if (booking.resident_id !== getDemoRoleSession("resident")?.userId) return;
-                            setConfirmedBooking(booking);
-                            setCloneMessage(null);
-                          }}
-                        />
-                      </DemoRoleSessionProvider>
-                    </StationClockContext.Provider>
-                  </InteractionBusyProvider>
-                ) : (
+                {chat}
+                {!interactionReady && (
                   <div className="rounded-lg border border-slate-300 bg-white p-3 text-xs text-slate-700">
-                    {freeze.phase === "error"
+                    {unavailableMessage ?? (freeze.phase === "error"
                       ? "Không thể mở tương tác khi máy chủ chưa xác nhận đóng băng đồng hồ trạm."
-                      : "Đang đồng bộ và tạm dừng đồng hồ trạm trước khi mở khung chat…"}
+                      : "Đang đồng bộ và tạm dừng đồng hồ trạm trước khi mở khung chat…")}
                   </div>
                 )}
               </div>
@@ -606,7 +615,7 @@ function ScopedDrawer({
             {pendingHeroOverride && (
               <div className="space-y-2 border-b border-white/10 p-3">
                 <p>Bản sao đã chọn đang chờ áp dụng vào replay S9.</p>
-                <button type="button" disabled={!operatorSession || cloneBusy} onClick={() => void applyClone(pendingHeroOverride)}
+                <button type="button" disabled={!operatorSession || cloneBusy || Boolean(unavailableMessage)} onClick={() => void applyClone(pendingHeroOverride)}
                   className="rounded bg-emerald-500 px-2.5 py-1.5 font-semibold text-slate-950 disabled:opacity-50">
                   Áp dụng bản sao đã chọn
                 </button>
@@ -640,31 +649,24 @@ function ScopedDrawer({
 
             <div
               className={`border-b border-white/10 px-3 py-2 text-[11px] ${
-                sourceMode === "live"
+                sourceMode === "live" && liveReady
                   ? "bg-emerald-500/15 text-emerald-200"
                   : "bg-amber-500/15 text-amber-100"
               }`}
             >
               {sourceMode === "live"
-                ? "🟢 AI-4 Copilot đang đọc đúng Trạm Demo Live hiện tại."
+                ? liveReady ? "🟢 AI-4 Copilot đang đọc đúng Trạm Demo Live hiện tại." : "Chưa xác minh kết nối Trạm Demo Live."
                 : "⚠️ AI-4 Copilot chỉ đọc Trạm Live của backend demo — không đọc băng ghi Replay S9 đang phát."}
             </div>
 
             {operatorSession ? (
               <div className="bg-[#f6f8f9] p-3 text-[#11191f] select-text">
-                {interactionReady ? (
-                  <InteractionBusyProvider onBusyChange={setInteractionBusy}>
-                    <StationClockContext.Provider value={stationClock}>
-                      <DemoRoleSessionProvider role="operator">
-                        <ChatPanel role="operator" embedded={sourceMode === "live"} />
-                      </DemoRoleSessionProvider>
-                    </StationClockContext.Provider>
-                  </InteractionBusyProvider>
-                ) : (
+                {chat}
+                {!interactionReady && (
                   <div className="rounded-lg border border-slate-300 bg-white p-3 text-xs text-slate-700">
-                    {freeze.phase === "error"
+                    {unavailableMessage ?? (freeze.phase === "error"
                       ? "Không thể mở Copilot khi máy chủ chưa xác nhận đóng băng đồng hồ trạm."
-                      : "Đang đồng bộ và tạm dừng đồng hồ trạm trước khi mở Copilot…"}
+                      : "Đang đồng bộ và tạm dừng đồng hồ trạm trước khi mở Copilot…")}
                   </div>
                 )}
               </div>

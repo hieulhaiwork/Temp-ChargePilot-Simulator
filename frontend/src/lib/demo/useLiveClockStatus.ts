@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { clockRequest, type DemoClockStatus } from "@/lib/demo/clockClient";
 import { getDemoRoleSession } from "@/lib/demo/demoSessionStore";
@@ -21,46 +21,64 @@ export interface LiveClockView {
 
 /**
  * Trạng thái đồng hồ Primary Runtime cho Workspace — thuộc Live Runtime, không thuộc drawer.
- * Chỉ poll khi `enabled` (đang Live + có phiên trình chiếu); mỗi lượt có in-flight guard + timeout; Replay không poll.
+ * Chỉ poll khi `enabled` (kết nối Live đã xác minh), với tối đa một request đang chạy và timeout hữu hạn.
  */
 export function useLiveClockStatus(enabled: boolean, generation: number | undefined): LiveClockView {
-  const [snapshot, setSnapshot] = useState<{ status: DemoClockStatus; at: number } | null>(null);
-  const [stale, setStale] = useState(false);
+  const connection = useMemo(
+    () => enabled && generation !== undefined ? { generation } : null,
+    [enabled, generation],
+  );
+  const activeConnection = useRef<typeof connection>(null);
+  const [snapshot, setSnapshot] = useState<{
+    connection: NonNullable<typeof connection>;
+    status: DemoClockStatus;
+    at: number;
+  } | null>(null);
   const pollRef = useRef<(() => void) | null>(null);
   const refresh = useCallback(() => pollRef.current?.(), []);
+
+  useLayoutEffect(() => {
+    activeConnection.current = connection;
+    return () => { activeConnection.current = null; };
+  }, [connection]);
+
   const apply = useCallback((status: DemoClockStatus) => {
-    setSnapshot({ status, at: performance.now() });
-    setStale(false);
-  }, []);
+    if (!connection || activeConnection.current !== connection ||
+      getDemoRoleSession("operator")?.generation !== connection.generation) return;
+    setSnapshot({ connection, status, at: performance.now() });
+  }, [connection]);
 
   useEffect(() => {
-    if (!enabled || generation === undefined) return;
+    if (!snapshot || snapshot.connection !== connection) return;
+    const timer = setTimeout(() => {
+      setSnapshot((current) => current === snapshot ? null : current);
+    }, Math.max(0, snapshot.at + STALE_AFTER_MS - performance.now()));
+    return () => clearTimeout(timer);
+  }, [connection, snapshot]);
+
+  useEffect(() => {
+    if (!connection) return;
     const session = getDemoRoleSession("operator");
-    if (!session || session.generation !== generation) return;
+    if (!session || session.generation !== connection.generation) return;
     const token = session.token;
     let cancelled = false;
-    let inFlight = false;
+    let inFlight: AbortController | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    let staleTimer: ReturnType<typeof setTimeout> | null = null;
 
     const poll = async () => {
       if (cancelled || inFlight) return;
-      inFlight = true;
       if (timer !== null) clearTimeout(timer);
       const controller = new AbortController();
+      inFlight = controller;
       const timeout = setTimeout(() => controller.abort(), POLL_TIMEOUT_MS);
       try {
         const status = await clockRequest<DemoClockStatus>("GET", "/api/v1/demo/clock", token, undefined, controller.signal);
-        if (cancelled) return;
-        setSnapshot({ status, at: performance.now() });
-        setStale(false);
-        if (staleTimer !== null) clearTimeout(staleTimer);
-        staleTimer = setTimeout(() => !cancelled && setStale(true), STALE_AFTER_MS);
+        if (!cancelled && !controller.signal.aborted) apply(status);
       } catch {
         // giữ nguyên snapshot cũ; sẽ thành "chưa xác minh" khi quá STALE_AFTER_MS
       } finally {
         clearTimeout(timeout);
-        inFlight = false;
+        inFlight = null;
         if (!cancelled) timer = setTimeout(() => void poll(), POLL_MS);
       }
     };
@@ -70,12 +88,10 @@ export function useLiveClockStatus(enabled: boolean, generation: number | undefi
       cancelled = true;
       pollRef.current = null;
       if (timer !== null) clearTimeout(timer);
-      if (staleTimer !== null) clearTimeout(staleTimer);
-      setSnapshot(null);
-      setStale(false);
+      inFlight?.abort();
     };
-  }, [enabled, generation]);
+  }, [connection, apply]);
 
-  const status = enabled && snapshot && !stale ? snapshot.status : null;
+  const status = snapshot?.connection === connection ? snapshot.status : null;
   return { status, apply, refresh };
 }

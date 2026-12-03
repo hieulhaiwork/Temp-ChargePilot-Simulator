@@ -134,9 +134,8 @@ export function useDemoClockFreeze({
     const holdId = generateHoldId(role);
     const key = requestKey;
     let cancelled = false;
-    let released = false;
+    let releasePromise: Promise<void> | null = null;
     let expired = false;
-    let requested = false;
     let inFlight = false;
     let deadline = 0;
     let intervalMs = 30_000;
@@ -150,7 +149,7 @@ export function useDemoClockFreeze({
       watchTimer = null;
     };
     const fail = (message: string, clock: DemoClockStatus | null = null) => {
-      if (cancelled || expired) return;
+      if (cancelled || releasePromise || expired) return;
       expired = true;
       stopTimers();
       // holdId được giữ nguyên trong closure để cleanup vẫn release được.
@@ -164,12 +163,12 @@ export function useDemoClockFreeze({
       );
     };
     const scheduleBeat = (ms: number) => {
-      if (cancelled || expired) return;
+      if (cancelled || releasePromise || expired) return;
       if (beatTimer !== null) clearTimeout(beatTimer);
       beatTimer = setTimeout(beat, ms);
     };
     function beat() {
-      if (cancelled || expired || inFlight) return;
+      if (cancelled || releasePromise || expired || inFlight) return;
       inFlight = true;
       const sent = performance.now();
       const t = withTimeout(HEARTBEAT_TIMEOUT_MS);
@@ -181,18 +180,26 @@ export function useDemoClockFreeze({
         t.signal,
       )
         .then((res) => {
-          if (cancelled || expired) return;
+          if (cancelled || releasePromise || expired) return;
+          if (t.signal.aborted) {
+            scheduleBeat(HEARTBEAT_RETRY_MS);
+            return;
+          }
           if (!res.clock.paused || res.hold_id !== holdId) {
             fail("Phiên tạm dừng đồng hồ đã mất hiệu lực.", res.clock);
             return;
           }
           deadline = sent + res.ttl_seconds * 1000;
           armWatchdog();
-          setResolved((prev) => (prev && prev.key === key && !expired ? { ...prev, clock: res.clock } : prev));
+          setResolved((prev) =>
+            prev?.key === key && prev.phase === "frozen" && !cancelled && !releasePromise && !expired
+              ? { ...prev, clock: res.clock }
+              : prev,
+          );
           scheduleBeat(intervalMs);
         })
         .catch((err: unknown) => {
-          if (cancelled || expired) return;
+          if (cancelled || releasePromise || expired) return;
           if (err instanceof ClockHttpError && [401, 403, 404].includes(err.status)) {
             fail(err.message || "Phiên tạm dừng đồng hồ đã mất hiệu lực.");
           } else {
@@ -205,26 +212,23 @@ export function useDemoClockFreeze({
         });
     }
     const onVisible = () => {
-      if (document.visibilityState !== "visible" || cancelled || expired || deadline === 0) return;
+      if (document.visibilityState !== "visible" || cancelled || releasePromise || expired || deadline === 0) return;
       if (performance.now() >= deadline) fail("Phiên tạm dừng đồng hồ đã hết hiệu lực.");
       else beat();
     };
     document.addEventListener("visibilitychange", onVisible);
 
-    const releaseNow = async () => {
-      if (released || !requested) return;
-      released = true;
+    const releaseNow = () => {
+      if (releasePromise) return releasePromise;
       stopTimers();
-      await releaseWithToken(token, holdId);
-    };
-    releaseRef.current = async () => {
-      await releaseNow();
       if (!cancelled) setResolved({ key, phase: "released", holdId, clock: null, error: null });
+      releasePromise = releaseWithToken(token, holdId);
+      return releasePromise;
     };
+    releaseRef.current = releaseNow;
 
     const sent = performance.now();
     const acquireTimeout = withTimeout(ACQUIRE_TIMEOUT_MS);
-    requested = true;
     void clockRequest<HoldResponse>(
       "POST",
       "/api/v1/demo/clock/holds",
@@ -233,9 +237,10 @@ export function useDemoClockFreeze({
       acquireTimeout.signal,
     )
       .then((res) => {
-        if (cancelled || released) {
+        if (cancelled || releasePromise || acquireTimeout.signal.aborted) {
           // Lượt đã bị huỷ trước khi response tới: không tạo frozen giả, giải phóng đúng hold của lượt này.
-          void releaseWithToken(token, res.hold_id);
+          void releaseWithToken(token, holdId);
+          if (acquireTimeout.signal.aborted) fail("Không thể xác nhận tạm dừng đồng hồ trạm.");
           return;
         }
         if (res.hold_id !== holdId || !res.clock.paused) {
@@ -263,10 +268,7 @@ export function useDemoClockFreeze({
       stopTimers();
       document.removeEventListener("visibilitychange", onVisible);
       releaseRef.current = null;
-      if (requested && !released) {
-        released = true;
-        void releaseWithToken(token, holdId);
-      }
+      void releaseNow();
       setResolved(null);
     };
   }, [requestKey, role, sessionGeneration, reason]);

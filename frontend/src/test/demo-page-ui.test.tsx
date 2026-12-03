@@ -3,7 +3,7 @@ import { s9IdleConnectors, s9StationConfig } from "./s9-station-fixture";
 import { resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { BattleComparisonBundle, DemoReplaySpecDto, DemoWorldSnapshot } from "@/lib/demo/contract";
@@ -211,7 +211,7 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
   );
 
   it(
-    "F1 + P1-03 + P2-03: LIVE WS readiness, Resident stays LIVE with own freeze lease, and authoritative workspace clock status",
+    "R1: Live remains selected through connection and Operator session loss, and interactions recover after verification",
     async () => {
       setDemoRoleSession({
         token: "op-f1-jwt",
@@ -273,6 +273,7 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
       vi.stubGlobal("WebSocket", FakeWebSocket);
 
       let incidentPosts = 0;
+      let failStationStartup = false;
       let serverPaused = false;
       let serverHoldCount = 0;
       const clockHoldEvents: { method: string; auth: string }[] = [];
@@ -282,7 +283,12 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
           const method = init?.method ?? "GET";
           const auth = new Headers(init?.headers).get("Authorization") ?? "";
           if (url.endsWith("/station/config")) return Response.json(s9StationConfig);
-          if (url.includes("/api/v1/operator/station")) return Response.json(s9Station);
+          if (url.includes("/api/v1/operator/station")) {
+            return failStationStartup ? Response.json({ detail: "Station unavailable" }, { status: 503 }) : Response.json(s9Station);
+          }
+          if (url.endsWith("/demo/login")) {
+            return Response.json({ access_token: "op-f1-restored", role: "operator", user_id: "op-f1", display_name: "Operator F1" });
+          }
           if (url.includes("/api/v1/operator/bookings")) return Response.json([]);
           if (url.includes("/api/v1/operator/events")) return Response.json([]);
           if (url.includes("/api/v1/demo/clock/holds") && method === "POST") {
@@ -478,9 +484,61 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
       );
       expect(screen.getByTestId("workspace-clock-status").textContent).toContain("Đã tạm dừng");
 
+      fireEvent.click(screen.getByRole("button", { name: /Trợ lý Cư dân/i }));
+      await screen.findByPlaceholderText("Nhập hoặc nói nhu cầu sạc…");
+      await act(async () => { sockets[1].onclose?.({ code: 4401, reason: "expired" }); });
+      expect(getDemoRoleSession("operator")).toBeNull();
+      expect(getDemoRoleSession("resident")?.token).toBe("res-f1-jwt");
+      expect(screen.getByText("LIVE · Cần đăng nhập Operator")).toBeTruthy();
+      expect(screen.getByText(/Trạm LIVE \(Góc nhìn Cư dân\)/)).toBeTruthy();
+      expect(screen.queryByLabelText("Thanh tua thời gian mô phỏng")).toBeNull();
+      expect(screen.queryByText("Biểu giá giả định")).toBeNull();
+      expect(screen.queryByPlaceholderText("Nhập hoặc nói nhu cầu sạc…")).toBeNull();
+      expect(screen.getByTestId("workspace-clock-status").textContent).toContain("Chưa xác minh đồng hồ");
+      await waitFor(() => expect(clockHoldEvents.filter(({ method }) => method === "DELETE")).toEqual([
+        { method: "DELETE", auth: "Bearer res-f1-jwt" },
+        { method: "DELETE", auth: "Bearer res-f1-jwt" },
+      ]));
+
+      const loginOperator = async () => {
+        if (!screen.queryByLabelText("Email Operator")) {
+          fireEvent.click(screen.getByRole("button", { name: "Đăng nhập Operator" }));
+        }
+        fireEvent.change(screen.getByLabelText("Email Operator"), { target: { value: "op@example.invalid" } });
+        fireEvent.change(screen.getByLabelText("Mật khẩu"), { target: { value: "demo" } });
+        const submit = screen.getByRole("button", { name: "Đăng nhập Operator" }) as HTMLButtonElement;
+        await waitFor(() => expect(submit.disabled).toBe(false));
+        fireEvent.click(submit);
+      };
+      await loginOperator();
+      await waitFor(() => expect(sockets).toHaveLength(3));
+      await act(async () => { sockets[2].onclose?.({ code: 4403, reason: "forbidden" }); });
+      expect(screen.getByText("LIVE · Cần đăng nhập Operator")).toBeTruthy();
+      expect(screen.queryByLabelText("Thanh tua thời gian mô phỏng")).toBeNull();
+
+      failStationStartup = true;
+      await loginOperator();
+      await screen.findByText("LIVE · Mất kết nối");
+      expect(screen.queryByLabelText("Thanh tua thời gian mô phỏng")).toBeNull();
+      expect(btnDrop40().disabled).toBe(true);
+      expect(screen.queryByPlaceholderText("Nhập câu hỏi về trạm…")).toBeNull();
+      failStationStartup = false;
+      fireEvent.click(screen.getByRole("button", { name: "Thử kết nối lại Live" }));
+      await waitFor(() => expect(sockets).toHaveLength(4));
+      await act(async () => {
+        sockets[3].onopen?.();
+        sockets[3].onmessage?.({ data: JSON.stringify({ type: "station_snapshot", payload: s9Station }) });
+      });
+      await waitFor(() => expect(btnDrop40().disabled).toBe(false));
+      fireEvent.click(screen.getByRole("button", { name: /1\. Cư dân/i }));
+      await screen.findByPlaceholderText("Nhập hoặc nói nhu cầu sạc…");
+      expect(getDemoRoleSession("resident")?.token).toBe("res-f1-jwt");
+
       // Explicitly exit LIVE -> closes active socket and returns to Replay
       fireEvent.click(screen.getByRole("button", { name: /Live \(Thoát về Replay\)/i }));
-      await waitFor(() => expect(sockets[1].close).toHaveBeenCalled());
+      await waitFor(() => expect(sockets[3].close).toHaveBeenCalled());
+      expect(screen.getByLabelText("Thanh tua thời gian mô phỏng")).toBeTruthy();
+      expect(screen.queryByRole("complementary", { name: "Bảng trợ lý Demo 3D" })).toBeNull();
     },
     15000,
   );
