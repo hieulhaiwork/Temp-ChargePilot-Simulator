@@ -74,6 +74,8 @@ tiếp theo cần làm · việc cần Human quyết.
 
 ### 1.1 Tóm tắt
 
+**Product Finalization G6-B — `G6_B_BLOCKED` · `HANDOFF_READY`.** Bản vá và đo đối chứng hoàn tất. Build Turbopack mặc định bị chặn ở quyền bind TCP loopback. Human đã nghiệm thu G6-A v2 tại mirror `2dff9d322cb8e3ab90a0b60d9828a398c5f4a9f2` và cho phép Codex bắt đầu G6-B.
+
 **Product Finalization G6-A v2 (03/12/2026) — `G6_A_READY_FOR_REVIEW` · `HANDOFF_READY`.** Gemini tiếp quản từ Codex, đóng trọn bộ R1–R4 và chạy đủ cổng kiểm chứng (`1108` backend, `6/6` AI-1 G4 eval, `180` simulator minimal, `107` frontend + default Turbopack `18/18`, Ruff, OpenAPI/TS, docs, diff). Đã nhả khóa chờ nghiệm thu độc lập. [Báo cáo G6-A](PRODUCT_FINALIZATION_G6_REPORT.md)
 
 **Product Finalization G5 v3 Hotfix R13 (03/12/2026) — `READY_FOR_FINAL_ACCEPTANCE`.** Bản vá giữ khóa ghi khi thẻ AI-1 mở lại qua reconnect trong lúc request đầu còn pending. [Báo cáo G5](PRODUCT_FINALIZATION_G5_REPORT.md)
@@ -91,6 +93,8 @@ Readiness: READY_FOR_HUMAN_CONFIRMATION** — không còn blocker kỹ thuật h
 vẫn ghi nhận trạng thái của lượt 25/11.
 
 ### 1.2 Kế hoạch và phạm vi đã được duyệt
+
+**03/12 — G6-B.** Đo baseline trước khi sửa mã, xác định điểm nghẽn, tối ưu hiệu suất Interactive Showcase, đo lại cùng workload và chạy các cổng kiểm chứng. Giữ nguyên hành vi sản phẩm, thuật toán, mô hình vật lý, Guard, AI, contract và bằng chứng đóng băng. Dừng ở G6-B.
 
 **03/12 — Product Finalization G6-A.** Chủ dự án giao A1–A5 trên Interactive Showcase sau nghiệm thu G5 mirror `599050e`: kiểm kê, đo baseline trước sửa, SQLite-only (gồm loại job PostgreSQL), persona demo cục bộ, retire Forecast và legacy product mode đã xác nhận. Phạm vi dừng ở G6-A.
 
@@ -165,6 +169,16 @@ tạo tài liệu song song thay vì sửa tài liệu cũ.
 Đề xuất đồng bộ PRD/ADR-015 chờ nhóm duyệt. Dừng trước G6B. [Master Plan](../ai4/AI-4_MASTER_IMPLEMENTATION_PLAN.md)
 
 ### 1.3 Task Phase 1
+
+**G6-B · Verification — `G6_B_BLOCKED` · `HANDOFF_READY`.** Backend 1108/1108, AI-1 6/6, simulator minimal 180/180, frontend 107/107, lint/typecheck/Ruff/OpenAPI/API types/docs/diff PASS. `npm run build` Turbopack 16.4.6 chạy thường và với quyền mở rộng vẫn lỗi `Operation not permitted` khi PostCSS worker bind cổng. Browser profiling NOT_RUN. Parity hash hai kịch bản khớp, mock chat được đo lại A/B/B/A và không tái lập chậm cùng chiều. [Báo cáo G6-B](PRODUCT_FINALIZATION_G6B_REPORT.md) §I–M.
+
+**G6-B · B5 — đã lưu phép đo đối chứng.** 5 persona + 1 credential mỗi mốc. P95 đọc trạm khi Battle 60,51 → 45,15 ms (−25,4%), Battle p50 4,75 → 2,69 s (−43,4%), CPU 18,04 → 11,43 s. Đã xác minh parity và kiểm cross-check mock chat. [Đối chứng](../../eval/evidence/g6-b-showcase/comparison.md).
+
+**G6-B · B3 — đã sửa đường đọc trace.** Mỗi frame sau phút 0 chỉ tách booking đang hiển thị, sử dụng trực tiếp StationState mới và đọc SOC ground truth theo ID. Battle/trace/incident: 14 PASS ngoài sandbox. Đang chạy trial persona.
+
+**G6-B · B2 — đã xác định điểm nghẽn và xếp ưu tiên.** Trace readback chiếm khoảng 57% thời gian các lượt Battle trong probe đọc/ghi. Ưu tiên bỏ deep copy và full physics snapshot dư trong trace. [Báo cáo G6-B](PRODUCT_FINALIZATION_G6B_REPORT.md) §C.
+
+**G6-B · B1 — `G6_B_BASELINE_COMPLETE`.** Đã đóng băng 5 lần đo persona và 1 lần credential trên WSL2. Station P95 khi Battle chạy có trung vị 60.51 ms (khoảng 46.68–90.87 ms). Chưa sửa mã sản phẩm.
 
 **G6-A v2 (03/12, Gemini — tiếp quản từ Codex) — `G6_A_READY_FOR_REVIEW` · `HANDOFF_READY`.** Bảo toàn nguyên trạng toàn bộ working tree G6-A v1 của Codex trên `feature/demo-showcase` (`bc1bae1`) và hoàn tất R1–R4: (R1) bỏ test/fake PostgreSQL ở `test_repository_booking_errors.py`, thay bằng kiểm tra mã lỗi SQLite thật (`UNIQUE`, `PRIMARY KEY`, `FOREIGN KEY`); (R2) bỏ tham số `forecaster=None` lỗi thời ở `eval/ai1/run_g4_eval.py` (`6/6` pass); (R3) đồng bộ tài liệu khởi động Showcase cục bộ kèm `APP_HOST=127.0.0.1`, persona `config/demo_personas.yaml` không cần seed email/mật khẩu và ghi rõ Public Showcase deployment chưa được nghiệm thu; (R4) hoàn tất báo cáo baseline G5 từ `eval/evidence/g6-a-showcase/g5-baseline.json` (giữ nguyên gốc) và cập nhật hẹp `scripts/measure_showcase.py` bắt buộc `--reference` + hỗ trợ `--auth-mode persona|credential` tách biệt với `credential_login`. Verification đủ §8.1–§8.6 PASS (`98` targeted, `1108` backend, `180` minimal simulator, `107` frontend Vitest, lint/typecheck/default Turbopack `18/18`, Ruff `265` files, OpenAPI/TS parity, `check_docs.py`, `git diff --check`). [Báo cáo G6-A](PRODUCT_FINALIZATION_G6_REPORT.md)
 
@@ -264,6 +278,10 @@ Ngoài task: HACP (protocol giao tiếp) đã áp dụng trước Phase 1 —
 `docs/communication/HUMAN_AGENT_COMMUNICATION.md`, `docs/communication/RESPONSE_TEST_CASES.md`.
 
 ### 1.4 Kiểm thử và bằng chứng
+
+**G6-B cuối:** [Đối chứng](../../eval/evidence/g6-b-showcase/comparison.md) · [Diagnostics](../../eval/evidence/g6-b-showcase/diagnostics.json) · [Kiểm chứng](PRODUCT_FINALIZATION_G6B_REPORT.md#j-kiểm-chứng).
+
+**G6-B B1:** [Manifest và các lần đo](../../eval/evidence/g6-b-showcase/manifest.json). SHA-256 G5 giữ nguyên.
 
 **G5 v3 Hotfix R13 (03/12, Codex).** Probe reconnect RED trên baseline G5 v3 và GREEN sau hotfix. 37 test tập trung, 107 frontend test, lint, typecheck và default Turbopack build 18/18 route đạt. [Bằng chứng R13](PRODUCT_FINALIZATION_G5_REPORT.md)
 
@@ -449,6 +467,10 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.8 Trạng thái Git
 
+**G6-B delta cuối:** `src/services/simulation_service.py`, `src/simulator/hybrid_station.py`, `eval/evidence/g6-b-showcase/`, `PRODUCT_FINALIZATION_G6B_REPORT.md`, `PRODUCT_FINALIZATION_G6_REPORT.md` (link checkpoint) và HANDOFF. Toàn working tree có 69 tracked thay đổi/xoá qua cả G6-A/B và 6 mục untracked gộp. G6-A baseline đã lưu trước delta.
+
+**G6-B lúc tiếp nhận.** `feature/demo-showcase` · `bc1bae14bd1a80bc818d234ee42d9c1a37872129` · `/home/lehieu/Projects/P-019`. Khớp checkpoint G6-A v2: 67 tracked + 4 untracked, G5 JSON khớp SHA-256. Mirror G6-A v2 không có object trong Git local. Quy chiếu snapshot qua checkout G6-A v2 đã bàn giao và kiểm nội dung, không checkout mirror.
+
 **G6-A v2 lúc bàn giao (03/12, Gemini — `bc1bae1` + working tree G6-A v1/v2).** Nhánh `feature/demo-showcase`, HEAD `bc1bae1` (`Complete G5`, sai lệch RECOVERABLE so với `bb8c4a9` đã đối chiếu khi tiếp quản). Bảo toàn toàn bộ 62 tệp tracked + 4 mục untracked của Codex; delta bổ sung của Gemini gồm đúng 9 tệp trong phạm vi R1–R4 và bàn giao (`tests/test_services/test_repository_booking_errors.py`, `eval/ai1/run_g4_eval.py`, `config/README.md`, `README.md`, `.env.example`, `frontend/.env.example`, `scripts/measure_showcase.py`, `docs/handoff/PRODUCT_FINALIZATION_G6_REPORT.md`, `docs/handoff/HANDOFF.md`). Tổng trạng thái working tree: 67 tệp tracked thay đổi/xoá + 4 mục untracked; `0` thay đổi bởi Gemini ở `src/**`, `frontend/src/**`, `migrations/**`, `.github/**`, `requirements.txt`, `eval/evidence/**`; `0` thay đổi toàn đợt G6-A ở `src/optimizer/**`, `src/guard/**`, `src/simulator/core/**`, frozen baseline. `eval/evidence/g6-a-showcase/g5-baseline.json` giữ nguyên SHA-256 `8feb12b6...`. Không commit/push/merge/deploy.
 
 **G6-A lúc tiếp nhận.** `feature/demo-showcase` tại `bb8c4a9` cùng working tree G5/R13. Toàn bộ bốn tệp delta mirror `599050e` và tám điểm đối chiếu runtime/config/deps/frontend khớp blob. Đã lưu trạng thái Git, diff và SHA-256 của working tree ban đầu.
@@ -537,6 +559,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 - **Targeted Independent Re-review sau P1-12e (25/11, Codex):** bốn hash §1.4 khớp và vẫn khớp cuối lượt; chỉ cập nhật báo cáo hiện có và checkpoint được cấp quyền trong HANDOFF. Không thêm file repo, không sửa tài liệu review/source/test/baseline/CI. Technical Acceptance **PASS**, Formal Closure **NOT_READY**; evidence hiện hành ở báo cáo §T0–T5. Đã render thực tế đủ5 sơ đồ bằng Mermaid CLI12.2.0 trong cache tạm riêng, ảnh nằm ngoài repo trong Temp (đường dẫn/hash/lệnh ở §T3); không đổi dependency dự án. Trạng thái render chưa kiểm ở §1.4/P1-12e là evidence lịch sử, được thay bởi kết quả độc lập này.
 
 ### 1.9 Agent và khoá chỉnh sửa
+
+**G6-B — Codex ĐÃ NHẢ KHOÁ lúc 20:46 +0700 ngày 03/12/2026.** Nhận lúc 20:09 +07 sau khi Gemini nhả khoá G6-A v2. Trạng thái `G6_B_BLOCKED` · `HANDOFF_READY`.
 
 **G6-A v2 — Gemini ĐÃ NHẢ KHÓA lúc 16:28 +07 ngày 03/12/2026 (`G6_A_READY_FOR_REVIEW` · `HANDOFF_READY`).** Tiếp nhận khóa từ Codex lúc 16:12 +07 (Human phê duyệt sau khi Codex dừng do hết quota), hoàn tất R1–R4, toàn bộ verification §8.1–§8.6 (`98` targeted, `1108` backend, `6/6` AI-1 G4 eval, `180` minimal simulator, `107` frontend Vitest, lint/typecheck/default Turbopack `18/18`, Ruff `265` files, OpenAPI/TS, docs, `git diff --check`) và [PRODUCT_FINALIZATION_G6_REPORT.md](PRODUCT_FINALIZATION_G6_REPORT.md). Dừng tại G6-A chờ Independent Reviewer và Human nghiệm thu; không bắt đầu G6-B/G6-C, không commit/push/merge.
 
@@ -633,6 +657,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.10 Việc Agent tiếp theo cần làm
 
+**G6-B — Human / Independent Reviewer.** Cần phiên WSL cho phép loopback TCP để chạy `cd frontend && npm run build` (default Turbopack) và ghi kết quả 18/18 route. Khi cổng build đạt, Independent Reviewer kiểm chứng trước khi Human nghiệm thu. Dừng ở G6-B.
+
 **G6-A v2 — Independent Reviewer (Tech Lead) và Human Supervisor nghiệm thu độc lập working tree hiện tại (`G6_A_READY_FOR_REVIEW`).** Chỉ mở G6-B sau khi G6-A được nghiệm thu chính thức; không tự commit/push/merge. [Báo cáo G6-A](PRODUCT_FINALIZATION_G6_REPORT.md)
 
 **G5 v3 Hotfix R13 — Tech Lead nhận review độc lập trên working tree hiện tại.** G6 tiếp tục ở trạng thái chờ. [Bằng chứng G5](PRODUCT_FINALIZATION_G5_REPORT.md)
@@ -685,6 +711,18 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
    (chỉ kế hoạch, implementation chưa duyệt).
 
 ### 1.11 Nhật ký checkpoint
+
+- **03/12, Codex, `bc1bae1`** — `G6_B_BLOCKED` · `HANDOFF_READY`. Hoàn tất parity, 1108 backend, 6 AI-1, 180 simulator, 107 frontend và các cổng tĩnh. Build mặc định còn chặn bởi quyền bind TCP loopback. Lưu [báo cáo G6-B](PRODUCT_FINALIZATION_G6B_REPORT.md), nhả khoá và bàn giao reviewer.
+
+- **03/12, Codex, `bc1bae1`** — B5: hoàn tất 5 persona và 1 credential candidate. P95 Live khi Battle −25,4%, Battle p50 −43,4% và CPU −36,6%. Đã ghi comparison và manifest.
+
+- **03/12, Codex, `bc1bae1`** — B3: sửa trace readback hẹp trong runner và adapter. Ruff hai tệp đạt, 14 test tập trung đạt. Cần chạy ngoài sandbox vì asyncio mặc định bị treo khi chờ worker AnyIO, trong khi harness uvloop hoạt động.
+
+- **03/12, Codex, `bc1bae1`** — B2: trace readback chi phối chi phí, phương án và giới hạn đo đã ghi trong [báo cáo G6-B](PRODUCT_FINALIZATION_G6B_REPORT.md).
+
+- **03/12, Codex, `bc1bae1`** — `G6_B_BASELINE_COMPLETE`: 5 persona + 1 credential đã lưu, harness và mã sản phẩm G6-A chưa đổi. Bắt đầu B2.
+
+- **03/12 20:09 +07, Codex, `bc1bae1`** — nhận quyền G6-B sau nghiệm thu G6-A v2. Khóa Gemini đã nhả, bắt đầu B1.
 
 - **03/12, Gemini, `bc1bae1` (G6-A v2 — `G6_A_READY_FOR_REVIEW` · `HANDOFF_READY`).** Hoàn tất R1–R4 trên nền working tree Codex (delta Gemini đúng 9 tệp), chạy đủ §8.1–§8.6 PASS (`98` targeted gồm `3/3` R1 & `6/6` R2, `1108` backend, `180` minimal simulator, `107` frontend Vitest, lint/typecheck/default Turbopack `18/18`, Ruff `265` files, OpenAPI/TS parity, `check_docs.py`, `git diff --check`, smoke persona harness), hoàn thiện [PRODUCT_FINALIZATION_G6_REPORT.md](PRODUCT_FINALIZATION_G6_REPORT.md) và nhả khóa §1.9 chờ nghiệm thu độc lập.
 

@@ -182,7 +182,7 @@ class ScenarioTraceFrame:
     minute: int
     station: StationState
     events: tuple[StationEvent, ...]
-    bookings: dict[str, Booking]
+    bookings: dict[str, Booking]  # Full workload at minute zero for provenance, visible sessions thereafter.
     soc_pct_by_booking: dict[str, float]
 
 
@@ -200,16 +200,16 @@ def _observe_frame(
     events: list[StationEvent],
     bookings: dict[str, Booking],
 ) -> None:
-    physics_sessions = sim.snapshot_physics_state()["sessions"]
+    visible_ids = [session.booking_id for session in state.sessions]
+    booking_ids = bookings if minute == 0 else visible_ids
     observer.on_frame(
         ScenarioTraceFrame(
             minute=minute,
-            station=state.model_copy(deep=True),
+            station=state,  # state() builds a fresh snapshot for this minute.
             events=tuple(event.model_copy(deep=True) for event in events),
-            bookings={key: booking.model_copy(deep=True) for key, booking in bookings.items()},
-            soc_pct_by_booking={
-                s.booking_id: physics_sessions[s.booking_id]["current_soc"] * 100 for s in state.sessions
-            },
+            bookings={key: bookings[key].model_copy(deep=True) for key in booking_ids},
+            # Match the fractional SOC precision used in snapshot_physics_state.
+            soc_pct_by_booking={key: round(soc, 9) * 100 for key, soc in sim.ground_truth_soc(visible_ids).items()},
         )
     )
 

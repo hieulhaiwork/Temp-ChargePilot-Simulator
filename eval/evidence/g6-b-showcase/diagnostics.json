@@ -1,0 +1,2583 @@
+{
+  "method": "Supplemental in-process ASGI harness probes, separate from official comparison. Clock hold and all normal requests retained. Each probe adds a 10 ms heartbeat during each of three Battles. Write probes issue quote, confirm and cancel once per Battle after 0.3 s. Profile probe uses cProfile for the warm-up Battle only. Timed wrappers may perturb scheduling. Scope includes one warm-up and two measured Battles.",
+  "parity_method": "For each parsed HTTP Battle response, remove finalKpis.replanP95Seconds and provenance.runId/baseCommit/workingTreeDirty/workingTreeFingerprint on each side, plus frames[].events[].eventId. SHA-256 of json.dumps(response, sort_keys=True).encode() over all remaining fields.",
+  "probe_source": "Local diagnostic code/logs in ignored .local/g6-b, with scripted baseline and candidate reference in each record.",
+  "runs": {
+    "g6-a-profile": {
+      "reference": "g6-a-v2-2dff9d3-g6-a-profile",
+      "scenario": "hybrid_evening",
+      "local_head": "bc1bae14bd1a80bc818d234ee42d9c1a37872129",
+      "tracked_diff_sha256": "afa7b42fdb3fd55d08fb1729a857ddeae657d42dad2398d2766529c63ba7fda6",
+      "summary_ms": {
+        "station": {
+          "n": 20,
+          "p50": 2.7928,
+          "p95": 3.2506
+        },
+        "quote": {
+          "n": 8,
+          "p50": 31.5657,
+          "p95": 32.1953
+        },
+        "confirm": {
+          "n": 8,
+          "p50": 104.5814,
+          "p95": 112.7017
+        },
+        "cancel": {
+          "n": 8,
+          "p50": 45.8958,
+          "p95": 49.6446
+        },
+        "loop_lag": {
+          "n": 1381,
+          "p50": 5.2255,
+          "p95": 9.6876
+        },
+        "station_during_battle": {
+          "n": 41,
+          "p50": 24.6157,
+          "p95": 51.5056
+        },
+        "battle_wall": {
+          "n": 2,
+          "p50": 4710.5905,
+          "p95": null
+        }
+      },
+      "stages": {
+        "generate_bookings": {
+          "n": 6,
+          "wall_total_ms": 2.651,
+          "values": [
+            [
+              0.526,
+              0.573
+            ],
+            [
+              0.47,
+              0.512
+            ],
+            [
+              0.368,
+              0.401
+            ],
+            [
+              0.629,
+              0.686
+            ],
+            [
+              0.345,
+              0.376
+            ],
+            [
+              0.312,
+              0.34
+            ]
+          ]
+        },
+        "revision": {
+          "n": 3,
+          "wall_total_ms": 48.235,
+          "values": [
+            [
+              17.093,
+              9.575
+            ],
+            [
+              15.321,
+              7.926
+            ],
+            [
+              15.821,
+              8.102
+            ]
+          ]
+        },
+        "battle_thread": {
+          "n": 3,
+          "wall_total_ms": 20192.376,
+          "values": [
+            [
+              11211.252,
+              0
+            ],
+            [
+              4424.437,
+              0
+            ],
+            [
+              4556.687,
+              0
+            ]
+          ]
+        },
+        "snapshot_physics_state": {
+          "n": 8646,
+          "wall_total_ms": 2266.741,
+          "values": null
+        },
+        "frame_collector": {
+          "n": 8646,
+          "wall_total_ms": 790.143,
+          "values": null
+        },
+        "frame_readback_incl_collector": {
+          "n": 8646,
+          "wall_total_ms": 13495.99,
+          "values": null
+        },
+        "complete_collector": {
+          "n": 6,
+          "wall_total_ms": 5.035,
+          "values": [
+            [
+              0.897,
+              0.979
+            ],
+            [
+              0.872,
+              0.951
+            ],
+            [
+              0.772,
+              0.842
+            ],
+            [
+              0.852,
+              0.93
+            ],
+            [
+              0.858,
+              0.936
+            ],
+            [
+              0.784,
+              0.855
+            ]
+          ]
+        },
+        "scenario_run": {
+          "n": 6,
+          "wall_total_ms": 20160.235,
+          "values": [
+            [
+              5171.985,
+              5255.859
+            ],
+            [
+              6015.406,
+              5109.863
+            ],
+            [
+              1911.342,
+              1927.511
+            ],
+            [
+              2509.194,
+              1781.747
+            ],
+            [
+              1780.237,
+              1780.701
+            ],
+            [
+              2772.071,
+              2030.531
+            ]
+          ]
+        }
+      },
+      "cpu_seconds": 25.929359414,
+      "elapsed_seconds": 25.451306657999794,
+      "peak_rss_kib_linux": 363732,
+      "normalized_battle_sha256": [
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e"
+      ],
+      "battle_policy_kpis": {
+        "left": {
+          "replanP95Seconds": 0.004,
+          "appliedConstraintViolations": 0
+        },
+        "right": {
+          "replanP95Seconds": 0.0161,
+          "appliedConstraintViolations": 0
+        }
+      }
+    },
+    "g6-a-breakdown": {
+      "reference": "g6-a-v2-2dff9d3-breakdown",
+      "scenario": "hybrid_evening",
+      "local_head": "bc1bae14bd1a80bc818d234ee42d9c1a37872129",
+      "tracked_diff_sha256": "22df58bd394b9559d71dca0b48b5460329cf6850088a8e50fee6794e9614ca9d",
+      "summary_ms": {
+        "station": {
+          "n": 20,
+          "p50": 2.9524,
+          "p95": 4.131
+        },
+        "quote": {
+          "n": 8,
+          "p50": 38.2782,
+          "p95": 42.514
+        },
+        "confirm": {
+          "n": 8,
+          "p50": 119.9609,
+          "p95": 144.0636
+        },
+        "cancel": {
+          "n": 8,
+          "p50": 50.821,
+          "p95": 58.0732
+        },
+        "loop_lag": {
+          "n": 1001,
+          "p50": 5.034,
+          "p95": 9.8689
+        },
+        "station_during_battle": {
+          "n": 43,
+          "p50": 30.1177,
+          "p95": 52.1711
+        },
+        "battle_wall": {
+          "n": 2,
+          "p50": 5062.959,
+          "p95": null
+        }
+      },
+      "stages": {
+        "generate_bookings": {
+          "n": 6,
+          "wall_total_ms": 2.285,
+          "values": [
+            [
+              0.377,
+              0.41
+            ],
+            [
+              0.427,
+              0.464
+            ],
+            [
+              0.357,
+              0.388
+            ],
+            [
+              0.403,
+              0.439
+            ],
+            [
+              0.338,
+              0.368
+            ],
+            [
+              0.383,
+              0.419
+            ]
+          ]
+        },
+        "revision": {
+          "n": 3,
+          "wall_total_ms": 53.069,
+          "values": [
+            [
+              18.724,
+              9.48
+            ],
+            [
+              16.353,
+              8.667
+            ],
+            [
+              17.992,
+              9.012
+            ]
+          ]
+        },
+        "snapshot_physics_state": {
+          "n": 8646,
+          "wall_total_ms": 1971.87,
+          "values": null
+        },
+        "frame_collector": {
+          "n": 8646,
+          "wall_total_ms": 728.622,
+          "values": null
+        },
+        "frame_readback_incl_collector": {
+          "n": 8646,
+          "wall_total_ms": 8250.804,
+          "values": null
+        },
+        "complete_collector": {
+          "n": 6,
+          "wall_total_ms": 5.196,
+          "values": [
+            [
+              0.764,
+              0.833
+            ],
+            [
+              0.851,
+              0.928
+            ],
+            [
+              0.756,
+              0.825
+            ],
+            [
+              1.092,
+              1.191
+            ],
+            [
+              0.937,
+              1.023
+            ],
+            [
+              0.795,
+              0.868
+            ]
+          ]
+        },
+        "scenario_run": {
+          "n": 6,
+          "wall_total_ms": 14384.114,
+          "values": [
+            [
+              2103.479,
+              2113.882
+            ],
+            [
+              2665.601,
+              1871.424
+            ],
+            [
+              1837.34,
+              1837.719
+            ],
+            [
+              2963.983,
+              2141.58
+            ],
+            [
+              1885.901,
+              1891.898
+            ],
+            [
+              2927.81,
+              2107.225
+            ]
+          ]
+        },
+        "battle_thread": {
+          "n": 3,
+          "wall_total_ms": 14396.591,
+          "values": [
+            [
+              4773.617,
+              0
+            ],
+            [
+              4805.151,
+              0
+            ],
+            [
+              4817.824,
+              0
+            ]
+          ]
+        },
+        "response_validation_and_serialization": {
+          "n": 3,
+          "wall_total_ms": 560.676,
+          "values": [
+            [
+              182.517,
+              9704445
+            ],
+            [
+              175.746,
+              9704444
+            ],
+            [
+              202.413,
+              9704445
+            ]
+          ]
+        }
+      },
+      "cpu_seconds": 19.989885641,
+      "elapsed_seconds": 19.937544201000037,
+      "peak_rss_kib_linux": 360304,
+      "normalized_battle_sha256": [
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e"
+      ],
+      "battle_policy_kpis": {
+        "left": {
+          "replanP95Seconds": 0.0041,
+          "appliedConstraintViolations": 0
+        },
+        "right": {
+          "replanP95Seconds": 0.0183,
+          "appliedConstraintViolations": 0
+        }
+      }
+    },
+    "g6-b-breakdown": {
+      "reference": "g6-b-breakdown",
+      "scenario": "hybrid_evening",
+      "local_head": "bc1bae14bd1a80bc818d234ee42d9c1a37872129",
+      "tracked_diff_sha256": "22d5012ac33270c62c34c2b89aaf9317f0bdda8d4acbcf56e75dc32f59c2451b",
+      "summary_ms": {
+        "station": {
+          "n": 20,
+          "p50": 3.4937,
+          "p95": 3.9816
+        },
+        "quote": {
+          "n": 8,
+          "p50": 33.576,
+          "p95": 35.3149
+        },
+        "confirm": {
+          "n": 8,
+          "p50": 104.8465,
+          "p95": 108.4642
+        },
+        "cancel": {
+          "n": 8,
+          "p50": 43.4691,
+          "p95": 48.0595
+        },
+        "loop_lag": {
+          "n": 582,
+          "p50": 2.2083,
+          "p95": 8.9788
+        },
+        "station_during_battle": {
+          "n": 26,
+          "p50": 23.5071,
+          "p95": 75.3616
+        },
+        "battle_wall": {
+          "n": 2,
+          "p50": 2866.8424,
+          "p95": null
+        }
+      },
+      "stages": {
+        "generate_bookings": {
+          "n": 6,
+          "wall_total_ms": 2.208,
+          "values": [
+            [
+              0.366,
+              0.398
+            ],
+            [
+              0.4,
+              0.435
+            ],
+            [
+              0.322,
+              0.351
+            ],
+            [
+              0.336,
+              0.367
+            ],
+            [
+              0.332,
+              0.361
+            ],
+            [
+              0.452,
+              0.49
+            ]
+          ]
+        },
+        "revision": {
+          "n": 3,
+          "wall_total_ms": 53.031,
+          "values": [
+            [
+              15.719,
+              8.734
+            ],
+            [
+              17.217,
+              8.529
+            ],
+            [
+              20.094,
+              10.615
+            ]
+          ]
+        },
+        "frame_collector": {
+          "n": 8646,
+          "wall_total_ms": 412.502,
+          "values": null
+        },
+        "frame_readback_incl_collector": {
+          "n": 8646,
+          "wall_total_ms": 1867.479,
+          "values": null
+        },
+        "complete_collector": {
+          "n": 6,
+          "wall_total_ms": 4.943,
+          "values": [
+            [
+              0.828,
+              0.904
+            ],
+            [
+              0.853,
+              0.927
+            ],
+            [
+              0.739,
+              0.803
+            ],
+            [
+              0.873,
+              0.949
+            ],
+            [
+              0.841,
+              0.913
+            ],
+            [
+              0.809,
+              0.88
+            ]
+          ]
+        },
+        "scenario_run": {
+          "n": 6,
+          "wall_total_ms": 7812.877,
+          "values": [
+            [
+              826.411,
+              779.495
+            ],
+            [
+              1721.441,
+              953.514
+            ],
+            [
+              821.583,
+              771.109
+            ],
+            [
+              1745.869,
+              982.207
+            ],
+            [
+              1100.281,
+              1053.847
+            ],
+            [
+              1597.291,
+              789.559
+            ]
+          ]
+        },
+        "battle_thread": {
+          "n": 3,
+          "wall_total_ms": 7824.785,
+          "values": [
+            [
+              2551.293,
+              0
+            ],
+            [
+              2571.261,
+              0
+            ],
+            [
+              2702.231,
+              0
+            ]
+          ]
+        },
+        "response_validation_and_serialization": {
+          "n": 3,
+          "wall_total_ms": 518.903,
+          "values": [
+            [
+              173.39,
+              9704445
+            ],
+            [
+              175.872,
+              9704445
+            ],
+            [
+              169.641,
+              9704445
+            ]
+          ]
+        }
+      },
+      "cpu_seconds": 12.421565187,
+      "elapsed_seconds": 13.159267355000111,
+      "peak_rss_kib_linux": 359324,
+      "normalized_battle_sha256": [
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e"
+      ],
+      "battle_policy_kpis": {
+        "left": {
+          "replanP95Seconds": 0.0043,
+          "appliedConstraintViolations": 0
+        },
+        "right": {
+          "replanP95Seconds": 0.0156,
+          "appliedConstraintViolations": 0
+        }
+      }
+    },
+    "g6-a-write": {
+      "reference": "g6-a-v2-2dff9d3-g6-a-write",
+      "scenario": "hybrid_evening",
+      "local_head": "bc1bae14bd1a80bc818d234ee42d9c1a37872129",
+      "tracked_diff_sha256": "afa7b42fdb3fd55d08fb1729a857ddeae657d42dad2398d2766529c63ba7fda6",
+      "summary_ms": {
+        "station": {
+          "n": 20,
+          "p50": 3.3172,
+          "p95": 4.22
+        },
+        "quote": {
+          "n": 8,
+          "p50": 31.4112,
+          "p95": 33.8204
+        },
+        "confirm": {
+          "n": 8,
+          "p50": 104.9529,
+          "p95": 112.3179
+        },
+        "cancel": {
+          "n": 8,
+          "p50": 44.8315,
+          "p95": 50.6465
+        },
+        "loop_lag": {
+          "n": 908,
+          "p50": 4.9471,
+          "p95": 11.4516
+        },
+        "battle_quote": {
+          "n": 3,
+          "p50": 180.3873,
+          "p95": null
+        },
+        "battle_confirm": {
+          "n": 3,
+          "p50": 545.7803,
+          "p95": null
+        },
+        "battle_cancel": {
+          "n": 3,
+          "p50": 306.7925,
+          "p95": null
+        },
+        "station_during_battle": {
+          "n": 41,
+          "p50": 31.0934,
+          "p95": 130.9659
+        },
+        "battle_wall": {
+          "n": 2,
+          "p50": 5352.974,
+          "p95": null
+        }
+      },
+      "stages": {
+        "generate_bookings": {
+          "n": 6,
+          "wall_total_ms": 2.377,
+          "values": [
+            [
+              0.47,
+              0.514
+            ],
+            [
+              0.417,
+              0.455
+            ],
+            [
+              0.383,
+              0.418
+            ],
+            [
+              0.36,
+              0.392
+            ],
+            [
+              0.42,
+              0.458
+            ],
+            [
+              0.326,
+              0.355
+            ]
+          ]
+        },
+        "revision": {
+          "n": 3,
+          "wall_total_ms": 55.712,
+          "values": [
+            [
+              16.874,
+              9.099
+            ],
+            [
+              19.506,
+              11.047
+            ],
+            [
+              19.332,
+              9.564
+            ]
+          ]
+        },
+        "snapshot_physics_state": {
+          "n": 8646,
+          "wall_total_ms": 2098.536,
+          "values": null
+        },
+        "frame_collector": {
+          "n": 8646,
+          "wall_total_ms": 571.839,
+          "values": null
+        },
+        "frame_readback_incl_collector": {
+          "n": 8646,
+          "wall_total_ms": 8668.742,
+          "values": null
+        },
+        "complete_collector": {
+          "n": 6,
+          "wall_total_ms": 5.059,
+          "values": [
+            [
+              0.796,
+              0.867
+            ],
+            [
+              0.794,
+              0.866
+            ],
+            [
+              0.77,
+              0.84
+            ],
+            [
+              1.007,
+              1.098
+            ],
+            [
+              0.891,
+              0.972
+            ],
+            [
+              0.802,
+              0.876
+            ]
+          ]
+        },
+        "scenario_run": {
+          "n": 6,
+          "wall_total_ms": 15230.046,
+          "values": [
+            [
+              2298.104,
+              2193.472
+            ],
+            [
+              2744.464,
+              1931.617
+            ],
+            [
+              2030.558,
+              1885.464
+            ],
+            [
+              3113.233,
+              2275.779
+            ],
+            [
+              2121.457,
+              1978.785
+            ],
+            [
+              2922.231,
+              2120.609
+            ]
+          ]
+        },
+        "battle_thread": {
+          "n": 3,
+          "wall_total_ms": 15242.458,
+          "values": [
+            [
+              5046.597,
+              0
+            ],
+            [
+              5148.025,
+              0
+            ],
+            [
+              5047.836,
+              0
+            ]
+          ]
+        }
+      },
+      "cpu_seconds": 20.825302535,
+      "elapsed_seconds": 20.70504208200009,
+      "peak_rss_kib_linux": 358312,
+      "normalized_battle_sha256": [
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e"
+      ],
+      "battle_policy_kpis": {
+        "left": {
+          "replanP95Seconds": 0.0074,
+          "appliedConstraintViolations": 0
+        },
+        "right": {
+          "replanP95Seconds": 0.0167,
+          "appliedConstraintViolations": 0
+        }
+      }
+    },
+    "g6-b-write": {
+      "reference": "g6-b-candidate-g6-b-write",
+      "scenario": "hybrid_evening",
+      "local_head": "bc1bae14bd1a80bc818d234ee42d9c1a37872129",
+      "tracked_diff_sha256": "0b2898a1c67714652ac22f1a9e801a89d43d78057968422b096691d51344288d",
+      "summary_ms": {
+        "station": {
+          "n": 20,
+          "p50": 2.6503,
+          "p95": 3.5442
+        },
+        "quote": {
+          "n": 8,
+          "p50": 34.2557,
+          "p95": 38.8607
+        },
+        "confirm": {
+          "n": 8,
+          "p50": 106.6275,
+          "p95": 111.1481
+        },
+        "cancel": {
+          "n": 8,
+          "p50": 44.9136,
+          "p95": 48.5683
+        },
+        "loop_lag": {
+          "n": 499,
+          "p50": 2.2818,
+          "p95": 13.1113
+        },
+        "battle_quote": {
+          "n": 3,
+          "p50": 138.3616,
+          "p95": null
+        },
+        "battle_confirm": {
+          "n": 3,
+          "p50": 523.2472,
+          "p95": null
+        },
+        "battle_cancel": {
+          "n": 3,
+          "p50": 148.4936,
+          "p95": null
+        },
+        "station_during_battle": {
+          "n": 23,
+          "p50": 20.8048,
+          "p95": 284.6317
+        },
+        "battle_wall": {
+          "n": 2,
+          "p50": 2921.9271,
+          "p95": null
+        }
+      },
+      "stages": {
+        "generate_bookings": {
+          "n": 6,
+          "wall_total_ms": 2.017,
+          "values": [
+            [
+              0.39,
+              0.412
+            ],
+            [
+              0.345,
+              0.364
+            ],
+            [
+              0.324,
+              0.342
+            ],
+            [
+              0.315,
+              0.333
+            ],
+            [
+              0.321,
+              0.351
+            ],
+            [
+              0.322,
+              0.352
+            ]
+          ]
+        },
+        "revision": {
+          "n": 3,
+          "wall_total_ms": 49.628,
+          "values": [
+            [
+              14.888,
+              7.505
+            ],
+            [
+              16.469,
+              8.393
+            ],
+            [
+              18.27,
+              9.095
+            ]
+          ]
+        },
+        "frame_collector": {
+          "n": 8646,
+          "wall_total_ms": 399.417,
+          "values": null
+        },
+        "frame_readback_incl_collector": {
+          "n": 8646,
+          "wall_total_ms": 1899.586,
+          "values": null
+        },
+        "complete_collector": {
+          "n": 6,
+          "wall_total_ms": 6.697,
+          "values": [
+            [
+              0.75,
+              0.795
+            ],
+            [
+              0.813,
+              0.887
+            ],
+            [
+              0.751,
+              0.82
+            ],
+            [
+              0.729,
+              0.795
+            ],
+            [
+              2.915,
+              0.981
+            ],
+            [
+              0.739,
+              0.806
+            ]
+          ]
+        },
+        "scenario_run": {
+          "n": 6,
+          "wall_total_ms": 8132.441,
+          "values": [
+            [
+              1094.949,
+              908.168
+            ],
+            [
+              1623.482,
+              793.551
+            ],
+            [
+              1120.102,
+              780.829
+            ],
+            [
+              1559.915,
+              790.2
+            ],
+            [
+              1129.411,
+              973.052
+            ],
+            [
+              1604.583,
+              808.052
+            ]
+          ]
+        },
+        "battle_thread": {
+          "n": 3,
+          "wall_total_ms": 8144.429,
+          "values": [
+            [
+              2722.87,
+              0
+            ],
+            [
+              2683.881,
+              0
+            ],
+            [
+              2737.678,
+              0
+            ]
+          ]
+        },
+        "response_validation_and_serialization": {
+          "n": 3,
+          "wall_total_ms": 461.505,
+          "values": [
+            [
+              148.436,
+              9704444
+            ],
+            [
+              159.582,
+              9704445
+            ],
+            [
+              153.487,
+              9704445
+            ]
+          ]
+        }
+      },
+      "cpu_seconds": 12.617130949,
+      "elapsed_seconds": 13.390141601000096,
+      "peak_rss_kib_linux": 368200,
+      "normalized_battle_sha256": [
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e"
+      ],
+      "battle_policy_kpis": {
+        "left": {
+          "replanP95Seconds": 0.0071,
+          "appliedConstraintViolations": 0
+        },
+        "right": {
+          "replanP95Seconds": 0.0168,
+          "appliedConstraintViolations": 0
+        }
+      }
+    },
+    "g6-a-incident": {
+      "reference": "g6-a-v2-2dff9d3-g6-a-incident",
+      "scenario": "hybrid_power_drop",
+      "local_head": "bc1bae14bd1a80bc818d234ee42d9c1a37872129",
+      "tracked_diff_sha256": "afa7b42fdb3fd55d08fb1729a857ddeae657d42dad2398d2766529c63ba7fda6",
+      "summary_ms": {
+        "station": {
+          "n": 20,
+          "p50": 3.785,
+          "p95": 5.2512
+        },
+        "quote": {
+          "n": 8,
+          "p50": 34.5255,
+          "p95": 35.4829
+        },
+        "confirm": {
+          "n": 8,
+          "p50": 109.4349,
+          "p95": 110.7632
+        },
+        "cancel": {
+          "n": 8,
+          "p50": 47.1368,
+          "p95": 48.5731
+        },
+        "loop_lag": {
+          "n": 992,
+          "p50": 4.9114,
+          "p95": 10.3916
+        },
+        "station_during_battle": {
+          "n": 42,
+          "p50": 29.8041,
+          "p95": 64.5756
+        },
+        "battle_wall": {
+          "n": 2,
+          "p50": 4877.2614,
+          "p95": null
+        }
+      },
+      "stages": {
+        "generate_bookings": {
+          "n": 6,
+          "wall_total_ms": 2.253,
+          "values": [
+            [
+              0.385,
+              0.419
+            ],
+            [
+              0.518,
+              0.565
+            ],
+            [
+              0.359,
+              0.391
+            ],
+            [
+              0.314,
+              0.342
+            ],
+            [
+              0.328,
+              0.357
+            ],
+            [
+              0.349,
+              0.378
+            ]
+          ]
+        },
+        "revision": {
+          "n": 3,
+          "wall_total_ms": 49.615,
+          "values": [
+            [
+              16.812,
+              8.519
+            ],
+            [
+              16.638,
+              8.219
+            ],
+            [
+              16.165,
+              8.086
+            ]
+          ]
+        },
+        "snapshot_physics_state": {
+          "n": 8646,
+          "wall_total_ms": 1943.612,
+          "values": null
+        },
+        "frame_collector": {
+          "n": 8646,
+          "wall_total_ms": 506.271,
+          "values": null
+        },
+        "frame_readback_incl_collector": {
+          "n": 8646,
+          "wall_total_ms": 8028.588,
+          "values": null
+        },
+        "complete_collector": {
+          "n": 6,
+          "wall_total_ms": 5.118,
+          "values": [
+            [
+              1.048,
+              1.141
+            ],
+            [
+              0.867,
+              0.946
+            ],
+            [
+              0.761,
+              0.831
+            ],
+            [
+              0.835,
+              0.911
+            ],
+            [
+              0.837,
+              0.913
+            ],
+            [
+              0.77,
+              0.84
+            ]
+          ]
+        },
+        "scenario_run": {
+          "n": 6,
+          "wall_total_ms": 14179.86,
+          "values": [
+            [
+              2052.34,
+              2064.707
+            ],
+            [
+              2830.81,
+              1987.467
+            ],
+            [
+              1870.893,
+              1866.875
+            ],
+            [
+              3014.495,
+              2185.689
+            ],
+            [
+              1819.49,
+              1823.439
+            ],
+            [
+              2591.832,
+              1814.111
+            ]
+          ]
+        },
+        "battle_thread": {
+          "n": 3,
+          "wall_total_ms": 14193.726,
+          "values": [
+            [
+              4888.086,
+              0
+            ],
+            [
+              4889.969,
+              0
+            ],
+            [
+              4415.672,
+              0
+            ]
+          ]
+        }
+      },
+      "cpu_seconds": 19.634830924,
+      "elapsed_seconds": 19.638131066999904,
+      "peak_rss_kib_linux": 369044,
+      "normalized_battle_sha256": [
+        "bd460c5f2d8041e4ac2095c72a5d3d2630f45c7ac73f060f0d686a4d355ff7f3",
+        "bd460c5f2d8041e4ac2095c72a5d3d2630f45c7ac73f060f0d686a4d355ff7f3",
+        "bd460c5f2d8041e4ac2095c72a5d3d2630f45c7ac73f060f0d686a4d355ff7f3"
+      ],
+      "battle_policy_kpis": {
+        "left": {
+          "replanP95Seconds": 0.004,
+          "appliedConstraintViolations": 0
+        },
+        "right": {
+          "replanP95Seconds": 0.016,
+          "appliedConstraintViolations": 0
+        }
+      }
+    },
+    "g6-b-incident": {
+      "reference": "g6-b-candidate-g6-b-incident",
+      "scenario": "hybrid_power_drop",
+      "local_head": "bc1bae14bd1a80bc818d234ee42d9c1a37872129",
+      "tracked_diff_sha256": "0b2898a1c67714652ac22f1a9e801a89d43d78057968422b096691d51344288d",
+      "summary_ms": {
+        "station": {
+          "n": 20,
+          "p50": 2.8644,
+          "p95": 3.6633
+        },
+        "quote": {
+          "n": 8,
+          "p50": 32.0541,
+          "p95": 33.9669
+        },
+        "confirm": {
+          "n": 8,
+          "p50": 99.6062,
+          "p95": 102.2939
+        },
+        "cancel": {
+          "n": 8,
+          "p50": 42.9154,
+          "p95": 46.8893
+        },
+        "loop_lag": {
+          "n": 595,
+          "p50": 2.1266,
+          "p95": 7.7908
+        },
+        "station_during_battle": {
+          "n": 25,
+          "p50": 21.5077,
+          "p95": 77.7193
+        },
+        "battle_wall": {
+          "n": 2,
+          "p50": 2799.1644,
+          "p95": null
+        }
+      },
+      "stages": {
+        "generate_bookings": {
+          "n": 6,
+          "wall_total_ms": 2.045,
+          "values": [
+            [
+              0.353,
+              0.384
+            ],
+            [
+              0.341,
+              0.371
+            ],
+            [
+              0.317,
+              0.344
+            ],
+            [
+              0.39,
+              0.425
+            ],
+            [
+              0.324,
+              0.353
+            ],
+            [
+              0.32,
+              0.348
+            ]
+          ]
+        },
+        "revision": {
+          "n": 3,
+          "wall_total_ms": 52.272,
+          "values": [
+            [
+              18.216,
+              9.572
+            ],
+            [
+              18.054,
+              9.738
+            ],
+            [
+              16.002,
+              8.523
+            ]
+          ]
+        },
+        "frame_collector": {
+          "n": 8646,
+          "wall_total_ms": 401.68,
+          "values": null
+        },
+        "frame_readback_incl_collector": {
+          "n": 8646,
+          "wall_total_ms": 1877.932,
+          "values": null
+        },
+        "complete_collector": {
+          "n": 6,
+          "wall_total_ms": 5.045,
+          "values": [
+            [
+              0.779,
+              0.85
+            ],
+            [
+              0.848,
+              0.924
+            ],
+            [
+              0.681,
+              0.743
+            ],
+            [
+              1.119,
+              1.221
+            ],
+            [
+              0.874,
+              0.953
+            ],
+            [
+              0.744,
+              0.812
+            ]
+          ]
+        },
+        "scenario_run": {
+          "n": 6,
+          "wall_total_ms": 7732.041,
+          "values": [
+            [
+              818.828,
+              771.202
+            ],
+            [
+              1776.227,
+              981.866
+            ],
+            [
+              857.48,
+              808.281
+            ],
+            [
+              1862.115,
+              857.264
+            ],
+            [
+              812.395,
+              766.124
+            ],
+            [
+              1604.997,
+              813.327
+            ]
+          ]
+        },
+        "battle_thread": {
+          "n": 3,
+          "wall_total_ms": 7745.645,
+          "values": [
+            [
+              2599.702,
+              0
+            ],
+            [
+              2724.178,
+              0
+            ],
+            [
+              2421.765,
+              0
+            ]
+          ]
+        },
+        "response_validation_and_serialization": {
+          "n": 3,
+          "wall_total_ms": 487.111,
+          "values": [
+            [
+              150.989,
+              9739180
+            ],
+            [
+              172.264,
+              9739180
+            ],
+            [
+              163.857,
+              9739180
+            ]
+          ]
+        }
+      },
+      "cpu_seconds": 12.399935101,
+      "elapsed_seconds": 13.059065620999945,
+      "peak_rss_kib_linux": 367460,
+      "normalized_battle_sha256": [
+        "bd460c5f2d8041e4ac2095c72a5d3d2630f45c7ac73f060f0d686a4d355ff7f3",
+        "bd460c5f2d8041e4ac2095c72a5d3d2630f45c7ac73f060f0d686a4d355ff7f3",
+        "bd460c5f2d8041e4ac2095c72a5d3d2630f45c7ac73f060f0d686a4d355ff7f3"
+      ],
+      "battle_policy_kpis": {
+        "left": {
+          "replanP95Seconds": 0.0039,
+          "appliedConstraintViolations": 0
+        },
+        "right": {
+          "replanP95Seconds": 0.0155,
+          "appliedConstraintViolations": 0
+        }
+      }
+    },
+    "g6-b-yield-trial-01": {
+      "reference": "g6-b-yield-trial-01",
+      "scenario": "hybrid_evening",
+      "local_head": "bc1bae14bd1a80bc818d234ee42d9c1a37872129",
+      "tracked_diff_sha256": "22d5012ac33270c62c34c2b89aaf9317f0bdda8d4acbcf56e75dc32f59c2451b",
+      "summary_ms": {
+        "station": {
+          "n": 20,
+          "p50": 3.9041,
+          "p95": 4.6605
+        },
+        "quote": {
+          "n": 8,
+          "p50": 33.1148,
+          "p95": 34.9477
+        },
+        "confirm": {
+          "n": 8,
+          "p50": 107.9885,
+          "p95": 114.2656
+        },
+        "cancel": {
+          "n": 8,
+          "p50": 46.5273,
+          "p95": 52.0755
+        },
+        "loop_lag": {
+          "n": 889,
+          "p50": 0.5382,
+          "p95": 2.7692
+        },
+        "station_during_battle": {
+          "n": 34,
+          "p50": 10.0285,
+          "p95": 36.1789
+        },
+        "battle_wall": {
+          "n": 2,
+          "p50": 3527.1412,
+          "p95": null
+        }
+      },
+      "stages": {
+        "generate_bookings": {
+          "n": 6,
+          "wall_total_ms": 2.149,
+          "values": [
+            [
+              0.41,
+              0.433
+            ],
+            [
+              0.354,
+              0.373
+            ],
+            [
+              0.406,
+              0.428
+            ],
+            [
+              0.331,
+              0.35
+            ],
+            [
+              0.332,
+              0.362
+            ],
+            [
+              0.316,
+              0.344
+            ]
+          ]
+        },
+        "revision": {
+          "n": 3,
+          "wall_total_ms": 52.513,
+          "values": [
+            [
+              17.3,
+              9.429
+            ],
+            [
+              16.818,
+              8.849
+            ],
+            [
+              18.394,
+              10.049
+            ]
+          ]
+        },
+        "frame_collector": {
+          "n": 8646,
+          "wall_total_ms": 520.027,
+          "values": null
+        },
+        "frame_readback_incl_collector": {
+          "n": 8646,
+          "wall_total_ms": 2665.282,
+          "values": null
+        },
+        "complete_collector": {
+          "n": 6,
+          "wall_total_ms": 10.282,
+          "values": [
+            [
+              0.763,
+              0.832
+            ],
+            [
+              0.778,
+              0.849
+            ],
+            [
+              6.091,
+              6.438
+            ],
+            [
+              0.747,
+              0.815
+            ],
+            [
+              0.933,
+              1.014
+            ],
+            [
+              0.97,
+              1.057
+            ]
+          ]
+        },
+        "scenario_run": {
+          "n": 6,
+          "wall_total_ms": 9788.46,
+          "values": [
+            [
+              1146.474,
+              996.518
+            ],
+            [
+              2059.919,
+              1233.046
+            ],
+            [
+              1228.794,
+              1099.489
+            ],
+            [
+              2227.486,
+              1340.088
+            ],
+            [
+              1147.951,
+              1018.99
+            ],
+            [
+              1977.837,
+              1084.359
+            ]
+          ]
+        },
+        "battle_thread": {
+          "n": 3,
+          "wall_total_ms": 9800.643,
+          "values": [
+            [
+              3210.288,
+              0
+            ],
+            [
+              3460.442,
+              0
+            ],
+            [
+              3129.913,
+              0
+            ]
+          ]
+        },
+        "response_validation_and_serialization": {
+          "n": 3,
+          "wall_total_ms": 532.21,
+          "values": [
+            [
+              176.036,
+              9704445
+            ],
+            [
+              196.688,
+              9704445
+            ],
+            [
+              159.486,
+              9704445
+            ]
+          ]
+        }
+      },
+      "cpu_seconds": 14.165375531999999,
+      "elapsed_seconds": 15.424556888000097,
+      "peak_rss_kib_linux": 388456,
+      "normalized_battle_sha256": [
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e"
+      ],
+      "battle_policy_kpis": {
+        "left": {
+          "replanP95Seconds": 0.0035,
+          "appliedConstraintViolations": 0
+        },
+        "right": {
+          "replanP95Seconds": 0.0162,
+          "appliedConstraintViolations": 0
+        }
+      }
+    },
+    "g6-b-yield-trial-02": {
+      "reference": "g6-b-yield-trial-02",
+      "scenario": "hybrid_evening",
+      "local_head": "bc1bae14bd1a80bc818d234ee42d9c1a37872129",
+      "tracked_diff_sha256": "22d5012ac33270c62c34c2b89aaf9317f0bdda8d4acbcf56e75dc32f59c2451b",
+      "summary_ms": {
+        "station": {
+          "n": 20,
+          "p50": 2.9954,
+          "p95": 3.7196
+        },
+        "quote": {
+          "n": 8,
+          "p50": 34.3334,
+          "p95": 35.8564
+        },
+        "confirm": {
+          "n": 8,
+          "p50": 110.2143,
+          "p95": 116.5616
+        },
+        "cancel": {
+          "n": 8,
+          "p50": 47.4614,
+          "p95": 50.123
+        },
+        "loop_lag": {
+          "n": 917,
+          "p50": 0.5844,
+          "p95": 2.9911
+        },
+        "station_during_battle": {
+          "n": 34,
+          "p50": 11.614,
+          "p95": 91.231
+        },
+        "battle_wall": {
+          "n": 2,
+          "p50": 3629.6466,
+          "p95": null
+        }
+      },
+      "stages": {
+        "generate_bookings": {
+          "n": 6,
+          "wall_total_ms": 2.26,
+          "values": [
+            [
+              0.381,
+              0.415
+            ],
+            [
+              0.344,
+              0.374
+            ],
+            [
+              0.485,
+              0.528
+            ],
+            [
+              0.33,
+              0.359
+            ],
+            [
+              0.41,
+              0.446
+            ],
+            [
+              0.311,
+              0.328
+            ]
+          ]
+        },
+        "revision": {
+          "n": 3,
+          "wall_total_ms": 51.544,
+          "values": [
+            [
+              16.003,
+              8.211
+            ],
+            [
+              18.641,
+              9.818
+            ],
+            [
+              16.901,
+              8.355
+            ]
+          ]
+        },
+        "frame_collector": {
+          "n": 8646,
+          "wall_total_ms": 554.35,
+          "values": null
+        },
+        "frame_readback_incl_collector": {
+          "n": 8646,
+          "wall_total_ms": 2519.412,
+          "values": null
+        },
+        "complete_collector": {
+          "n": 6,
+          "wall_total_ms": 7.954,
+          "values": [
+            [
+              0.722,
+              0.785
+            ],
+            [
+              0.868,
+              0.944
+            ],
+            [
+              0.796,
+              0.867
+            ],
+            [
+              0.883,
+              0.931
+            ],
+            [
+              3.909,
+              4.134
+            ],
+            [
+              0.776,
+              0.821
+            ]
+          ]
+        },
+        "scenario_run": {
+          "n": 6,
+          "wall_total_ms": 10105.992,
+          "values": [
+            [
+              1167.619,
+              1035.992
+            ],
+            [
+              2178.998,
+              1273.463
+            ],
+            [
+              1165.861,
+              1032.651
+            ],
+            [
+              2254.582,
+              1315.562
+            ],
+            [
+              1288.558,
+              1116.765
+            ],
+            [
+              2050.375,
+              1111.36
+            ]
+          ]
+        },
+        "battle_thread": {
+          "n": 3,
+          "wall_total_ms": 10118.628,
+          "values": [
+            [
+              3350.522,
+              0
+            ],
+            [
+              3424.267,
+              0
+            ],
+            [
+              3343.84,
+              0
+            ]
+          ]
+        },
+        "response_validation_and_serialization": {
+          "n": 3,
+          "wall_total_ms": 559.29,
+          "values": [
+            [
+              178.305,
+              9704445
+            ],
+            [
+              171.782,
+              9704445
+            ],
+            [
+              209.202,
+              9704445
+            ]
+          ]
+        }
+      },
+      "cpu_seconds": 14.212261442,
+      "elapsed_seconds": 15.495369387999972,
+      "peak_rss_kib_linux": 367696,
+      "normalized_battle_sha256": [
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e"
+      ],
+      "battle_policy_kpis": {
+        "left": {
+          "replanP95Seconds": 0.0038,
+          "appliedConstraintViolations": 0
+        },
+        "right": {
+          "replanP95Seconds": 0.0163,
+          "appliedConstraintViolations": 0
+        }
+      }
+    },
+    "g6-b-yield4-trial-01": {
+      "reference": "g6-b-yield4-trial-01",
+      "scenario": "hybrid_evening",
+      "local_head": "bc1bae14bd1a80bc818d234ee42d9c1a37872129",
+      "tracked_diff_sha256": "22d5012ac33270c62c34c2b89aaf9317f0bdda8d4acbcf56e75dc32f59c2451b",
+      "summary_ms": {
+        "station": {
+          "n": 20,
+          "p50": 2.7008,
+          "p95": 3.1242
+        },
+        "quote": {
+          "n": 8,
+          "p50": 33.0191,
+          "p95": 34.0499
+        },
+        "confirm": {
+          "n": 8,
+          "p50": 104.1298,
+          "p95": 112.8559
+        },
+        "cancel": {
+          "n": 8,
+          "p50": 45.4745,
+          "p95": 48.821
+        },
+        "loop_lag": {
+          "n": 766,
+          "p50": 1.1845,
+          "p95": 4.3488
+        },
+        "station_during_battle": {
+          "n": 28,
+          "p50": 18.8049,
+          "p95": 80.1419
+        },
+        "battle_wall": {
+          "n": 2,
+          "p50": 3121.5423,
+          "p95": null
+        }
+      },
+      "stages": {
+        "generate_bookings": {
+          "n": 6,
+          "wall_total_ms": 2.309,
+          "values": [
+            [
+              0.429,
+              0.467
+            ],
+            [
+              0.375,
+              0.407
+            ],
+            [
+              0.34,
+              0.37
+            ],
+            [
+              0.323,
+              0.352
+            ],
+            [
+              0.474,
+              0.516
+            ],
+            [
+              0.368,
+              0.401
+            ]
+          ]
+        },
+        "revision": {
+          "n": 3,
+          "wall_total_ms": 55.523,
+          "values": [
+            [
+              16.366,
+              9.032
+            ],
+            [
+              21.265,
+              11.892
+            ],
+            [
+              17.892,
+              8.654
+            ]
+          ]
+        },
+        "frame_collector": {
+          "n": 8646,
+          "wall_total_ms": 488.471,
+          "values": null
+        },
+        "frame_readback_incl_collector": {
+          "n": 8646,
+          "wall_total_ms": 2169.997,
+          "values": null
+        },
+        "complete_collector": {
+          "n": 6,
+          "wall_total_ms": 6.721,
+          "values": [
+            [
+              1.905,
+              2.073
+            ],
+            [
+              1.127,
+              1.227
+            ],
+            [
+              1.373,
+              1.511
+            ],
+            [
+              0.765,
+              0.833
+            ],
+            [
+              0.775,
+              0.817
+            ],
+            [
+              0.776,
+              0.82
+            ]
+          ]
+        },
+        "scenario_run": {
+          "n": 6,
+          "wall_total_ms": 9041.72,
+          "values": [
+            [
+              1080.779,
+              1010.321
+            ],
+            [
+              2202.364,
+              1273.386
+            ],
+            [
+              963.111,
+              892.792
+            ],
+            [
+              1987.466,
+              945.946
+            ],
+            [
+              1027.176,
+              928.24
+            ],
+            [
+              1780.824,
+              912.261
+            ]
+          ]
+        },
+        "battle_thread": {
+          "n": 3,
+          "wall_total_ms": 9054.018,
+          "values": [
+            [
+              3287.281,
+              0
+            ],
+            [
+              2955.073,
+              0
+            ],
+            [
+              2811.664,
+              0
+            ]
+          ]
+        },
+        "response_validation_and_serialization": {
+          "n": 3,
+          "wall_total_ms": 590.648,
+          "values": [
+            [
+              233.62,
+              9704445
+            ],
+            [
+              179.38,
+              9704445
+            ],
+            [
+              177.647,
+              9704445
+            ]
+          ]
+        }
+      },
+      "cpu_seconds": 13.474907385,
+      "elapsed_seconds": 14.288175749000175,
+      "peak_rss_kib_linux": 387988,
+      "normalized_battle_sha256": [
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e"
+      ],
+      "battle_policy_kpis": {
+        "left": {
+          "replanP95Seconds": 0.0041,
+          "appliedConstraintViolations": 0
+        },
+        "right": {
+          "replanP95Seconds": 0.0163,
+          "appliedConstraintViolations": 0
+        }
+      }
+    },
+    "g6-b-yield4-trial-02": {
+      "reference": "g6-b-yield4-trial-02",
+      "scenario": "hybrid_evening",
+      "local_head": "bc1bae14bd1a80bc818d234ee42d9c1a37872129",
+      "tracked_diff_sha256": "22d5012ac33270c62c34c2b89aaf9317f0bdda8d4acbcf56e75dc32f59c2451b",
+      "summary_ms": {
+        "station": {
+          "n": 20,
+          "p50": 3.2217,
+          "p95": 3.5501
+        },
+        "quote": {
+          "n": 8,
+          "p50": 31.065,
+          "p95": 31.6826
+        },
+        "confirm": {
+          "n": 8,
+          "p50": 99.5892,
+          "p95": 102.1574
+        },
+        "cancel": {
+          "n": 8,
+          "p50": 42.0365,
+          "p95": 45.7461
+        },
+        "loop_lag": {
+          "n": 741,
+          "p50": 1.0073,
+          "p95": 3.6614
+        },
+        "station_during_battle": {
+          "n": 29,
+          "p50": 15.0388,
+          "p95": 30.7696
+        },
+        "battle_wall": {
+          "n": 2,
+          "p50": 3067.8694,
+          "p95": null
+        }
+      },
+      "stages": {
+        "generate_bookings": {
+          "n": 6,
+          "wall_total_ms": 2.27,
+          "values": [
+            [
+              0.363,
+              0.383
+            ],
+            [
+              0.351,
+              0.371
+            ],
+            [
+              0.333,
+              0.351
+            ],
+            [
+              0.384,
+              0.419
+            ],
+            [
+              0.319,
+              0.348
+            ],
+            [
+              0.52,
+              0.567
+            ]
+          ]
+        },
+        "revision": {
+          "n": 3,
+          "wall_total_ms": 53.399,
+          "values": [
+            [
+              17.528,
+              8.868
+            ],
+            [
+              17.358,
+              9.013
+            ],
+            [
+              18.513,
+              10.399
+            ]
+          ]
+        },
+        "frame_collector": {
+          "n": 8646,
+          "wall_total_ms": 477.206,
+          "values": null
+        },
+        "frame_readback_incl_collector": {
+          "n": 8646,
+          "wall_total_ms": 2265.397,
+          "values": null
+        },
+        "complete_collector": {
+          "n": 6,
+          "wall_total_ms": 5.072,
+          "values": [
+            [
+              0.739,
+              0.807
+            ],
+            [
+              0.785,
+              0.857
+            ],
+            [
+              0.724,
+              0.79
+            ],
+            [
+              0.781,
+              0.852
+            ],
+            [
+              1.302,
+              1.422
+            ],
+            [
+              0.741,
+              0.808
+            ]
+          ]
+        },
+        "scenario_run": {
+          "n": 6,
+          "wall_total_ms": 8476.367,
+          "values": [
+            [
+              924.706,
+              858.921
+            ],
+            [
+              1900.211,
+              1087.091
+            ],
+            [
+              941.339,
+              877.57
+            ],
+            [
+              1933.831,
+              1110.944
+            ],
+            [
+              1011.23,
+              938.155
+            ],
+            [
+              1765.049,
+              956.345
+            ]
+          ]
+        },
+        "battle_thread": {
+          "n": 3,
+          "wall_total_ms": 8488.846,
+          "values": [
+            [
+              2828.794,
+              0
+            ],
+            [
+              2878.807,
+              0
+            ],
+            [
+              2781.245,
+              0
+            ]
+          ]
+        },
+        "response_validation_and_serialization": {
+          "n": 3,
+          "wall_total_ms": 527.589,
+          "values": [
+            [
+              174.449,
+              9704445
+            ],
+            [
+              164.485,
+              9704445
+            ],
+            [
+              188.655,
+              9704445
+            ]
+          ]
+        }
+      },
+      "cpu_seconds": 13.134409772,
+      "elapsed_seconds": 13.888011199999937,
+      "peak_rss_kib_linux": 367548,
+      "normalized_battle_sha256": [
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+        "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e"
+      ],
+      "battle_policy_kpis": {
+        "left": {
+          "replanP95Seconds": 0.0039,
+          "appliedConstraintViolations": 0
+        },
+        "right": {
+          "replanP95Seconds": 0.0154,
+          "appliedConstraintViolations": 0
+        }
+      }
+    }
+  },
+  "mock_chat_cross_check": {
+    "method": "Isolated source copies in A/B/B/A order, restored G6-A production file bytes verified against pre-change hashes. Same harness prefix, with 2 warm-ups plus 35 chat samples and exit before Battle. Excluded from official benchmarks.",
+    "runs": {
+      "g6-a-01": {
+        "reference": "g6-a-isolated-mock-chat",
+        "n": 35,
+        "p50": 4.4217,
+        "p95": 5.8777,
+        "db_statement_count": 1
+      },
+      "g6-b-01": {
+        "reference": "g6-b-isolated-mock-chat",
+        "n": 35,
+        "p50": 6.009,
+        "p95": 7.9885,
+        "db_statement_count": 1
+      },
+      "g6-b-02": {
+        "reference": "g6-b-isolated-mock-chat",
+        "n": 35,
+        "p50": 5.1107,
+        "p95": 5.726,
+        "db_statement_count": 1
+      },
+      "g6-a-02": {
+        "reference": "g6-a-isolated-mock-chat",
+        "n": 35,
+        "p50": 5.2232,
+        "p95": 6.1167,
+        "db_statement_count": 1
+      }
+    }
+  },
+  "parity_kpis": {
+    "hybrid_evening": {
+      "normalized_battle_sha256": "7f9a5135b0222d0768a26dd2c5ab9210c1ca59568fe07377b2a54894a864007e",
+      "B0": {
+        "kpis": {
+          "onTimeRate": 0.6666666666666666,
+          "waitMeanMinutes": 233.25,
+          "waitP90Minutes": 586.0,
+          "energyCostVnd": 1018933.0,
+          "deliveredEnergyKwh": 395.463,
+          "powerLimitViolations": 0,
+          "appliedConstraintViolations": 0,
+          "blockedCommands": 0,
+          "serviceRate": 0.875,
+          "unmetEnergyKwh": 294.027,
+          "peakLoadKw": 214.853,
+          "servedCount": 14,
+          "onTimeCount": 10,
+          "totalFeasibleCount": 15
+        },
+        "provenance": {
+          "policyId": "B0",
+          "policyVersion": "1",
+          "policyDescription": "FCFS + Equal Share AC/DC + Fixed Share",
+          "profileId": "hybrid_9port",
+          "scenarioId": "hybrid_evening",
+          "seed": 42,
+          "scenarioHash": "e98f6bb225ad866fddf1817e2b3bbbfcb62db09fcdd02552460b49b2fd2a3585",
+          "workloadHash": "1c654803b1f7bf1c93f7bc59ebfe91ef7b71904d8ec9001343710881ac1e22c2",
+          "stationConfigHash": "c59e194be2828d3b907531c6f18755dc424fb0ce72ac1b7e7a7388279d87bd9d",
+          "tariffHash": "3a4ef38aae48b59647635f9771fa977002dd39370811e2b4655468aab0094786",
+          "experimentFingerprint": "895298a122a2fae84beff8901cf11eb9a4dc6e42f73ec56424b6a81d0c492860",
+          "incidents": {
+            "planned": 0,
+            "applied": 0,
+            "skipped": 0
+          },
+          "horizonMinutes": 1440,
+          "stepMinutes": 1
+        }
+      },
+      "M3a": {
+        "kpis": {
+          "onTimeRate": 0.6666666666666666,
+          "waitMeanMinutes": 233.25,
+          "waitP90Minutes": 586.0,
+          "energyCostVnd": 955266.0,
+          "deliveredEnergyKwh": 395.279,
+          "powerLimitViolations": 0,
+          "appliedConstraintViolations": 0,
+          "blockedCommands": 0,
+          "serviceRate": 0.875,
+          "unmetEnergyKwh": 294.21,
+          "peakLoadKw": 209.653,
+          "servedCount": 14,
+          "onTimeCount": 10,
+          "totalFeasibleCount": 15
+        },
+        "provenance": {
+          "policyId": "M3a",
+          "policyVersion": "1",
+          "policyDescription": "LLF + AC/DC LP + Fixed Share",
+          "profileId": "hybrid_9port",
+          "scenarioId": "hybrid_evening",
+          "seed": 42,
+          "scenarioHash": "e98f6bb225ad866fddf1817e2b3bbbfcb62db09fcdd02552460b49b2fd2a3585",
+          "workloadHash": "1c654803b1f7bf1c93f7bc59ebfe91ef7b71904d8ec9001343710881ac1e22c2",
+          "stationConfigHash": "c59e194be2828d3b907531c6f18755dc424fb0ce72ac1b7e7a7388279d87bd9d",
+          "tariffHash": "3a4ef38aae48b59647635f9771fa977002dd39370811e2b4655468aab0094786",
+          "experimentFingerprint": "2c4964b2874a90a2e2b4fa2db7adac8003aaa24912547b0b314b54bb81876c54",
+          "incidents": {
+            "planned": 0,
+            "applied": 0,
+            "skipped": 0
+          },
+          "horizonMinutes": 1440,
+          "stepMinutes": 1
+        }
+      }
+    },
+    "hybrid_power_drop": {
+      "normalized_battle_sha256": "bd460c5f2d8041e4ac2095c72a5d3d2630f45c7ac73f060f0d686a4d355ff7f3",
+      "B0": {
+        "kpis": {
+          "onTimeRate": 0.6666666666666666,
+          "waitMeanMinutes": 233.62,
+          "waitP90Minutes": 586.0,
+          "energyCostVnd": 993037.0,
+          "deliveredEnergyKwh": 383.736,
+          "powerLimitViolations": 0,
+          "appliedConstraintViolations": 0,
+          "blockedCommands": 0,
+          "serviceRate": 0.875,
+          "unmetEnergyKwh": 305.753,
+          "peakLoadKw": 134.461,
+          "servedCount": 14,
+          "onTimeCount": 10,
+          "totalFeasibleCount": 15
+        },
+        "provenance": {
+          "policyId": "B0",
+          "policyVersion": "1",
+          "policyDescription": "FCFS + Equal Share AC/DC + Fixed Share",
+          "profileId": "hybrid_9port",
+          "scenarioId": "hybrid_power_drop",
+          "seed": 42,
+          "scenarioHash": "2d3a1637b78e6183545c4aa100ea5302835609ac55213564869710b8545245ff",
+          "workloadHash": "1c654803b1f7bf1c93f7bc59ebfe91ef7b71904d8ec9001343710881ac1e22c2",
+          "stationConfigHash": "c59e194be2828d3b907531c6f18755dc424fb0ce72ac1b7e7a7388279d87bd9d",
+          "tariffHash": "3a4ef38aae48b59647635f9771fa977002dd39370811e2b4655468aab0094786",
+          "experimentFingerprint": "895298a122a2fae84beff8901cf11eb9a4dc6e42f73ec56424b6a81d0c492860",
+          "incidents": {
+            "planned": 4,
+            "applied": 4,
+            "skipped": 0
+          },
+          "horizonMinutes": 1440,
+          "stepMinutes": 1
+        }
+      },
+      "M3a": {
+        "kpis": {
+          "onTimeRate": 0.6,
+          "waitMeanMinutes": 233.62,
+          "waitP90Minutes": 586.0,
+          "energyCostVnd": 954029.0,
+          "deliveredEnergyKwh": 395.201,
+          "powerLimitViolations": 0,
+          "appliedConstraintViolations": 0,
+          "blockedCommands": 0,
+          "serviceRate": 0.875,
+          "unmetEnergyKwh": 294.289,
+          "peakLoadKw": 131.022,
+          "servedCount": 14,
+          "onTimeCount": 9,
+          "totalFeasibleCount": 15
+        },
+        "provenance": {
+          "policyId": "M3a",
+          "policyVersion": "1",
+          "policyDescription": "LLF + AC/DC LP + Fixed Share",
+          "profileId": "hybrid_9port",
+          "scenarioId": "hybrid_power_drop",
+          "seed": 42,
+          "scenarioHash": "2d3a1637b78e6183545c4aa100ea5302835609ac55213564869710b8545245ff",
+          "workloadHash": "1c654803b1f7bf1c93f7bc59ebfe91ef7b71904d8ec9001343710881ac1e22c2",
+          "stationConfigHash": "c59e194be2828d3b907531c6f18755dc424fb0ce72ac1b7e7a7388279d87bd9d",
+          "tariffHash": "3a4ef38aae48b59647635f9771fa977002dd39370811e2b4655468aab0094786",
+          "experimentFingerprint": "2c4964b2874a90a2e2b4fa2db7adac8003aaa24912547b0b314b54bb81876c54",
+          "incidents": {
+            "planned": 4,
+            "applied": 4,
+            "skipped": 0
+          },
+          "horizonMinutes": 1440,
+          "stepMinutes": 1
+        }
+      }
+    }
+  }
+}

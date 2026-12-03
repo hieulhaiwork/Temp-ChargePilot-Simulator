@@ -818,6 +818,11 @@ class HybridStation:
         self._dc_model = self.kernel.adapter.dc_model
 
     @_locked
+    def ground_truth_soc(self, booking_ids: Sequence[str]) -> dict[str, float]:
+        """Read fractional SOC for selected bookings from the physical adapter."""
+        return {booking_id: float(self.adapter.soc(booking_id)) for booking_id in booking_ids}
+
+    @_locked
     def snapshot_physics_state(self) -> dict:
         """Pure, deterministic, JSON-serializable ground-truth physics & component state at `now`."""
         sessions_payload: dict[str, dict] = {}

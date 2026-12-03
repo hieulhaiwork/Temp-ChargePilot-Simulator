@@ -196,3 +196,7 @@ Chạy theo đúng thứ tự §8 trên các môi trường Python hiện có do
 
 1. **Independent Reviewer (Tech Lead) & Human Supervisor** kiểm tra độc lập snapshot G6-A v2 trên working tree `feature/demo-showcase` (`bc1bae1` + diff G6-A) để xác nhận R1–R4 và toàn bộ cổng kiểm chứng, sau đó ra quyết định nghiệm thu **G6-A**.
 2. Chỉ sau khi **G6-A** được nghiệm thu và có chỉ thị phê duyệt riêng mới mở **G6-B** (Performance & Responsiveness Optimization — sử dụng `scripts/measure_showcase.py --reference <candidate-ref> --auth-mode persona` đối chiếu trên cùng common metrics với `eval/evidence/g6-a-showcase/g5-baseline.json`) và tiếp theo là **G6-C**.
+
+### Checkpoint sau nghiệm thu
+
+Human đã nghiệm thu G6-A v2 tại mirror `2dff9d322cb8e3ab90a0b60d9828a398c5f4a9f2` và giao Codex thực hiện G6-B. Theo dõi baseline, đối chứng hiệu suất và bàn giao tại [báo cáo G6-B](PRODUCT_FINALIZATION_G6B_REPORT.md).

@@ -1,0 +1,238 @@
+{
+  "environment": {
+    "os": "Ubuntu 24.04.5 LTS",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "cpu_model": "AMD Ryzen 7 6800H with Radeon Graphics",
+    "logical_cpus": 16,
+    "available_cpus": 16,
+    "mem_total_kib": 7714692,
+    "python": "3.12.3 (main, Nov 25 2026, 18:13:16) [GCC 13.3.0]",
+    "node": "v22.23.5",
+    "sqlite": "3.45.1",
+    "backend_packages": {
+      "Farama-Notifications": "0.0.6",
+      "Mako": "1.4.3",
+      "MarkupSafe": "3.0.4",
+      "PyJWT": "2.13.0",
+      "PyYAML": "6.0.3",
+      "Pygments": "2.21.0",
+      "SQLAlchemy": "2.1.9",
+      "alembic": "1.20.1",
+      "annotated-doc": "0.0.5",
+      "annotated-types": "0.8.0",
+      "anthropic": "2.16.0",
+      "anyio": "4.14.2",
+      "certifi": "2026.10.19",
+      "charset-normalizer": "3.5.3",
+      "click": "8.4.2",
+      "cloudpickle": "3.1.3",
+      "distro": "1.9.0",
+      "docstring_parser": "0.18.0",
+      "ev2gym": "2.0.0",
+      "fastapi": "0.141.1",
+      "gymnasium": "1.4.0",
+      "h11": "0.16.0",
+      "httpcore": "1.0.9",
+      "httpcore2": "2.17.0",
+      "httptools": "0.9.0",
+      "httpx": "0.28.1",
+      "httpx2": "2.17.0",
+      "idna": "3.18",
+      "iniconfig": "2.3.1",
+      "jiter": "0.19.0",
+      "jsonpatch": "1.48",
+      "jsonpointer": "3.12",
+      "langchain": "1.5.2",
+      "langchain-anthropic": "1.7.13",
+      "langchain-core": "1.8.5",
+      "langchain-openai": "1.8.5",
+      "langchain-protocol": "0.0.22",
+      "langgraph": "1.2.25",
+      "langgraph-checkpoint": "4.3.2",
+      "langgraph-prebuilt": "1.1.3",
+      "langgraph-sdk": "0.4.14",
+      "langsmith": "0.16.4",
+      "numpy": "2.5.5",
+      "openai": "3.62.2",
+      "opentelemetry-api": "1.45.3",
+      "orjson": "3.13.0",
+      "ormsgpack": "1.13.1",
+      "packaging": "26.4",
+      "pip": "24.0",
+      "pluggy": "1.7.0",
+      "psycopg": "3.3.9",
+      "psycopg-binary": "3.3.9",
+      "pydantic": "2.13.4",
+      "pydantic-settings": "2.15.0",
+      "pydantic_core": "2.46.4",
+      "pytest": "9.2.0",
+      "pytest-asyncio": "1.5.0",
+      "python-dotenv": "1.2.2",
+      "regex": "2026.11.30",
+      "requests": "2.34.2",
+      "requests-toolbelt": "1.0.0",
+      "ruff": "0.17.6",
+      "scipy": "1.18.1",
+      "sniffio": "1.3.1",
+      "socksio": "1.0.0",
+      "starlette": "1.6.0",
+      "tenacity": "9.2.1",
+      "tiktoken": "0.14.0",
+      "truststore": "0.10.5",
+      "typing-inspection": "0.4.3",
+      "typing_extensions": "4.16.0",
+      "urllib3": "2.8.0",
+      "uuid_utils": "0.20.0",
+      "uvicorn": "0.52.1",
+      "uvloop": "0.23.0",
+      "watchfiles": "1.3.0",
+      "websockets": "16.0",
+      "xxhash": "4.1.0",
+      "zstandard": "0.25.0"
+    }
+  },
+  "measurement": {
+    "harness": "scripts/measure_showcase.py (G6-A v2 unchanged for official runs)",
+    "historical_g5_sha256": "8feb12b6725c4e2ba1ec64674c74ab1ac980411ff26ae66dc66f3291170d954d",
+    "constraints": [
+      "Benchmarks run sequentially on WSL2 with fresh temporary SQLite/WAL, uvloop and both math thread limits set to 1.",
+      "ASGI in-process and mock LLM, no network/browser timing or production SLA.",
+      "Run-level P95 is unavailable when n < 5. Concurrent station sampling is approximately 5 Hz.",
+      "Benchmarked Live clock is held by the original workload; Battle and supplemental read/write probes use the same hold on both revisions.",
+      "SQL counts and cursor wall times only cover instrumented request contexts and exclude connection, checkout, mapping, commit and other phases."
+    ]
+  },
+  "configuration": {
+    "alembic.ini": "986fde9d2420b01848c74babca1b6f2f082efb60474d96efd528a7809d06fca2",
+    "config/README.md": "7e0097ea0b309d9380996613f6f120e92d685c06141605354608f79179056710",
+    "config/demo/s9.yaml": null,
+    "config/demo_personas.yaml": "c0edc5c6dc6ff5cced5cbe8a7286003c19df5931085dff1e47ebf89bb552e7b8",
+    "config/negotiation.demo.yaml": "10f85c3a79dc67068eb2a3074b1c0dc38ee21c54f3bae246c7668901cbdb307d",
+    "config/negotiation.yaml": "53b73f1178ac5f4da40b0f43dc1c9d92939f29c1d6a248508ed8dc8a25605a3f",
+    "config/scenarios/hybrid_9port/battle/hybrid_evening.yaml": "be2c203b045f6d9c3ef95ec67becc1946496fce41c214464014a3d6cc3e4eb4e",
+    "config/scenarios/hybrid_9port/battle/hybrid_power_drop.yaml": "7a6e97c727ea755069f07f62fdff22fd7d9fee1a68921a405b0ec469e586c687",
+    "config/scenarios/hybrid_9port/interactive/typical_day.yaml": "138eb3523ecb14612efca6dfc37f2c5af57a765c5d53eb97e384d8da68185248",
+    "config/stations/hybrid_9port.yaml": "d0d81b9cb178b49f39dd378017c3dac63fe13280999d8432aa77e33de2bc024b",
+    "config/tariff.yaml": "7e1a03963f0f04eadc93cf038205fab95732b773075af91288fdb93753ebfc80",
+    "config/vehicles.yaml": "3dc69da7af10637cf203dd9a024dae537f85f37b5388c714c147b76670e706b0",
+    "frontend/package-lock.json": "e8935842a0592801502c4f2a5ca5a0ef9f85efa6e55357d88cce81f2e93e9ee0",
+    "migrations/env.py": "dac9f45fe7ac620d6623b7223499c8c423307c231153fe8cde2fe954f6fa4bbe",
+    "migrations/script.py.mako": "fb090c6efe734a2ec5a1062a95bf8ad921f5f2ddb5bb259c7ae37f23eb9593a5",
+    "migrations/versions/0001_initial_schema.py": "40b54653140d4c6ffd21b601a8867109d3b816529bef73b6284a653595e80509",
+    "migrations/versions/0002_decision_traces.py": "cba4cc1d8a820129872ccb04a563a951e9767601ac1cd152f591fc81f43a228b",
+    "migrations/versions/0003_drop_lp_strategy_plans.py": "6ec9eb9b92ee2e91ca15cd51e2402fd66b92526ee0ae2f88543a0cde15335bcc",
+    "migrations/versions/0004_full_decision_traces.py": "8a6d82f78176f34870feac2e57a643cc1a63d47dec9a9f75d48c7885f37fad2d",
+    "migrations/versions/0005_negotiation_lifecycle.py": "0af4d3bd2f848446564440f49fea90201a351d19b4367ae78f52646e2f13c303",
+    "requirements.txt": "33019f0b0f31607e2f601b145a7421070f8c48b1efed9b879e3d92b29c37da34"
+  },
+  "mirror_g6_a_accepted": "2dff9d322cb8e3ab90a0b60d9828a398c5f4a9f2",
+  "mirror_match_spot_checks": [
+    "src/api/demo.py",
+    "src/services/battle_service.py",
+    "src/services/simulation_service.py",
+    "src/services/demo_trace_service.py",
+    "config/demo_personas.yaml",
+    "scripts/measure_showcase.py",
+    "eval/ai1/run_g4_eval.py",
+    "tests/test_services/test_repository_booking_errors.py",
+    "frontend/openapi.json"
+  ],
+  "sources": {
+    "g6-a": {
+      "local_head": "bc1bae14bd1a80bc818d234ee42d9c1a37872129",
+      "branch": "feature/demo-showcase",
+      "harness_sha256": "92ae82bc2c34517d90672fac2330c106b429dd4c12f7b7a6fcee12de24b94db1",
+      "runtime_source_set_sha256": "8392c3fe3d2360f943d539cc25fb655f89252adb7ca88ee186fdb660a50197f2",
+      "relevant_untracked": {
+        "config/demo_personas.yaml": "c0edc5c6dc6ff5cced5cbe8a7286003c19df5931085dff1e47ebf89bb552e7b8",
+        "scripts/measure_showcase.py": "92ae82bc2c34517d90672fac2330c106b429dd4c12f7b7a6fcee12de24b94db1"
+      },
+      "runs": {
+        "g6-a-credential-run-01.json": {
+          "reference": "g6-a-v2-2dff9d3",
+          "auth_mode": "credential",
+          "tracked_diff_sha256": "0582198cc90fc113c0e503b59960de947d4a7fa8c04bab87cf87c5d90ade655a",
+          "sha256": "59eb0d313cffe6f1d390143a89991e3896050c97c15ca4c4de34bd2f4089fd24"
+        },
+        "g6-a-persona-run-01.json": {
+          "reference": "g6-a-v2-2dff9d3",
+          "auth_mode": "persona",
+          "tracked_diff_sha256": "0582198cc90fc113c0e503b59960de947d4a7fa8c04bab87cf87c5d90ade655a",
+          "sha256": "c69dbef0ec79d8e10676ca273397ee07468e133890c30a411e467a170f4d32de"
+        },
+        "g6-a-persona-run-02.json": {
+          "reference": "g6-a-v2-2dff9d3",
+          "auth_mode": "persona",
+          "tracked_diff_sha256": "0582198cc90fc113c0e503b59960de947d4a7fa8c04bab87cf87c5d90ade655a",
+          "sha256": "2b6c025788d4a394b1ae5083009b6e05daaab219babbd39f2e9de5104725d1df"
+        },
+        "g6-a-persona-run-03.json": {
+          "reference": "g6-a-v2-2dff9d3",
+          "auth_mode": "persona",
+          "tracked_diff_sha256": "0582198cc90fc113c0e503b59960de947d4a7fa8c04bab87cf87c5d90ade655a",
+          "sha256": "45ec18d98748902396f5ea4255d3be6fcc7e427367d7d8bde5e0040eb82e27ef"
+        },
+        "g6-a-persona-run-04.json": {
+          "reference": "g6-a-v2-2dff9d3",
+          "auth_mode": "persona",
+          "tracked_diff_sha256": "0582198cc90fc113c0e503b59960de947d4a7fa8c04bab87cf87c5d90ade655a",
+          "sha256": "617a6b597726e56d2bdc7b03406d4b99ae764f148eb80054afb46bece013244d"
+        },
+        "g6-a-persona-run-05.json": {
+          "reference": "g6-a-v2-2dff9d3",
+          "auth_mode": "persona",
+          "tracked_diff_sha256": "0582198cc90fc113c0e503b59960de947d4a7fa8c04bab87cf87c5d90ade655a",
+          "sha256": "1839d654d5aa1c5478f1c2eadd40745918c54e0c53a99d34ed600af2fde6e0b6"
+        }
+      }
+    },
+    "g6-b": {
+      "local_head": "bc1bae14bd1a80bc818d234ee42d9c1a37872129",
+      "branch": "feature/demo-showcase",
+      "harness_sha256": "92ae82bc2c34517d90672fac2330c106b429dd4c12f7b7a6fcee12de24b94db1",
+      "runtime_source_set_sha256": "7328335282c28394174b12af33d8a97342b96e3db8dedcacc4d48917700c515b",
+      "relevant_untracked": {
+        "config/demo_personas.yaml": "c0edc5c6dc6ff5cced5cbe8a7286003c19df5931085dff1e47ebf89bb552e7b8",
+        "scripts/measure_showcase.py": "92ae82bc2c34517d90672fac2330c106b429dd4c12f7b7a6fcee12de24b94db1"
+      },
+      "runs": {
+        "g6-b-credential-run-01.json": {
+          "reference": "g6-b-candidate",
+          "auth_mode": "credential",
+          "tracked_diff_sha256": "0b2898a1c67714652ac22f1a9e801a89d43d78057968422b096691d51344288d",
+          "sha256": "d1e03c4c8bc5448411008a47ba3a442e06b3dd0ff1aaa9d589942854b947669d"
+        },
+        "g6-b-persona-run-01.json": {
+          "reference": "g6-b-candidate",
+          "auth_mode": "persona",
+          "tracked_diff_sha256": "0b2898a1c67714652ac22f1a9e801a89d43d78057968422b096691d51344288d",
+          "sha256": "27f93ba0e453ee4344d989bcd9360ba2b3d45d21266c0f4a2ad3285a8d5d7bc7"
+        },
+        "g6-b-persona-run-02.json": {
+          "reference": "g6-b-candidate",
+          "auth_mode": "persona",
+          "tracked_diff_sha256": "0b2898a1c67714652ac22f1a9e801a89d43d78057968422b096691d51344288d",
+          "sha256": "06e5e4bb934185fdccb3cde8f7abbb125990ab8ed4f139cf7e76a1de8a67f845"
+        },
+        "g6-b-persona-run-03.json": {
+          "reference": "g6-b-candidate",
+          "auth_mode": "persona",
+          "tracked_diff_sha256": "0b2898a1c67714652ac22f1a9e801a89d43d78057968422b096691d51344288d",
+          "sha256": "1475850204f75b27814d47232d80983fb3e19d27141e0ffb6143f13625d4ad3f"
+        },
+        "g6-b-persona-run-04.json": {
+          "reference": "g6-b-candidate",
+          "auth_mode": "persona",
+          "tracked_diff_sha256": "0b2898a1c67714652ac22f1a9e801a89d43d78057968422b096691d51344288d",
+          "sha256": "ea38f8b9f0935856afc076c9c569d2f1d9e393db7baf89348b30369f5d3c4328"
+        },
+        "g6-b-persona-run-05.json": {
+          "reference": "g6-b-candidate",
+          "auth_mode": "persona",
+          "tracked_diff_sha256": "0b2898a1c67714652ac22f1a9e801a89d43d78057968422b096691d51344288d",
+          "sha256": "94a535edce405a8165a0a7f6fbb85137687bc9117720e0255038c8c719a00535"
+        }
+      }
+    }
+  }
+}
