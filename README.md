@@ -64,7 +64,7 @@ cp .env.example .env
 cd frontend && npm ci && cd ..
 ```
 
-*(Tuỳ chọn cài git hook ghi AI log theo quy định BTC: xem [`scripts/setup_hooks.sh`](scripts/setup_hooks.sh).)*
+*(Với người dùng chạy thử cục bộ thông thường, bước cài git hook AI log ở [`scripts/setup_hooks.sh`](scripts/setup_hooks.sh) là tuỳ chọn; với cộng tác viên/agent phát triển có hỗ trợ AI trong dự án, bắt buộc tuân thủ chính sách ghi AI log trong [`AGENTS.md`](AGENTS.md).)*
 
 ### Bước 2 — Khởi chạy Backend Interactive Showcase (SQLite cô lập + loopback + 1 worker)
 
@@ -132,9 +132,10 @@ make eval-agent                  # xác thực dataset + ngưỡng F1 offline (5
 make eval-test                   # toàn bộ eval/tests/ (AI-1 G4, eval scripts, refactor tools)
 OPENAI_API_KEY="" python eval/run_eval.py --smoke --out /tmp/eval-report.md
 
-# Minimal simulator isolation (venv riêng cài profile simulator)
-python scripts/dependencies.py install simulator
-pytest src/simulator/tests -q --tb=short -p no:cacheprovider
+# Minimal simulator isolation (tạo venv tách biệt cài profile simulator)
+python3.12 -m venv .simulator
+.simulator/bin/python scripts/dependencies.py install simulator
+.simulator/bin/python -m pytest src/simulator/tests -q --tb=short -p no:cacheprovider
 
 # Frontend (từ thư mục gốc)
 make web-check                   # eslint + next typegen/tsc + vitest + Turbopack build

@@ -30,7 +30,7 @@ sạc thật). Lõi là một **workflow xác định**:
 AI có giá trị ở hai đầu: **hiểu ngôn ngữ người dùng** và **giải thích có bằng chứng, thử phản thực tế, hỗ trợ
 thương lượng có sự đồng ý**. AI không tính công suất và không vượt bộ kiểm tra an toàn.
 
-**Phải đạt ở Release Candidate 26/11/2026** (master context §12–13, đều **[MỤC TIÊU]**):
+**Mục tiêu lịch sử ở Release Candidate 26/11/2026** (master context §12–13, giữ lại để truy vết; hiện trạng triển khai thực tế của Interactive Showcase xem [`docs/FEATURE_REGISTRY.md`](FEATURE_REGISTRY.md)):
 
 1. Cư dân khai báo yêu cầu sạc qua chat hoặc form, kiểm tra và xác nhận; backend tạo yêu cầu hợp lệ hoặc trả
    "không khả thi" kèm lý do.

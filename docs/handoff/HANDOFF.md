@@ -45,8 +45,13 @@
 
 ## 3. Trạng thái kiểm chứng gần nhất
 
-- **G6-C.3 (`G6_C3_READY_FOR_REVIEW` · `HANDOFF_READY`):** `scripts/check_docs.py` (51 md, 131 links), `--product` và `--all` (25 canonical docs, 168 internal links, 4 anchors, 544 declared repo paths) đạt **0 lỗi** trên cả cây cục bộ lẫn **clean projected tree** (`/tmp`, loại bỏ tệp đã xoá, `eval/results/report.md` gitignored và tồn dư `__pycache__`); `tests/test_check_docs.py` (`5/5`), Ruff lint/format (`scripts/check_docs.py`, `tests/test_check_docs.py`), `ci.yml` YAML, `git diff --check`, và SHA-256 G5 / `12/12` G6-B / frozen baseline / `HANDOFF_HISTORY_2026-12-03.md` đều **PASS**. Đã kích hoạt `python scripts/check_docs.py --all` trong `.github/workflows/ci.yml`.
-- **Mốc đã nghiệm thu trước đó (G6-C.2 v2 @ `3a3b3ab`):** Backend `1115/1115`, `eval/tests` `30/30`, minimal simulator `180/180`, frontend `107/107` + Turbopack `18/18` (không chạy lại toàn bộ product test suites trong gate tài liệu này; kiểm chứng xuyên tầng thuộc G6-C.4).
+- **G6-C.3 v2 (`G6_C3_V2_READY_FOR_REVIEW` · `HANDOFF_READY`):** Đã hoàn tất 4 mục khắc phục mục tiêu **R1–R4** (chi tiết tại [`PRODUCT_FINALIZATION_G6C3_REPORT.md`](PRODUCT_FINALIZATION_G6C3_REPORT.md) §12):
+  - **R1 (P0):** `docs/README.md` phân định `RESEARCH-SC-16.pdf` là tài liệu nghiên cứu cục bộ/ngoài kho mã (không theo dõi trong Git); `scripts/check_docs.py --all` đạt **0 lỗi** trên cả cây cục bộ lẫn **strict clean projected tree** (`822` tệp sạch, loại `275` tệp khớp `.gitignore` qua `git check-ignore --no-index` kể cả `docs/research/RESEARCH-SC-16.pdf` và `eval/results/report.md`, loại `86` tệp đã xoá; kiểm `51` guidebook md + `25` product md, `171` links, `4` anchors, `619` declared repo paths).
+  - **R2 (P1):** Đồng bộ nhất quán `docs/FEATURE_REGISTRY.md` §§0–7 (AI-1 G0–G4, AI-4/DecisionTrace, SQLite-only + 6 bảng audit/trace/negotiation đã xác minh, Interactive Showcase `/`, rút Forecast/stubs, bảo lưu nguyên nhãn quyết định Human 25/11 ở §5–§6, cập nhật §7 G2).
+  - **R3 (P2):** Chuẩn hoá lệnh venv cô lập `.simulator` và phân định rõ quy định AI log hook (người dùng cục bộ vs cộng tác viên phát triển AI) trong `README.md`.
+  - **R4 (P2):** Dọn **comment-only** tham chiếu `docs/mockups/` trong 4 tệp frontend (`globals.css`, `Icon.tsx`, `blocks.tsx`, `status.tsx` — 0 thay đổi hành vi/CSS/JSX; `0` hit còn lại) và làm rõ khung lịch sử mở đầu `PRD.md`, `business-overview.md`, `SIMULATOR_INTEGRATION_CONTRACT.md`.
+  - `tests/test_check_docs.py` (`5/5`), `git diff --check`, và SHA-256 `HANDOFF_HISTORY_2026-12-03.md` / frozen baseline / G5 baseline đều **PASS**.
+- **Mốc đã nghiệm thu trước đó (G6-C.2 v2 @ `3a3b3ab` — không chạy lại trong G6-C.3 v2):** Backend `1115/1115`, `eval/tests` `30/30`, minimal simulator `180/180`, frontend `107/107` + Turbopack `18/18` (kiểm chứng xuyên tầng + Docker thật thuộc G6-C.4).
 
 ---
 
@@ -65,25 +70,29 @@
 ## 5. Trạng thái Git hiện tại
 
 - **Nhánh / Local HEAD:** `feature/demo-showcase` @ `bc1bae14bd1a80bc818d234ee42d9c1a37872129` (không commit/push/merge).
-- **Lúc bắt đầu G6-C.3:** 84 tệp tracked thay đổi/xoá + 11 mục untracked (khớp bàn giao G6-C.2 v2). Mirror `3a3b3ab` không tồn tại cục bộ (RECOVERABLE, không checkout mirror).
+- **Trạng thái cuối G6-C.3 v2:** `173` tệp tracked thay đổi/xoá + `20` mục untracked (`+4` tệp tracked so với G6-C.3 v1 do 4 tệp frontend sửa comment-only). Mirror `3a3b3ab` / `2bf614b` không tồn tại cục bộ (`RECOVERABLE`, không checkout mirror).
 
 ---
 
 ## 6. Agent & Khoá chỉnh sửa
 
-- **G6-C.3 — Gemini ĐÃ NHẢ KHOÁ lúc 22:25 +0700 ngày 03/12/2026 (`G6_C3_READY_FOR_REVIEW` · `HANDOFF_READY`).** Nhận khoá lúc 22:12 +07 trên `feature/demo-showcase` (`bc1bae1` + working tree G6-C.2 v2 mirror `3a3b3ab22b6c04116fc87b45c0cb461eb9a50ddf`). Đã hoàn tất C.3.1–C.3.5, bật `python scripts/check_docs.py --all` trong CI sau khi clean projected tree đạt 0 lỗi, xuất [`PRODUCT_FINALIZATION_G6C3_REPORT.md`](PRODUCT_FINALIZATION_G6C3_REPORT.md), nhả khoá và dừng trước G6-C.4; không commit/push/merge.
+- **KHÔNG CÓ AGENT ĐANG GIỮ KHOÁ** (`G6_C3_V2_READY_FOR_REVIEW` · `HANDOFF_READY`).
+- **G6-C.3 v2 (R1–R4) — Gemini ĐÃ NHẢ KHOÁ lúc 22:48 +0700 ngày 03/12/2026.**
+- **G6-C.3 v1 — Gemini ĐÃ NHẢ KHOÁ lúc 22:25 +0700 ngày 03/12/2026** (`CHANGES_REQUIRED @ mirror 2bf614b` — đã đóng toàn bộ R1–R4 trong G6-C.3 v2).
 
 ---
 
 ## 7. Việc tiếp theo
 
-1. **Independent Reviewer:** Nghiệm thu độc lập delta G6-C.3 và [`PRODUCT_FINALIZATION_G6C3_REPORT.md`](PRODUCT_FINALIZATION_G6C3_REPORT.md).
-2. **G6-C.4 (sau nghiệm thu G6-C.3):** Thực thi real `docker build` / `docker-smoke` trên máy có Docker daemon và kiểm chứng hồi quy xuyên tầng cuối cùng.
+1. **Independent Reviewer:** Nghiệm thu độc lập delta G6-C.3 v2 (R1–R4) trên clean checkout (`python scripts/check_docs.py --all`) và [`PRODUCT_FINALIZATION_G6C3_REPORT.md`](PRODUCT_FINALIZATION_G6C3_REPORT.md) §12.
+2. **G6-C.4 (chỉ sau khi G6-C.3 v2 được nghiệm thu):** Thực thi real `docker build` / `docker-smoke` trên máy có Docker daemon và kiểm chứng hồi quy xuyên tầng cuối cùng.
 3. **Human Supervisor:** Quyết các mục trì hoãn ở §4 (URL công khai `frontend/public/chargepilot-replay.html`, public Showcase deployment & Battle provenance trong Docker, lưu trữ local-only AI-4 raw bundles, bổ sung Student IDs và các deliverable còn thiếu trong `docs/DELIVERABLES.md`).
 
 ---
 
 ## 8. Nhật ký checkpoint gần nhất
+
+- **03/12 22:48 +0700, Gemini, `bc1bae1`** — `G6_C3_V2_READY_FOR_REVIEW` · `HANDOFF_READY`. Hoàn tất khắc phục mục tiêu **G6-C.3 v2 (R1–R4)** sau review `2bf614b`: R1 sửa `docs/README.md` line 51 (tách `RESEARCH-SC-16.pdf` thành tài liệu cục bộ/ngoài kho mã), R2 đồng bộ `docs/FEATURE_REGISTRY.md` §§0–7 (AI-1 G0–G4, AI-4/DecisionTrace, SQLite-only + 6 bảng đã xác minh, Interactive Showcase, rút Forecast stubs, giữ nguyên nhãn quyết định Human 25/11), R3 sửa lệnh `.simulator` venv & ghi chú AI log hook trong `README.md`, R4 dọn comment-only `docs/mockups/` ở 4 tệp frontend + khung lịch sử mở đầu `PRD.md`/`business-overview.md`/`SIMULATOR_INTEGRATION_CONTRACT.md`. Xác minh `check_docs.py --all` PASS trên cả cây cục bộ và strict clean projected tree (loại `275` tệp gitignored bằng `git check-ignore --no-index`, xác nhận vắng `RESEARCH-SC-16.pdf` & `eval/results/report.md`), `tests/test_check_docs.py` `5/5`, `git diff --check` PASS. Cập nhật [`PRODUCT_FINALIZATION_G6C3_REPORT.md`](PRODUCT_FINALIZATION_G6C3_REPORT.md) §12 và nhả khoá.
 
 - **03/12 22:25 +0700, Gemini, `bc1bae1`** — `G6_C3_READY_FOR_REVIEW` · `HANDOFF_READY`. Hoàn tất G6-C.3 (C.3.1–C.3.5): hợp nhất `AGENTS.md` + adapter `CLAUDE.md`/`GEMINI.md` + `PROJECT_CONTEXT.md` + `HANDOFF_HISTORY_2026-12-03.md`; viết lại toàn bộ tài liệu sản phẩm hiện hành (`README.md`, `ARCHITECTURE.md`, `docs/architecture_diagram.md`, `PRD.md`, `FEATURE_REGISTRY.md`, `business-overview.md`, `config/frontend/eval/simulator` READMEs); thêm `ADR-021`/`ADR-022`, phân loại toàn bộ ADR, tạo `docs/README.md`, `eval/evidence/README.md`, `docs/DELIVERABLES.md`; chuyển `README_boilerplate.md` sang `docs/guide/templates/`, xoá `docs/mockups/` (60 tệp) và 4 prompt cũ (đều khôi phục được từ `bc1bae1`); mở rộng `scripts/check_docs.py` (25 docs + `DOCUMENTED_GENERATED_PATHS`, `5/5` tests), đạt **0 lỗi** trên cả cây cục bộ và clean projected tree, kích hoạt `python scripts/check_docs.py --all` trong CI. Lưu [`PRODUCT_FINALIZATION_G6C3_REPORT.md`](PRODUCT_FINALIZATION_G6C3_REPORT.md) và nhả khoá.
 - **03/12 21:55 +0700, Gemini, `bc1bae1`** — `G6_C2_V2_READY_FOR_REVIEW` · `HANDOFF_READY` (đã nghiệm thu độc lập tại mirror `3a3b3ab`).

@@ -1,6 +1,5 @@
 /**
- * Khối giao diện dùng chung của template "Forest & Amber" — mỗi component là một class trong globals.css
- * và một helper cùng tên trong mockup (docs/mockups/cu-dan/assets/kit.js: panel, title, head, tag, note).
+ * Khối giao diện dùng chung của theme "Forest & Amber" — ánh xạ trực tiếp sang các class trong globals.css.
  */
 import { useId, type ReactNode } from "react";
 

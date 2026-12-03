@@ -1,6 +1,6 @@
 /**
  * Trạng thái đầu nối (ConnectorStatus của backend) → chữ + icon + màu. Luôn hiện CHỮ, không chỉ dựa vào màu
- * (WCAG 1.4.1) — cùng bảng với docs/mockups/cu-dan/assets/site-map.js (STATUS) và mockup van-hanh.
+ * (WCAG 1.4.1).
  */
 import type { ReactNode } from "react";
 

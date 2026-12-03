@@ -12,7 +12,7 @@
 >
 > Nội dung yêu cầu gốc bên dưới được giữ để truy vết; chỉ chỉnh sửa các đường dẫn tệp cũ đã ngừng tồn tại.
 
-**Nguồn của bản này** (thứ tự ưu tiên khi mâu thuẫn theo master context §0.1):
+**Nguồn lịch sử của bản PRD v0.4 (21/11/2026)** (lưu để truy vết, không thay thế hiện trạng Interactive Showcase ở khung trên):
 
 - Quyết định người phụ trách duyệt ngày 21/11 cho đợt sửa branch `feature/research-sc16-alignment`.
 - Master context v1.0 (20/11/2026): `CHARGEPILOT_PROJECT_CONTEXT_2026-11-20.md` — §3, §6, §8, §11.2, §13, §15.

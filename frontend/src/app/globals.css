@@ -1,9 +1,8 @@
 @import "tailwindcss";
 
 /*
- * Template "Forest & Amber" — cùng token và component với mockup docs/mockups/cu-dan/assets/ui.css
- * và docs/mockups/van-hanh/assets/van-hanh.css. Đổi màu ở đây thì đổi ở mockup (và ngược lại).
- * Component viết bằng class CSS thuần (.panel, .btn, .tag…) để khớp 1-1 với mockup; Tailwind dùng cho bố cục lẻ.
+ * Design tokens và class CSS của theme "Forest & Amber" cho giao diện ChargePilot.
+ * Các component dùng class CSS thuần (.panel, .btn, .tag…); Tailwind dùng cho bố cục lẻ.
  */
 :root {
   --bg: #f5f6f2;
@@ -244,7 +243,7 @@ button:disabled { cursor: not-allowed; }
   * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
 
-/* S1 · Đăng nhập (mockup docs/mockups/login.html) */
+/* S1 · Đăng nhập */
 .login { min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 520px); }
 .login-art { position: relative; background: #122d27 url("/charge-night.webp") center / cover; color: #fff; padding: 48px; display: flex; flex-direction: column; justify-content: flex-end; isolation: isolate; }
 .login-art::before { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, #0c251df2 15%, #0c251d55); z-index: -1; }
@@ -255,7 +254,7 @@ button:disabled { cursor: not-allowed; }
 .login-card h1 { font-size: 30px; letter-spacing: -1.2px; }
 @media (max-width: 860px) { .login { grid-template-columns: 1fr; } .login-art { display: none; } }
 
-/* Trợ lý sạc + thẻ lịch đêm nay (mockup cu-dan/resident.html) */
+/* Trợ lý sạc + thẻ lịch đêm nay */
 .chat-line { max-width: 88%; border-radius: 14px; padding: 10px 13px; font-size: 13px; background: var(--wash); }
 .chat-line.me { margin-left: auto; background: var(--deep); color: #fff; }
 .chat-form { display: flex; gap: 8px; margin-top: 14px; }

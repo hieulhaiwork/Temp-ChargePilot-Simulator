@@ -48,7 +48,7 @@
 ## 5. Hồ sơ lịch sử & nghiên cứu (Historical — Không dùng làm hướng dẫn hiện hành)
 
 - **Lịch sử bàn giao:** [`docs/handoff/HANDOFF_HISTORY_2026-12-03.md`](handoff/HANDOFF_HISTORY_2026-12-03.md) và các báo cáo gate (`PRODUCT_FINALIZATION_G1..G6C3_REPORT.md`, `G6C_CLEANUP_MANIFEST.md`, `REVIEW_PHASE1_RESULT.md`, `REREVIEW_PHASE1_RESULT.md`).
-- **Nghiên cứu & hợp đồng tích hợp lịch sử:** `docs/ai1/` (kế hoạch, review & đánh giá AI-1 G0–G4), `docs/ai4/` (hợp đồng nền & báo cáo AI-4), `docs/refactor/` (báo cáo nghiệm thu Unified Core), `src/simulator/docs/` (hợp đồng tích hợp 22/11 & ghi chú MVP-2/3), `docs/research/RESEARCH-SC-16.pdf`.
+- **Nghiên cứu & hợp đồng tích hợp lịch sử:** `docs/ai1/` (kế hoạch, review & đánh giá AI-1 G0–G4), `docs/ai4/` (hợp đồng nền & báo cáo AI-4), `docs/refactor/` (báo cáo nghiệm thu Unified Core), `src/simulator/docs/` (hợp đồng tích hợp 22/11 & ghi chú MVP-2/3), và tài liệu nghiên cứu cục bộ/ngoài kho mã RESEARCH-SC-16.pdf (không theo dõi trong Git; chỉ lưu cục bộ khi cần tham khảo).
 - **Kế hoạch & thiết kế giai đoạn đầu (Historical):** `docs/plan/` (trừ `55-ci-runner.md`; lưu ý [`docs/plan/56-deploy-render-image.md`](plan/56-deploy-render-image.md) là bối cảnh deploy thử nghiệm cũ, không đại diện cho public Showcase deployment hiện hành), `docs/design/`, `docs/ui-demo-integration/` (giữ lại báo cáo/review kỹ thuật; 3 prompt nhiệm vụ cũ đã được gỡ bỏ và có thể khôi phục từ Git commit `bc1bae1`).
 - **Mockup UI cũ (đã gỡ bỏ trong G6-C.3):** Thư mục mockup cũ (60 tệp HTML/SVG/CSS của các màn hình tách rời cũ) đã bị loại khỏi nhánh Interactive Showcase vì không còn đại diện cho sản phẩm và không có phụ thuộc runtime/build/test; toàn bộ tệp gốc vẫn lưu trong lịch sử Git tại commit `bc1bae1`.
 
