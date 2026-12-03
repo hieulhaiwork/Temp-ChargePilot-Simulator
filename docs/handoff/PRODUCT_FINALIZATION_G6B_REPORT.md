@@ -2,7 +2,7 @@
 
 ## A. Phạm vi và trạng thái
 
-`G6_B_BLOCKED` · `HANDOFF_READY` · Codex, 03/12/2026, `feature/demo-showcase`, local HEAD `bc1bae1`. Human đã nghiệm thu G6-A v2 và mở G6-B tại mirror `2dff9d322cb8e3ab90a0b60d9828a398c5f4a9f2`. Bản vá, số liệu và kiểm chứng chức năng đã lưu. Cổng build Turbopack mặc định bị chặn khi tiến trình PostCSS mở cổng loopback. Chín blob trọng điểm (runner, API, persona và các sửa R1/R2/R4) khớp mirror GitHub. Không có object mirror trong Git local. [Manifest](../../eval/evidence/g6-b-showcase/manifest.json)
+`G6_B_ACCEPTED` · `HANDOFF_READY` · Codex, 03/12/2026, `feature/demo-showcase`, local HEAD `bc1bae1`. Human đã nghiệm thu G6-A v2 và mở G6-B tại mirror `2dff9d322cb8e3ab90a0b60d9828a398c5f4a9f2`. Bản vá, số liệu và kiểm chứng chức năng đã lưu. Independent Reviewer đã xác nhận build Turbopack mặc định đạt 18/18 route trên mirror G6-B v1 `a38ed171571729c60dff7b643baa90331ab6b8da`. Lỗi bind loopback bên dưới là kết quả lịch sử của phiên Codex triển khai. Chín blob trọng điểm (runner, API, persona và các sửa R1/R2/R4) khớp mirror GitHub. Không có object mirror trong Git local. [Manifest](../../eval/evidence/g6-b-showcase/manifest.json)
 
 ## B. Baseline G6-A trước tối ưu
 
@@ -86,12 +86,14 @@ Kiểm thử tập trung: `python -m pytest tests/test_api/test_demo_battle_api.
 | Minimal simulator | Simulator venv, `python -m pytest src/simulator/tests -q --tb=short -p no:cacheprovider` | **PASS 180/180**, 11,58 s |
 | Ruff | `ruff check` và `ruff format --check` cho `src/ tests/ eval/ai1/run_g4_eval.py scripts/measure_showcase.py` | **PASS**, 265 tệp đã đúng format |
 | Frontend | `npm run lint`, `npm run typecheck`, `npm run test` | **PASS**, 22 tệp test, **107/107** |
-| Frontend build mặc định | `npm run build`, Next.js 16.4.6 Turbopack | **BLOCKED**. Lần thường và hai lần với quyền mở rộng cùng báo `Operation not permitted` khi PostCSS worker bind cổng. Trạng thái 18/18 route của ứng viên chưa được xác minh |
+| Frontend build mặc định | `npm run build`, Next.js 16.4.6 Turbopack | **PASS 18/18** theo Independent Reviewer trên mirror G6-B v1. Phiên Codex triển khai gặp `Operation not permitted` khi PostCSS worker bind cổng |
 | Contract | `python scripts/export_openapi.py --check`, `npm run gen:api` | **PASS**, OpenAPI và TS schema khớp SHA-256 đầu vào |
 | Docs và Git | `python scripts/check_docs.py`, `git diff --check`, `git status --short`, `git diff --stat` | **PASS**, 50 tệp Markdown và 131 liên kết qua docs checker, delta nằm trong phạm vi |
 | Browser, LLM thật, Docker | Browser xem §G. Mock LLM phục vụ benchmark, thay đổi chỉ trong trace Battle | **NOT_RUN** |
 
 Log kiểm chứng và probe chi tiết ở `.local/g6-b/`. Log build dẫn tới panic log trong `/tmp/`. Backend/AI-1 có cảnh báo deprecation từ plugin pytest đã cài, các suite vẫn đạt.
+
+**Nghiệm thu độc lập do Human chuyển giao:** backend 1108/1108, AI-1 6/6, simulator minimal 180/180, frontend 107/107, Turbopack mặc định 18/18 route, Ruff/OpenAPI/TypeScript schema đạt. Đối chiếu 12 SHA-256 JSON và 582 metric summary đạt. Full normalized Battle trace parity đạt ở `hybrid_evening` và `hybrid_power_drop` với B0/M2b/M3a/M3b, zero applied constraint violations. Ghi nhận tại G6-C.1 theo mốc mirror đã nghiệm thu.
 
 ## K. Các thử nghiệm loại bỏ
 
@@ -108,4 +110,4 @@ ASGI in-process và mock LLM. Probe bổ sung có overhead và đồng hồ Live
 
 Mã thực thi thuật toán, phương trình vật lý, đường cong sạc, Guard, AI-1/AI-4, schema API, frontend, config, dependency và CI nằm ngoài delta G6-B. SHA-256 G5 và 5 + 1 JSON G6-A đã đối chiếu lại với manifest. Hai tệp production đổi giữa các mốc, cùng báo cáo, handoff và thư mục bằng chứng được yêu cầu.
 
-Codex đã nhả khoá chỉnh sửa. Việc còn lại là chạy lại `npm run build` nguyên bản trong phiên WSL cho phép bind TCP loopback và ghi kết quả 18/18 route. Chủ dự án có thể cung cấp môi trường đó cho Independent Reviewer. Sau cổng build, Independent Reviewer xác minh kết quả G6-B để Human quyết định nghiệm thu. G6-C chưa mở.
+Independent Reviewer đã nghiệm thu G6-B v1 sau khi xác minh build mặc định. Human đã mở G6-C.1. Xem quyết định tiếp theo trong [HANDOFF](HANDOFF.md).

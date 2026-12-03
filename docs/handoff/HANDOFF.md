@@ -74,7 +74,7 @@ tiếp theo cần làm · việc cần Human quyết.
 
 ### 1.1 Tóm tắt
 
-**Product Finalization G6-B — `G6_B_BLOCKED` · `HANDOFF_READY`.** Bản vá và đo đối chứng hoàn tất. Build Turbopack mặc định bị chặn ở quyền bind TCP loopback. Human đã nghiệm thu G6-A v2 tại mirror `2dff9d322cb8e3ab90a0b60d9828a398c5f4a9f2` và cho phép Codex bắt đầu G6-B.
+**Product Finalization G6-C.1 — `G6_C1_AUDIT_READY_FOR_REVIEW` · `HANDOFF_READY`.** Human xác nhận G6-B v1 đã được Independent Reviewer nghiệm thu tại mirror `a38ed171571729c60dff7b643baa90331ab6b8da` và giao Codex lập quyết định dọn kho mã Interactive Showcase.
 
 **Product Finalization G6-A v2 (03/12/2026) — `G6_A_READY_FOR_REVIEW` · `HANDOFF_READY`.** Gemini tiếp quản từ Codex, đóng trọn bộ R1–R4 và chạy đủ cổng kiểm chứng (`1108` backend, `6/6` AI-1 G4 eval, `180` simulator minimal, `107` frontend + default Turbopack `18/18`, Ruff, OpenAPI/TS, docs, diff). Đã nhả khóa chờ nghiệm thu độc lập. [Báo cáo G6-A](PRODUCT_FINALIZATION_G6_REPORT.md)
 
@@ -93,6 +93,8 @@ Readiness: READY_FOR_HUMAN_CONFIRMATION** — không còn blocker kỹ thuật h
 vẫn ghi nhận trạng thái của lượt 25/11.
 
 ### 1.2 Kế hoạch và phạm vi đã được duyệt
+
+**03/12 — G6-C.1.** Kiểm kê và lập manifest quyết định dọn kho mã, ghi nghiệm thu G6-B, bỏ dòng trống EOF báo cáo benchmark. Dừng ở audit, mọi thay đổi dọn kho mã chuyển gate sau.
 
 **03/12 — G6-B.** Đo baseline trước khi sửa mã, xác định điểm nghẽn, tối ưu hiệu suất Interactive Showcase, đo lại cùng workload và chạy các cổng kiểm chứng. Giữ nguyên hành vi sản phẩm, thuật toán, mô hình vật lý, Guard, AI, contract và bằng chứng đóng băng. Dừng ở G6-B.
 
@@ -170,7 +172,11 @@ tạo tài liệu song song thay vì sửa tài liệu cũ.
 
 ### 1.3 Task Phase 1
 
-**G6-B · Verification — `G6_B_BLOCKED` · `HANDOFF_READY`.** Backend 1108/1108, AI-1 6/6, simulator minimal 180/180, frontend 107/107, lint/typecheck/Ruff/OpenAPI/API types/docs/diff PASS. `npm run build` Turbopack 16.4.6 chạy thường và với quyền mở rộng vẫn lỗi `Operation not permitted` khi PostCSS worker bind cổng. Browser profiling NOT_RUN. Parity hash hai kịch bản khớp, mock chat được đo lại A/B/B/A và không tái lập chậm cùng chiều. [Báo cáo G6-B](PRODUCT_FINALIZATION_G6B_REPORT.md) §I–M.
+**G6-C.1 — audit đã bàn giao.** Hai việc housekeeping G6-B đã đóng. Manifest có quyết định và kiểm chứng theo nhóm, facts cho Hydrogen, tình trạng 10 deliverables, thứ tự cho Gemini sau duyệt. [Manifest G6-C.1](G6C_CLEANUP_MANIFEST.md)
+
+**G6-B · `G6_B_ACCEPTED`.** Independent Reviewer xác nhận Turbopack mặc định 18/18, 12 JSON checksum, 582 metric summary, trace parity hai kịch bản với B0/M2b/M3a/M3b và zero applied constraint violations tại mirror `a38ed171571729c60dff7b643baa90331ab6b8da`. Nhà điều phối đã giao G6-C.1. [Báo cáo G6-B](PRODUCT_FINALIZATION_G6B_REPORT.md) §J.
+
+**G6-B · Verification trước nghiệm thu độc lập.** Backend 1108/1108, AI-1 6/6, simulator minimal 180/180, frontend 107/107, lint/typecheck/Ruff/OpenAPI/API types/docs/diff PASS. `npm run build` Turbopack 16.4.6 chạy thường và với quyền mở rộng vẫn lỗi `Operation not permitted` khi PostCSS worker bind cổng. Browser profiling NOT_RUN. Parity hash hai kịch bản khớp, mock chat được đo lại A/B/B/A và không tái lập chậm cùng chiều. [Báo cáo G6-B](PRODUCT_FINALIZATION_G6B_REPORT.md) §I–M.
 
 **G6-B · B5 — đã lưu phép đo đối chứng.** 5 persona + 1 credential mỗi mốc. P95 đọc trạm khi Battle 60,51 → 45,15 ms (−25,4%), Battle p50 4,75 → 2,69 s (−43,4%), CPU 18,04 → 11,43 s. Đã xác minh parity và kiểm cross-check mock chat. [Đối chứng](../../eval/evidence/g6-b-showcase/comparison.md).
 
@@ -278,6 +284,8 @@ Ngoài task: HACP (protocol giao tiếp) đã áp dụng trước Phase 1 —
 `docs/communication/HUMAN_AGENT_COMMUNICATION.md`, `docs/communication/RESPONSE_TEST_CASES.md`.
 
 ### 1.4 Kiểm thử và bằng chứng
+
+**G6-C.1:** Docs checker, link/anchor mới, diff hygiene và 12 SHA-256 của benchmark đạt. Minimal dependency profile đạt. Backend venv local còn hai gói PostgreSQL ngoài pin, ghi tại manifest F05. Không chạy lại full regression hay benchmark trong audit.
 
 **G6-B cuối:** [Đối chứng](../../eval/evidence/g6-b-showcase/comparison.md) · [Diagnostics](../../eval/evidence/g6-b-showcase/diagnostics.json) · [Kiểm chứng](PRODUCT_FINALIZATION_G6B_REPORT.md#j-kiểm-chứng).
 
@@ -455,6 +463,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.7 Rủi ro và blocker
 
+**G6-C.1:** Kiểm tĩnh chỉ ra mismatch giữa Docker context và frozen benchmark. Chờ kiểm trong image ở gate triển khai nếu được duyệt.
+
 | Rủi ro / blocker | Ảnh hưởng | Xử lý đề xuất |
 |---|---|---|
 | Tài liệu Phase 1 chưa commit (C-1 chưa cho phép, 25/11) | Mất nếu có lệnh reset / clean / checkout / stash trên workspace chung | Cấm các lệnh đó (§0, `AGENTS.md`, `CLAUDE.md`); mọi agent kiểm `git status` + `git diff --stat` trước khi làm |
@@ -466,6 +476,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 | Consent backend (B1) làm backend có thể khác simulator R&D | Khẳng định "backend = simulator" quá mức | Ghi ở registry §4; D-6 PROVISIONAL (backend), xét lại sau R-4; không sửa code |
 
 ### 1.8 Trạng thái Git
+
+**G6-C.1:** `feature/demo-showcase` tại `bc1bae1`, 69 tracked thay đổi/xoá kế thừa, 7 mục untracked gộp. Delta C.1 chỉ gồm HANDOFF, báo cáo G6-B, đúng một LF cuối `eval/evidence/g6-b-showcase/comparison.md` và manifest mới `docs/handoff/G6C_CLEANUP_MANIFEST.md`.
 
 **G6-B delta cuối:** `src/services/simulation_service.py`, `src/simulator/hybrid_station.py`, `eval/evidence/g6-b-showcase/`, `PRODUCT_FINALIZATION_G6B_REPORT.md`, `PRODUCT_FINALIZATION_G6_REPORT.md` (link checkpoint) và HANDOFF. Toàn working tree có 69 tracked thay đổi/xoá qua cả G6-A/B và 6 mục untracked gộp. G6-A baseline đã lưu trước delta.
 
@@ -559,6 +571,8 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 - **Targeted Independent Re-review sau P1-12e (25/11, Codex):** bốn hash §1.4 khớp và vẫn khớp cuối lượt; chỉ cập nhật báo cáo hiện có và checkpoint được cấp quyền trong HANDOFF. Không thêm file repo, không sửa tài liệu review/source/test/baseline/CI. Technical Acceptance **PASS**, Formal Closure **NOT_READY**; evidence hiện hành ở báo cáo §T0–T5. Đã render thực tế đủ5 sơ đồ bằng Mermaid CLI12.2.0 trong cache tạm riêng, ảnh nằm ngoài repo trong Temp (đường dẫn/hash/lệnh ở §T3); không đổi dependency dự án. Trạng thái render chưa kiểm ở §1.4/P1-12e là evidence lịch sử, được thay bởi kết quả độc lập này.
 
 ### 1.9 Agent và khoá chỉnh sửa
+
+**G6-C.1 — Codex ĐÃ NHẢ KHOÁ lúc 21:10 +0700 ngày 03/12/2026.** Nhận lúc 21:05 +07. `G6_C1_AUDIT_READY_FOR_REVIEW` · `HANDOFF_READY`.
 
 **G6-B — Codex ĐÃ NHẢ KHOÁ lúc 20:46 +0700 ngày 03/12/2026.** Nhận lúc 20:09 +07 sau khi Gemini nhả khoá G6-A v2. Trạng thái `G6_B_BLOCKED` · `HANDOFF_READY`.
 
@@ -657,7 +671,7 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.10 Việc Agent tiếp theo cần làm
 
-**G6-B — Human / Independent Reviewer.** Cần phiên WSL cho phép loopback TCP để chạy `cd frontend && npm run build` (default Turbopack) và ghi kết quả 18/18 route. Khi cổng build đạt, Independent Reviewer kiểm chứng trước khi Human nghiệm thu. Dừng ở G6-B.
+**G6-C.1 — Independent Reviewer / Human.** Duyệt quyết định và thứ tự trong [manifest](G6C_CLEANUP_MANIFEST.md). Gemini và Hydrogen thực thi phần được giao khi Human mở gate riêng. Docker/CI, hooks và relocation có điều kiện duyệt nêu trong manifest. Dừng tại C.1.
 
 **G6-A v2 — Independent Reviewer (Tech Lead) và Human Supervisor nghiệm thu độc lập working tree hiện tại (`G6_A_READY_FOR_REVIEW`).** Chỉ mở G6-B sau khi G6-A được nghiệm thu chính thức; không tự commit/push/merge. [Báo cáo G6-A](PRODUCT_FINALIZATION_G6_REPORT.md)
 
@@ -711,6 +725,18 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
    (chỉ kế hoạch, implementation chưa duyệt).
 
 ### 1.11 Nhật ký checkpoint
+
+- **03/12 21:10 +0700, Codex, `bc1bae1`** — `G6_C1_AUDIT_READY_FOR_REVIEW` · `HANDOFF_READY`. Lưu [G6C_CLEANUP_MANIFEST.md](G6C_CLEANUP_MANIFEST.md), kiểm docs và scope, đóng hai việc G6-B, nhả khoá.
+
+- **03/12, Codex, `bc1bae1`** — manifest hoàn tất quyết định về docs, CI, test, evidence và deliverables. Kiểm profile simulator PASS. Backend venv cục bộ còn psycopg và psycopg-binary ngoài pin, giữ nguyên môi trường. Hai thư mục AI-4 evidence local-only được đánh dấu cần rà manifest trước khi bỏ raw trùng.
+
+- **03/12, Codex, `bc1bae1`** — truy vết tài nguyên: Replay HTML trong public còn caller CLI simulator nên đề xuất chuyển kèm caller. Ba nhóm evidence lịch sử còn test checksum/golden. `trace_revision()` gọi Git, là rủi ro riêng khi chạy Battle trong image thiếu Git metadata.
+
+- **03/12, Codex, `bc1bae1`** — audit phát hiện `.dockerignore` loại frozen baseline mà `/simulation/benchmark` đọc. Smoke Docker chỉ gọi `/health` và `/ready`. Sẽ đề xuất kiểm tài nguyên trong image và endpoint khi có duyệt, chưa đổi Docker/CI.
+
+- **03/12, Codex, `bc1bae1`** — đóng hai việc housekeeping: ghi nghiệm thu độc lập G6-B và build 18/18, chỉnh đúng một ký tự newline EOF trong `comparison.md`.
+
+- **03/12 21:05 +0700, Codex, `bc1bae1`** — tiếp nhận G6-C.1 theo phân công Human. Khớp 69 tracked + 6 untracked với bàn giao, đối chiếu 5 blob tại mirror G6-B và 12 SHA-256 lượt đo.
 
 - **03/12, Codex, `bc1bae1`** — `G6_B_BLOCKED` · `HANDOFF_READY`. Hoàn tất parity, 1108 backend, 6 AI-1, 180 simulator, 107 frontend và các cổng tĩnh. Build mặc định còn chặn bởi quyền bind TCP loopback. Lưu [báo cáo G6-B](PRODUCT_FINALIZATION_G6B_REPORT.md), nhả khoá và bàn giao reviewer.
 

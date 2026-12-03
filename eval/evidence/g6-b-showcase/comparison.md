@@ -139,4 +139,3 @@ Cells show the median of independent run summaries, minimum–maximum when the s
 | station_during_battle | p95 | 13.36 (n=41) | 12.98 [11.68–14.27] (n=40–43) | 12.01 [8.63–31.90] (n=25–27) | -0.9701 / +7.5% | Operator station reads concurrent with Battle |
 | battle_wall | p50 | 0.0459 (n=2) | 0.18 [0.0337–0.40] (n=2) | 0.0533 [0.0408–0.48] (n=2) | -0.1305 / +71.0% | Two Battle responses after one warm-up |
 | battle_wall | p95 | null (n=2) | null (n=2) | null (n=2) | — | Two Battle responses after one warm-up |
-
