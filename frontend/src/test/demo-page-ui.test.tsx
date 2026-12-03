@@ -231,6 +231,16 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
         grid_input_kw: 10.5,
         grid_input_limit_kw: 260,
         at_risk_booking_ids: [],
+        interactive_scenario: {
+          station_profile_id: "hybrid_9port",
+          scenario_id: "typical_day",
+          name: "Ngày điển hình · S9",
+          policy_id: "M3a",
+          started_at: "2026-11-23T12:00:00+07:00",
+          duration_minutes: 1440,
+          elapsed_minutes: 480,
+          status: "running",
+        },
         state: {
           timestamp: "2026-11-23T20:00:00+07:00",
           schedule_version: 1,
@@ -360,6 +370,7 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
       await screen.findByText("Sự cố trạm LIVE:", {}, { timeout: 5000 });
       await screen.findByText(/Đang chờ snapshot WS đã xác thực/);
       expect(sockets).toHaveLength(1);
+      expect(screen.queryByText(/Ngày điển hình · S9/)).toBeNull();
 
       const btnDrop40 = () => screen.getByRole("button", { name: /Giảm lưới 40 kW/i }) as HTMLButtonElement;
       const btnRestore = () => screen.getByRole("button", { name: /Khôi phục (nguồn|260 kW)/i }) as HTMLButtonElement;
@@ -400,6 +411,7 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
       });
       await waitFor(() => expect(btnDrop40().disabled).toBe(false));
       expect(screen.queryByText(/Đang chờ snapshot WS đã xác thực/)).toBeNull();
+      expect(screen.getByText(/Ngày điển hình · S9 \(typical_day\).*480\/1440 phút/)).toBeTruthy();
       fireEvent.click(btnDrop40());
       await waitFor(() => expect(incidentPosts).toBe(1));
 
@@ -469,6 +481,7 @@ describe("DemoWorkspace UI & Offline/Replay Flow (G3/G5)", () => {
       await waitFor(() => expect(screen.queryByText("Sự cố trạm LIVE:")).toBeNull());
       expect(sockets[1].close).not.toHaveBeenCalled();
       expect(screen.getByText(/Trạm LIVE \(Góc nhìn Cư dân\)/)).toBeTruthy();
+      expect(screen.getByText(/Ngày điển hình · S9 \(typical_day\).*480\/1440 phút/)).toBeTruthy();
 
       // Open Resident assistant drawer -> acquires hold with RESIDENT JWT (never Operator JWT)
       fireEvent.click(screen.getByRole("button", { name: /Trợ lý Cư dân/i }));

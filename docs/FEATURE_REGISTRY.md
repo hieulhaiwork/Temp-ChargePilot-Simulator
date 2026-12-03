@@ -140,6 +140,8 @@ thời. Các phần này phục vụ F2 / F4 / F9.
 
 ## 3. Truy vết yêu cầu nghiệp vụ → chức năng → code → test → bằng chứng
 
+Product Finalization G3 bổ sung một đường vận hành Interactive cho F2, F3, F4 và F5. Nhu cầu nền và sự cố theo giờ đi qua Primary Runtime cùng với booking của cư dân. Bằng chứng tự kiểm và trạng thái nghiệm thu được ghi trong [báo cáo G3](handoff/PRODUCT_FINALIZATION_G3_REPORT.md).
+
 ### 3.1 Mục tiêu nghiệp vụ (PRD §7) → chức năng → bằng chứng hiện có
 
 | Mục tiêu | Chức năng | Ngưỡng PRD | Bằng chứng hiện có | Kết luận |

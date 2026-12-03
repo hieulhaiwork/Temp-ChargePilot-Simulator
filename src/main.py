@@ -22,12 +22,14 @@ from src.api.paths import API_PREFIX
 from src.api.routes import router
 from src.config import get_settings
 from src.models.api import ErrorCode, ErrorResponse, ReadinessReport
+from src.models.events import EventType, StationEvent
 from src.services import auth as auth_service
 from src.services import catalog as catalog_service
 from src.services import control_loop, repository, runtime
 from src.services.copilot.integration import CopilotIntegration
 from src.services.copilot.negotiation_lifecycle import NegotiationCoordinator, reconcile_pending_negotiations
 from src.services.errors import DomainError
+from src.services.interactive_scenario import RUN_ROOT, resolve_interactive_scenario
 
 REQUEST_ID_HEADER = "X-Request-ID"
 
@@ -64,26 +66,42 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     logger.info("Starting %s in %s mode", settings.app_name, settings.app_env)
     _load_config()
+    scenario = resolve_interactive_scenario(settings)
+    if scenario is not None:
+        runtime.require_fresh_primary_runtime()
+        repository.claim_interactive_database(settings.database_url, RUN_ROOT / scenario.run_id / "station.db")
+        repository.init(settings.database_url)
     # T1.7: seed tài khoản demo từ SEED_USERS_JSON (Render free không có shell). Lỗi DB không chặn app lên —
     # /ready sẽ báo database lỗi.
     try:
         auth_service.ensure_seed_users()
     except Exception:
+        if scenario is not None:
+            repository.dispose()
+            raise
         logger.exception("Seed tài khoản demo thất bại")
     # T2.6: vòng nền (bước simulator, TICK, hết hạn phê duyệt) — chỉ khi CONTROL_LOOP_ENABLED. Tắt thì sự kiện vẫn
     # được xử lý ngay trong request (ADR-007), nhưng xe đến / rời theo giờ chỉ được thấy ở request kế tiếp.
     runtime.register_app_loop(asyncio.get_running_loop())  # sự kiện của đường đọc tới control_loop cả khi vòng nền tắt
     stop = asyncio.Event()
     background: asyncio.Task | None = None
+    live_rt: runtime.StationRuntime | None = None
     negotiation = NegotiationCoordinator()
     app.state.negotiation = negotiation
-    if settings.control_loop_enabled:
-        live_rt = runtime.get_runtime()
-        await _initialize_negotiation_startup(live_rt, negotiation)
-        background = asyncio.create_task(control_loop.run_forever(stop, live_rt))
     integration = CopilotIntegration()
     app.state.copilot = integration
     try:
+        if settings.control_loop_enabled:
+            live_rt = runtime.get_runtime(interactive=scenario) if scenario is not None else runtime.get_runtime()
+            await _initialize_negotiation_startup(live_rt, negotiation)
+            if scenario is not None:
+                await scenario.settle_due(live_rt)
+                if scenario.failed or scenario.due(live_rt.simulator.now) or live_rt.has_pending_safety():
+                    raise RuntimeError("Interactive Scenario không thể hoàn tất mốc khởi động. Hãy kiểm tra log.")
+                if live_rt.plan is None:
+                    await control_loop.on_event(StationEvent(type=EventType.TICK, occurred_at=scenario.start), live_rt)
+                live_rt.start_interactive_clock()
+            background = asyncio.create_task(control_loop.run_forever(stop, live_rt))
         yield
     finally:
         stop.set()
@@ -100,6 +118,14 @@ async def lifespan(app: FastAPI):
                         await background
                 finally:
                     runtime.register_app_loop(None)
+                    if scenario is not None:
+                        if live_rt is not None:
+                            live_rt.deliver = None
+                            await asyncio.gather(
+                                *(asyncio.wrap_future(delivery) for delivery in tuple(live_rt.deliveries)),
+                                return_exceptions=True,
+                            )
+                        runtime.reset_runtime()
                     repository.dispose()
                     logger.info("Shutting down")
 

@@ -22,6 +22,7 @@ class EventType(StrEnum):
     VEHICLE_ARRIVED = "vehicle_arrived"
     VEHICLE_DEPARTED = "vehicle_departed"  # xe rút đầu nối
     BOOKING_CREATED = "booking_created"
+    BACKGROUND_REQUEST_REJECTED = "background_request_rejected"
     BOOKING_CHANGED = "booking_changed"
     BOOKING_CANCELLED = "booking_cancelled"
     CONNECTOR_FAULT = "connector_fault"

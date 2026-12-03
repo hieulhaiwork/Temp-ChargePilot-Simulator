@@ -167,6 +167,29 @@ describe("Demo LiveAdapter (G5)", () => {
     expect(snapshot.profileId).toBe("hybrid_9port");
     expect(snapshot.stationId).toBe("CP-S9-DEMO");
     expect(snapshot.policyId).toBe("M3a");
+    const scenario: components["schemas"]["InteractiveScenarioStatus"] = {
+      station_profile_id: "hybrid_9port",
+      scenario_id: "typical_day",
+      name: "Ngày điển hình · S9",
+      policy_id: "B0",
+      started_at: "2026-11-23T12:00:00+07:00",
+      duration_minutes: 1440,
+      elapsed_minutes: 480,
+      status: "running",
+    };
+    const { snapshot: interactive } = mapLiveOverviewToSnapshot(
+      makeS9Overview({ interactive_scenario: scenario }), makeBookings(), makeEvents(),
+      { socketStatus: "open", policyId: "M3a", config },
+    );
+    expect(interactive).toMatchObject({
+      scenarioId: "typical_day",
+      policyId: "B0",
+      minuteIndex: 480,
+      interactiveScenario: scenario,
+      stationNowIso: snapshot.stationNowIso,
+    });
+    expect(interactive.vehicles).toEqual(snapshot.vehicles);
+    expect(interactive.events).toEqual(snapshot.events);
     expect(layout.placements).toHaveLength(6);
     expect(layout.byConnector.size).toBe(9);
     expect(snapshot.stationGridInputLimitKw).toBe(260);

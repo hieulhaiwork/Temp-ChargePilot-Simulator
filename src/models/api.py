@@ -133,6 +133,19 @@ class ManualAssignRequest(BaseModel):
     connector_id: str = Field(min_length=1)
 
 
+class InteractiveScenarioStatus(BaseModel):
+    """Metadata from the same Primary Runtime snapshot as the station state."""
+
+    station_profile_id: str
+    scenario_id: str
+    name: str
+    policy_id: str
+    started_at: AwareDatetime
+    duration_minutes: int = Field(gt=0)
+    elapsed_minutes: int = Field(ge=0)
+    status: Literal["running", "horizon_complete", "blocked"]
+
+
 class StationOverview(BaseModel):
     """S5 — thanh KPI + lưới cột sạc."""
 
@@ -148,6 +161,7 @@ class StationOverview(BaseModel):
     grid_input_kw: float = Field(default=0.0, ge=0, description="Công suất đầu vào lưới (Σ cổng / η) — G14")
     grid_input_limit_kw: float | None = Field(default=None, ge=0, description="Giới hạn đầu vào lưới (kW) — G14")
     zones: list[ZoneUsage] = Field(default_factory=list, description="Công suất theo từng vùng AC/DC — G14")
+    interactive_scenario: InteractiveScenarioStatus | None = None
 
 
 class SimulationRunRequest(BaseModel):

@@ -16,17 +16,23 @@ Chỉ module này (và src/db/**) được import sqlalchemy / src.db — tests/
 Owner: TV3. Task: T1.6.
 """
 
+import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Literal
 
+from alembic.script import ScriptDirectory
 from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 
 from src.config import get_settings
 from src.db import mappers
 from src.db import session as db_session
+from src.db.base import Base
 from src.db.tables import (
     ACTIVE_PROPOSAL_STATUSES,
     ApprovalRow,
@@ -76,6 +82,41 @@ def init(database_url: str | None = None) -> None:
 def dispose() -> None:
     """Đóng pool kết nối — gọi lúc tắt app và giữa các test."""
     db_session.dispose()
+
+
+def claim_interactive_database(url: str, path: Path) -> None:
+    """Reserve one migrated, empty SQLite run database before any application writes."""
+    parsed = make_url(url)
+    message = f"Cần DATABASE_URL trỏ tới SQLite mới đã migrate tại {path}. Hãy tạo run ID mới."
+    if parsed.drivername not in {"sqlite", "sqlite+pysqlite"} or parsed.query or not parsed.database:
+        raise ValueError(message)
+    path = path.absolute()
+    if Path(parsed.database).absolute() != path or path.resolve() != path or not path.is_file():
+        raise ValueError(message)
+    if path.stat().st_nlink != 1:
+        raise ValueError(message)
+    marker = path.with_suffix(".claimed")
+    if marker.exists():
+        raise ValueError(f"Database đã được dùng cho Interactive Scenario. {message}")
+    try:
+        with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as connection:
+            tables = connection.execute(
+                "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'"
+            )
+            if {row[0] for row in tables} != {*Base.metadata.tables, "alembic_version"}:
+                raise ValueError(message)
+            expected_revisions = ScriptDirectory(str(Path(__file__).resolve().parents[2] / "migrations")).get_heads()
+            revisions = connection.execute("SELECT version_num FROM alembic_version")
+            if {row[0] for row in revisions} != set(expected_revisions):
+                raise ValueError(message)
+            for table in Base.metadata.sorted_tables:
+                if connection.execute(f'SELECT 1 FROM "{table.name}" LIMIT 1').fetchone():
+                    raise ValueError(f"Database không rỗng. {message}")
+        # O_EXCL also refuses two starters which both observed an empty database.
+        with marker.open("x"):
+            pass
+    except (sqlite3.Error, OSError) as exc:
+        raise ValueError(message) from exc
 
 
 def ping() -> bool:
@@ -131,6 +172,13 @@ def upsert_user(record: UserRecord) -> None:
             "deleted_at",
         ):
             setattr(row, col, getattr(new, col))
+
+
+def insert_background_resident(record: UserRecord) -> None:
+    """Insert a run-owned identity without updating a seeded account on collision."""
+    _ensure()
+    with db_session.session_scope() as s:
+        s.add(mappers.user_to_row(record))
 
 
 def anonymize_user(user_id: str, at: datetime) -> None:

@@ -531,16 +531,29 @@ async def inject_incident(incident: Incident) -> None:
     rt.simulator.inject_incident → event_bus.publish(sự kiện) → control_loop.on_event xử lý ngay
     (AC5: bảo vệ khẩn cấp chạy trước khi tính lại lịch).
     """
-    rt = get_runtime()
+    await apply_live_incident(get_runtime(), incident)
+
+
+async def apply_live_incident(rt: StationRuntime, incident: Incident, *, scenario_event_id: str | None = None) -> None:
     async with rt.lock:
         rt.sync_clock()
         try:
             events = rt.simulator.inject_incident(incident)
         except ValueError as exc:
             raise DomainError(ErrorCode.NOT_FOUND, str(exc)) from None
+        if scenario_event_id is not None:
+            if len(events) != 1:
+                raise RuntimeError("Scheduled incident did not yield a station event")
+            events = [events[0].model_copy(update={"event_id": scenario_event_id})]
         rt.queue_events(events)
     for event in events:
-        await event_bus.publish(event)
+        if scenario_event_id is None:
+            await event_bus.publish(event)
+        else:
+            # Keep the scenario boundary closed if control-loop settlement fails.
+            await control_loop.on_event(event, rt)
+            if not control_loop.site_allocation_safe(rt):
+                raise RuntimeError("Scheduled incident left an unsafe allocation")
 
 
 def latest_benchmark() -> BenchmarkReport:

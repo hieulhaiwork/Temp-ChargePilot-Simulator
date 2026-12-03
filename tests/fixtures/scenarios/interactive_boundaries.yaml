@@ -1,0 +1,20 @@
+station_profile: hybrid_9port
+purpose: interactive
+scenario_id: interactive_boundaries
+name: Fixture biên kịch bản
+start_time: '17:00:00'
+duration_hours: 2
+n_vehicles: 3
+session_source: synthetic
+seed: 3
+power_limit_kw: 180
+incidents:
+  - at_minute: 5
+    type: power_limit_change
+    new_power_limit_kw: 5
+  - at_minute: 5
+    type: connector_fault
+    connector_id: DC-01-2
+  - at_minute: 8
+    type: connector_restored
+    connector_id: DC-01-2

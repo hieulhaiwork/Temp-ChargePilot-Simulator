@@ -235,3 +235,9 @@ Bản sửa dùng working tree G2 v2 tại `feature/demo-showcase` / `437bbb2`. 
 Đã bảo toàn backend, API contract, simulator, optimizer, Guard, AI-1/AI-4, cấu hình, dependencies, CI, Docker và benchmark evidence theo đối chiếu với working tree đầu vào. Các probe G2 v3 dùng mô phỏng phản hồi mạng trong frontend. Khi nhả lease thất bại, TTL backend vẫn là cơ chế dọn cuối cùng.
 
 **BLOCKED tại bước xác minh bản build mặc định.** Cả ba bản sửa đã có kiểm thử hồi quy đạt. Chờ chạy `npm run build` trong môi trường cho phép worker Turbopack mở cổng nội bộ, sau đó chuyển Tech Lead nghiệm thu độc lập G2. G3 chưa bắt đầu.
+
+## 14. Nghiệm thu độc lập G2 v3
+
+Chủ dự án xác nhận mirror `d1eae7b` đã được nghiệm thu độc lập. Frontend đạt 112 ca và 5 probe bổ sung. ESLint, typecheck, kiểm tra tài liệu và diff đều đạt. Build mặc định Turbopack đạt 18/18 trang trên đúng mirror. Mã nguồn chạy với lệnh build mặc định, không cần workaround. Baseline backend 1114 ca và simulator tối giản 180 ca giữ hiệu lực.
+
+**G2_ACCEPTANCE = APPROVED · G2_STATUS = CLOSED.**

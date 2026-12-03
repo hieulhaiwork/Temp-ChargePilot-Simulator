@@ -7,12 +7,10 @@ Tài liệu này mô tả cấu trúc cấu hình sản phẩm từ **Product Fi
 | Thành phần | Vị trí | Vai trò |
 |---|---|---|
 | **Station profile sản phẩm** | `config/stations/<profile_id>.yaml` | Catalog trạm sản phẩm chính thức. Mặc định: [`stations/hybrid_9port.yaml`](stations/hybrid_9port.yaml) (`station_id: CP-S9-DEMO`, 3 AC 11 kW + 6 DC 60 kW, lưới 260 kW). |
-| **Kịch bản theo trạm & mục đích** | `config/scenarios/<profile_id>/<purpose>/<scenario_id>.yaml` | `<purpose>` gồm `battle` (đối chứng / benchmark) và `interactive` (khai báo ở G1, **chưa nối vào live runtime cho đến G3**). |
+| **Kịch bản theo trạm & mục đích** | `config/scenarios/<profile_id>/<purpose>/<scenario_id>.yaml` | `battle` dành cho đối chứng và benchmark. `interactive` cung cấp nhu cầu và các mốc sự cố cho Primary Runtime khi khởi động Live. |
 | **Replay chuyển tiếp** | [`demo/s9.yaml`](demo/s9.yaml) | Chỉ giữ metadata trình chiếu cho S9 Replay (`hero`, `scenario_descriptions`), **không** phải station profile vật lý độc lập. |
 | **Fixture kiểm thử 4 cổng** | `tests/fixtures/stations/hybrid_4port.yaml` & `tests/fixtures/scenarios/` | Topology `mvp1` (2 AC + 2 DC, 106 kW) chỉ dùng cho kiểm thử hồi quy lịch sử và đối chiếu evidence cũ, **không** nằm trong product catalog. |
 | **Danh mục xe & biểu giá** | [`vehicles.yaml`](vehicles.yaml), [`tariff.yaml`](tariff.yaml) | Danh mục xe và biểu giá mô phỏng dùng chung. |
-
-> **Lưu ý phạm vi G1:** Kịch bản trong `config/scenarios/<profile_id>/interactive/` đã được catalog phát hiện và kiểm tra hợp lệ theo cấu hình trạm, nhưng **chưa được nối vào live runtime cho đến G3**.
 
 ## 2. Cách thêm một station profile mới bằng YAML
 
@@ -44,6 +42,7 @@ Tạo file `config/scenarios/<profile_id>/<purpose>/<scenario_id>.yaml` (`<purpo
 - `power_limit_kw`: `0 < power_limit_kw <= config.grid_input_limit_kw`.
 - `session_source`: hiện tại hỗ trợ `synthetic`.
 - `incidents`: mọi `connector_fault` / `connector_restored` phải trỏ tới `connector_id` tồn tại trong station profile đó; `power_limit_change` không có `connector_id` và `0 < new_power_limit_kw <= config.grid_input_limit_kw`.
+- Với `interactive`, `start_time` là giờ địa phương của trạm, ví dụ `'12:00:00'`. Ngày bắt đầu lấy một lần theo múi giờ trạm lúc khởi tạo. `duration_hours` giới hạn thời gian đưa đầu vào kịch bản vào trạm.
 
 Ví dụ chạy benchmark trên kịch bản `battle`:
 
@@ -68,3 +67,56 @@ Mọi policy được quản lý tập trung tại `src/optimizer/registry.py` (
    ```
 3. **Thứ tự ưu tiên khi runtime khởi động:** policy truyền tường minh (nếu có) > `planning.policy_id` trong station YAML > biến môi trường `LIVE_STRATEGY`.
 4. **Policy mới:** đăng ký bằng `registry.register_policy(PolicySpec(...))` trong `src/optimizer/registry.py`; frontend (`GET /api/v1/simulation/policies`) tự nhận biết và đánh dấu policy đang chạy với `primary: true`.
+
+## 5. Chạy kịch bản Interactive
+
+`STATION_PROFILE` và `INTERACTIVE_SCENARIO` xác định duy nhất tệp `scenarios/<profile>/interactive/<scenario>.yaml`. Một tệp đúng schema ở thư mục đó có thể được chọn trực tiếp bằng ID. Để trống `INTERACTIVE_SCENARIO` để dùng runtime thông thường. Một lượt Interactive yêu cầu môi trường demo ngoài production, vòng điều khiển nền và dịch vụ booking thật.
+
+Cùng cấu hình, seed và ngày bắt đầu tạo cùng danh sách yêu cầu nền. Yêu cầu đặt trước xuất hiện ở mốc tạo đơn, rồi xe đến ở mốc hẹn. Walk-in chỉ xuất hiện khi xe đến. Yêu cầu qua quy trình xét khả thi và lập lịch thông thường. Yêu cầu bị từ chối để lại sự kiện và không tạo booking. Booking của tài khoản cư dân là nhu cầu bổ sung.
+
+Sự cố dùng phút tương đối từ lúc bắt đầu. Cùng phút, trạm nhận yêu cầu theo thứ tự ID sinh bởi bộ tạo tải, rồi xử lý sự cố theo thứ tự trong YAML. Vật lý dừng ở biên cho tới khi xử lý xong. Freeze Live dừng cả tiến độ kịch bản và vật lý. Hết thời lượng, trạm tiếp tục phục vụ lịch đang có và nhận lịch mới. Không tự lặp hay đổi kịch bản giữa lượt.
+
+### Khởi động một lượt `typical_day`
+
+Chạy tại thư mục gốc với Python backend đã kích hoạt. Mỗi lượt dùng một DB SQLite riêng dưới `data/interactive-runs/`. Lượt đã nhận DB được đánh dấu một lần. Muốn chạy lại, tạo run ID và DB mới. Lệnh khởi động dùng đúng một worker và không bật reload.
+
+```bash
+mkdir -p data/interactive-runs
+run_dir="$(mktemp -d data/interactive-runs/run-XXXXXXXX)"
+export INTERACTIVE_RUN_ID="${run_dir##*/}"
+export DATABASE_URL="sqlite:///$run_dir/station.db"
+export APP_ENV=development CHARGEPILOT_DEMO_ENABLED=1
+export CORS_ORIGINS=http://localhost:3000
+export STATION_PROFILE=hybrid_9port INTERACTIVE_SCENARIO=typical_day LIVE_STRATEGY=M3a
+export SIM_TIME_SCALE=60 CONTROL_LOOP_ENABLED=true AGENT_DEMO_SERVICES=false
+export NEGOTIATION_PROFILE=default LLM_PROVIDER=mock LANGCHAIN_TRACING_V2=false
+
+read -rsp 'Mật khẩu Resident: ' RUN_RESIDENT_PASSWORD; printf '\n'
+read -rsp 'Mật khẩu Operator: ' RUN_OPERATOR_PASSWORD; printf '\n'
+export RUN_RESIDENT_PASSWORD RUN_OPERATOR_PASSWORD
+export SEED_USERS_JSON="$(python - <<'PY'
+import json
+import os
+
+print(json.dumps([
+    {"email": "resident@example.invalid", "role": "resident", "display_name": "Cư dân demo",
+     "vehicle_model": "VF3", "password": os.environ["RUN_RESIDENT_PASSWORD"]},
+    {"email": "operator@example.invalid", "role": "operator", "display_name": "Vận hành demo",
+     "password": os.environ["RUN_OPERATOR_PASSWORD"]},
+]))
+PY
+)"
+unset RUN_RESIDENT_PASSWORD RUN_OPERATOR_PASSWORD
+
+make migrate
+python -m uvicorn src.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
+Ở terminal thứ hai, từ thư mục gốc:
+
+```bash
+cd frontend
+NEXT_PUBLIC_API_URL=http://127.0.0.1:8000 NEXT_PUBLIC_WS_URL=ws://127.0.0.1:8000 npm run dev
+```
+
+Mở `http://localhost:3000/demo`, chọn **Kết nối Live**, rồi dùng tài khoản Operator vừa tạo. Sau khi snapshot WebSocket được xác minh, giao diện hiện kịch bản, thời điểm bắt đầu và số phút đã chạy. Chuyển sang Cư dân và dùng tài khoản Resident trong trợ lý Live để đặt lịch trên cùng trạm.

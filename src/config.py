@@ -1,4 +1,5 @@
 from functools import lru_cache
+from os import getenv
 from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
@@ -94,6 +95,8 @@ class Settings(BaseSettings):
     # với simulator (cần ev2gym). LiveStation đã xoá (docs/refactor/DELETION_MANIFEST.md).
     station_engine: Literal["hybrid"] = "hybrid"
     station_profile: str = Field(default="hybrid_9port", min_length=1)
+    interactive_scenario: str = ""
+    interactive_run_id: str = ""
     # Tra ID trong registry khi resolve cấu hình runtime.
     live_strategy: str = Field(default="M3a", min_length=1)
     sim_time_scale: float = Field(default=1.0, gt=0, le=3600)  # 1 = thời gian thật; 60 = 1 phút thật = 1 giờ mô phỏng
@@ -134,3 +137,7 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def demo_backend_enabled(settings: Settings) -> bool:
+    return settings.app_env != "production" and getenv("CHARGEPILOT_DEMO_ENABLED") == "1"

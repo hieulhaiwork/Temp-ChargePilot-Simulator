@@ -1,7 +1,6 @@
 """Operator-only replay endpoint for the opt-in local demo backend."""
 
 from datetime import datetime
-from os import getenv
 from subprocess import SubprocessError
 from threading import Lock
 from typing import Literal
@@ -12,7 +11,7 @@ from pydantic.alias_generators import to_camel
 
 from src.api.auth import login as login_with_rate_limit
 from src.api.deps import CurrentUser, OperatorUser
-from src.config import get_settings
+from src.config import demo_backend_enabled, get_settings
 from src.models.api import ErrorResponse, LoginRequest, TokenResponse
 from src.models.simulation import Incident, ScheduledIncident
 from src.services import simulation_service
@@ -173,7 +172,7 @@ class DemoBattleResponse(_CamelModel):
 
 
 def require_demo_backend() -> None:
-    if get_settings().app_env == "production" or getenv("CHARGEPILOT_DEMO_ENABLED") != "1":
+    if not demo_backend_enabled(get_settings()):
         raise HTTPException(404, "Máy chủ chưa bật demo biệt lập")
 
 

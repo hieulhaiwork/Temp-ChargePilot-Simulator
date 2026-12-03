@@ -217,11 +217,8 @@ async def run_forever(stop: asyncio.Event, rt: StationRuntime) -> None:
     sleep_s = min(max(60 / get_settings().sim_time_scale, 1.0), 30.0)
     while not stop.is_set():
         try:
-            async with rt.lock:
-                _remember_loop(rt)
-                rt.advance_clock()
-            plan = await deliver_pending(rt)
-            if not rt.is_interaction_frozen():
+            plan = await advance_live(rt)
+            if not rt.is_interaction_frozen() and not (rt.interactive and rt.interactive.due(rt.simulator.now)):
                 now = rt.clock()
                 if plan is not None:
                     last_tick = now
@@ -241,6 +238,32 @@ async def run_forever(stop: asyncio.Event, rt: StationRuntime) -> None:
             await asyncio.wait_for(stop.wait(), timeout=sleep_s)
         except TimeoutError:
             pass
+
+
+async def advance_live(rt: StationRuntime) -> SchedulePlan | None:
+    """Run the physics and event-delivery portion of the existing background loop."""
+    async with rt.lock:
+        _remember_loop(rt)
+        rt.advance_clock()
+    scenario = rt.interactive
+    if scenario is None:
+        return await deliver_pending(rt)
+    was_blocked = scenario.failed
+    await scenario.settle_due(rt)
+    plan = await deliver_pending(rt)
+    now = rt.simulator.now
+    if scenario.failed and not was_blocked:
+        from src.services import station_service
+
+        await rt.sinks.notify(_ws(WsMessageType.STATION_SNAPSHOT, station_service.build_overview(rt), rt), None)
+    if (
+        not scenario.due(now)
+        and not rt.is_interaction_frozen()
+        and not rt.has_pending_safety()
+        and decision_due(rt.simulator, now)
+    ):
+        plan = await on_event(StationEvent(type=EventType.TICK, occurred_at=now), rt)
+    return plan
 
 
 def expire_overdue_approvals(rt: StationRuntime) -> list[Approval]:
@@ -467,6 +490,11 @@ def _safety_resolved(rt: StationRuntime, events: list[StationEvent]) -> bool:
     faults, known = _safety_requirements(events)
     if not known or not faults <= rt.safety_hold_booking_ids:
         return False
+    return site_allocation_safe(rt)
+
+
+def site_allocation_safe(rt: StationRuntime) -> bool:
+    """Verify the applied setpoints against the existing Guard limits."""
     state = rt.simulator.safety_state()
     if any(c.booking_id in rt.safety_hold_booking_ids and c.power_kw > 0 for c in state.connectors):
         return False

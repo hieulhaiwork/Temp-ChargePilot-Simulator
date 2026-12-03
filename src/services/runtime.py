@@ -22,8 +22,9 @@ from collections.abc import Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from threading import RLock
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from src.config import get_settings
@@ -39,6 +40,9 @@ from src.models.station import ConnectorStatus, LoadPoint, StationConfig, Tariff
 from src.models.station_protocols import StationSimulator, VehicleVisit
 from src.services.errors import DomainError
 from src.services.simulation_clock import ClockHold, ClockStatus, SimulationClock
+
+if TYPE_CHECKING:
+    from src.services.interactive_scenario import InteractiveScenario
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +135,8 @@ class StationRuntime:
     unresolved_negotiation_applies: dict[str, object] = field(default_factory=dict, repr=False)
     # Product Finalization G2 — pausable monotonic simulation clock owned exclusively by Primary Live Runtime.
     simulation_clock: SimulationClock | None = field(default=None, repr=False)
+    interactive: "InteractiveScenario | None" = field(default=None, repr=False)
+    _interactive_decision_time: datetime | None = field(default=None, repr=False)
 
     def admission_fingerprint(self) -> tuple:
         """Final Acceptance §2.3 — dấu vân tay của những gì admission dựa vào ngoài diễn biến vật lý bình thường: tập
@@ -161,6 +167,33 @@ class StationRuntime:
         """True iff Primary Live Runtime has at least one active, non-expired interaction freeze hold."""
         return bool(self.live and self.simulation_clock is not None and self.simulation_clock.is_paused())
 
+    def _interactive_boundary(self) -> datetime | None:
+        if self.interactive is None:
+            return None
+        # The existing decision boundary includes a known reservation's arrival.
+        decision_at = getattr(self.simulator, "next_decision_at", None)
+        input_at = self.interactive.next_at
+        if decision_at is None:
+            return input_at
+        decision_at = max(decision_at, self.simulator.now)
+        return min(decision_at, input_at) if input_at is not None else decision_at
+
+    def _interactive_now(self) -> datetime:
+        assert self.interactive is not None
+        with self._clock_lock:
+            if self.simulation_clock is None:
+                return self.interactive.start
+            if self._interactive_decision_time is not None:
+                return self._interactive_decision_time
+            boundary = self._interactive_boundary()
+            now = self.simulation_clock.now()
+            return min(now, boundary) if boundary is not None else now
+
+    def start_interactive_clock(self) -> None:
+        assert self.interactive is not None and self.simulation_clock is None
+        with self._clock_lock:
+            self.simulation_clock = _live_clock(self.config, self.interactive.start)
+
     def clock_status(self) -> ClockStatus:
         """Return public-safe clock status snapshot for this runtime.
 
@@ -173,6 +206,9 @@ class StationRuntime:
                 status = self.simulation_clock.status(safety_hold=safety_hold)
                 if safety_hold and status.pause_reason == "safety_hold":
                     return replace(status, station_now=self.simulator.now)
+                boundary = self._interactive_decision_time or self._interactive_boundary()
+                if boundary is not None and boundary < status.station_now:
+                    return replace(status, station_now=boundary)
                 return status
             return ClockStatus(
                 station_now=self.clock(),
@@ -220,6 +256,13 @@ class StationRuntime:
                         ErrorCode.COPILOT_NOT_READY,
                         "Trạm đang có sự cố an toàn chờ xử lý — chưa thể đóng băng đồng hồ",
                     )
+                boundary = self._interactive_boundary()
+                if boundary is not None and boundary <= self.simulator.now:
+                    deliver = True
+                    raise DomainError(
+                        ErrorCode.COPILOT_NOT_READY,
+                        "Trạm đang xử lý mốc kịch bản — chưa thể đóng băng đồng hồ",
+                    )
                 newly_frozen = not clock.is_paused()
                 hold = clock.acquire_hold(
                     owner_user_id=owner_user_id,
@@ -231,9 +274,7 @@ class StationRuntime:
                 if newly_frozen:
                     target = clock.status().station_now  # the frozen instant: the ONLY target for this acquire
                     try:
-                        minutes = int((target - self.simulator.now).total_seconds() // 60)
-                        events = self.simulator.step(minutes) if minutes > 0 else []
-                        self.queue_events(events)
+                        self._advance_to(target, boundary=boundary)
                     except BaseException:
                         clock.release_hold(hold.hold_id, owner_user_id=owner_user_id, owner_role=owner_role)
                         deliver = True
@@ -244,6 +285,13 @@ class StationRuntime:
                         raise DomainError(
                             ErrorCode.COPILOT_NOT_READY,
                             "Phát sinh sự cố an toàn khi đồng bộ — cần xử lý an toàn trước khi tạm dừng",
+                        )
+                    if boundary is not None and boundary <= target:
+                        clock.release_hold(hold.hold_id, owner_user_id=owner_user_id, owner_role=owner_role)
+                        deliver = True
+                        raise DomainError(
+                            ErrorCode.COPILOT_NOT_READY,
+                            "Trạm đã đến mốc kịch bản — cần xử lý trước khi tạm dừng",
                         )
                 deliver = bool(self.outbox)
                 status = self.clock_status()
@@ -298,10 +346,20 @@ class StationRuntime:
             if self.is_interaction_frozen():
                 return []
             if minutes is None:
-                minutes = int((self.clock() - self.simulator.now).total_seconds() // 60)
-            events = self.simulator.step(minutes) if minutes > 0 else []
-            self.queue_events(events)
-            return events
+                target = self.clock()
+            else:
+                target = self.simulator.now + timedelta(minutes=minutes)
+                if self.interactive is not None:
+                    target = min(target, self.clock())
+            return self._advance_to(target, boundary=self._interactive_boundary())
+
+    def _advance_to(self, target: datetime, *, boundary: datetime | None) -> list[StationEvent]:
+        if boundary is not None:
+            target = min(target, boundary)
+        minutes = int((target - self.simulator.now).total_seconds() // 60)
+        events = self.simulator.step(minutes) if minutes > 0 else []
+        self.queue_events(events)
+        return events
 
     @property
     def outbox(self) -> tuple[StationEvent, ...]:
@@ -360,12 +418,15 @@ class StationRuntime:
         """Serialize replanning and defer read-driven physics until its trace boundary is established."""
         async with self.lock:
             with self._clock_lock:
+                if self.interactive is not None:
+                    self._interactive_decision_time = self._interactive_now()
                 self._read_clock_paused = True
             try:
                 yield
             finally:
                 with self._clock_lock:
                     self._read_clock_paused = False
+                    self._interactive_decision_time = None
 
     def sync_clock(self) -> list[StationEvent]:
         """Đường dùng chung cho MỌI consumer (quote, book, change, session_view, queue_status, overview…): tiến simulator
@@ -523,10 +584,15 @@ def _remember_executed(rt_ref: list[StationRuntime], entry: DecisionLogEntry) ->
 _live: StationRuntime | None = None
 
 
-def _live_clock(config: StationConfig) -> SimulationClock:
+def require_fresh_primary_runtime() -> None:
+    if _live is not None:
+        raise RuntimeError("Primary Runtime đã được khởi tạo. Hãy khởi động lượt demo riêng.")
+
+
+def _live_clock(config: StationConfig, origin: datetime | None = None) -> SimulationClock:
     tz = ZoneInfo(config.timezone)
     scale = get_settings().sim_time_scale
-    origin = datetime.now(UTC).astimezone(tz)
+    origin = origin if origin is not None else datetime.now(UTC).astimezone(tz)
     return SimulationClock(origin_station_time=origin, time_scale=scale)
 
 
@@ -552,7 +618,7 @@ def primary_policy_id() -> str:
     return live_policy(primary_station_config())[0]
 
 
-def get_runtime() -> StationRuntime:
+def get_runtime(*, interactive: "InteractiveScenario | None" = None) -> StationRuntime:
     """Runtime của chế độ chạy thật — dựng LƯỜI ở lần gọi đầu, giữ lại cho các lần sau.
 
     Dựng lười (không dựng trong lifespan) để app vẫn khởi động khi DB chậm. Khi dựng: nạp
@@ -560,16 +626,31 @@ def get_runtime() -> StationRuntime:
     và cảnh báo — xe đang cắm trước khi restart được coi như đang chờ và gán lại).
     """
     global _live
+    if interactive is not None:
+        require_fresh_primary_runtime()
     if _live is not None:
         return _live
     from src.services import catalog, control_loop, decision_trace, event_bus, realtime, repository
 
-    profile = catalog.station_profile_id()
+    if interactive is None and get_settings().interactive_scenario:
+        raise DomainError(ErrorCode.COPILOT_NOT_READY, "Interactive Scenario chưa hoàn tất khởi động")
+    profile = interactive.profile if interactive is not None else catalog.station_profile_id()
     config = catalog.load_station_config(profile)
-    clock_obj = _live_clock(config)
-    sim_clock = clock_obj if isinstance(clock_obj, SimulationClock) else None
-    clock_fn = sim_clock.now if sim_clock is not None else clock_obj
-    station = make_station(config, clock_fn())
+
+    def scenario_clock() -> datetime:
+        return rt._interactive_now()
+
+    if interactive is not None:
+        sim_clock = None
+        station = make_station(config, interactive.start)
+        station.reset(interactive.scenario)
+        # The real-time anchor is installed after startup settlement.
+        clock_fn = scenario_clock
+    else:
+        clock_obj = _live_clock(config)
+        sim_clock = clock_obj if isinstance(clock_obj, SimulationClock) else None
+        clock_fn = sim_clock.now if sim_clock is not None else clock_obj
+        station = make_station(config, clock_fn())
     rt_ref: list[StationRuntime] = []
 
     def log_decision(entry: DecisionLogEntry) -> None:
@@ -626,6 +707,7 @@ def get_runtime() -> StationRuntime:
         plan=repository.latest_plan(),
         station_profile_id=profile,
         simulation_clock=sim_clock,
+        interactive=interactive,
     )
     rt_ref.append(rt)
     rt.deliver = control_loop.deliver_pending  # Final Acceptance §1.2: sự kiện của sync_clock → control_loop

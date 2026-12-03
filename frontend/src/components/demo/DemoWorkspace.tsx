@@ -526,6 +526,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
 
   const activeSnap: DemoWorldSnapshot | null =
     sourceMode === "live" ? displayLiveSnapshot : (currentFrames?.right ?? null);
+  const interactiveScenario = liveActionReady ? displayLiveSnapshot?.interactiveScenario : undefined;
   const liveNominalKw = displayLiveSnapshot?.stationGridInputLimitKw;
   const liveFaultConnector = displayLiveSnapshot?.bays.find((bay) => bay.sceneBayId === "DC-01-B")?.connectorId;
   const effectiveNight =
@@ -848,7 +849,15 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
                 )}
               </div>
               <p className="text-[11px] text-slate-300">
-                {sourceMode === "live" ? "Trạm LIVE" : bundle ? (
+                {interactiveScenario ? (
+                  <>
+                    {interactiveScenario.name} ({interactiveScenario.scenario_id}) · Bắt đầu{" "}
+                    {formatStationDateTime(interactiveScenario.started_at, activeSnap?.timezone)} ·{" "}
+                    {interactiveScenario.elapsed_minutes}/{interactiveScenario.duration_minutes} phút
+                    {interactiveScenario.status === "blocked" && " · Kịch bản bị chặn"}
+                    {interactiveScenario.status === "horizon_complete" && " · Đã hết thời lượng kịch bản"}
+                  </>
+                ) : sourceMode === "live" ? "Trạm LIVE" : bundle ? (
                   <>
                     {bundle.scenarioName} · seed {bundle.seed} · rev {bundle.revision} · hash{" "}
                     <code className="text-sky-300">{bundle.left.provenance.workloadHash.slice(0, 12)}</code>
@@ -1215,7 +1224,7 @@ export function DemoWorkspace({ initialOperatorToken = null }: DemoWorkspaceProp
           </div>
         )}
 
-        {loadError && (
+        {sourceMode === "replay" && loadError && (
           <div role="alert" className="pointer-events-auto mx-auto rounded-xl border border-rose-400/50 bg-rose-950/90 px-4 py-2 text-xs text-rose-200">
             Lỗi tải/kiểm chứng trace: {loadError}
           </div>

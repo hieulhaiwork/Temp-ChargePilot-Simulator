@@ -130,6 +130,7 @@ export function mapLiveOverviewToSnapshot(
   const gridOutputKw = bays.reduce((sum, b) => sum + b.powerKw, 0);
   const gridInputKw = overview.grid_input_kw;
   const gridInputLimitKw = overview.grid_input_limit_kw ?? overview.power_limit_kw;
+  const interactiveScenario = overview.interactive_scenario ?? undefined;
   const label =
     opts.socketStatus === "open"
       ? "LIVE · Trạm demo biệt lập"
@@ -140,12 +141,13 @@ export function mapLiveOverviewToSnapshot(
   const snapshot: DemoWorldSnapshot = {
     sourceKind: "live",
     sourceLabel: label,
-    profileId: opts.profileId ?? config.station_id,
+    profileId: interactiveScenario?.station_profile_id ?? opts.profileId ?? config.station_id,
     stationId: config.station_id,
-    scenarioId: "live_station",
-    policyId: opts.policyId ?? "LIVE",
+    scenarioId: interactiveScenario?.scenario_id ?? "live_station",
+    interactiveScenario,
+    policyId: interactiveScenario?.policy_id ?? opts.policyId ?? "LIVE",
     timezone: config.timezone ?? "Asia/Ho_Chi_Minh",
-    minuteIndex: overview.state.schedule_version,
+    minuteIndex: interactiveScenario?.elapsed_minutes ?? overview.state.schedule_version,
     stationNowIso: overview.state.timestamp,
     gridInputKw,
     gridOutputKw,

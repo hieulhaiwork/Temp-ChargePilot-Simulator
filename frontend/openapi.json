@@ -3385,6 +3385,7 @@
           "vehicle_arrived",
           "vehicle_departed",
           "booking_created",
+          "background_request_rejected",
           "booking_changed",
           "booking_cancelled",
           "connector_fault",
@@ -3942,6 +3943,63 @@
         ],
         "title": "IncidentType",
         "type": "string"
+      },
+      "InteractiveScenarioStatus": {
+        "description": "Metadata from the same Primary Runtime snapshot as the station state.",
+        "properties": {
+          "duration_minutes": {
+            "exclusiveMinimum": 0.0,
+            "title": "Duration Minutes",
+            "type": "integer"
+          },
+          "elapsed_minutes": {
+            "minimum": 0.0,
+            "title": "Elapsed Minutes",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "policy_id": {
+            "title": "Policy Id",
+            "type": "string"
+          },
+          "scenario_id": {
+            "title": "Scenario Id",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "station_profile_id": {
+            "title": "Station Profile Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "horizon_complete",
+              "blocked"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "station_profile_id",
+          "scenario_id",
+          "name",
+          "policy_id",
+          "started_at",
+          "duration_minutes",
+          "elapsed_minutes",
+          "status"
+        ],
+        "title": "InteractiveScenarioStatus",
+        "type": "object"
       },
       "JobReply": {
         "additionalProperties": false,
@@ -7488,6 +7546,16 @@
             ],
             "description": "Giới hạn đầu vào lưới (kW) — G14",
             "title": "Grid Input Limit Kw"
+          },
+          "interactive_scenario": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InteractiveScenarioStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "power_limit_kw": {
             "minimum": 0.0,

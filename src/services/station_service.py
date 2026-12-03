@@ -97,6 +97,7 @@ def build_overview(rt: StationRuntime) -> StationOverview:
         grid_input_kw=round(grid_kw, 3),
         grid_input_limit_kw=limit,
         zones=zones,
+        interactive_scenario=rt.interactive.status(state.timestamp, rt.scheduler.policy_id) if rt.interactive else None,
     )
 
 

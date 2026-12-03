@@ -88,6 +88,8 @@ vẫn ghi nhận trạng thái của lượt 25/11.
 
 ### 1.2 Kế hoạch và phạm vi đã được duyệt
 
+**03/12 — Product Finalization G3.** Chủ dự án xác nhận G2 v3 đã nghiệm thu trên mirror `d1eae7b`, giao tích hợp kịch bản Interactive vào Primary Runtime, DB demo cô lập và metadata Live. Phạm vi dừng tại G3.
+
 **03/12 — Product Finalization G2 v3.** Chủ dự án giao sửa ba lỗi frontend về lựa chọn nguồn Live, kết thúc freeze lease và hạn xác minh đồng hồ. Phạm vi gồm frontend demo, hai bộ kiểm thử hiện có và hai tài liệu handoff. Dừng tại G2.
 
 **02/12 — Product Finalization G1.** Chủ dự án xác nhận Phase 0.1 và G0 PASS, giao chuyển trạm sản phẩm sang cấu hình 9 cổng độc lập, tổ chức catalog kịch bản theo trạm và mục đích, kết nối chọn policy qua registry, bảo toàn bằng chứng và kiểm hồi quy S9. Phạm vi kết thúc sau bàn giao G1.
@@ -146,7 +148,9 @@ tạo tài liệu song song thay vì sửa tài liệu cũ.
 
 ### 1.3 Task Phase 1
 
-**Product Finalization G2 v3 (03/12, Codex) — Implemented · Tested · BLOCKED tại build mặc định.** R1–R3 đạt kiểm thử tập trung và hồi quy frontend. Lint, typecheck và build Webpack đạt. Turbopack bị môi trường chặn mở cổng nội bộ cho worker CSS, kể cả khi chạy lại với quyền mở rộng. Kết quả và bước xác minh còn lại ở [báo cáo G2 §13](PRODUCT_FINALIZATION_G2_REPORT.md#13-g2-v3--final-frontend-remediation).
+**Product Finalization G3 (03/12, Codex) — Implemented · đang chạy kiểm chứng cuối.** Tích hợp kịch bản, ranh giới sự kiện, DB riêng và metadata Live đã qua 84 kiểm thử backend tập trung và 21 kiểm thử frontend tập trung. [Báo cáo G3](PRODUCT_FINALIZATION_G3_REPORT.md).
+
+**Product Finalization G2 v3 (03/12) — APPROVED · CLOSED.** Chủ dự án xác nhận nghiệm thu độc lập mirror `d1eae7b`. Frontend 112 ca, 5 probe bổ sung và Turbopack 18/18 đạt. [Báo cáo G2 §14](PRODUCT_FINALIZATION_G2_REPORT.md#14-nghiệm-thu-độc-lập-g2-v3).
 
 **Product Finalization G1 Remediation + G1-R2A (02/12, Gemini — tiếp quản từ Codex) — READY_FOR_REVIEW · HANDOFF_READY.** Đã hoàn tất G1-R1..G1-R4 và G1-R2A (tinh gọn test suite theo G1 Scope Correction) trên nền G1 v1 của Codex: chuẩn hoá `hybrid_9port` (SHA `c59e19...`) và 4-port fixture (`47a83f...`), tách validation thuần dữ liệu `validate_planning_config` sang `hybrid_planner.py`, khoá explicit 4-port fixture cho 4 script eval (`ai1_g4`, `ai4_g3`, `what_if`, `why`), đồng bộ `openapi.json`/`schema.d.ts` và pass toàn bộ frontend (`103` tests, `typecheck`, `lint`, `build`), S9 Benchmark/Replay giữ parity và cùng `workload_sha256`. Bộ test sản phẩm `tests/` đã tinh gọn từ `82 -> 73` file (`1,154` collected / `1,146 passed, 8 skipped` trong `290.35s` -> **`1,090 passed, 0 skipped, 0 failed` trong `208.56s`**) cộng **`eval/tests/` `26 passed in 57.05s`** (`3` files) và **`src/simulator/tests` `180 passed in 9.03s`**. Chi tiết tại [PRODUCT_FINALIZATION_G1_REPORT.md](PRODUCT_FINALIZATION_G1_REPORT.md).
 
@@ -480,7 +484,9 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.9 Agent và khoá chỉnh sửa
 
-**Product Finalization G2 v3 (03/12/2026, Codex) — ĐÃ NHẢ KHOÁ.** Mã và bằng chứng tự kiểm đã lưu. Còn bước xác minh build mặc định do giới hạn môi trường.
+**Product Finalization G3 (03/12/2026 08:03 ICT, Codex) — ĐANG GIỮ KHOÁ.** Phạm vi triển khai, kiểm thử và handoff G3 theo §1.2.
+
+**Product Finalization G2 v3 (03/12/2026, Codex) — ĐÃ NHẢ KHOÁ · CLOSED.** Chủ dự án xác nhận reviewer đã xác minh build mặc định trên mirror `d1eae7b`.
 
 **Product Finalization G2 v2 — Targeted Remediation (03/12, Gemini, `437bbb2` + working tree G2 v2 — ĐÃ NHẢ KHOÁ · `HANDOFF_READY`).** Đã đóng đủ 7 finding (P1-01..P1-04, P2-01..P2-03) từ nghiệm thu độc lập mirror `ad52138` và kiểm chứng bảo toàn booking/AI-1/AI-4/safety khi frozen: backend **`1114 passed, 0 failed, 0 skipped` (`214.47s`)**, simulator **`180 passed` (`8.58s`)**, frontend `lint`/`typecheck`/`26 files, 111 passed`/`next build` PASS, ruff/format/docs/OpenAPI/`git diff --check` PASS; PostgreSQL/Docker/Live LLM/Browser E2E `NOT_RUN`. Cập nhật [PRODUCT_FINALIZATION_G2_REPORT.md](PRODUCT_FINALIZATION_G2_REPORT.md) §12, nhả khoá và **dừng lại tại G2 v2**.
 
@@ -557,7 +563,7 @@ Danh sách "đang chờ" cũ (24/11) đã được thay bằng bảng này.
 
 ### 1.10 Việc Agent tiếp theo cần làm
 
-**Product Finalization G2 v3.** Chạy `npm run build` ở môi trường cho phép worker Turbopack mở cổng nội bộ để đóng bước xác minh mặc định. Sau đó Tech Lead nghiệm thu độc lập R1–R3 theo [báo cáo G2 §13](PRODUCT_FINALIZATION_G2_REPORT.md#13-g2-v3--final-frontend-remediation). Full cross-layer regression thuộc cổng CI cuối.
+**Product Finalization G3.** Hoàn tất kiểm chứng cuối và đưa [báo cáo G3](PRODUCT_FINALIZATION_G3_REPORT.md) cho Tech Lead nghiệm thu độc lập. G2 v3 đã đóng trên mirror `d1eae7b`.
 
 **Product Finalization G2 v2 — Targeted Remediation (03/12 — `G2_V2_IMPLEMENTATION_COMPLETE` · `READY_FOR_INDEPENDENT_REVIEW` · `HANDOFF_READY`).** Gemini đã đóng toàn bộ 7 finding P1-01..P1-04, P2-01..P2-03 trên working tree `feature/demo-showcase` (`437bbb2`), cập nhật [PRODUCT_FINALIZATION_G2_REPORT.md](PRODUCT_FINALIZATION_G2_REPORT.md) §12, nhả khoá tại §1.9 và **dừng lại tại G2 v2**. **Bước tiếp theo:** Tech Lead nghiệm thu độc lập G2 v2 (backend `1114 passed, 0 skipped`, simulator `180 passed`, frontend `111 passed` & `next build`, ruff/OpenAPI/docs PASS; PostgreSQL CI, Docker, Live LLM và Browser E2E `NOT_RUN`). Sau khi Tech Lead ký PASS G2 và Project Owner duyệt, mới được mở Gate tiếp theo (G3).
 

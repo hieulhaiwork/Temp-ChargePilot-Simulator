@@ -1,3 +1,5 @@
+import type { components } from "@/lib/api/schema";
+
 export type Zone = "AC" | "DC";
 export type LiveConnectorId = string;
 export type SceneBayId =
@@ -77,6 +79,7 @@ export interface DemoWorldSnapshot {
   readonly profileId: string;
   readonly stationId?: string;
   readonly scenarioId: string;
+  readonly interactiveScenario?: components["schemas"]["InteractiveScenarioStatus"];
   readonly policyId: string;
   readonly timezone: string;
   readonly minuteIndex: number;

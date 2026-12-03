@@ -325,6 +325,7 @@ async def book(
     idempotency_key: str | None = None,
     *,
     accepted_quote: AcceptedQuote | None = None,
+    scheduled_at: datetime | None = None,
 ) -> Booking:
     """Chốt lịch (sau khi cư dân bấm "Xác nhận" ở S3). Phát BOOKING_CREATED → control_loop tính lại ngay.
 
@@ -339,6 +340,9 @@ async def book(
     đổi giữa lúc tính và lúc commit ⇒ chạy lại admission (tối đa BOOKING_COMMIT_ATTEMPTS), hết lượt ⇒ PROPOSAL_EXPIRED.
     Consent parity: admission chạy với ĐÚNG consent sẽ lưu vào booking (quote giữ consent mặc định như cũ).
     """
+    # Scheduled background requests have one durable identity and enter the same admission and commit path.
+    if scheduled_at is not None and idempotency_key is None:
+        raise ValueError("Scheduled booking requires a scenario event ID")
     request_hash = _request_hash(request)
     if idempotency_key:
         existing = repository.find_idempotent(idempotency_key, resident_id, request_hash)
@@ -379,7 +383,7 @@ async def book(
                     "planned_end": proposal.planned_end,
                     "estimated_cost_vnd": proposal.estimated_cost_vnd,
                     "schedule_version": rt.plan.version if rt.plan else 0,
-                    "created_at": datetime.now(UTC),
+                    "created_at": scheduled_at if scheduled_at is not None else datetime.now(UTC),
                 }
             )
             repository.save_booking(booking, idempotency_key=idempotency_key, request_hash=request_hash)
@@ -388,6 +392,8 @@ async def book(
                 event = StationEvent(
                     type=EventType.BOOKING_CREATED, occurred_at=rt.simulator.now, booking_id=booking_id
                 )
+                if scheduled_at is not None:
+                    event = event.model_copy(update={"event_id": idempotency_key})
                 rt.queue_events([*rt.simulator.upsert_vehicle(visit_of(booking, rt.simulator.now)), event])
         break
     if booking is None or event is None:
@@ -395,7 +401,12 @@ async def book(
             ErrorCode.PROPOSAL_EXPIRED,
             "Trạm vừa nhận thêm lịch sạc khác trong lúc tính — vui lòng xem lại phương án",
         )
-    await event_bus.publish(event)
+    if scheduled_at is None:
+        await event_bus.publish(event)
+    else:
+        from src.services import control_loop
+
+        await control_loop.on_event(event, rt)
     return repository.get_booking(booking.booking_id) or booking
 
 

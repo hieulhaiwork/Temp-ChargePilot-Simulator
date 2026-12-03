@@ -2612,7 +2612,7 @@ export interface components {
          * @description FR8 — mọi sự kiện đều kích hoạt tính lại lịch.
          * @enum {string}
          */
-        EventType: "tick" | "vehicle_arrived" | "vehicle_departed" | "booking_created" | "booking_changed" | "booking_cancelled" | "connector_fault" | "connector_restored" | "power_limit_changed" | "charge_completed" | "replan_requested" | "hard_limit_violated";
+        EventType: "tick" | "vehicle_arrived" | "vehicle_departed" | "booking_created" | "background_request_rejected" | "booking_changed" | "booking_cancelled" | "connector_fault" | "connector_restored" | "power_limit_changed" | "charge_completed" | "replan_requested" | "hard_limit_violated";
         /**
          * EvidenceCategory
          * @enum {string}
@@ -2834,6 +2834,34 @@ export interface components {
          * @enum {string}
          */
         IncidentType: "connector_fault" | "connector_restored" | "power_limit_change";
+        /**
+         * InteractiveScenarioStatus
+         * @description Metadata from the same Primary Runtime snapshot as the station state.
+         */
+        InteractiveScenarioStatus: {
+            /** Duration Minutes */
+            duration_minutes: number;
+            /** Elapsed Minutes */
+            elapsed_minutes: number;
+            /** Name */
+            name: string;
+            /** Policy Id */
+            policy_id: string;
+            /** Scenario Id */
+            scenario_id: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Station Profile Id */
+            station_profile_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "horizon_complete" | "blocked";
+        };
         /** JobReply */
         JobReply: {
             job: components["schemas"]["CopilotJob"];
@@ -4286,6 +4314,7 @@ export interface components {
              * @description Giới hạn đầu vào lưới (kW) — G14
              */
             grid_input_limit_kw?: number | null;
+            interactive_scenario?: components["schemas"]["InteractiveScenarioStatus"] | null;
             /** Power Limit Kw */
             power_limit_kw: number;
             /** Queue Length */
