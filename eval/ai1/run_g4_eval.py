@@ -1827,7 +1827,11 @@ def main() -> None:
         help="Output directory for JSON summary (default: eval/results/ai1/g4_latest, gitignored).",
     )
     args = parser.parse_args()
-    summary = asyncio.run(run_full_g4_evaluation(args.out))
+    from eval.vehicle_catalog_fixtures import historical_catalog
+    from src.services.catalog import vehicle_catalog_fixture
+
+    with vehicle_catalog_fixture(historical_catalog()):
+        summary = asyncio.run(run_full_g4_evaluation(args.out))
     arms = summary["ablation"]["arms"]
     blind = summary["blind_nl_holdout"]["offline_deterministic_parser"]
     print(f"G4 Evaluation completed -> {args.out / 'g4_summary.json'}")

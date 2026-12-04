@@ -140,13 +140,27 @@ class DemoTraceCollector:
                 at_risk = slack < timedelta(minutes=AT_RISK_SLACK_MINUTES)
             ordinal = self._vehicle_ordinals[booking_id]
             is_hero = booking_id == self._hero_booking_id
+            pin = booking.vehicle_pin
+            visual = {"VF3": "VF3", "VF8": "VF8_NEW_2026", "VF9": "VF9_123"}
             vehicles.append(
                 {
                     "bookingId": booking_id,
                     "isHero": is_hero,
                     "displayName": self._hero_name if is_hero else f"Xe {ordinal + 1}",
                     "sourceBookingId": self._hero_source_id if is_hero else None,
-                    "vehicleModel": booking.request.vehicle_model,
+                    "vehicleModel": visual.get(pin.visual_asset_key, "GENERIC")
+                    if pin
+                    else booking.request.vehicle_model,
+                    **(
+                        {
+                            "vehicleModelCode": pin.vehicle_model,
+                            "vehicleModelLabel": pin.display_name,
+                            "visualAssetKey": pin.visual_asset_key,
+                            "modelRevisionId": pin.model_revision_id,
+                        }
+                        if pin
+                        else {}
+                    ),
                     "paintHex": _PAINTS[ordinal % len(_PAINTS)],
                     "zone": booking.request.zone,
                     "connectorId": progress.connector_id,

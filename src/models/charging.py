@@ -11,7 +11,7 @@ Module thuần dữ liệu — chỉ import src.models.* (tests/test_architectur
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import AwareDatetime, BaseModel, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 
 class ChargeMode(StrEnum):
@@ -32,14 +32,14 @@ class FieldProvenance(BaseModel):
 
 
 class VehicleSpec(BaseModel):
-    """Một mẫu xe trong danh mục duy nhất config/vehicles.yaml (ADR-012)."""
+    """Thông số và nguồn của một mẫu xe. Metadata phiên bản có trên danh mục sản phẩm."""
 
     vehicle_model: str = Field(min_length=1, description="Mã xe, dùng trong ChargeRequest")
     display_name: str
-    usable_capacity_kwh: float = Field(gt=0, description="Dung lượng pin KHẢ DỤNG")
-    max_ac_power_kw: float = Field(gt=0, description="Công suất sạc AC tối đa của xe (OBC)")
+    usable_capacity_kwh: float = Field(gt=0, allow_inf_nan=False, description="Dung lượng pin KHẢ DỤNG")
+    max_ac_power_kw: float = Field(gt=0, allow_inf_nan=False, description="Công suất sạc AC tối đa của xe (OBC)")
     max_dc_kw: float | None = Field(
-        default=None, gt=0, description="Công suất DC tối đa xe nhận; None = xe không sạc DC"
+        default=None, gt=0, allow_inf_nan=False, description="Công suất DC tối đa xe nhận; None = xe không sạc DC"
     )
     dc_curve: str | None = Field(
         default=None,
@@ -51,6 +51,12 @@ class VehicleSpec(BaseModel):
     )
     source: str = Field(min_length=1, description="DEPRECATED (ADR-012) — nguồn chung; dùng provenance theo trường")
     verified: bool = Field(default=False, description="DEPRECATED (ADR-012) — cờ chung; dùng provenance[*].status")
+    model_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    model_revision_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    revision_no: int | None = Field(default=None, gt=0, exclude_if=lambda value: value is None)
+    curve_version: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    visual_asset_key: Literal["VF3", "VF8", "VF9"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    content_hash: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _provenance_keys_are_fields(self) -> "VehicleSpec":
@@ -67,7 +73,9 @@ class ChargeRequest(BaseModel):
     múi giờ, deadline trước giờ đến) thì fail ở đây, không lọt vào bộ tối ưu.
     """
 
-    vehicle_model: str = Field(min_length=1, description="Mã xe trong config/vehicles.yaml")
+    model_config = ConfigDict(extra="forbid")
+
+    vehicle_model: str = Field(min_length=1, description="Mã mẫu xe trong danh mục /vehicles")
     soc_now: float = Field(ge=0, le=100, description="% pin hiện tại")
     soc_target: float = Field(gt=0, le=100, description="% pin mong muốn")
     arrival_time: AwareDatetime | None = Field(default=None, description="Giờ cắm xe; None = đến ngay (walk-in)")
@@ -95,6 +103,25 @@ class EnergyEstimate(BaseModel):
     battery_energy_kwh: float = Field(ge=0, description="Điện nạp vào pin = dung lượng khả dụng × Δ%pin")
     grid_energy_kwh: float = Field(ge=0, description="Điện lấy từ lưới = điện nạp vào pin ÷ hiệu suất")
     efficiency: float = Field(gt=0, le=1)
+
+
+class VehiclePin(BaseModel):
+    """Server-selected technical revision and the station-specific efficiency used by a booking."""
+
+    model_config = ConfigDict(frozen=True)
+
+    run_id: str
+    model_id: str
+    model_revision_id: str
+    vehicle_model: str
+    display_name: str
+    visual_asset_key: Literal["VF3", "VF8", "VF9"]
+    usable_capacity_kwh: float = Field(gt=0, allow_inf_nan=False)
+    max_dc_kw: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    curve_id: str | None = None
+    curve_version: str | None = None
+    effective_efficiency: float = Field(gt=0, le=1)
+    content_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class ConsentScope(BaseModel):
@@ -136,6 +163,7 @@ class Booking(BaseModel):
     created_at: AwareDatetime
     original_request: ChargeRequest | None = None
     original_energy: EnergyEstimate | None = None
+    vehicle_pin: VehiclePin | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _original_commitment_is_complete(self) -> "Booking":
@@ -193,6 +221,7 @@ class ScheduleProposal(BaseModel):
 
     feasible: bool
     energy: EnergyEstimate
+    vehicle_pin: VehiclePin | None = Field(default=None, exclude_if=lambda value: value is None)
     connector_id: str | None = None
     planned_start: AwareDatetime | None = None
     planned_end: AwareDatetime | None = None

@@ -92,7 +92,19 @@ def _local(dt: datetime, rt: StationRuntime) -> str:
 
 
 def _request_hash(request: ChargeRequest) -> str:
-    return hashlib.sha256(request.model_dump_json().encode()).hexdigest()
+    snapshot = catalog.current_vehicle_catalog()
+    if snapshot.versioned:
+        request = canonical_charge_request(request)
+    pin = snapshot.pin(request.vehicle_model)
+    data = request.model_dump_json()
+    if pin is not None:
+        data += "|" + pin.model_dump_json()
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def canonical_charge_request(request: ChargeRequest) -> ChargeRequest:
+    canonical = _vehicle(request.vehicle_model).vehicle_model
+    return request if request.vehicle_model == canonical else request.model_copy(update={"vehicle_model": canonical})
 
 
 def chat_booking_key(thread_id: str, quote_id: str) -> str:
@@ -106,6 +118,8 @@ def chat_booking_receipt(request: ChargeRequest, resident_id: str, thread_id: st
 
 def _hypothetical(rt: StationRuntime, request: ChargeRequest, resident_id: str, booking_id: str) -> Booking:
     vehicle = _vehicle(request.vehicle_model)
+    if vehicle.vehicle_model != request.vehicle_model:
+        request = request.model_copy(update={"vehicle_model": vehicle.vehicle_model})
     energy = estimate_energy(vehicle, request.soc_now, request.soc_target, config=rt.config)
     return Booking(
         booking_id=booking_id,
@@ -113,6 +127,7 @@ def _hypothetical(rt: StationRuntime, request: ChargeRequest, resident_id: str, 
         request=request,
         status=BookingStatus.CONFIRMED,
         energy=energy,
+        vehicle_pin=catalog.current_vehicle_catalog().pin(request.vehicle_model),
         max_charge_power_kw=vehicle_power_cap(rt.config, request, vehicle),
         schedule_version=0,
         created_at=rt.clock(),
@@ -182,6 +197,7 @@ async def _what_if(
     return ScheduleProposal(
         feasible=feasible,
         energy=energy,
+        vehicle_pin=candidate.vehicle_pin,
         connector_id=connector_id,
         planned_start=planned_start,
         planned_end=planned_end,
@@ -310,6 +326,7 @@ class AcceptedQuote:
             or not fresh.feasible
             or shown.connector_id != fresh.connector_id
             or shown.energy != fresh.energy
+            or shown.vehicle_pin != fresh.vehicle_pin
             or bool(shown.queue_position) != bool(fresh.queue_position)
             or shown.certainty != fresh.certainty
             or time_changed

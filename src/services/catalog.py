@@ -8,6 +8,9 @@ hỏng. Kết quả cache bằng lru_cache — đổi YAML thì khởi động l
 
 import math
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -22,9 +25,12 @@ from src.models.control import Role
 from src.models.negotiation import NegotiationConfig
 from src.models.simulation import IncidentType, Scenario, ScenarioPurpose, SessionSource
 from src.models.station import StationConfig, SupplyMode, Tariff
+from src.services.vehicle_catalog import CatalogSnapshot
 
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
 _CONFIG_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}")
+_run_catalog: CatalogSnapshot | None = None
+_fixture_catalog: ContextVar[CatalogSnapshot | None] = ContextVar("fixture_vehicle_catalog", default=None)
 
 
 class UnknownVehicleError(KeyError):
@@ -153,7 +159,6 @@ def load_negotiation_config() -> NegotiationConfig:
     return _load_negotiation_profile(get_settings().negotiation_profile)
 
 
-@lru_cache(maxsize=1)
 def load_demo_personas() -> tuple[DemoPersona, ...]:
     items = _read_yaml(CONFIG_DIR / "demo_personas.yaml").get("personas")
     personas = TypeAdapter(tuple[DemoPersona, ...]).validate_python(items)
@@ -161,10 +166,12 @@ def load_demo_personas() -> tuple[DemoPersona, ...]:
         raise ValueError("demo_personas.yaml cần persona cho cả Resident và Operator")
     if len({persona.persona_id for persona in personas}) != len(personas):
         raise ValueError("demo_personas.yaml có persona_id trùng")
-    for persona in personas:
-        if persona.vehicle_model is not None:
-            get_vehicle(persona.vehicle_model)
-    return personas
+    return tuple(
+        persona.model_copy(update={"vehicle_model": get_vehicle(persona.vehicle_model).vehicle_model})
+        if persona.vehicle_model is not None
+        else persona
+        for persona in personas
+    )
 
 
 @lru_cache(maxsize=2)
@@ -173,20 +180,49 @@ def _load_negotiation_profile(profile: str) -> NegotiationConfig:
     return NegotiationConfig.model_validate(_read_yaml(CONFIG_DIR / filename))
 
 
-@lru_cache(maxsize=1)
+def attach_run_catalog(snapshot: CatalogSnapshot) -> None:
+    """Only a committed checkpoint snapshot is attached by application composition."""
+    global _run_catalog
+    if snapshot.run_id is None or _run_catalog is not None:
+        raise RuntimeError("Cannot attach an unclaimed or second vehicle catalog")
+    _run_catalog = snapshot
+
+
+def detach_run_catalog(snapshot: CatalogSnapshot) -> None:
+    global _run_catalog
+    if _run_catalog is snapshot:
+        _run_catalog = None
+
+
+@contextmanager
+def vehicle_catalog_fixture(snapshot: CatalogSnapshot) -> Iterator[None]:
+    """Explicit historical/test composition, isolated to the caller's context."""
+    token = _fixture_catalog.set(snapshot)
+    try:
+        yield
+    finally:
+        _fixture_catalog.reset(token)
+
+
+def active_vehicle_catalog() -> CatalogSnapshot | None:
+    return _run_catalog or _fixture_catalog.get()
+
+
+def current_vehicle_catalog() -> CatalogSnapshot:
+    snapshot = active_vehicle_catalog()
+    if snapshot is None:
+        raise RuntimeError("Vehicle catalog unavailable: migrate, explicitly seed and claim the checkpoint")
+    return snapshot
+
+
 def load_vehicle_catalog() -> dict[str, VehicleSpec]:
-    raw = _read_yaml(CONFIG_DIR / "vehicles.yaml").get("vehicles") or []
-    vehicles = [VehicleSpec.model_validate(item) for item in raw]
-    catalog = {v.vehicle_model: v for v in vehicles}
-    if len(catalog) != len(vehicles):
-        raise ValueError("config/vehicles.yaml có vehicle_model bị trùng")
-    return catalog
+    return current_vehicle_catalog().specs()
 
 
 def get_vehicle(vehicle_model: str) -> VehicleSpec:
     """Tra một mẫu xe. Raise UnknownVehicleError nếu không có trong danh mục."""
     try:
-        return load_vehicle_catalog()[vehicle_model]
+        return current_vehicle_catalog().get(vehicle_model)
     except KeyError:
         raise UnknownVehicleError(vehicle_model) from None
 

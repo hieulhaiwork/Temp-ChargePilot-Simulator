@@ -50,9 +50,11 @@ async def _run(minutes: int = MINUTES):
 
 @pytest.fixture(scope="module")
 def run():
+    from eval.vehicle_catalog_fixtures import historical_catalog
     from src.services.admission import run_sync
 
-    return run_sync(_run())
+    with catalog.vehicle_catalog_fixture(historical_catalog()):
+        return run_sync(_run())
 
 
 def test_every_replan_leaves_one_closed_trace_with_a_correlation_id(run):

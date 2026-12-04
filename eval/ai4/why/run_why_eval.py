@@ -1450,7 +1450,11 @@ async def run_evaluation(out_dir: Path) -> dict[str, Any]:
 
 def main() -> int:
     out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("eval/results/ai4/why-eval")
-    summary = asyncio.run(run_evaluation(out_dir))
+    from eval.vehicle_catalog_fixtures import historical_catalog
+    from src.services.catalog import vehicle_catalog_fixture
+
+    with vehicle_catalog_fixture(historical_catalog()):
+        summary = asyncio.run(run_evaluation(out_dir))
     m = summary["metrics"]
     print(
         f"Independent WHY Eval (LLM judge = {summary['llm_judge_used']}, Independent Oracle = {summary['independent_oracle']})"

@@ -67,7 +67,7 @@ class EV2GymAdapter:
             time_of_departure=v.departure - scenario.start,
             max_ac_charge_power=v.max_kw if v.zone == "AC" else 0,
             max_dc_charge_power=v.max_kw if v.zone == "DC" else 0,
-            charge_efficiency=scenario.efficiency,
+            charge_efficiency=v.charging_efficiency or scenario.efficiency,
             timescale=1,  # Native spawn's AFAP loop uses arrival/departure in minute offsets.
         )
 
@@ -165,7 +165,7 @@ class EV2GymAdapter:
                 raise ConstraintViolationError(f"Invalid DC acceptance for {v.id}")
             vehicle_kw = min(vehicle_kw, acceptance)
         remaining = max(0, ev.desired_capacity - ev.current_capacity)
-        return min(vehicle_kw, remaining * 60 / minutes / self.efficiency)
+        return min(vehicle_kw, remaining * 60 / minutes / ev.charge_efficiency)
 
     def step(self, vehicle_id: str, cabinet: str, output_kw: float, minutes: int) -> Delivered:
         ev = self.models[vehicle_id]
@@ -177,7 +177,7 @@ class EV2GymAdapter:
         if isinstance(ev, DCEV):
             try:
                 stored = self.dc_model.stored_kwh(
-                    self._battery_state(vehicle_id, ev), output_kw, minutes, self.efficiency
+                    self._battery_state(vehicle_id, ev), output_kw, minutes, ev.charge_efficiency
                 )
             except ValueError as exc:
                 raise ConstraintViolationError(f"DC response evaluation failed for {vehicle_id}: {exc}") from exc
@@ -189,4 +189,4 @@ class EV2GymAdapter:
             stored, _ = ev.step(output_kw * 1000 / volts, station.voltage, phases=station.phases, type="AC")
         # EV.step reports battery-side kWh. Its actual_current also reflects battery losses,
         # so derive output upstream of battery losses from the response, not the setpoint.
-        return Delivered(float(stored * 60 / minutes / self.efficiency), float(stored))
+        return Delivered(float(stored * 60 / minutes / ev.charge_efficiency), float(stored))

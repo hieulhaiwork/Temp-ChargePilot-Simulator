@@ -473,6 +473,13 @@ def make_station(config: StationConfig, start: datetime, engine: str | None = No
     from src.simulator.hybrid_station import HybridStation  # cần ev2gym — import trễ
 
     dc_name = config.planning.dc_charging_model if config.planning is not None else None
+    from src.services import catalog
+
+    snapshot = catalog.active_vehicle_catalog()
+    if snapshot is not None and snapshot.versioned:
+        if dc_name not in (None, "vinfast_profiles_v0_1"):
+            raise ValueError("The versioned vehicle catalog requires the versioned DC provider")
+        dc_name = "vinfast_profiles_v0_1"
     if dc_name is None:
         return HybridStation(config, start=start)  # mặc định: SyntheticTaperV1 như cũ
     return HybridStation(config, start=start, dc_charging_model=dc_name)
@@ -545,6 +552,17 @@ def policy_parameters(config: StationConfig, strategy: StrategyName | str) -> di
 
 def visit_of(booking: Booking, now: datetime) -> VehicleVisit:
     """Booking → dữ kiện môi trường cho simulator (simulator không biết cư dân / booking)."""
+    pin = booking.vehicle_pin
+    curve_id = pin.curve_id if pin else None
+    curve_version = pin.curve_version if pin else None
+    curve_reference_kw = pin.max_dc_kw if pin else None
+    if pin is None:
+        from src.services import catalog
+
+        snapshot = catalog.active_vehicle_catalog()
+        if snapshot is not None and snapshot.versioned:
+            spec = catalog.get_vehicle(booking.request.vehicle_model)
+            curve_id, curve_version, curve_reference_kw = spec.dc_curve, spec.curve_version, spec.max_dc_kw
     return VehicleVisit(
         booking_id=booking.booking_id,
         arrival_time=booking.request.arrival_time or now,
@@ -556,14 +574,21 @@ def visit_of(booking: Booking, now: datetime) -> VehicleVisit:
         soc_now=booking.request.soc_now / 100,
         soc_target=booking.request.soc_target / 100,
         vehicle_model=booking.request.vehicle_model,
+        curve_id=curve_id,
+        curve_version=curve_version,
+        curve_reference_kw=curve_reference_kw,
+        charging_efficiency=pin.effective_efficiency if pin else None,
     )
 
 
 def _battery_kwh(booking: Booking) -> float | None:
     """Dung lượng khả dụng: lấy từ danh mục xe; xe lạ thì suy từ năng lượng / Δ%pin."""
+    if booking.vehicle_pin is not None:
+        return booking.vehicle_pin.usable_capacity_kwh
     from src.services import catalog  # import trễ như get_runtime: tránh vòng import
 
-    spec = catalog.load_vehicle_catalog().get(booking.request.vehicle_model)
+    snapshot = catalog.active_vehicle_catalog()
+    spec = snapshot.specs().get(booking.request.vehicle_model) if snapshot is not None else None
     if spec is not None:
         return spec.usable_capacity_kwh
     delta = (booking.request.soc_target - booking.request.soc_now) / 100

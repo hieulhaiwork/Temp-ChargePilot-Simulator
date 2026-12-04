@@ -139,7 +139,21 @@ class InteractiveScenario:
             )
 
 
-def resolve_interactive_scenario(settings: Settings, *, start_date: date | None = None) -> InteractiveScenario | None:
+@dataclass(frozen=True)
+class InteractiveScenarioInputs:
+    run_id: str
+    profile: str
+    scenario: Scenario
+    config: StationConfig
+    start: datetime
+
+    def build(self) -> InteractiveScenario:
+        return InteractiveScenario(self.run_id, self.profile, self.scenario, self.config, self.start)
+
+
+def resolve_interactive_inputs(
+    settings: Settings, *, start_date: date | None = None
+) -> InteractiveScenarioInputs | None:
     if not settings.interactive_scenario:
         return None
     if not demo_backend_enabled(settings) or not settings.control_loop_enabled or settings.agent_demo_services:
@@ -157,4 +171,9 @@ def resolve_interactive_scenario(settings: Settings, *, start_date: date | None 
     zone = ZoneInfo(config.timezone)
     day = start_date or datetime.now(UTC).astimezone(zone).date()
     start = datetime.combine(day, scenario.start_time, tzinfo=zone)
-    return InteractiveScenario(settings.interactive_run_id, profile, scenario, config, start)
+    return InteractiveScenarioInputs(settings.interactive_run_id, profile, scenario, config, start)
+
+
+def resolve_interactive_scenario(settings: Settings, *, start_date: date | None = None) -> InteractiveScenario | None:
+    inputs = resolve_interactive_inputs(settings, start_date=start_date)
+    return inputs.build() if inputs is not None else None

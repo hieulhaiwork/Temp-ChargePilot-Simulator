@@ -1505,6 +1505,7 @@ export interface components {
             /** Schedule Version */
             schedule_version: number;
             status: components["schemas"]["BookingStatus"];
+            vehicle_pin?: components["schemas"]["VehiclePin"] | null;
         };
         /**
          * BookingChangeRequest
@@ -1618,7 +1619,7 @@ export interface components {
             soc_target: number;
             /**
              * Vehicle Model
-             * @description Mã xe trong config/vehicles.yaml
+             * @description Mã mẫu xe trong danh mục /vehicles
              */
             vehicle_model: string;
             /**
@@ -3814,6 +3815,7 @@ export interface components {
              * @description Dư bao lâu so với deadline (S3: 'còn dư 1h30')
              */
             slack_minutes?: number | null;
+            vehicle_pin?: components["schemas"]["VehiclePin"] | null;
         };
         /** ScheduledIncident */
         ScheduledIncident: {
@@ -4467,8 +4469,41 @@ export interface components {
             type: string;
         };
         /**
+         * VehiclePin
+         * @description Server-selected technical revision and the station-specific efficiency used by a booking.
+         */
+        VehiclePin: {
+            /** Content Hash */
+            content_hash: string;
+            /** Curve Id */
+            curve_id?: string | null;
+            /** Curve Version */
+            curve_version?: string | null;
+            /** Display Name */
+            display_name: string;
+            /** Effective Efficiency */
+            effective_efficiency: number;
+            /** Max Dc Kw */
+            max_dc_kw?: number | null;
+            /** Model Id */
+            model_id: string;
+            /** Model Revision Id */
+            model_revision_id: string;
+            /** Run Id */
+            run_id: string;
+            /** Usable Capacity Kwh */
+            usable_capacity_kwh: number;
+            /** Vehicle Model */
+            vehicle_model: string;
+            /**
+             * Visual Asset Key
+             * @enum {string}
+             */
+            visual_asset_key: "VF3" | "VF8" | "VF9";
+        };
+        /**
          * VehicleSpec
-         * @description Một mẫu xe trong danh mục duy nhất config/vehicles.yaml (ADR-012).
+         * @description Thông số và nguồn của một mẫu xe. Metadata phiên bản có trên danh mục sản phẩm.
          */
         VehicleSpec: {
             /**
@@ -4476,6 +4511,10 @@ export interface components {
              * @description Ghi đè giả định của trạm
              */
             charging_efficiency?: number | null;
+            /** Content Hash */
+            content_hash?: string | null;
+            /** Curve Version */
+            curve_version?: string | null;
             /**
              * Dc Curve
              * @description Mã đường sạc DC trong registry của simulator (ADR-012); YAML chỉ chọn, không định nghĩa
@@ -4493,6 +4532,10 @@ export interface components {
              * @description Công suất DC tối đa xe nhận; None = xe không sạc DC
              */
             max_dc_kw?: number | null;
+            /** Model Id */
+            model_id?: string | null;
+            /** Model Revision Id */
+            model_revision_id?: string | null;
             /**
              * Provenance
              * @description Nguồn + trạng thái theo từng trường (ADR-012), khoá = tên field
@@ -4500,6 +4543,8 @@ export interface components {
             provenance?: {
                 [key: string]: components["schemas"]["FieldProvenance"];
             };
+            /** Revision No */
+            revision_no?: number | null;
             /**
              * Source
              * @description DEPRECATED (ADR-012) — nguồn chung; dùng provenance theo trường
@@ -4521,6 +4566,8 @@ export interface components {
              * @default false
              */
             verified: boolean;
+            /** Visual Asset Key */
+            visual_asset_key?: ("VF3" | "VF8" | "VF9") | null;
         };
         /** Violation */
         Violation: {

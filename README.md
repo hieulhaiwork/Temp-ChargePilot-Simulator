@@ -2,7 +2,7 @@
 
 **ChargePilot** là hệ thống mô phỏng tương tác và AI Agent điều phối lịch sạc EV cho **một bãi sạc hỗn hợp AC + DC** (mặc định 9 cổng sạc: 3 cổng AC 11 kW + 6 cổng DC 60 kW trên 3 tủ đôi 120 kW, trần nguồn lưới 260 kW — `config/stations/hybrid_9port.yaml`), kết hợp tối ưu hoá xác định, chốt chặn an toàn vật lý Guard và trợ lý AI giải thích / thương lượng SLA.
 
-> **Phạm vi sản phẩm hiện hành:** Nhánh `feature/demo-showcase` là phiên bản **Interactive Showcase** (simulation-only, không điều khiển EVSE thật, không OCPP, không thanh toán). Trải nghiệm sản phẩm thống nhất tại route `/` trên Next.js 16 + backend FastAPI 1 worker. **Checkpoint G7.1** chuyển lớp persistence sang PostgreSQL-only, chỉ cho một run mới duy nhất trên DB cô lập, local loopback; chưa hỗ trợ shared multi-run hoặc deploy. Normal Operation, Forecast, product Replay Mode, Experiment Mode vẫn đã rút khỏi nhánh này.
+> **Phạm vi sản phẩm hiện hành:** Nhánh `feature/demo-showcase` là phiên bản **Interactive Showcase** (simulation-only, không điều khiển EVSE thật, không OCPP, không thanh toán). Trải nghiệm sản phẩm thống nhất tại route `/` trên Next.js 16 + backend FastAPI 1 worker. **Checkpoint G7.2** dùng PostgreSQL và ghim revision danh mục xe theo run, chỉ cho một run mới duy nhất trên DB cô lập, local loopback; chưa hỗ trợ shared multi-run hoặc deploy. Normal Operation, Forecast, product Replay Mode, Experiment Mode vẫn đã rút khỏi nhánh này.
 
 ---
 
@@ -36,7 +36,7 @@ Trong bãi sạc chung cư / văn phòng có cả trụ AC qua đêm và trụ D
 | **Backend API & Runtime** | Python 3.12, FastAPI, Uvicorn (`--workers 1 --no-proxy-headers`), Pydantic v2 | Single Primary Live Runtime, REST `/api/v1`, WebSocket |
 | **Simulator & Optimizer** | `StationKernel` (EV2Gym `2.0.0` AC + DC taper), SciPy HiGHS LP | Lõi mô phỏng & tối ưu dùng chung (backend + CLI độc lập) |
 | **AI & Copilot** | LangGraph 1.x, LangChain 1.x (OpenAI-compatible / `local` / `mock`) | Chat cư dân, AI-1 Negotiation, AI-4 WHY/WHAT-IF/HOW-TO |
-| **Persistence** | SQLAlchemy 2, Alembic (`migrations/`), **PostgreSQL** (G7.1 isolated checkpoint) | Bền vững booking, user, approval, decision trace, negotiation |
+| **Persistence** | SQLAlchemy 2, Alembic (`migrations/`), **PostgreSQL** (G7.2 isolated checkpoint) | Bền vững booking, user, approval, decision trace, negotiation |
 | **Frontend Web** | Next.js 16 (App Router + Turbopack), TypeScript, React, Three.js | Interactive Showcase duy nhất tại `/`, type sinh từ `frontend/openapi.json` |
 | **Dependency Management** | `requirements.txt` + `scripts/dependencies.py` (`backend`/`runtime`/`simulator`), `frontend/package-lock.json` | Một manifest Python thống nhất, biên tối thiểu cho simulator |
 
@@ -46,7 +46,7 @@ Chi tiết kiến trúc và sơ đồ luồng: [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ## 4. Khởi chạy nhanh (Quick Start)
 
-> **Đây là hướng dẫn khởi chạy chuẩn duy nhất cho Interactive Showcase cục bộ.** Các tài liệu khác dẫn về mục này. G7.1 chỉ dùng PostgreSQL trống, không public, không restart cùng DB sau khi nhận run. Nếu đang giữ DB SQLite cũ, bảo quản nguyên vẹn; không import/xoá tự động. Shared multi-run từ G7.4, public deployment từ G7.6 sau nghiệm thu.
+> **Đây là hướng dẫn khởi chạy chuẩn duy nhất cho Interactive Showcase cục bộ.** Các tài liệu khác dẫn về mục này. G7.2 dùng PostgreSQL checkpoint mới, không public, không restart cùng DB sau khi nhận run. Nếu đang giữ DB SQLite cũ, bảo quản nguyên vẹn; không import/xoá tự động. Shared multi-run từ G7.4, public deployment từ G7.6 sau nghiệm thu.
 
 ### Yêu cầu môi trường
 - Python **3.12** (`.python-version`)
@@ -89,7 +89,7 @@ ALTER DATABASE chargepilot_g71 OWNER TO chargepilot_app;
 \q
 ```
 
-Đặt `DATABASE_URL=postgresql+psycopg://chargepilot_app:<password-url-encoded>@127.0.0.1:5432/chargepilot_g71` trong `.env`, password thật do bạn chọn. Nếu trước đó shell đã export DATABASE_URL kiểu SQLite thì `unset DATABASE_URL` để đọc lại .env. Role sở hữu DB cô lập cho migration & runtime ở checkpoint này; tách role/grant production chưa thực hiện. Dùng kết nối PostgreSQL loopback trực tiếp, không SSH tunnel / proxy hoặc biến môi trường libpq chuyển hướng.
+Đặt `DATABASE_URL=postgresql+psycopg://chargepilot_app:<password-url-encoded>@127.0.0.1:5432/chargepilot_g71` trong môi trường shell local, với password do bạn chọn. Dùng `export DATABASE_URL` khi chạy migrate, seed và Uvicorn. Seed xác nhận URL local, role và schema mới; lần chạy thứ hai trên DB chưa claim xác nhận cùng manifest mà không thêm bản ghi. Role sở hữu DB cô lập cho migration & runtime ở checkpoint này; tách role/grant production chưa thực hiện. Dùng kết nối PostgreSQL loopback trực tiếp, không SSH tunnel / proxy hoặc biến môi trường libpq chuyển hướng.
 
 ```bash
 unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGOPTIONS
@@ -101,6 +101,7 @@ export SIM_TIME_SCALE=60 CONTROL_LOOP_ENABLED=true AGENT_DEMO_SERVICES=false
 export NEGOTIATION_PROFILE=default LLM_PROVIDER=mock LANGCHAIN_TRACING_V2=false
 
 make migrate
+python scripts/seed_catalog.py
 python -m uvicorn src.main:app --host 127.0.0.1 --port 8000 --workers 1 --no-proxy-headers
 ```
 
@@ -134,12 +135,13 @@ Mở `http://localhost:3000` để vào Interactive Showcase.
 
 ## 5. Cấu hình & Chọn kịch bản / Policy
 
-Toàn bộ danh mục trạm, kịch bản Interactive/Battle, xe, biểu giá và persona được nạp từ `config/`:
+Trạm, kịch bản Interactive/Battle, biểu giá và persona được nạp từ `config/`. Danh mục xe được seed vào PostgreSQL và ghim khi claim run.
 - Trạm sản phẩm mặc định: `config/stations/hybrid_9port.yaml` (`STATION_PROFILE=hybrid_9port`).
 - Kịch bản Live Interactive: `config/scenarios/hybrid_9port/interactive/typical_day.yaml` (`INTERACTIVE_SCENARIO=typical_day`).
 - Kịch bản Battle (Operator-only): `config/scenarios/hybrid_9port/battle/hybrid_evening.yaml` và `hybrid_power_drop.yaml`.
 - Policy Live mặc định: `LIVE_STRATEGY=M3a` (danh sách hợp lệ từ `GET /api/v1/simulation/policies`: `B0`, `M2b`, `M3a`, `M3b`).
-- Danh mục xe, biểu giá và persona cục bộ: `config/vehicles.yaml`, `config/tariff.yaml`, `config/demo_personas.yaml`.
+- Input seed mẫu xe: [`vehicle_models.v1.yaml`](config/seeds/vehicle_models.v1.yaml). API, booking, Live, Battle và sandbox dùng revision đã ghim. Xe có mã canonical `VINFAST_VF3_P001`, `VINFAST_VF8_P001`, `VINFAST_VF9_P001`.
+- Biểu giá và persona cục bộ dùng `config/tariff.yaml` và `config/demo_personas.yaml`. `config/vehicles.yaml` là đầu vào chỉ đọc của các lượt nghiên cứu và regression lịch sử.
 
 Hướng dẫn chi tiết cách chọn hoặc thêm cấu hình trạm/kịch bản mới: [`config/README.md`](config/README.md).
 
@@ -165,6 +167,7 @@ make openapi-check               # xác nhận frontend/openapi.json khớp code
 
 # Eval & tooling (tách khỏi product regression)
 make eval-agent                  # xác thực 55 ca F1 lịch sử bằng catalog fixture, offline
+make eval-agent-canonical        # xác thực dataset F1 canonical v1, offline
 make eval-test                   # toàn bộ eval/tests/ (AI-1 G4, eval scripts, refactor tools)
 OPENAI_API_KEY="" python eval/run_eval.py --smoke --out /tmp/eval-report.md
 

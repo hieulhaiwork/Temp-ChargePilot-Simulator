@@ -37,6 +37,10 @@ class VehicleVisit:
     soc_now: float | None = None  # phân số 0–1 (simulator dùng phân số, booking dùng %)
     soc_target: float | None = None  # phân số 0–1
     vehicle_model: str | None = None  # chọn profile DC VinFast (vinfast_profiles_v0_1)
+    curve_id: str | None = None
+    curve_version: str | None = None
+    curve_reference_kw: float | None = None
+    charging_efficiency: float | None = None
 
 
 class StationReader(Protocol):

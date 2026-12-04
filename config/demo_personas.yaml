@@ -2,12 +2,12 @@ personas:
   - persona_id: resident-minh
     display_name: Minh
     role: resident
-    vehicle_model: VF3
+    vehicle_model: VINFAST_VF3_P001
     default_soc_target: 80
   - persona_id: resident-linh
     display_name: Linh
     role: resident
-    vehicle_model: VF8_NEW_2026
+    vehicle_model: VINFAST_VF8_P001
     default_soc_target: 85
   - persona_id: operator-an
     display_name: An

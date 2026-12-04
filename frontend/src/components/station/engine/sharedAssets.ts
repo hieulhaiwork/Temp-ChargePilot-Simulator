@@ -137,6 +137,28 @@ export interface VehicleDimensions {
 }
 
 export const VEHICLE_SPECS: Record<VehicleModelCode, VehicleDimensions> = {
+  GENERIC: {
+    code: "GENERIC",
+    name: "Xe minh họa",
+    L: 3.8,
+    W: 1.7,
+    H: 1.5,
+    wr: 0.3,
+    gc: 0.16,
+    xRw: 0.65,
+    xF: 3.13,
+    noseY: 0.8,
+    beltY: 0.91,
+    xA: 2.65,
+    xW: 2.18,
+    xR: 0.55,
+    xC: 0.2,
+    tumble: 0.14,
+    splits: [0.48],
+    rails: false,
+    pano: false,
+    rim: "rimDark",
+  },
   VF3: {
     code: "VF3",
     name: "VF3 — Xe đô thị nhỏ gọn",
@@ -1398,6 +1420,7 @@ function createSharedAssets(): SharedSceneAssets {
     },
     handleGeos: hB.geometries(),
     vehicleGeos: {
+      GENERIC: buildVehicleTemplate(VEHICLE_SPECS.GENERIC),
       VF3: buildVehicleTemplate(VEHICLE_SPECS.VF3),
       VF8_NEW_2026: buildVehicleTemplate(VEHICLE_SPECS.VF8_NEW_2026),
       VF9_123: buildVehicleTemplate(VEHICLE_SPECS.VF9_123),

@@ -716,6 +716,16 @@
           },
           "status": {
             "$ref": "#/components/schemas/BookingStatus"
+          },
+          "vehicle_pin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VehiclePin"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -928,6 +938,7 @@
         "type": "string"
       },
       "ChargeRequest": {
+        "additionalProperties": false,
         "description": "Yêu cầu sạc đã chuẩn hoá — đầu ra trích xuất của Agent (FR2) HOẶC form thủ công.\n\nValidator chạy ngay tại ranh giới tool/API: LLM trích sai (target ≤ now, thiếu\nmúi giờ, deadline trước giờ đến) thì fail ở đây, không lọt vào bộ tối ưu.",
         "properties": {
           "arrival_time": {
@@ -967,7 +978,7 @@
             "type": "number"
           },
           "vehicle_model": {
-            "description": "Mã xe trong config/vehicles.yaml",
+            "description": "Mã mẫu xe trong danh mục /vehicles",
             "minLength": 1,
             "title": "Vehicle Model",
             "type": "string"
@@ -6427,6 +6438,16 @@
             ],
             "description": "Dư bao lâu so với deadline (S3: 'còn dư 1h30')",
             "title": "Slack Minutes"
+          },
+          "vehicle_pin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VehiclePin"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -7890,8 +7911,105 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VehiclePin": {
+        "description": "Server-selected technical revision and the station-specific efficiency used by a booking.",
+        "properties": {
+          "content_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "curve_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Curve Id"
+          },
+          "curve_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Curve Version"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "effective_efficiency": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1.0,
+            "title": "Effective Efficiency",
+            "type": "number"
+          },
+          "max_dc_kw": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Dc Kw"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "model_revision_id": {
+            "title": "Model Revision Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "usable_capacity_kwh": {
+            "exclusiveMinimum": 0.0,
+            "title": "Usable Capacity Kwh",
+            "type": "number"
+          },
+          "vehicle_model": {
+            "title": "Vehicle Model",
+            "type": "string"
+          },
+          "visual_asset_key": {
+            "enum": [
+              "VF3",
+              "VF8",
+              "VF9"
+            ],
+            "title": "Visual Asset Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "model_id",
+          "model_revision_id",
+          "vehicle_model",
+          "display_name",
+          "visual_asset_key",
+          "usable_capacity_kwh",
+          "effective_efficiency",
+          "content_hash"
+        ],
+        "title": "VehiclePin",
+        "type": "object"
+      },
       "VehicleSpec": {
-        "description": "Một mẫu xe trong danh mục duy nhất config/vehicles.yaml (ADR-012).",
+        "description": "Thông số và nguồn của một mẫu xe. Metadata phiên bản có trên danh mục sản phẩm.",
         "properties": {
           "charging_efficiency": {
             "anyOf": [
@@ -7906,6 +8024,28 @@
             ],
             "description": "Ghi đè giả định của trạm",
             "title": "Charging Efficiency"
+          },
+          "content_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Hash"
+          },
+          "curve_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Curve Version"
           },
           "dc_curve": {
             "anyOf": [
@@ -7942,6 +8082,28 @@
             "description": "Công suất DC tối đa xe nhận; None = xe không sạc DC",
             "title": "Max Dc Kw"
           },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "model_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Revision Id"
+          },
           "provenance": {
             "additionalProperties": {
               "$ref": "#/components/schemas/FieldProvenance"
@@ -7949,6 +8111,18 @@
             "description": "Nguồn + trạng thái theo từng trường (ADR-012), khoá = tên field",
             "title": "Provenance",
             "type": "object"
+          },
+          "revision_no": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision No"
           },
           "source": {
             "description": "DEPRECATED (ADR-012) — nguồn chung; dùng provenance theo trường",
@@ -7973,6 +8147,22 @@
             "description": "DEPRECATED (ADR-012) — cờ chung; dùng provenance[*].status",
             "title": "Verified",
             "type": "boolean"
+          },
+          "visual_asset_key": {
+            "anyOf": [
+              {
+                "enum": [
+                  "VF3",
+                  "VF8",
+                  "VF9"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visual Asset Key"
           }
         },
         "required": [

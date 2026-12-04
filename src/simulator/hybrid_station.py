@@ -665,9 +665,10 @@ class HybridStation:
                 self._forget(vid)  # đến sau giờ rời: không bao giờ có mặt
                 return []
             vehicle = self._vehicle(visit, arrival, departure)
-            self.queue.sessions[vid] = Session(vehicle)
-            self.adapter.models[vid] = EV2GymAdapter._vehicle(vehicle, self.scenario)
+            adapter_vehicle = EV2GymAdapter._vehicle(vehicle, self.scenario)
             self._register_profile(vehicle)
+            self.queue.sessions[vid] = Session(vehicle)
+            self.adapter.models[vid] = adapter_vehicle
             self._visits[vid] = visit
         self.kernel.state_version += 1
         self.kernel.observe()
@@ -1397,6 +1398,10 @@ class HybridStation:
             target,
             visit.max_power_kw,
             visit.vehicle_model,
+            visit.curve_id,
+            visit.curve_version,
+            visit.curve_reference_kw,
+            visit.charging_efficiency,
         )
 
     def _update_present(self, session: Session, visit: VehicleVisit, departure: int) -> None:

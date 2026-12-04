@@ -144,6 +144,9 @@ async def test_typical_day_boots_through_lifespan_and_refuses_reuse(
     schema = parse_qs(urlparse(url).query)["options"][0].split("=")[1]
     monkeypatch.setenv("G7_TEST_SCHEMA", schema)
     _migrate(url)
+    from scripts.seed_catalog import load_manifest
+
+    repository.seed_vehicle_catalog(url, load_manifest(), test_schema=True)
     monkeypatch.setattr(scenario_settings, "database_url", url)
     monkeypatch.setattr(scenario_settings, "g7_isolated_checkpoint", True)
     monkeypatch.setattr(scenario_settings, "app_host", "127.0.0.1")

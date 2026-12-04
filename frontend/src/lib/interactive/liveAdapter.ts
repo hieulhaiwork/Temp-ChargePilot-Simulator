@@ -34,9 +34,18 @@ function stableOrdinal(id: string): number {
   return acc;
 }
 
-function toSceneVehicleModel(model: string): VehicleModelCode {
-  if (model === "VF3" || model === "VF8_NEW_2026" || model === "VF9_123") return model;
-  return "VF8_NEW_2026";
+function toSceneVehicleModel(booking: Booking | undefined): VehicleModelCode {
+  if (booking?.vehicle_pin) {
+    switch (booking.vehicle_pin.visual_asset_key) {
+      case "VF3": return "VF3";
+      case "VF8": return "VF8_NEW_2026";
+      case "VF9": return "VF9_123";
+      default: return "GENERIC";
+    }
+  }
+  const legacy = booking?.request.vehicle_model;
+  if (legacy === "VF3" || legacy === "VF8_NEW_2026" || legacy === "VF9_123") return legacy;
+  return "GENERIC";
 }
 
 export function mapLiveOverviewToSnapshot(
@@ -92,7 +101,8 @@ export function mapLiveOverviewToSnapshot(
       ? booking.request.soc_now + (booking.request.soc_target - booking.request.soc_now) * Math.min(1, Math.max(0, delivered / total))
       : null;
     const rawModel = booking?.request.vehicle_model;
-    const visual = toSceneVehicleModel(rawModel ?? "");
+    const visual = toSceneVehicleModel(booking);
+    const label = booking?.vehicle_pin?.display_name ?? (rawModel?.startsWith("VINFAST_") ? undefined : rawModel);
     const ord = stableOrdinal(session.booking_id);
 
     return {
@@ -100,7 +110,7 @@ export function mapLiveOverviewToSnapshot(
       isHero: false,
       displayName: session.booking_id,
       vehicleModel: visual,
-      vehicleModelLabel: rawModel === visual ? rawModel : `${rawModel ?? "Chưa rõ mẫu xe"} · hình minh họa`,
+      vehicleModelLabel: visual === "GENERIC" ? `${label ?? "Chưa rõ mẫu xe"} · hình minh họa` : label,
       paintHex: PAINTS[ord % PAINTS.length],
       zone: bay?.zone ?? booking?.request.zone ?? null,
       connectorId: session.connector_id ?? null,

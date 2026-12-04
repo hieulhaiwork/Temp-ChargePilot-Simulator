@@ -33,6 +33,10 @@ python eval/run_agent_eval.py --legacy-fixture --offline --out /tmp/agent-eval-o
 # Chạy graph với mock LLM và kiểm các ngưỡng đã khóa
 python eval/run_agent_eval.py --legacy-fixture --out /tmp/agent-eval-mock
 
+# Dataset canonical v1 trên catalog fixture từ manifest seed
+make eval-agent-canonical
+python eval/run_agent_eval.py --canonical-fixture --out /tmp/agent-eval-canonical-mock
+
 # 3. Smoke pipeline template offline (fail nếu có exception, dataset rỗng, report hỏng hoặc chạm report mặc định)
 OPENAI_API_KEY="" python eval/run_eval.py --smoke --out /tmp/eval-report.md
 
@@ -48,3 +52,5 @@ python eval/run_benchmark.py \
 ```
 
 Flag `--legacy-fixture` dùng xe giả [DEMO-60 v1](../tests/fixtures/catalog/demo-60.v1.yaml) cho cả validator và graph trong tiến trình eval. Khi chạy graph, flag buộc dùng mock LLM. Lệnh chạy với catalog sản phẩm cần truyền `--dataset` tương thích. Với template smoke, đặt `OPENAI_API_KEY=""` theo ví dụ trên.
+
+Bản canonical v1 giữ ID, nhóm, hành động, thời gian, SOC và ngưỡng của 55 ca. Mọi trường xe đã chọn, nhãn xe và tên `DEMO-60` được nhắc tường minh được chuyển thành `VINFAST_VF8_P001`. Dung lượng fixture lịch sử là 60.0 kWh, profile canonical là 60.13 kWh. Hai chế độ fixture được ghi trong report, chạy offline hoặc mock.

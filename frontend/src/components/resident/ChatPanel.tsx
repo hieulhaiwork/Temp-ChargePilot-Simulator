@@ -24,6 +24,7 @@ import { ApiError, toApiError, type ApiErrorCode } from "@/lib/api/errors";
 import type { components } from "@/lib/api/schema";
 import type { Role } from "@/lib/auth/session";
 import { useCanWrite, useSessionScope } from "@/lib/auth/sessionScope";
+import { useVehicleLabel } from "@/lib/vehicles";
 import { API_URL } from "@/lib/env";
 import { formatDate, formatKwh, formatTime, formatVnd } from "@/lib/format";
 import { useTrackInteraction } from "@/lib/interactive/interactionBusy";
@@ -98,6 +99,7 @@ export function ChatPanel(props: ChatPanelProps = {}) {
 function ChatConversation({ role = "resident", embedded = false, onBookingConfirmed, onOpenBook, onOpenPlan }: ChatPanelProps) {
   const { getSession, clearSessionIfCurrent, fetcher } = useSessionScope();
   const canWrite = useCanWrite();
+  const vehicleLabel = useVehicleLabel();
   const trackInteraction = useTrackInteraction();
   const api = useApiClient();
   const resident = role === "resident";
@@ -598,7 +600,7 @@ function ChatConversation({ role = "resident", embedded = false, onBookingConfir
               ) : null}
               {l.reply?.request ? (
                 <p className="hint" style={{ marginTop: 4 }}>
-                  {l.reply.request.vehicle_model} · Pin {l.reply.request.soc_now}% → {l.reply.request.soc_target}% · {l.reply.request.zone}
+                  {vehicleLabel(l.reply.request.vehicle_model)} · Pin {l.reply.request.soc_now}% → {l.reply.request.soc_target}% · {l.reply.request.zone}
                   {" · "}{l.reply.request.mode === "reservation" ? "Đặt trước" : "Sạc ngay"}
                   {" · Đến "}{l.reply.request.arrival_time ? formatDateTime(l.reply.request.arrival_time) : "ngay"}
                   {" · Lấy xe "}{formatDateTime(l.reply.request.deadline)}
@@ -645,7 +647,7 @@ function ChatConversation({ role = "resident", embedded = false, onBookingConfir
         ) : null}
       </div>
 
-      {draft ? <DraftSlotBar draft={draft} /> : null}
+      {draft ? <DraftSlotBar draft={draft} vehicleLabel={vehicleLabel} /> : null}
 
       {hasMissingDraftSlots && draft ? (
         <MissingSlotsQuickFill
@@ -741,9 +743,9 @@ function ChatConversation({ role = "resident", embedded = false, onBookingConfir
   );
 }
 
-function DraftSlotBar({ draft }: { draft: DraftSlots }) {
+function DraftSlotBar({ draft, vehicleLabel }: { draft: DraftSlots; vehicleLabel: (code: string) => string }) {
   const pills: Array<{ label: string; filled: boolean }> = [
-    { label: draft.vehicle_model ? `Xe ${draft.vehicle_model}` : "Xe ?", filled: Boolean(draft.vehicle_model) },
+    { label: draft.vehicle_model ? `Xe ${vehicleLabel(draft.vehicle_model)}` : "Xe ?", filled: Boolean(draft.vehicle_model) },
     {
       label: `Pin ${draft.soc_now !== undefined ? `${draft.soc_now}%` : "?%"} → ${draft.soc_target !== undefined ? `${draft.soc_target}%` : "?%"}`,
       filled: draft.soc_now !== undefined && draft.soc_target !== undefined,

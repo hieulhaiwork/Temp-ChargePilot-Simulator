@@ -29,6 +29,7 @@
 | **G6-C.2 v2** | `ACCEPTED` | `3a3b3ab22b6c04116fc87b45c0cb461eb9a50ddf` (Docker F04, R08/R09/R11, F06 docs checker, R1–R2 eval `--smoke`) | [`PRODUCT_FINALIZATION_G6C2_REPORT.md`](PRODUCT_FINALIZATION_G6C2_REPORT.md) |
 | **G6-C.3 v2** | `ACCEPTED` (independent acceptance được Human xác nhận trong prompt G7.0) | `86d10abad09206983dad6dcd90b9d49ef797a175` | [`PRODUCT_FINALIZATION_G6C3_REPORT.md`](PRODUCT_FINALIZATION_G6C3_REPORT.md) §12 |
 | **G6-C.4** | `DEFERRED` vào G7.6 (Human-approved) | Không thực hiện riêng | Real Docker & final integration verification |
+| **G7.1 v2** | `ACCEPTED_FOR_G7.2_ISOLATED_IMPLEMENTATION` | `56a0f061f15e667c31ca0e42ad3b7ce2bf379dc1` | Human xác nhận review độc lập 451 ca, F1 offline/mock và Uvicorn PostgreSQL local. G7.1 local full suite tại [report](PRODUCT_FINALIZATION_G7_1_REPORT.md#5-remediation-v2-trên-cây-local-human). |
 
 ---
 
@@ -80,6 +81,7 @@
 
 ## 6. Agent & Khoá chỉnh sửa
 
+- **Codex GIỮ KHÓA G7.2 (04/12/2026 +0700)** — Human duyệt implementation và kiểm thử checkpoint PostgreSQL cô lập. Local `feature/demo-showcase` @ `b05054f`, 51 tracked dirty và 9 untracked, index trống. `RECOVERABLE`: mirror riêng, trạng thái checkout khớp handoff G7.1 v2, đủ bốn hash đầu vào. Diff check sạch, không xung đột khóa.
 - **Codex ĐÃ NHẢ KHOÁ G7.1 v2 (04/12/2026 +0700)** — `G7_1_V2_READY_FOR_REVIEW` · `HANDOFF_READY`. Human duyệt remediation R1–R4, kiểm thử và smoke cục bộ trên DB dùng một lần riêng. Kết quả local và các điểm chờ review ghi ở §3–§5.
 - **ChatGPT ĐÃ NHẢ KHOÁ G7.1 (04/12/2026 +0700)** — `G7_1_READY_FOR_HUMAN_VALIDATION` · `HANDOFF_READY`. Human đã cho phép G7.1; G7.0 review accepted isolated implementation; G7.1 independent source re-review không còn P1, real PG regression xanh; Docker/CI/Human inventory và final acceptance pending. Không commit/push/deploy hoặc đụng DB thật.
 - **G6-C.3 v2 (R1–R4) — Gemini ĐÃ NHẢ KHOÁ lúc 22:48 +0700 ngày 03/12/2026.**

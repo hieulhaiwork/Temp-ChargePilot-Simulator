@@ -44,17 +44,19 @@ class DynamicVehicleProfilesDCModel:
 
     def register_vehicle(self, vehicle: Vehicle, scenario: Scenario) -> None:
         """Resolve profile cho một xe (đến mới hoặc đổi thông số) bằng đúng `from_scenario` của offline."""
-        self.forget_vehicle(vehicle.id)
-        if vehicle.zone != "DC" or vehicle.vehicle_model is None:
+        if vehicle.zone != "DC" or (vehicle.vehicle_model is None and vehicle.curve_id is None):
+            self.forget_vehicle(vehicle.id)
             return  # như offline: xe không nhãn / xe AC dùng fallback
         try:
             single = VehicleProfilesDCModel.from_scenario(replace(scenario, vehicles=(vehicle,)))
         except ValueError as exc:
-            if self.strict:
+            if self.strict or vehicle.curve_id is not None or (vehicle.vehicle_model or "").startswith("VINFAST_"):
                 raise
+            self.forget_vehicle(vehicle.id)
             self.unresolved[vehicle.id] = str(exc)
             LOGGER.warning("Không resolve được profile DC cho %s — dùng fallback synthetic: %s", vehicle.id, exc)
             return
+        self.forget_vehicle(vehicle.id)
         self._profiles.update(single.profiles)
 
     def forget_vehicle(self, vehicle_id: str) -> None:

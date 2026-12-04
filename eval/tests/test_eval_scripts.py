@@ -116,6 +116,39 @@ def test_agent_eval_online_passes_thresholds_with_mock_llm(tmp_path):
     assert (tmp_path / "report.md").is_file()
 
 
+@pytest.mark.parametrize("mode", ["offline", "mock"])
+def test_agent_eval_canonical_version_keeps_all_cases_and_labels(tmp_path, mode):
+    args = [sys.executable, "eval/run_agent_eval.py", "--canonical-fixture", "--out", str(tmp_path)]
+    if mode == "offline":
+        args.append("--offline")
+    proc = subprocess.run(
+        args,
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "LLM_PROVIDER": "openai", "OPENAI_API_KEY": "", "PYTHONIOENCODING": "utf-8"},
+    )
+    assert proc.returncode == 0, proc.stderr + proc.stdout
+    summary = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+    assert summary["cases"] == 55
+    assert summary["vehicle_catalog"] == "seed-fixture/vehicle_models.v1.yaml"
+    if mode == "mock":
+        assert summary["passed"] is True and summary["provider"] == "mock"
+
+    source = ROOT / "eval" / "datasets"
+    old = (source / "charging_requests.jsonl").read_text(encoding="utf-8").splitlines()
+    new = (source / "charging_requests.vehicle-catalog-v1.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(old) == len(new) == 55
+    for before, after in zip(old, new, strict=True):
+        expected = json.loads(before)
+        expected["selected_vehicle"] = "VINFAST_VF8_P001"
+        if expected.get("expected"):
+            expected["expected"]["vehicle_model"] = "VINFAST_VF8_P001"
+        expected["utterance"] = expected["utterance"].replace("DEMO-60", "VINFAST_VF8_P001")
+        assert json.loads(after) == expected
+
+
 def test_run_eval_offline_smoke_passes_and_preserves_default_report(tmp_path):
     """R1 / R2: `--smoke --out <tmp>` runs the real offline pipeline, validates report, and protects default report."""
     default_report = run_eval.REPORT_PATH

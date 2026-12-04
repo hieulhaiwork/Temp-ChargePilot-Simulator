@@ -1,4 +1,4 @@
-.PHONY: install run test eval-test lint format format-check docs-check docs-check-product openapi openapi-check migrate eval eval-strict eval-agent \
+.PHONY: install run test eval-test lint format format-check docs-check docs-check-product openapi openapi-check migrate eval eval-strict eval-agent eval-agent-canonical \
 	benchmark check check-all web-check typecheck clean
 
 # Windows không có `python3`; trong venv / CI lệnh `python` luôn có. Ghi đè: make test PYTHON=python3
@@ -65,6 +65,9 @@ eval-strict:
 # Kiểm dataset F1 lịch sử và ngưỡng bằng catalog fixture. Không gọi LLM.
 eval-agent:
 	$(PYTHON) eval/run_agent_eval.py --legacy-fixture --offline
+
+eval-agent-canonical:
+	$(PYTHON) eval/run_agent_eval.py --canonical-fixture --offline
 
 # Benchmark B0 / M2b / M3a / M3b (AC7) — cùng kịch bản config/scenarios/, cùng biểu giá, trên HybridStation.
 # Xuất eval/results/benchmark.{md,json} (kind generated; S8 đọc baseline có version trong eval/evidence/*-baseline/).

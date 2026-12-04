@@ -60,7 +60,9 @@ async def test_mock_agent_multi_turn_propose_confirm_queue_and_explain(client, m
 
     # Lượt 1: thiếu % pin hiện tại và mode → Agent hỏi lại, chưa gọi tool
     t1 = (
-        await client.post("/api/v1/chat", json={"message": "Cần 80% pin trước 7h sáng mai", "session_id": sid})
+        await client.post(
+            "/api/v1/chat", json={"message": "Xe DEMO-60 cần 80% pin trước 7h sáng mai", "session_id": sid}
+        )
     ).json()
     assert t1["status"] == "answer"
     assert t1["analysis"] == ""

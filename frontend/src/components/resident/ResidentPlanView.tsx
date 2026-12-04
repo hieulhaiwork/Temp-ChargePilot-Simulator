@@ -166,7 +166,7 @@ export function ResidentPlanView({
           </div>
 
           <div className="grid grid-cols-2 gap-1.5 text-[11px] text-slate-300">
-            <span>Mẫu xe: <b className="text-white">{booking.request.vehicle_model}</b></span>
+            <span>Mẫu xe: <b className="text-white">{booking.vehicle_pin?.display_name ?? booking.request.vehicle_model}</b></span>
             <span>
               Đầu nối:{" "}
               <b className="text-white">

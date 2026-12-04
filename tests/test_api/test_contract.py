@@ -56,10 +56,21 @@ def test_openapi_exposes_planned_contract():
     assert PLANNED_PATHS <= paths, f"Thiếu: {sorted(PLANNED_PATHS - paths)}"
 
 
-async def test_vehicle_catalog_is_public(client):
+async def test_vehicle_catalog_is_public(client, product_vehicle_catalog):
     response = await client.get("/api/v1/vehicles")
     assert response.status_code == 200
-    assert sorted(v["vehicle_model"] for v in response.json()) == ["VF3", "VF8_NEW_2026", "VF9_123"]
+    assert [(v["vehicle_model"], v["display_name"], v["visual_asset_key"]) for v in response.json()] == [
+        ("VINFAST_VF3_P001", "VinFast VF 3", "VF3"),
+        ("VINFAST_VF8_P001", "VinFast VF 8", "VF8"),
+        ("VINFAST_VF9_P001", "VinFast VF 9", "VF9"),
+    ]
+    assert all(v["revision_no"] == 1 and v["curve_version"] == "0.1.0" for v in response.json())
+    legacy = await client.get(
+        "/api/v1/energy-estimates", params={"vehicle_model": "VF8_NEW_2026", "soc_now": 32, "soc_target": 80}
+    )
+    assert legacy.status_code == 200
+    assert legacy.json()["vehicle_model"] == "VINFAST_VF8_P001"
+    assert legacy.json()["battery_energy_kwh"] == pytest.approx(60.13 * 0.48)
     synthetic = await client.get(
         "/api/v1/energy-estimates", params={"vehicle_model": "DEMO-60", "soc_now": 32, "soc_target": 80}
     )

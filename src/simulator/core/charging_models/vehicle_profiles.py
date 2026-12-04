@@ -8,10 +8,9 @@ from types import MappingProxyType
 from src.models.charging_physics import VehicleBatteryState
 from src.models.simulation_core import Scenario, Vehicle
 
-from .dc_charging_models import DCProfile, charge_dc_step, resolve_dc_profile
+from .dc_charging_models import PROFILE_VERSION, DCProfile, charge_dc_step, resolve_dc_profile, resolve_versioned_curve
 from .synthetic_dc import SyntheticTaperV1
 
-PROFILE_VERSION = "0.1.0"
 INTEGRATION_SECONDS = 10.0
 GENERIC_CURVE = "https://doi.org/10.1016/j.treng.2025.100350"
 VF8_SHAPE = "https://evkx.net/models/vinfast/vf8/vf8_plus/chargingcurve/"
@@ -40,15 +39,22 @@ class VehicleProfilesDCModel:
     def from_scenario(cls, scenario: Scenario) -> "VehicleProfilesDCModel":
         profiles = {}
         for vehicle in scenario.vehicles:
-            if vehicle.zone != "DC" or vehicle.vehicle_model is None:
+            if vehicle.zone != "DC" or (vehicle.vehicle_model is None and vehicle.curve_id is None):
                 continue
             try:
-                profile = resolve_dc_profile(
-                    vehicle.vehicle_model,
-                    unknown_battery_kwh=vehicle.battery_kwh,
-                    # Zero is a valid disabled vehicle limit, not a reference power.
-                    unknown_reference_max_kw=vehicle.max_kw or 60.0,
-                )
+                if vehicle.curve_id is not None:
+                    profile = resolve_versioned_curve(
+                        vehicle.curve_id, vehicle.curve_version, vehicle.battery_kwh, vehicle.curve_reference_kw
+                    )
+                else:
+                    if vehicle.vehicle_model.startswith("VINFAST_"):
+                        raise ValueError("Canonical DC vehicle requires an explicit curve reference")
+                    profile = resolve_dc_profile(
+                        vehicle.vehicle_model,
+                        unknown_battery_kwh=vehicle.battery_kwh,
+                        # Zero is a valid disabled vehicle limit, not a reference power.
+                        unknown_reference_max_kw=vehicle.max_kw or 60.0,
+                    )
             except ValueError as exc:
                 raise ValueError(f"{vehicle.id}: {exc}") from exc
             if vehicle.battery_kwh != profile.usable_battery_kwh:
@@ -119,4 +125,5 @@ class VehicleProfilesDCModel:
             "scenario_max_dc_kw": vehicle.max_kw,
             "oem_cap_verified": profile is not None and profile.reference_max_is_oem_spec,
             "vehicle_curve_measured": False,
+            **({"curve_id": vehicle.curve_id} if vehicle.curve_id is not None else {}),
         }

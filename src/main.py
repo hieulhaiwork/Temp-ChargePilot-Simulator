@@ -29,7 +29,7 @@ from src.services import control_loop, repository, runtime
 from src.services.copilot.integration import CopilotIntegration
 from src.services.copilot.negotiation_lifecycle import NegotiationCoordinator, reconcile_pending_negotiations
 from src.services.errors import DomainError
-from src.services.interactive_scenario import resolve_interactive_scenario
+from src.services.interactive_scenario import resolve_interactive_inputs
 
 REQUEST_ID_HEADER = "X-Request-ID"
 
@@ -68,17 +68,25 @@ async def lifespan(app: FastAPI):
     if settings.app_env == "production":
         raise ValueError("G7.1 là checkpoint cô lập, không cho phép production/public startup.")
     _load_config()
-    scenario = resolve_interactive_scenario(settings)
+    inputs = resolve_interactive_inputs(settings)
+    scenario = None
     claim = None
+    catalog_attached = False
     failed = True
     try:
-        if scenario is not None:
+        if inputs is not None:
             if not settings.g7_isolated_checkpoint or not local_demo_personas_enabled(settings):
                 raise ValueError("G7.1 requires G7_ISOLATED_CHECKPOINT=true and local loopback demo.")
             runtime.require_fresh_primary_runtime()
             claim = repository.claim_interactive_run(
-                settings.database_url, scenario.run_id, test_schema=settings.app_env == "test"
+                settings.database_url,
+                inputs.run_id,
+                station_efficiency=inputs.config.default_charging_efficiency,
+                test_schema=settings.app_env == "test",
             )
+            catalog_service.attach_run_catalog(claim.snapshot)
+            catalog_attached = True
+            scenario = inputs.build()
         elif settings.app_env == "test":
             repository.validate_test_startup(settings.database_url)
         else:
@@ -99,6 +107,8 @@ async def lifespan(app: FastAPI):
             if claim is not None:
                 claim.close(failed=failed)
         finally:
+            if catalog_attached:
+                catalog_service.detach_run_catalog(claim.snapshot)
             repository.dispose()
 
 
@@ -322,17 +332,18 @@ def _check(probe) -> str:
     return "ok"
 
 
-def _load_config() -> None:
+def _load_config(*, require_vehicles: bool = False) -> None:
     runtime.live_policy(runtime.primary_station_config())
     catalog_service.load_tariff()
-    catalog_service.load_vehicle_catalog()
+    if require_vehicles:
+        catalog_service.current_vehicle_catalog()
 
 
 @app.get("/ready", response_model=ReadinessReport, tags=["system"], responses={503: {"model": ReadinessReport}})
 async def ready(response: Response) -> ReadinessReport:
     """Readiness — config nạp được và DB trả lời. Phần còn stub báo `not_implemented [Txx]`, không tính là lỗi."""
     checks = {
-        "config": _check(_load_config),
+        "config": _check(lambda: _load_config(require_vehicles=True)),
         "database": await run_in_threadpool(_check, repository.ping),
     }
     degraded = "error" in checks.values()

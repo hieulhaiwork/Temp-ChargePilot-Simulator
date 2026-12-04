@@ -46,9 +46,12 @@ from src.db.tables import (
     NegotiationProposalRow,
     NotificationRow,
     RunRow,
+    RunVehicleRevisionRow,
     SchedulePlanRow,
     StationEventRow,
     UserRow,
+    VehicleModelRevisionRow,
+    VehicleModelRow,
     VehicleRevisionRow,
 )
 from src.models.api import ErrorCode, Notification
@@ -65,6 +68,7 @@ from src.models.negotiation import (
 )
 from src.models.station import LoadPoint
 from src.services.errors import DomainError
+from src.services.vehicle_catalog import ALIASES, CatalogSnapshot, VehicleDefinition
 
 PLAN_HISTORY_LIMIT = 200  # NFR: giữ 200 phiên bản lịch gần nhất
 ACTIVE_STATUSES = (BookingStatus.CONFIRMED, BookingStatus.QUEUED, BookingStatus.CHARGING)
@@ -134,13 +138,163 @@ def validate_test_startup(url: str) -> None:
         engine.dispose()
 
 
+_VEHICLE_BUSINESS_TABLES = {"vehicle_models", "vehicle_model_revisions"}
+
+
+def _checkpoint_schema(connection: Connection, *, schema: str | None, url: str) -> None:
+    if schema is not None:
+        _require_test_schema(connection, schema)
+        return
+    expected = db_session.checkpoint_url(url)
+    actual = connection.execute(
+        text(
+            "SELECT current_database(), current_user, current_schema(), "
+            "(SELECT rolsuper OR rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname = current_user)"
+        )
+    ).one()
+    if tuple(actual) != (expected.database, expected.username, "public", False):
+        raise ValueError("G7.2 requires a dedicated public schema and non-admin application role.")
+
+
+def _ensure_unused_checkpoint(connection: Connection) -> None:
+    _require_migrated(connection)
+    if connection.execute(select(RunRow.run_id).limit(1)).first():
+        raise ValueError("G7.2 checkpoint đã được dùng. Không được chạy lại trước G7.4.")
+    for table in Base.metadata.sorted_tables:
+        if table.name not in _VEHICLE_BUSINESS_TABLES and connection.execute(select(table).limit(1)).first():
+            raise ValueError("G7.2 checkpoint không rỗng; không tự động xoá hoặc migrate dữ liệu cũ.")
+
+
+def _published_vehicles(connection: Connection) -> list[VehicleDefinition]:
+    models = VehicleModelRow.__table__
+    revisions = VehicleModelRevisionRow.__table__
+    result = connection.execute(
+        select(models, revisions)
+        .select_from(
+            models.outerjoin(
+                revisions, (models.c.model_id == revisions.c.model_id) & (revisions.c.status == "published")
+            )
+        )
+        .where(models.c.status == "active")
+        .order_by(models.c.model_code)
+    ).mappings()
+    entries = []
+    for row in result:
+        if row[revisions.c.model_revision_id] is None:
+            raise ValueError("Active vehicle model is missing its published revision")
+        entries.append(
+            VehicleDefinition(
+                vehicle_model=row[models.c.model_code],
+                model_id=row[models.c.model_id],
+                model_revision_id=row[revisions.c.model_revision_id],
+                manufacturer=row[models.c.manufacturer],
+                commercial_model=row[models.c.commercial_model],
+                display_name=row[models.c.display_name],
+                model_year=row[models.c.model_year],
+                variant=row[models.c.variant],
+                legacy_code=row[models.c.legacy_code],
+                legacy_label=row[models.c.legacy_label],
+                visual_asset_key=row[models.c.visual_asset_key],
+                revision_no=row[revisions.c.revision_no],
+                usable_capacity_kwh=row[revisions.c.usable_capacity_kwh],
+                max_ac_power_kw=row[revisions.c.max_ac_power_kw],
+                max_dc_kw=row[revisions.c.max_dc_kw],
+                charging_efficiency=row[revisions.c.charging_efficiency],
+                dc_curve=row[revisions.c.curve_id],
+                curve_version=row[revisions.c.curve_version],
+                provenance=row[revisions.c.field_provenance],
+                source=row[revisions.c.source],
+                verified=row[revisions.c.verified],
+                content_hash=row[revisions.c.content_hash],
+            ).validate_revision()
+        )
+    return entries
+
+
+def seed_vehicle_catalog(url: str, entries: list[VehicleDefinition], *, test_schema: bool = False) -> tuple[int, str]:
+    """Publish the bootstrap manifest transactionally. An identical rerun verifies only."""
+    entries = [entry.validate_revision() for entry in entries]
+    if len(entries) != len(ALIASES) or {entry.vehicle_model for entry in entries} != set(ALIASES.values()):
+        raise ValueError("Bootstrap catalog requires the three approved canonical models")
+    requested = CatalogSnapshot(entries)
+    schema = _test_schema_name(url) if test_schema else None
+    if schema is None:
+        db_session.checkpoint_url(url)
+        settings = get_settings()
+        if settings.app_env != "development" or not settings.g7_isolated_checkpoint:
+            raise ValueError("Vehicle seed requires explicit development and G7_ISOLATED_CHECKPOINT=true")
+    engine = db_session.make_engine(url, dedicated=True)
+    try:
+        with engine.begin() as connection:
+            _checkpoint_schema(connection, schema=schema, url=url)
+            if not connection.scalar(
+                text("SELECT pg_try_advisory_xact_lock(hashtextextended(current_schema()::text, 701019))")
+            ):
+                raise ValueError("Checkpoint is in use by another process")
+            _ensure_unused_checkpoint(connection)
+            models, revisions = VehicleModelRow.__table__, VehicleModelRevisionRow.__table__
+            connection.execute(text("LOCK TABLE vehicle_models, vehicle_model_revisions IN SHARE ROW EXCLUSIVE MODE"))
+            if any(connection.execute(select(table).limit(1)).first() for table in (models, revisions)):
+                existing = _published_vehicles(connection)
+                if (
+                    len(connection.execute(select(models.c.model_id)).all()) != len(entries)
+                    or len(connection.execute(select(revisions.c.model_revision_id)).all()) != len(entries)
+                    or not existing
+                    or CatalogSnapshot(existing).digest != requested.digest
+                ):
+                    raise ValueError("Seed conflicts with existing vehicle definitions; use a new explicit revision")
+                return 0, requested.digest
+            now = datetime.now(UTC)
+            for entry in entries:
+                connection.execute(
+                    models.insert().values(
+                        model_id=entry.model_id,
+                        model_code=entry.vehicle_model,
+                        manufacturer=entry.manufacturer,
+                        commercial_model=entry.commercial_model,
+                        display_name=entry.display_name,
+                        model_year=entry.model_year,
+                        variant=entry.variant,
+                        visual_asset_key=entry.visual_asset_key,
+                        legacy_code=entry.legacy_code,
+                        legacy_label=entry.legacy_label,
+                        status="active",
+                        created_at=now,
+                    )
+                )
+                connection.execute(
+                    revisions.insert().values(
+                        model_revision_id=entry.model_revision_id,
+                        model_id=entry.model_id,
+                        revision_no=entry.revision_no,
+                        usable_capacity_kwh=entry.usable_capacity_kwh,
+                        max_ac_power_kw=entry.max_ac_power_kw,
+                        max_dc_kw=entry.max_dc_kw,
+                        charging_efficiency=entry.charging_efficiency,
+                        curve_id=entry.dc_curve,
+                        curve_version=entry.curve_version,
+                        field_provenance=entry.model_dump(mode="json")["provenance"],
+                        source=entry.source,
+                        verified=entry.verified,
+                        content_hash=entry.content_hash,
+                        status="published",
+                        created_at=now,
+                        published_at=now,
+                    )
+                )
+            return len(entries), requested.digest
+    finally:
+        engine.dispose()
+
+
 class RunClaim:
     """Holds a dedicated session lock; the committed singleton is never deleted by the app."""
 
-    def __init__(self, engine: Engine, connection: Connection, run_id: str, fence: str) -> None:
+    def __init__(self, engine: Engine, connection: Connection, snapshot: CatalogSnapshot, fence: str) -> None:
         self._engine = engine
         self._connection = connection
-        self.run_id = run_id
+        self.snapshot = snapshot
+        self.run_id = snapshot.run_id
         self._fence = fence
 
     def _set_status(self, status: str, *, finished: bool = False) -> None:
@@ -171,53 +325,63 @@ class RunClaim:
                 self._engine.dispose()
 
 
-def claim_interactive_run(url: str, run_id: str, *, test_schema: bool = False) -> RunClaim:
+def claim_interactive_run(
+    url: str, run_id: str, *, station_efficiency: float | None = None, test_schema: bool = False
+) -> RunClaim:
     """Reserve an empty migrated PG checkpoint before any seed/startup writes.
 
     One run EVER per product database; test schemas isolate disposable fixture claims.
     A crashed app leaves its marker behind, so a different run_id cannot resume it.
     """
     schema = _test_schema_name(url) if test_schema else None
-    parsed = db_session.checkpoint_url(url) if schema is None else None
+    if schema is None:
+        db_session.checkpoint_url(url)
+    if station_efficiency is None:
+        from src.services.catalog import load_station_config
+
+        station_efficiency = load_station_config().default_charging_efficiency
     engine = db_session.make_engine(url, dedicated=True)
     connection = None
     try:
         connection = engine.connect()
-        if schema is not None:
-            _require_test_schema(connection, schema)
-        else:
-            database, role, active_schema, privileged = connection.execute(
-                text(
-                    "SELECT current_database(), current_user, current_schema(), "
-                    "(SELECT rolsuper OR rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname = current_user)"
-                )
-            ).one()
-            if active_schema != "public" or database != parsed.database or role != parsed.username or privileged:
-                raise ValueError("G7.1 requires a fresh dedicated public schema and non-admin application role.")
+        _checkpoint_schema(connection, schema=schema, url=url)
         # Stable for each schema, independently of run_id; fixed product schema = fixed DB lock.
         acquired = connection.execute(
             text("SELECT pg_try_advisory_lock(hashtextextended(current_schema()::text, 701019))")
         ).scalar_one()
         if not acquired:
             raise ValueError("G7.1 checkpoint đã có tiến trình sở hữu.")
-        _require_migrated(connection)
-        if connection.execute(select(RunRow.run_id).limit(1)).first():
-            raise ValueError("G7.1 checkpoint đã được dùng. Không được chạy lại trước G7.4.")
-        for table in Base.metadata.sorted_tables:
-            if connection.execute(select(table).limit(1)).first():
-                raise ValueError("G7.1 checkpoint không rỗng; không tự động xoá hoặc migrate dữ liệu cũ.")
+        _ensure_unused_checkpoint(connection)
+        connection.execute(text("LOCK TABLE vehicle_models, vehicle_model_revisions IN SHARE MODE"))
+        entries = _published_vehicles(connection)
+        snapshot = CatalogSnapshot(entries, run_id=run_id, station_efficiency=station_efficiency)
         fence = uuid4().hex
+        now = datetime.now(UTC)
         connection.execute(
             RunRow.__table__.insert().values(
                 run_id=run_id,
                 single_use_slot=1,
                 owner_fence=fence,
                 status="created",
-                created_at=datetime.now(UTC),
+                created_at=now,
+                catalog_digest=snapshot.digest,
+                vehicle_catalog_manifest=snapshot.manifest(),
             )
         )
+        connection.execute(
+            RunVehicleRevisionRow.__table__.insert(),
+            [
+                {
+                    "run_id": run_id,
+                    "model_id": entry.model_id,
+                    "model_revision_id": entry.model_revision_id,
+                    "selected_at": now,
+                }
+                for entry in entries
+            ],
+        )
         connection.commit()
-        return RunClaim(engine, connection, run_id, fence)
+        return RunClaim(engine, connection, snapshot, fence)
     except BaseException:
         try:
             if connection is not None:

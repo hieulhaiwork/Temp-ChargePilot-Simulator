@@ -9,6 +9,7 @@ from alembic import command
 from sqlalchemy import select, text
 
 from scripts.pg_test_schema import alembic_config
+from scripts.seed_catalog import load_manifest
 from src.db.session import make_engine
 from src.db.tables import RunRow
 from src.services import repository
@@ -57,6 +58,7 @@ def test_nonempty_data_is_not_erased(claim_url):
 
 def test_concurrent_claims_and_crash_cannot_reuse_database(claim_url):
     command.upgrade(alembic_config(claim_url), "head")
+    repository.seed_vehicle_catalog(claim_url, load_manifest(), test_schema=True)
     barrier = Barrier(2)
 
     def claim(run_id):

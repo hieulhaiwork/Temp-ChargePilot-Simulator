@@ -87,6 +87,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from eval.vehicle_catalog_fixtures import historical_catalog
     from src.optimizer import registry
     from src.services.hybrid_planner import as_policy_ref
 
@@ -109,14 +110,22 @@ def main(argv: list[str] | None = None) -> int:
         purpose = ScenarioPurpose(args.scenario_purpose)
         config = catalog.load_station_config(profile)
         scenarios = (
-            [catalog.load_scenario(i, profile, purpose) for i in ids] if ids else catalog.list_scenarios(profile, purpose)
+            [catalog.load_scenario(i, profile, purpose) for i in ids]
+            if ids
+            else catalog.list_scenarios(profile, purpose)
         )
         if not scenarios:
             raise ValueError(f"Không có kịch bản {purpose} cho {profile}")
-        report = simulation_service.run_benchmark(
-            scenarios, strategies, seeds, strict_incidents=args.strict_incidents,
-            station_config=config, station_profile_id=profile, scenario_purpose=purpose,
-        )
+        with catalog.vehicle_catalog_fixture(historical_catalog()):
+            report = simulation_service.run_benchmark(
+                scenarios,
+                strategies,
+                seeds,
+                strict_incidents=args.strict_incidents,
+                station_config=config,
+                station_profile_id=profile,
+                scenario_purpose=purpose,
+            )
     except NotImplementedError as exc:
         print(f"Chưa chạy được benchmark — phần còn thiếu: {exc}", file=sys.stderr)
         return 2

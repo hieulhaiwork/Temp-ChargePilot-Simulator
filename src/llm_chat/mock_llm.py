@@ -23,7 +23,7 @@ from src.services.runtime import primary_station_config
 
 _PCT_RE = re.compile(r"(\d{1,3})\s*%")
 _TIME_RE = re.compile(r"(\d{1,2})\s*(?:h|giờ|:)\s*(\d{1,2})?", re.I)
-_VEHICLE_RE = re.compile(r"\b(DEMO-\d+|VF\s*-?\s*\d+)\b", re.I)
+_VEHICLE_RE = re.compile(r"\b(VINFAST_[A-Z0-9]+_P\d{3}|VF8_NEW_2026|VF9_123|DEMO-\d+|VF\s*-?\s*\d+)\b", re.I)
 
 
 def _now_local(state: AgentState) -> datetime:
@@ -88,11 +88,29 @@ def _extract_draft(state: AgentState) -> dict:
     draft = dict(state.get("draft_request") or {})
 
     # 1. vehicle_model
-    vm_match = _VEHICLE_RE.search(query)
-    if vm_match:
-        draft["vehicle_model"] = vm_match.group(1).upper().replace(" ", "")
+    mentions = _VEHICLE_RE.findall(query)
+    if mentions:
+        selected = set()
+        vehicles = catalog.load_vehicle_catalog()
+        for mention in mentions:
+            code = mention.upper().replace(" ", "")
+            spoken = code.replace("-", "")
+            if re.fullmatch(r"VF\d+", spoken):
+                matches = [
+                    vehicle.vehicle_model
+                    for vehicle in vehicles.values()
+                    if vehicle.display_name.upper().replace(" ", "") == f"VINFAST{spoken}"
+                ]
+                selected.update(matches or [spoken])
+            else:
+                selected.add(code)
+        if len(selected) == 1:
+            draft["vehicle_model"] = selected.pop()
+        else:
+            draft.pop("vehicle_model", None)
+            draft["_vehicle_ambiguous"] = True
     elif not draft.get("vehicle_model"):
-        draft["vehicle_model"] = ctx.get("vehicle_model") or "DEMO-60"
+        draft["vehicle_model"] = ctx.get("vehicle_model")
 
     # 2. soc_now & soc_target (kèm kiểm tra thay đổi bất thường trong thời gian ngắn)
     now = _now_local(state)
@@ -182,7 +200,7 @@ def _extract_draft(state: AgentState) -> dict:
 def _missing_fields(draft: dict) -> list[str]:
     missing = []
     if not draft.get("vehicle_model"):
-        missing.append("mẫu xe (vd DEMO-60)")
+        missing.append("mẫu xe")
     if draft.get("soc_now") is None:
         missing.append("% pin hiện tại")
     if draft.get("soc_target") is None:
@@ -394,7 +412,17 @@ async def mock_reason(state: AgentState) -> AgentDecision:
 
     # 4b. Kiểm tra mẫu xe ngoài danh mục, hạn đã qua hoặc giờ mơ hồ
     vehicles = catalog.load_vehicle_catalog()
-    if draft.get("vehicle_model") and draft["vehicle_model"] not in vehicles:
+    if draft.pop("_vehicle_ambiguous", False):
+        return AgentDecision(
+            thought="Có nhiều mẫu xe phù hợp, cần cư dân chọn.",
+            action="final",
+            draft_request=draft,
+            final_answer="Mẫu xe còn mơ hồ. Bạn vui lòng chọn đúng mẫu xe trong danh mục nhé?",
+        )
+    try:
+        if draft.get("vehicle_model"):
+            draft["vehicle_model"] = catalog.get_vehicle(draft["vehicle_model"]).vehicle_model
+    except catalog.UnknownVehicleError:
         bad_vm = draft.pop("vehicle_model")
         valid_list = ", ".join(sorted(vehicles))
         return AgentDecision(

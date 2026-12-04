@@ -7,6 +7,7 @@ không cần monkeypatch ChatOpenAI — mock đúng tầng (tại seam), phần 
 
 from pathlib import Path
 from unittest.mock import AsyncMock
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 import pytest_asyncio
@@ -14,6 +15,7 @@ import yaml
 from httpx import ASGITransport, AsyncClient
 from langgraph.checkpoint.memory import MemorySaver
 
+from eval.vehicle_catalog_fixtures import historical_catalog
 from src.llm_chat.graph import build_graph
 from src.llm_chat.schemas import AgentDecision, FinalAnswer
 from src.models.station import Tariff
@@ -90,31 +92,42 @@ def fresh_pg_url():
 
 
 @pytest.fixture
-def synthetic_vehicle_catalog(monkeypatch):
-    """Add DEMO-60 at the catalog read seam for this test's runtime and graph."""
-    from src.services import runtime
+def product_vehicle_catalog(fresh_pg_url, monkeypatch):
+    from alembic import command
 
-    read_yaml = catalog._read_yaml
-    vehicle_path = catalog.CONFIG_DIR / "vehicles.yaml"
-    synthetic = read_yaml(CATALOG_FIXTURES / "demo-60.v1.yaml")
+    from scripts.pg_test_schema import alembic_config
+    from scripts.seed_catalog import load_manifest
+    from src.services import repository
 
-    def read_with_synthetic(path):
-        data = read_yaml(path)
-        if path == vehicle_path:
-            data["vehicles"].append(synthetic)
-        return data
-
-    runtime.reset_runtime()
-    catalog.load_vehicle_catalog.cache_clear()
-    catalog.load_demo_personas.cache_clear()
+    options = parse_qs(urlparse(fresh_pg_url).query)["options"][0]
+    monkeypatch.setenv("G7_TEST_SCHEMA", options.removeprefix("-csearch_path="))
+    command.upgrade(alembic_config(fresh_pg_url), "head")
+    repository.seed_vehicle_catalog(fresh_pg_url, load_manifest(), test_schema=True)
+    claim = repository.claim_interactive_run(fresh_pg_url, "catalog-test", test_schema=True)
+    claim.activate()
+    catalog.attach_run_catalog(claim.snapshot)
     try:
-        with monkeypatch.context() as scoped:
-            scoped.setattr(catalog, "_read_yaml", read_with_synthetic)
-            yield
+        yield claim, fresh_pg_url
     finally:
-        runtime.reset_runtime()
-        catalog.load_vehicle_catalog.cache_clear()
-        catalog.load_demo_personas.cache_clear()
+        catalog.detach_run_catalog(claim.snapshot)
+        claim.close(failed=False)
+
+
+@pytest.fixture
+def synthetic_vehicle_catalog():
+    """Use the historical catalog plus DEMO-60 for this FR3 or chat regression."""
+    with catalog.vehicle_catalog_fixture(historical_catalog(synthetic=True)):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _legacy_test_catalog(request):
+    """Existing regression inputs keep legacy identifiers. Product tests bind an actual PostgreSQL run."""
+    if "product_vehicle_catalog" in request.fixturenames:
+        yield
+        return
+    with catalog.vehicle_catalog_fixture(historical_catalog()):
+        yield
 
 
 @pytest.fixture

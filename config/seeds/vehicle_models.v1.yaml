@@ -1,0 +1,104 @@
+# PostgreSQL seed input v1. Use scripts/seed_catalog.py to provision a fresh checkpoint.
+# Vehicle measurements and original source notes are carried forward from G7.1 v2.
+
+vehicles:
+  - vehicle_model: VINFAST_VF3_P001
+    legacy_code: VF3
+    legacy_label: "VinFast VF 3"
+    manufacturer: VINFAST
+    commercial_model: "VF 3"
+    model_year: null
+    variant: null
+    visual_asset_key: VF3
+    revision_no: 1
+    curve_version: "0.1.0"
+    display_name: "VinFast VF 3"
+    usable_capacity_kwh: 18.64
+    max_ac_power_kw: 11.0
+    max_dc_kw: 24.0
+    dc_curve: vf3_synthetic_v0_1
+    charging_efficiency: null
+    source: "https://vinfastauto.com/vn_vi/dat-coc-xe-dien-vf3"
+    verified: false
+    provenance:
+      usable_capacity_kwh:
+        source: "https://vinfastauto.com/vn_vi/dat-coc-xe-dien-vf3"
+        status: oem_claim
+      max_dc_kw:
+        source: "https://vinfastauto.com/vn_vi/dat-coc-xe-dien-vf3"
+        status: oem_claim
+      dc_curve:
+        source: "ChargePilot synthetic SOC knots using the OEM charge-time claim as a reference (10-70% ~36 min)"
+        status: synthetic
+      max_ac_power_kw:
+        source: "bằng giới hạn cổng AC của fixture (ADR-010); OBC thực chưa kiểm"
+        status: assumed
+
+  - vehicle_model: VINFAST_VF8_P001
+    legacy_code: VF8_NEW_2026
+    legacy_label: "VinFast VF 8"
+    manufacturer: VINFAST
+    commercial_model: "VF 8"
+    model_year: null
+    variant: null
+    visual_asset_key: VF8
+    revision_no: 1
+    curve_version: "0.1.0"
+    display_name: "VinFast VF 8"
+    usable_capacity_kwh: 60.13
+    max_ac_power_kw: 11.0
+    max_dc_kw: 100.0
+    dc_curve: vf8_shape_proxy_v0_1
+    charging_efficiency: null
+    source: "https://vinfastauto.com/vn_vi/dat-coc-xe-vf8-the-all-new-2026"
+    verified: false
+    provenance:
+      usable_capacity_kwh:
+        source: "https://vinfastauto.com/vn_vi/dat-coc-xe-vf8-the-all-new-2026"
+        status: oem_claim
+      max_dc_kw:
+        source: "https://vinfastauto.com/vn_vi/dat-coc-xe-vf8-the-all-new-2026"
+        status: oem_claim
+      dc_curve:
+        source: >-
+          Cross-generation shape proxy normalized from the older VF8 Plus table:
+          https://evkx.net/models/vinfast/vf8/vf8_plus/chargingcurve/ (NOT same battery)
+        status: proxy
+      max_ac_power_kw:
+        source: "bằng giới hạn cổng AC của fixture (ADR-010); OBC thực chưa kiểm"
+        status: assumed
+
+  - vehicle_model: VINFAST_VF9_P001
+    legacy_code: VF9_123
+    legacy_label: "VinFast VF 9"
+    manufacturer: VINFAST
+    commercial_model: "VF 9"
+    model_year: null
+    variant: null
+    visual_asset_key: VF9
+    revision_no: 1
+    curve_version: "0.1.0"
+    display_name: "VinFast VF 9"
+    usable_capacity_kwh: 123.0
+    max_ac_power_kw: 11.0
+    max_dc_kw: 60.0
+    dc_curve: simolin_2025_generic
+    charging_efficiency: null
+    # Link chép nguyên từ code simulator — đang trỏ máy chủ staging; ADR-012 ghi cần sửa khi migration.
+    source: "https://stg-cms-v2.vinfastauto.com/vn_vi/car-pdp-v2/vf9"
+    verified: false
+    provenance:
+      usable_capacity_kwh:
+        source: "https://stg-cms-v2.vinfastauto.com/vn_vi/car-pdp-v2/vf9"
+        status: oem_claim
+      max_dc_kw:
+        source: "60-kW vehicle-side reference ceiling ASSUMED for 60-kW port (simulator v1.2); max DC thực chưa kiểm"
+        status: assumed
+      dc_curve:
+        source: >-
+          Simolin et al. 2025 Eq. 13, heterogeneous fit adapted for simulation:
+          https://doi.org/10.1016/j.treng.2025.100350 (generic, không riêng VF9)
+        status: proxy
+      max_ac_power_kw:
+        source: "bằng giới hạn cổng AC của fixture (ADR-010); OBC thực chưa kiểm"
+        status: assumed

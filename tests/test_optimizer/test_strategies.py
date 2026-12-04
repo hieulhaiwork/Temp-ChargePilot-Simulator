@@ -50,12 +50,15 @@ def test_removed_lp_strategies_are_rejected_by_runtime(name, monkeypatch):
 
 @pytest.fixture(scope="module")
 def power_drop_runs():
+    from eval.vehicle_catalog_fixtures import historical_catalog
+
     station = load_4port_fixture()
     scenario = load_scenario_fixture("hybrid_power_drop")
-    return {
-        s: simulation_service.run_scenario(scenario, s, station_config=station)
-        for s in (StrategyName.SIM_B0, StrategyName.SIM_M3A)
-    }
+    with catalog.vehicle_catalog_fixture(historical_catalog()):
+        return {
+            s: simulation_service.run_scenario(scenario, s, station_config=station)
+            for s in (StrategyName.SIM_B0, StrategyName.SIM_M3A)
+        }
 
 
 def test_power_limit_is_never_exceeded_even_when_supply_drops(power_drop_runs):

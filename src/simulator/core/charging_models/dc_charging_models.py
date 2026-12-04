@@ -105,6 +105,12 @@ def _generic_heterogeneous(soc: float) -> float:
 
 
 CurveKind = Literal["piecewise", "generic_polynomial"]
+PROFILE_VERSION = "0.1.0"
+_VERSIONED_CURVES = {
+    ("vf3_synthetic_v0_1", PROFILE_VERSION): "VF3",
+    ("vf8_shape_proxy_v0_1", PROFILE_VERSION): "VF8_NEW_2026",
+    ("simolin_2025_generic", PROFILE_VERSION): "VF9_123",
+}
 
 
 @dataclass(frozen=True)
@@ -203,6 +209,17 @@ def resolve_dc_profile(
         confidence="low_unknown_ev",
         reference_max_is_oem_spec=False,
     )
+
+
+def resolve_versioned_curve(curve_id: str, version: str, capacity_kwh: float, reference_kw: float) -> DCProfile:
+    """Resolve only the published curve reference, preserving its original physics profile."""
+    legacy_key = _VERSIONED_CURVES.get((curve_id, version))
+    if legacy_key is None:
+        raise ValueError(f"Unsupported DC curve: {curve_id!r} version {version!r}")
+    profile = resolve_dc_profile(legacy_key)
+    if (capacity_kwh, reference_kw) != (profile.usable_battery_kwh, profile.reference_max_dc_kw):
+        raise ValueError(f"Battery capacity or reference ceiling does not match DC curve {curve_id!r}")
+    return profile
 
 
 @dataclass(frozen=True)

@@ -351,19 +351,20 @@ def test_negotiation_consent_idempotency_unique_per_resident(migrated_engine):
 
 
 def test_revision_0005_preserves_legacy_bookings_on_upgrade_and_downgrade(fresh_pg_url):
-    from sqlalchemy import text
+    from sqlalchemy import MetaData, Table, text
 
     url = fresh_pg_url
     cfg = _alembic_config(url)
     command.upgrade(cfg, "0004")
     engine = make_engine(url)
     try:
-        with Session(engine) as session:
-            session.add(_user("res-legacy"))
-            session.flush()
-            session.add(_booking("b-legacy", "res-legacy", "confirmed"))
-            session.commit()
         with engine.begin() as conn:
+            for name, row in (
+                ("users", _user("res-legacy")),
+                ("bookings", _booking("b-legacy", "res-legacy", "confirmed")),
+            ):
+                table = Table(name, MetaData(), autoload_with=conn)
+                conn.execute(table.insert().values({column.name: getattr(row, column.name) for column in table.c}))
             conn.execute(
                 text(
                     "INSERT INTO notifications (notification_id, resident_id, kind, title, body, created_at) "

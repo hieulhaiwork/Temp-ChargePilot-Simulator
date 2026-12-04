@@ -905,7 +905,11 @@ def main() -> int:
     parser.add_argument("--delay", type=float, default=1.5, help="Seconds to wait between LLM turns.")
     args = parser.parse_args()
 
-    report = asyncio.run(run_all_cases(delay_s=args.delay))
+    from eval.vehicle_catalog_fixtures import historical_catalog
+    from src.services.catalog import vehicle_catalog_fixture
+
+    with vehicle_catalog_fixture(historical_catalog(synthetic=True)):
+        report = asyncio.run(run_all_cases(delay_s=args.delay))
 
     raw_dir = args.out_dir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)

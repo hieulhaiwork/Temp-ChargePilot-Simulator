@@ -144,6 +144,27 @@ afterEach(() => {
 });
 
 describe("Demo LiveAdapter (G5)", () => {
+  it("uses the pinned visual asset and display label independently of the canonical identity", () => {
+    const bookings = makeBookings();
+    const index = bookings.findIndex((booking) => booking.booking_id === "BK-AC-1");
+    const booking = bookings[index];
+    bookings[index] = {
+      ...booking,
+      request: { ...booking.request, vehicle_model: "VINFAST_VF8_P002" },
+      vehicle_pin: {
+        run_id: "g72", model_id: "vf8-model", model_revision_id: "vf8-revision",
+        vehicle_model: "VINFAST_VF8_P002", display_name: "VinFast VF 8", visual_asset_key: "VF8",
+        usable_capacity_kwh: 60.13, effective_efficiency: 0.98, content_hash: "a".repeat(64),
+      },
+    };
+    const options = { socketStatus: "open" as const, config };
+    const map = () => mapLiveOverviewToSnapshot(makeS9Overview(), bookings, [], options)
+      .snapshot.vehicles.find((vehicle) => vehicle.bookingId === booking.booking_id);
+    expect(map()).toMatchObject({ vehicleModel: "VF8_NEW_2026", vehicleModelLabel: "VinFast VF 8" });
+    bookings[index] = { ...bookings[index], vehicle_pin: null };
+    expect(map()).toMatchObject({ vehicleModel: "GENERIC", vehicleModelLabel: "Chưa rõ mẫu xe · hình minh họa" });
+  });
+
   it("allows only loopback localhost URLs for isolated live demo", () => {
     expect(getDemoConnection("http://localhost:8000", "ws://localhost:8000")).toBeTruthy();
     expect(getDemoConnection("http://127.0.0.1:8000", "ws://127.0.0.1:8000")).toBeTruthy();

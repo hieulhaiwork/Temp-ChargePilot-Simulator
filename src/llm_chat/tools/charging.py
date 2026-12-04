@@ -70,14 +70,16 @@ def lookup_vehicle(vehicle_model: str) -> str:
     """Tra thông số một mẫu xe trong danh mục ChargePilot: dung lượng pin khả dụng, công suất sạc AC tối đa.
 
     Args:
-        vehicle_model: Mã xe trong danh mục, vd "DEMO-60". Truyền chuỗi rỗng "" để nhận danh sách mã hợp lệ.
+        vehicle_model: Mã xe trong danh mục, ví dụ "VINFAST_VF3_P001". Truyền chuỗi rỗng "" để nhận danh sách mã hợp lệ.
 
     Returns:
         JSON thông số xe, hoặc JSON {"error": ..., "valid_models": [...]} nếu mã không có.
     """
     vehicles = catalog.load_vehicle_catalog()
-    if vehicle_model in vehicles:
-        return vehicles[vehicle_model].model_dump_json()
+    try:
+        return catalog.get_vehicle(vehicle_model).model_dump_json()
+    except catalog.UnknownVehicleError:
+        pass
     return json.dumps(
         {"error": "unknown_vehicle_model", "vehicle_model": vehicle_model, "valid_models": sorted(vehicles)},
         ensure_ascii=False,

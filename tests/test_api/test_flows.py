@@ -458,7 +458,9 @@ async def test_chat_booking_kwh_matches_fr3(
     resident("res-chat")
     sid = "chat-ac1"
     t1 = (
-        await client.post("/api/v1/chat", json={"message": "Cần 80% pin trước 7h sáng mai", "session_id": sid})
+        await client.post(
+            "/api/v1/chat", json={"message": "Xe DEMO-60 cần 80% pin trước 7h sáng mai", "session_id": sid}
+        )
     ).json()
     assert t1["status"] == "answer" and t1["analysis"] == ""
     t2 = (await client.post("/api/v1/chat", json={"message": "Mình đang ở bãi, pin còn 32%", "session_id": sid})).json()

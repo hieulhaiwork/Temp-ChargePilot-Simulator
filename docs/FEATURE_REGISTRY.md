@@ -164,7 +164,7 @@ policy. Chi tiết: [`docs/handoff/REMEDIATION_PHASE1.md`](handoff/REMEDIATION_P
 | FR | Chức năng | Code chính | Test | Bằng chứng |
 |---|---|---|---|---|
 | FR1 đăng nhập 2 vai trò + persona cục bộ | F1 | `src/services/auth.py`, `src/api/auth.py`, `src/api/demo.py` (persona cục bộ khoá loopback) | `tests/test_api/test_contract.py`, `tests/test_api/test_errors.py`, `tests/test_api/test_demo_capability.py`, `tests/test_services/test_service_contracts.py` | `LỊCH SỬ @G6-C.2 v2` |
-| FR2 phiếu yêu cầu | F1 | `src/models/charging.py` | `tests/test_models/test_contracts.py` | `LỊCH SỬ @G6-C.2 v2` |
+| FR2 phiếu yêu cầu và catalog xe | F1 | `src/models/charging.py`, `src/services/vehicle_catalog.py` | `tests/test_models/test_contracts.py`, `tests/test_api/test_contract.py` | G7.2 ghim revision xe từ PostgreSQL và trả mã canonical. |
 | FR3 kWh do code tính | F1 | `src/services/energy.py` | `tests/test_services/test_energy.py`, `tests/test_api/test_flows.py` | `LỊCH SỬ @G6-C.2 v2` |
 | FR4 tiếp nhận bằng lời | F1 | `src/llm_chat/` | `tests/test_llm_chat/*` | `LỊCH SỬ @G6-C.2 v2` · `MOCK` · LLM thật: `CHƯA CHẠY` |
 | FR4a mục đích → ràng buộc | F1 | — | — | `KHÔNG CODE` |

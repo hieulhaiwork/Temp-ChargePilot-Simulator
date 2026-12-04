@@ -74,6 +74,9 @@ def booking_to_row(booking: Booking) -> BookingRow:
         status=booking.status.value,
         mode=booking.request.mode.value,
         vehicle_model=booking.request.vehicle_model,
+        vehicle_run_id=booking.vehicle_pin.run_id if booking.vehicle_pin is not None else None,
+        vehicle_model_id=booking.vehicle_pin.model_id if booking.vehicle_pin is not None else None,
+        model_revision_id=booking.vehicle_pin.model_revision_id if booking.vehicle_pin is not None else None,
         connector_id=booking.connector_id,
         arrival_time=booking.request.arrival_time,
         deadline=booking.request.deadline,
@@ -87,7 +90,16 @@ def booking_to_row(booking: Booking) -> BookingRow:
 
 
 def row_to_booking(row: BookingRow) -> Booking:
-    return Booking.model_validate(row.payload)
+    booking = Booking.model_validate(row.payload)
+    pin = booking.vehicle_pin
+    if pin is not None and (pin.run_id, pin.model_id, pin.model_revision_id, pin.vehicle_model) != (
+        row.vehicle_run_id,
+        row.vehicle_model_id,
+        row.model_revision_id,
+        row.vehicle_model,
+    ):
+        raise ValueError("Stored booking vehicle provenance disagrees with its revision columns")
+    return booking
 
 
 STRATEGY_COLUMN_CHARS = 8  # schedule_plans.strategy String(8) — cột tóm tắt; id đầy đủ nằm trong payload

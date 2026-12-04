@@ -37,6 +37,7 @@ from src.models.charging import ChargeRequest, ScheduleProposal
 from src.models.control import Role
 from src.models.copilot_integration import CopilotNotice, JobReply, WhyReply
 from src.models.negotiation import NegotiationReply
+from src.services import catalog, charging_service
 from src.services.errors import DomainError
 from src.services.experiment import canonical_sha256
 
@@ -51,8 +52,14 @@ def _booking_tool_request(args: dict) -> ChargeRequest | None:
     if set(args) != {"request"} or not isinstance(raw, dict) or raw.keys() - ChargeRequest.model_fields.keys():
         return None
     try:
-        return ChargeRequest.model_validate(raw)
-    except ValidationError:
+        request = ChargeRequest.model_validate(raw)
+        snapshot = catalog.active_vehicle_catalog()
+        return (
+            charging_service.canonical_charge_request(request)
+            if snapshot is not None and snapshot.versioned
+            else request
+        )
+    except (ValidationError, DomainError):
         return None
 
 

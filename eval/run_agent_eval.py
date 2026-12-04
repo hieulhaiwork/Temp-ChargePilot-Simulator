@@ -35,14 +35,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import yaml  # noqa: E402
 from pydantic import AwareDatetime, BaseModel, Field, ValidationError, model_validator  # noqa: E402
 
+from eval.vehicle_catalog_fixtures import DEMO_FIXTURE, historical_catalog  # noqa: E402
+from scripts.seed_catalog import DEFAULT_MANIFEST, load_manifest  # noqa: E402
 from src.config import get_settings  # noqa: E402
-from src.models.charging import ChargeRequest, VehicleSpec  # noqa: E402
+from src.models.charging import ChargeRequest  # noqa: E402
 from src.services import catalog  # noqa: E402
+from src.services.vehicle_catalog import CatalogSnapshot  # noqa: E402
 
 EVAL_DIR = Path(__file__).resolve().parent
 DATASET_DEFAULT = EVAL_DIR / "datasets" / "charging_requests.jsonl"
 THRESHOLDS_PATH = EVAL_DIR / "thresholds.yaml"
-LEGACY_VEHICLE_FIXTURE = EVAL_DIR.parent / "tests" / "fixtures" / "catalog" / "demo-60.v1.yaml"
+CANONICAL_DATASET = EVAL_DIR / "datasets" / "charging_requests.vehicle-catalog-v1.jsonl"
 
 TARGET_CASES = 50  # PRD §8
 MIN_PER_CATEGORY = 2
@@ -425,10 +428,14 @@ def run_online(dataset: Path, out: Path | None, delay_seconds: float = 0.0, *, v
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Đánh giá Agent F1 trên bộ câu yêu cầu sạc có nhãn (PRD §8)")
-    parser.add_argument("--dataset", type=Path, default=DATASET_DEFAULT)
+    parser.add_argument("--dataset", type=Path)
     parser.add_argument("--offline", action="store_true", help="Chỉ kiểm dataset + ngưỡng, không gọi LLM (CI)")
-    parser.add_argument(
+    fixtures = parser.add_mutually_exclusive_group()
+    fixtures.add_argument(
         "--legacy-fixture", action="store_true", help="Dùng catalog DEMO-60 test-only, chỉ chạy offline hoặc mock"
+    )
+    fixtures.add_argument(
+        "--canonical-fixture", action="store_true", help="Dùng bản seed canonical v1 trong eval offline hoặc mock"
     )
     parser.add_argument("--out", type=Path, default=None, help="Thư mục ghi kết quả (mặc định: không ghi file)")
     parser.add_argument(
@@ -438,13 +445,14 @@ def main(argv: list[str] | None = None) -> int:
         help="Số giây nghỉ giữa các câu khi chạy online (hữu ích cho API giới hạn 5–15 RPM như Gemini Free Tier)",
     )
     args = parser.parse_args(argv)
+    dataset = args.dataset or (CANONICAL_DATASET if args.canonical_fixture else DATASET_DEFAULT)
     with ExitStack() as stack:
-        vehicle_catalog = "product"
-        if args.legacy_fixture:
-            vehicle = VehicleSpec.model_validate(yaml.safe_load(LEGACY_VEHICLE_FIXTURE.read_text(encoding="utf-8")))
-            stack.enter_context(
-                patch.object(catalog, "load_vehicle_catalog", return_value={vehicle.vehicle_model: vehicle})
-            )
+        snapshot = historical_catalog(synthetic=True) if args.legacy_fixture else CatalogSnapshot(load_manifest())
+        vehicle_catalog = (
+            f"test-only/{DEMO_FIXTURE.name}" if args.legacy_fixture else f"seed-fixture/{DEFAULT_MANIFEST.name}"
+        )
+        stack.enter_context(catalog.vehicle_catalog_fixture(snapshot))
+        if args.legacy_fixture or args.canonical_fixture:
             stack.callback(get_settings.cache_clear)
             stack.enter_context(
                 patch.dict(
@@ -460,13 +468,18 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
             get_settings.cache_clear()
-            vehicle_catalog = f"test-only/{LEGACY_VEHICLE_FIXTURE.name}"
-            mode = "offline validation" if args.offline else "mock LLM"
-            print(f"Vehicle catalog: {vehicle_catalog} ({mode})")
+        mode = (
+            "offline validation"
+            if args.offline
+            else "mock LLM"
+            if args.legacy_fixture or args.canonical_fixture
+            else "configured provider"
+        )
+        print(f"Vehicle catalog: {vehicle_catalog} ({mode})")
         if args.offline:
-            return run_offline(args.dataset, args.out, vehicle_catalog=vehicle_catalog)
+            return run_offline(dataset, args.out, vehicle_catalog=vehicle_catalog)
         try:
-            return run_online(args.dataset, args.out, delay_seconds=args.delay, vehicle_catalog=vehicle_catalog)
+            return run_online(dataset, args.out, delay_seconds=args.delay, vehicle_catalog=vehicle_catalog)
         except NotImplementedError as exc:
             print(f"Chưa chạy được eval Agent — phần còn thiếu: {exc}", file=sys.stderr)
             return 2

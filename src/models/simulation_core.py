@@ -56,6 +56,17 @@ class Vehicle:
     target: float
     max_kw: float
     vehicle_model: str | None = None
+    curve_id: str | None = None
+    curve_version: str | None = None
+    curve_reference_kw: float | None = None
+    charging_efficiency: float | None = None
+
+    def __post_init__(self) -> None:
+        curve = (self.curve_id, self.curve_version, self.curve_reference_kw)
+        if any(value is not None for value in curve) and any(value is None for value in curve):
+            raise ValueError("An explicit DC curve requires its ID, version and reference ceiling")
+        if self.charging_efficiency is not None and not 0 < self.charging_efficiency <= 1:
+            raise ValueError("Vehicle charging efficiency must be in (0, 1]")
 
 
 @dataclass(frozen=True)
@@ -187,7 +198,23 @@ class Scenario:
                 raise ValueError(f"{vid}: require initial_soc < target_soc and positive capacity")
             max_kw = number(item[f"max_{zone.lower()}_kw"], f"{vid} vehicle cap")
             model = identifier(item["vehicle_model"], f"{vid} vehicle_model") if "vehicle_model" in item else None
-            vehicles.append(Vehicle(vid, zone, arrival, departure, capacity, initial, target, max_kw, model))
+            vehicles.append(
+                Vehicle(
+                    vid,
+                    zone,
+                    arrival,
+                    departure,
+                    capacity,
+                    initial,
+                    target,
+                    max_kw,
+                    model,
+                    item.get("curve_id"),
+                    item.get("curve_version"),
+                    item.get("curve_reference_kw"),
+                    item.get("charging_efficiency"),
+                )
+            )
         if len({v.id for v in vehicles}) != len(vehicles):
             raise ValueError("Duplicate vehicle IDs")
         return cls(

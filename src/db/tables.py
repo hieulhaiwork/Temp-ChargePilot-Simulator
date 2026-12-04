@@ -9,7 +9,19 @@ Quy ước:
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, Float, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Float,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db.base import Base
@@ -49,6 +61,16 @@ class BookingRow(Base):
     __table_args__ = (
         Index("ix_bookings_resident_status", "resident_id", "status"),
         Index("ix_bookings_status_deadline", "status", "deadline"),
+        ForeignKeyConstraint(
+            ["vehicle_run_id", "vehicle_model_id", "model_revision_id"],
+            [
+                "run_vehicle_revisions.run_id",
+                "run_vehicle_revisions.model_id",
+                "run_vehicle_revisions.model_revision_id",
+            ],
+            name="fk_bookings_vehicle_pin",
+            match="FULL",
+        ),
         # Mặc định Q6: mỗi cư dân tối đa MỘT booking đang hiệu lực — ràng buộc ở tầng DB để hai
         # request đồng thời không lọt. Index duy nhất một phần: PostgreSQL.
         Index(
@@ -64,6 +86,9 @@ class BookingRow(Base):
     status: Mapped[str] = mapped_column(String(16))
     mode: Mapped[str] = mapped_column(String(16))
     vehicle_model: Mapped[str] = mapped_column(String(64))
+    vehicle_run_id: Mapped[str | None] = mapped_column(String(64))
+    vehicle_model_id: Mapped[str | None] = mapped_column(String(32))
+    model_revision_id: Mapped[str | None] = mapped_column(String(32))
     connector_id: Mapped[str | None] = mapped_column(String(8))
     arrival_time: Mapped[datetime | None] = mapped_column(UtcDateTime)
     deadline: Mapped[datetime] = mapped_column(UtcDateTime)
@@ -323,3 +348,93 @@ class RunRow(Base):
     status: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
     finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    catalog_digest: Mapped[str | None] = mapped_column(String(64))
+    vehicle_catalog_manifest: Mapped[list | None] = mapped_column(JsonDoc)
+
+
+class VehicleModelRow(Base):
+    __tablename__ = "vehicle_models"
+    __table_args__ = (
+        CheckConstraint("model_code ~ '^[A-Z][A-Z0-9]*_[A-Z0-9]+_P[0-9]{3}$'", name="canonical_code"),
+        CheckConstraint("visual_asset_key IN ('VF3','VF8','VF9')", name="visual_asset"),
+        CheckConstraint("status IN ('active','retired')", name="lifecycle"),
+    )
+
+    model_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    model_code: Mapped[str] = mapped_column(String(64), unique=True)
+    manufacturer: Mapped[str] = mapped_column(String(32))
+    commercial_model: Mapped[str] = mapped_column(String(64))
+    display_name: Mapped[str] = mapped_column(String(128))
+    model_year: Mapped[int | None] = mapped_column(Integer)
+    variant: Mapped[str | None] = mapped_column(String(128))
+    visual_asset_key: Mapped[str] = mapped_column(String(16))
+    legacy_code: Mapped[str | None] = mapped_column(String(64), unique=True)
+    legacy_label: Mapped[str | None] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+
+class VehicleModelRevisionRow(Base):
+    __tablename__ = "vehicle_model_revisions"
+    __table_args__ = (
+        UniqueConstraint("model_id", "revision_no", name="uq_vehicle_model_revision_number"),
+        UniqueConstraint("model_id", "model_revision_id", name="uq_vehicle_model_revision_identity"),
+        Index(
+            "uq_vehicle_model_published_revision",
+            "model_id",
+            unique=True,
+            postgresql_where=text("status = 'published'"),
+        ),
+        CheckConstraint("revision_no > 0", name="positive_revision"),
+        CheckConstraint(
+            "usable_capacity_kwh > 0 AND usable_capacity_kwh < 'Infinity'::float8 AND "
+            "max_ac_power_kw > 0 AND max_ac_power_kw < 'Infinity'::float8 AND "
+            "(max_dc_kw IS NULL OR (max_dc_kw > 0 AND max_dc_kw < 'Infinity'::float8)) AND "
+            "(charging_efficiency IS NULL OR (charging_efficiency > 0 AND charging_efficiency <= 1))",
+            name="finite_specs",
+        ),
+        CheckConstraint(
+            "(max_dc_kw IS NULL AND curve_id IS NULL AND curve_version IS NULL) OR "
+            "(max_dc_kw IS NOT NULL AND curve_id IS NOT NULL AND curve_version IS NOT NULL)",
+            name="dc_curve",
+        ),
+        CheckConstraint(
+            "(status = 'draft' AND published_at IS NULL) OR "
+            "(status IN ('published','retired') AND published_at IS NOT NULL)",
+            name="lifecycle",
+        ),
+        CheckConstraint("content_hash ~ '^[0-9a-f]{64}$'", name="content_hash"),
+    )
+    model_revision_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    model_id: Mapped[str] = mapped_column(String(32), ForeignKey("vehicle_models.model_id"))
+    revision_no: Mapped[int] = mapped_column(Integer)
+    usable_capacity_kwh: Mapped[float] = mapped_column(Float)
+    max_ac_power_kw: Mapped[float] = mapped_column(Float)
+    max_dc_kw: Mapped[float | None] = mapped_column(Float)
+    charging_efficiency: Mapped[float | None] = mapped_column(Float)
+    curve_id: Mapped[str | None] = mapped_column(String(64))
+    curve_version: Mapped[str | None] = mapped_column(String(32))
+    field_provenance: Mapped[dict] = mapped_column(JsonDoc)
+    source: Mapped[str] = mapped_column(Text)
+    verified: Mapped[bool] = mapped_column(Boolean)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    published_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+
+
+class RunVehicleRevisionRow(Base):
+    __tablename__ = "run_vehicle_revisions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["model_id", "model_revision_id"],
+            ["vehicle_model_revisions.model_id", "vehicle_model_revisions.model_revision_id"],
+            name="fk_run_vehicle_model_revision",
+        ),
+        UniqueConstraint("run_id", "model_id", "model_revision_id", name="uq_run_vehicle_revision_pin"),
+        Index("ix_run_vehicle_revision_model_revision", "model_id", "model_revision_id"),
+    )
+    run_id: Mapped[str] = mapped_column(String(64), ForeignKey("runs.run_id"), primary_key=True)
+    model_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    model_revision_id: Mapped[str] = mapped_column(String(32))
+    selected_at: Mapped[datetime] = mapped_column(UtcDateTime)

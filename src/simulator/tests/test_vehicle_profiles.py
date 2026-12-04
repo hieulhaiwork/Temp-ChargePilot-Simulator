@@ -11,7 +11,13 @@ from src.models.charging_physics import VehicleBatteryState
 from src.models.physical_constraints import TOL, ConstraintViolationError
 from src.models.simulation_core import Scenario
 from src.simulator.core.algorithms import resolve_algorithms
-from src.simulator.core.charging_models.dc_charging_models import resolve_dc_profile
+from src.simulator.core.charging_models.dc_charging_models import (
+    PROFILE_VERSION,
+    charge_dc_step,
+    resolve_dc_profile,
+    resolve_versioned_curve,
+)
+from src.simulator.core.charging_models.live_profiles import DynamicVehicleProfilesDCModel
 from src.simulator.core.charging_models.synthetic_dc import SyntheticTaperV1
 from src.simulator.hybrid import HybridSimulator
 from src.simulator.run import main
@@ -44,6 +50,44 @@ def test_known_profile_aliases(model, capacity, max_kw):
     profile = resolve_dc_profile(model)
     assert profile.usable_battery_kwh == capacity
     assert profile.reference_max_dc_kw == max_kw
+
+
+@pytest.mark.parametrize(
+    ("index", "canonical", "curve"),
+    [
+        (6, "VINFAST_VF3_P001", "vf3_synthetic_v0_1"),
+        (4, "VINFAST_VF8_P001", "vf8_shape_proxy_v0_1"),
+        (7, "VINFAST_VF9_P001", "simolin_2025_generic"),
+    ],
+)
+def test_explicit_curve_matches_legacy_profile_in_both_providers(config, index, canonical, curve):
+    scenario, algorithms, _ = build(config)
+    legacy_vehicle = scenario.vehicles[index]
+    prior = resolve_dc_profile(legacy_vehicle.vehicle_model)
+    selected = resolve_versioned_curve(curve, PROFILE_VERSION, prior.usable_battery_kwh, prior.reference_max_dc_kw)
+    assert selected == prior
+    explicit = replace(
+        legacy_vehicle,
+        vehicle_model=canonical,
+        curve_id=curve,
+        curve_version=PROFILE_VERSION,
+        curve_reference_kw=prior.reference_max_dc_kw,
+    )
+    new_scenario = replace(scenario, vehicles=(explicit,))
+    standalone, _ = resolve_algorithms(config["algorithms"], new_scenario, "explicit")
+    live = DynamicVehicleProfilesDCModel()
+    live.register_vehicle(explicit, scenario)
+    for soc in sorted({0, 0.03, 0.15, 0.6, 0.805, 0.945, 0.99, 1, *(point[0] for point in prior.curve_points)}):
+        for kw in (11, 24, 60, 100):
+            for minutes in (1, 5):
+                values = dict(soc=soc, requested_kw=kw, minutes=minutes, battery_efficiency=0.98)
+                assert charge_dc_step(selected, **values) == charge_dc_step(prior, **values)
+        state = battery(explicit, soc)
+        expected = algorithms.dc_charging_model.acceptance_kw(state)
+        assert standalone.dc_charging_model.acceptance_kw(state) == live.acceptance_kw(state) == expected
+    with pytest.raises(ValueError, match="Unsupported DC curve"):
+        live.register_vehicle(replace(explicit, curve_version="unknown"), scenario)
+    assert live.profiles[explicit.id] == prior
 
 
 @pytest.mark.parametrize("index", [4, 6, 7], ids=["VF8", "VF3", "VF9"])

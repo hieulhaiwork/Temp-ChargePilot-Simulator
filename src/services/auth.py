@@ -186,6 +186,7 @@ def ensure_seed_users() -> int:
             existing = repository.get_user_by_email(email)
             role = Role(item.get("role", "resident"))
             prefix = "res" if role == Role.RESIDENT else "op"
+            model = item.get("vehicle_model")
             repository.upsert_user(
                 UserRecord(
                     user_id=existing.user_id if existing else f"{prefix}-{uuid4().hex[:8]}",
@@ -193,7 +194,7 @@ def ensure_seed_users() -> int:
                     password_hash=hash_password(str(item["password"])),
                     role=role,
                     display_name=item.get("display_name") or email.split("@")[0],
-                    vehicle_model=item.get("vehicle_model"),
+                    vehicle_model=catalog.get_vehicle(model).vehicle_model if model is not None else None,
                     default_soc_target=item.get("default_soc_target"),
                     consent=existing.consent if existing else {},
                     created_at=existing.created_at if existing else datetime.now(UTC),
@@ -234,7 +235,7 @@ def update_profile(user_id: str, patch: ProfileUpdateRequest) -> ResidentProfile
     changes = patch.model_dump(exclude_none=True)
     if "vehicle_model" in changes:
         try:
-            catalog.get_vehicle(changes["vehicle_model"])
+            changes["vehicle_model"] = catalog.get_vehicle(changes["vehicle_model"]).vehicle_model
         except catalog.UnknownVehicleError:
             raise DomainError(
                 ErrorCode.NOT_FOUND, f"Không có mẫu xe {changes['vehicle_model']!r} trong danh mục"

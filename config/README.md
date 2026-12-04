@@ -10,7 +10,8 @@ Tài liệu này mô tả cấu trúc cấu hình sản phẩm từ **Product Fi
 | **Kịch bản theo trạm & mục đích** | `config/scenarios/<profile_id>/<purpose>/<scenario_id>.yaml` | `battle` dành cho đối chứng và benchmark. `interactive` cung cấp nhu cầu và các mốc sự cố cho Primary Runtime khi khởi động Live. |
 | **Nhân vật Showcase cục bộ** | [`demo_personas.yaml`](demo_personas.yaml) | Danh mục nhân vật Resident và Operator dùng cho luồng chọn persona cục bộ (`/api/v1/demo/personas`, `/api/v1/demo/session`). |
 | **Fixture nghiên cứu & hồi quy 4 cổng** | `tests/fixtures/stations/hybrid_4port.yaml`, `tests/fixtures/scenarios/`, `src/simulator/scenario/` | Topology `mvp1` (2 AC + 2 DC, 106 kW) chỉ dùng cho kiểm thử hồi quy lịch sử, CLI simulator độc lập và đối chiếu evidence đóng băng, **không** nằm trong product catalog. |
-| **Danh mục xe & biểu giá** | [`vehicles.yaml`](vehicles.yaml), [`tariff.yaml`](tariff.yaml) | Danh mục xe và biểu giá mô phỏng dùng chung. |
+| **Seed xe và biểu giá** | [`vehicle_models.v1.yaml`](seeds/vehicle_models.v1.yaml), [`tariff.yaml`](tariff.yaml) | Seed tạo danh mục xe trong PostgreSQL. G7.2 đọc revision ghim theo run và tiếp tục dùng biểu giá YAML. |
+| **Danh mục nghiên cứu lịch sử** | [`vehicles.yaml`](vehicles.yaml) | Input có mã xe G7.1 dành cho regression và benchmark lịch sử explicit. |
 
 ## 2. Cách thêm một station profile mới bằng YAML
 

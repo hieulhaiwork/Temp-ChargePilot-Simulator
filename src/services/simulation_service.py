@@ -74,7 +74,8 @@ DEMO_ONLY_VEHICLES = {"DEMO-60"}  # fixture test, không dùng cho mô phỏng
 def generate_bookings(scenario: Scenario, config: StationConfig, start: datetime) -> list[Booking]:
     """Danh sách booking tổng hợp của một kịch bản — cùng scenario + seed → cùng danh sách."""
     rng = random.Random(scenario.seed)
-    vehicles = [v for m, v in sorted(catalog.load_vehicle_catalog().items()) if m not in DEMO_ONLY_VEHICLES]
+    snapshot = catalog.current_vehicle_catalog()
+    vehicles = [v for m, v in snapshot.specs().items() if m not in DEMO_ONLY_VEHICLES]
     dc_vehicles = [v for v in vehicles if v.max_dc_kw]
     zones = {c.zone for c in config.connectors}
     horizon = scenario.duration_hours * 60
@@ -108,6 +109,7 @@ def generate_bookings(scenario: Scenario, config: StationConfig, start: datetime
                 request=request,
                 status=BookingStatus.CONFIRMED,
                 energy=estimate_energy(vehicle, soc_now, soc_target, config=config),
+                vehicle_pin=snapshot.pin(vehicle.vehicle_model),
                 max_charge_power_kw=vehicle_power_cap(config, request, vehicle),
                 consent=ConsentScope(max_start_delay_minutes=int(dwell)),
                 planned_start=arrival,

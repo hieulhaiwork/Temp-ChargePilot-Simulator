@@ -6,6 +6,7 @@ session_scope(); không giữ session qua nhiều request.
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from os import getenv
 
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.engine import URL, make_url
@@ -44,6 +45,7 @@ def checkpoint_url(url: str) -> URL:
         parsed.host not in {"127.0.0.1", "localhost", "::1"}
         or parsed.database == "chargepilot_test"
         or set(parsed.query) - SAFE_CONNECTION_OPTIONS
+        or any(getenv(name) for name in ("PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE", "PGOPTIONS"))
     ):
         raise ValueError("G7.1 requires a single local loopback PostgreSQL DB with safe connection options.")
     return parsed

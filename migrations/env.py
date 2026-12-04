@@ -22,6 +22,24 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
+CHECKPOINT_0006_TABLES = {
+    "users",
+    "bookings",
+    "idempotency_keys",
+    "schedule_plans",
+    "approvals",
+    "decision_log",
+    "notifications",
+    "station_events",
+    "load_points",
+    "decision_traces",
+    "decision_trace_bookings",
+    "negotiation_proposals",
+    "negotiation_consents",
+    "vehicle_revisions",
+    "runs",
+}
+CATALOG_TABLES = {"vehicle_models", "vehicle_model_revisions"}
 
 
 def _database_url() -> str:
@@ -81,18 +99,28 @@ def _guard_online_target(url: str, connection, test_schema: str | None) -> None:
     if test_schema is not None:
         if (database, role, schema, privileged) != ("chargepilot_test", "chargepilot_test", test_schema, False):
             raise ValueError("G7.1 refused a non-isolated test migration target.")
-        connection.rollback()
         return
     if database != parsed.database or role != parsed.username or schema != "public" or privileged:
         raise ValueError("G7.1 requires local dedicated database and non-admin role.")
-    existing = set(inspect(connection).get_table_names())
-    if existing and (
-        existing != {*target_metadata.tables, "alembic_version"}
-        or set(connection.execute(text("SELECT version_num FROM alembic_version")).scalars())
-        != {context.get_head_revision()}
+    if not connection.scalar(
+        text("SELECT pg_try_advisory_xact_lock(hashtextextended(current_schema()::text, 701019))")
     ):
-        raise ValueError("G7.1 refuses to migrate historical PostgreSQL data; provision a fresh checkpoint.")
-    connection.rollback()
+        raise ValueError("Checkpoint is in use by another process")
+    existing = set(inspect(connection).get_table_names())
+    if not existing:
+        return
+    refusal = "G7.2 refuses to migrate historical PostgreSQL data; provision a fresh checkpoint."
+    if "alembic_version" not in existing:
+        raise ValueError(refusal)
+    revisions = set(connection.execute(text("SELECT version_num FROM alembic_version")).scalars())
+    if revisions == {"0006"} and existing == CHECKPOINT_0006_TABLES | {"alembic_version"}:
+        operational = CHECKPOINT_0006_TABLES
+    elif revisions == {context.get_head_revision()} and existing == {*target_metadata.tables, "alembic_version"}:
+        operational = target_metadata.tables.keys() - CATALOG_TABLES
+    else:
+        raise ValueError(refusal)
+    if any(connection.scalar(text(f'SELECT EXISTS (SELECT 1 FROM "{table}")')) for table in sorted(operational)):
+        raise ValueError(refusal)
 
 
 def run_migrations_online() -> None:
@@ -109,7 +137,7 @@ def run_migrations_online() -> None:
             raise ValueError("G7.1 online migration requires explicit local isolated checkpoint upgrade head.")
     engine = make_engine(url)
     try:
-        with engine.connect() as connection:
+        with engine.begin() as connection:
             _guard_online_target(url, connection, test_schema)
             context.configure(
                 connection=connection,
