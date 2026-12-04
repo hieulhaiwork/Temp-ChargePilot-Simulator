@@ -33,6 +33,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.models.simulation import BenchmarkReport, ScenarioPurpose  # noqa: E402
+from src.models.station import PlanningPolicyConfig  # noqa: E402
 from src.services import catalog, simulation_service  # noqa: E402
 
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
@@ -83,6 +84,12 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help="Benchmark nghiên cứu: sự cố trỏ đầu nối không tồn tại ⇒ dừng ngay (exit 3) thay vì bỏ qua + ghi note",
     )
+    parser.add_argument(
+        "--dc-provider",
+        choices=("synthetic_taper_v1", "vinfast_profiles_v0_1"),
+        default="synthetic_taper_v1",
+        help="Provider DC tường minh; mặc định synthetic_taper_v1 giữ benchmark lịch sử G7.1",
+    )
     return parser.parse_args(argv)
 
 
@@ -116,14 +123,19 @@ def main(argv: list[str] | None = None) -> int:
         )
         if not scenarios:
             raise ValueError(f"Không có kịch bản {purpose} cho {profile}")
+        provider_config = config.model_copy(
+            deep=True,
+            update={"planning": PlanningPolicyConfig(dc_charging_model=args.dc_provider)},
+        )
+        source_profile_id = None if args.dc_provider != "vinfast_profiles_v0_1" else profile
         with catalog.vehicle_catalog_fixture(historical_catalog()):
             report = simulation_service.run_benchmark(
                 scenarios,
                 strategies,
                 seeds,
                 strict_incidents=args.strict_incidents,
-                station_config=config,
-                station_profile_id=profile,
+                station_config=provider_config,
+                station_profile_id=source_profile_id,
                 scenario_purpose=purpose,
             )
     except NotImplementedError as exc:

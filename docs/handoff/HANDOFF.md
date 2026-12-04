@@ -81,6 +81,8 @@
 
 ## 6. Agent & Khoá chỉnh sửa
 
+- **Copilot Coding Agent GIỮ KHÓA G7.2 v2 (04/12/2026)** — takeover remediation theo Human-approved prompt. Local branch `feature/demo-showcase` @ `b05054f`, existing G7.1/G7.2 v1 dirty work kept. Report IN_PROGRESS tại [PRODUCT_FINALIZATION_G7_2_REPORT.md](PRODUCT_FINALIZATION_G7_2_REPORT.md). Lock is limited to R0–R4 G7.2 v2; no commit/push/deploy.
+- **Copilot Coding Agent ĐÃ NHẢ KHOÁ G7.2 v2 (04/12/2026)** — stopped at `G7_2_V2_PARTIAL_R1`. Explicit product provider and benchmark provider split implemented. Docker/PostgreSQL test environment is unavailable in the current shell, so R2–R4 are NOT_RUN and remain for the next agent.
 - **Codex GIỮ KHÓA G7.2 (04/12/2026 +0700)** — Human duyệt implementation và kiểm thử checkpoint PostgreSQL cô lập. Local `feature/demo-showcase` @ `b05054f`, 51 tracked dirty và 9 untracked, index trống. `RECOVERABLE`: mirror riêng, trạng thái checkout khớp handoff G7.1 v2, đủ bốn hash đầu vào. Diff check sạch, không xung đột khóa.
 - **Codex ĐÃ NHẢ KHOÁ G7.1 v2 (04/12/2026 +0700)** — `G7_1_V2_READY_FOR_REVIEW` · `HANDOFF_READY`. Human duyệt remediation R1–R4, kiểm thử và smoke cục bộ trên DB dùng một lần riêng. Kết quả local và các điểm chờ review ghi ở §3–§5.
 - **ChatGPT ĐÃ NHẢ KHOÁ G7.1 (04/12/2026 +0700)** — `G7_1_READY_FOR_HUMAN_VALIDATION` · `HANDOFF_READY`. Human đã cho phép G7.1; G7.0 review accepted isolated implementation; G7.1 independent source re-review không còn P1, real PG regression xanh; Docker/CI/Human inventory và final acceptance pending. Không commit/push/deploy hoặc đụng DB thật.

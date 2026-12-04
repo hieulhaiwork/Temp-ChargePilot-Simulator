@@ -477,9 +477,11 @@ def make_station(config: StationConfig, start: datetime, engine: str | None = No
 
     snapshot = catalog.active_vehicle_catalog()
     if snapshot is not None and snapshot.versioned:
-        if dc_name not in (None, "vinfast_profiles_v0_1"):
-            raise ValueError("The versioned vehicle catalog requires the versioned DC provider")
-        dc_name = "vinfast_profiles_v0_1"
+        if dc_name != "vinfast_profiles_v0_1":
+            raise ValueError(
+                "The versioned vehicle catalog requires explicit dc_charging_model=vinfast_profiles_v0_1 "
+                "in the station planning configuration"
+            )
     if dc_name is None:
         return HybridStation(config, start=start)  # mặc định: SyntheticTaperV1 như cũ
     return HybridStation(config, start=start, dc_charging_model=dc_name)

@@ -356,6 +356,27 @@ def test_unknown_model_name_and_double_choice_are_refused():
     assert set(DC_MODELS) >= {"synthetic_taper_v1", VINFAST}
 
 
+@pytest.mark.parametrize(
+    ("planning", "message"),
+    [
+        (None, "explicit dc_charging_model=vinfast_profiles_v0_1"),
+        ("synthetic_taper_v1", "explicit dc_charging_model=vinfast_profiles_v0_1"),
+        ("wrong_provider", "explicit dc_charging_model=vinfast_profiles_v0_1"),
+    ],
+)
+def test_versioned_catalog_refuses_missing_or_synthetic_provider(monkeypatch, planning, message):
+    from src.models.station import PlanningPolicyConfig
+    from src.services.runtime import make_station
+
+    monkeypatch.setattr(catalog, "active_vehicle_catalog", lambda: SimpleNamespace(versioned=True))
+    base = catalog.load_station_config()
+    config = base.model_copy(
+        update={"planning": PlanningPolicyConfig(dc_charging_model=planning) if planning is not None else None}
+    )
+    with pytest.raises(ValueError, match=message):
+        make_station(config, NOW)
+
+
 def test_config_planning_block_selects_the_dc_model_for_backend_runs():
     """station.yaml `planning.dc_charging_model` ⇒ make_station / build_sim_runtime dùng profile; booking thật
     (`visit_of` lấy dung lượng pin từ danh mục xe) nhận đúng profile."""
@@ -364,8 +385,11 @@ def test_config_planning_block_selects_the_dc_model_for_backend_runs():
     from src.services.runtime import build_sim_runtime, make_station, visit_of
 
     base = catalog.load_station_config()
+    synthetic_config = base.model_copy(
+        update={"planning": PlanningPolicyConfig(dc_charging_model="synthetic_taper_v1")}
+    )
     config = base.model_copy(update={"planning": PlanningPolicyConfig(dc_charging_model=VINFAST)})
-    assert type(make_station(base, NOW).adapter.dc_model) is SyntheticTaperV1
+    assert type(make_station(synthetic_config, NOW).adapter.dc_model) is SyntheticTaperV1
     scenario = catalog.load_scenario("hybrid_evening")
     rt = build_sim_runtime(scenario, "M3a", config, catalog.load_tariff(), NOW)
     assert isinstance(rt.simulator.adapter.dc_model, DynamicVehicleProfilesDCModel)

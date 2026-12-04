@@ -94,5 +94,6 @@ connectors:
   cabinet_id: DC-03
   zone: DC
   bay_id: DC-03-B
-planning: null
+planning:
+  dc_charging_model: vinfast_profiles_v0_1
 layout: null
