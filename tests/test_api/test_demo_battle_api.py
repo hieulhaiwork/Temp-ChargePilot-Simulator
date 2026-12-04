@@ -28,7 +28,7 @@ def _write_short_battle_scenario(
         "description": "4 xe nền, sụt nguồn ở phút 30 để kiểm chứng Battle thật.",
         "start_time": "18:00:00",
         "duration_hours": duration_hours,
-        "power_limit_kw": 260.0,
+        "power_limit_kw": catalog.load_station_config("hybrid_9port").grid_input_limit_kw,
         "n_vehicles": 4,
         "seed": 77,
         "session_source": "synthetic",

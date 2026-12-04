@@ -6,7 +6,7 @@ Tài liệu này mô tả cấu trúc cấu hình sản phẩm từ **Product Fi
 
 | Thành phần | Vị trí | Vai trò |
 |---|---|---|
-| **Station profile sản phẩm** | `config/stations/<profile_id>.yaml` | Catalog trạm sản phẩm chính thức. Mặc định: [`stations/hybrid_9port.yaml`](stations/hybrid_9port.yaml) (`station_id: CP-S9-DEMO`, 3 AC 11 kW + 6 DC 60 kW, lưới 260 kW). |
+| **Station profile sản phẩm** | `config/stations/<profile_id>.yaml` | Catalog trạm sản phẩm chính thức. Mặc định: [`stations/hybrid_9port.yaml`](stations/hybrid_9port.yaml) (`station_id: CP-01`, 3 AC 11 kW + 6 DC 60 kW, lưới 248,21 kW). |
 | **Kịch bản theo trạm & mục đích** | `config/scenarios/<profile_id>/<purpose>/<scenario_id>.yaml` | `battle` dành cho đối chứng và benchmark. `interactive` cung cấp nhu cầu và các mốc sự cố cho Primary Runtime khi khởi động Live. |
 | **Fixture nghiên cứu & hồi quy 4 cổng** | `tests/fixtures/stations/hybrid_4port.yaml`, `tests/fixtures/scenarios/`, `src/simulator/scenario/` | Topology `mvp1` (2 AC + 2 DC, 106 kW) chỉ dùng cho kiểm thử hồi quy lịch sử, CLI simulator độc lập và đối chiếu evidence đóng băng, **không** nằm trong product catalog. |
 | **Seed xe và biểu giá** | [`vehicle_models.v1.yaml`](seeds/vehicle_models.v1.yaml), [`tariffs.v1.yaml`](seeds/tariffs.v1.yaml) | Seed xe và biểu giá tuần vào PostgreSQL. Mỗi run ghim cả hai phiên bản. |

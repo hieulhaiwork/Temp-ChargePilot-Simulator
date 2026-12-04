@@ -4,7 +4,7 @@
 - **Ngày ghi nhận:** 2026-12-04
 - **Baseline:** mirror `86d10abad09206983dad6dcd90b9d49ef797a175` (G6-C.3 v2); actual runtime vẫn SQLite/YAML.
 - **Liên quan:** [ADR-005](ADR-005-persistence-sqlalchemy-alembic.md), [ADR-006](ADR-006-danh-tinh-jwt-resident-id-server-side.md), [ADR-012](ADR-012-mot-danh-muc-xe-va-kich-ban.md), [ADR-019](ADR-019-unified-core-hop-dong-dung-chung.md), [ADR-021](ADR-021-interactive-showcase-runtime.md), [ADR-022](ADR-022-sqlite-local-persona.md).
-- **Đặc tả chi tiết:** [G7.0 Design](../handoff/PRODUCT_FINALIZATION_G7_DESIGN.md).
+- **Đặc tả chi tiết:** [G7.0 Design](../handoff/README.md#archive-product_finalization_g7_design).
 
 ## 1. Bối cảnh
 

@@ -1,0 +1,266 @@
+{
+  "schema": 1,
+  "source_commit": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+  "archive_id": "chargepilot-g75b-v2-handoff",
+  "entries": [
+    {
+      "path": "docs/ChargePilot-G7.5-Codex-prompt.md",
+      "size": 42124,
+      "sha256": "c90e398972bf12a09a614762157daf9ea8f0a9d2b8bd3ebecab536143c492c8e",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/AUDIT_BACKEND_SIMULATOR_ALIGNMENT.md",
+      "size": 22342,
+      "sha256": "9fc0463f45604a019198e95748062ba2288e5b3d5e96097aa0447109669d595e",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/CHARGEPILOT_HOTFIX_REACCEPTANCE.md",
+      "size": 20844,
+      "sha256": "8b9473de1d37877aaa2005ea5fbf34d6aa4d76d96749e3f559b360721928ffb3",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/CROSS_BRANCH_ALIGNMENT_AUDIT.md",
+      "size": 24420,
+      "sha256": "290daeb177af4603899b355cf76c566bc2e33129bfbc91c39a968833e0b81b57",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/CROSS_BRANCH_INDEPENDENT_REVIEW.md",
+      "size": 39732,
+      "sha256": "77063ec04e07d9f706f24f083231dcf9a4b4fc474c5174a714b07213d1e0a565",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/DEMO_INTEGRATION_TEST_RUNBOOK.md",
+      "size": 6664,
+      "sha256": "b886e6c4f5ff0387f45c761d23ad34337adda19fc66cd2c90b64deda9f257902",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/DEMO_PORT_PROGRESS.md",
+      "size": 33998,
+      "sha256": "72c53933d415cff1a57f14036e2a3c39bea9d7f5f93e1d048a92518bdbac0cb3",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/DOCUMENTATION_RATIONALIZATION_AUDIT.md",
+      "size": 127988,
+      "sha256": "0319dc9586141131fb27c8cd473e8d6abc6ce5639048ad6d011bf2890d2d27a3",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/G6C_CLEANUP_MANIFEST.md",
+      "size": 37510,
+      "sha256": "c07b1f3edffd7a994dc980679697f1920615220c6dc5845b004065bbba3da0bc",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/HANDOFF.md",
+      "size": 6015,
+      "sha256": "f51f36dedbc09e84fb2b89c14f708afbdeb3ceeb67e75bbf986c3329ebfaf539",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "replaced"
+    },
+    {
+      "path": "docs/handoff/HANDOFF_HISTORY_2026-12-03.md",
+      "size": 231356,
+      "sha256": "06b405ce704897abf3e50c1babb85041a01e848ad54d3663cd24ed16139f13c6",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/HANDOFF_HISTORY_2026-12-04_G74.md",
+      "size": 34034,
+      "sha256": "e0e65575320d6fd5287cc9c55cbacb7185d981a534b31b82d56963312c0cc749",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/HOTFIX_V2_FINAL_PATCH_REPORT.md",
+      "size": 15221,
+      "sha256": "c21be2b35841074974983bed6a4ffa7865e5d6498114eadb1ed2ef55681b5d22",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/HOTFIX_V2_IMPLEMENTATION_REPORT.md",
+      "size": 14965,
+      "sha256": "f8249898eead5ac2e620ff791fd36e8618979b5874d6c8ffa51d0f5d54cd8f64",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/PRODUCT_FINALIZATION_G1_REPORT.md",
+      "size": 53768,
+      "sha256": "5025a42c40da68506177cb82c4d3988c43627d61298456737ff112ccfc71f226",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/PRODUCT_FINALIZATION_G2_REPORT.md",
+      "size": 34736,
+      "sha256": "639e45cad477bf8988abc617a713e1b853c40df8d2804b4ad5d7b33a0eedb73f",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/PRODUCT_FINALIZATION_G3_REPORT.md",
+      "size": 10049,
+      "sha256": "3336f3b54aad2e5f767be8cf1e238b5cc2e19056aabb363fac281387b379a304",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/PRODUCT_FINALIZATION_G4_REPORT.md",
+      "size": 35068,
+      "sha256": "2fb047544e17c8655c5a827bc33cd9068c39222368bf0f12bdf9f0206aec290b",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/PRODUCT_FINALIZATION_G5_REPORT.md",
+      "size": 42368,
+      "sha256": "dd64096d8758efaf2a0c35a8fbdd0e62eef82bbdc9f9085f04efad3e28dbe4be",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/PRODUCT_FINALIZATION_G6B_REPORT.md",
+      "size": 19307,
+      "sha256": "4f26e1ec398d039c05b28e40a83e4ecd2533bc2317dd77d619fd1568fc5879d3",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/PRODUCT_FINALIZATION_G6C2_REPORT.md",
+      "size": 38494,
+      "sha256": "739f35eca9a9ffbc085a818ae1da76a3d757884dcae0773cc4c60120b090a26c",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/PRODUCT_FINALIZATION_G6C3_REPORT.md",
+      "size": 24318,
+      "sha256": "e07eeb079ea6e65de67ab64b8babb423e89b9aa6867289485e7761b82b079ec0",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/PRODUCT_FINALIZATION_G6_REPORT.md",
+      "size": 29054,
+      "sha256": "8cce3711ad89033a2d84fa5996b27c74398ba39e24029c8308abeaccdf73fa04",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/PRODUCT_FINALIZATION_G7_1_REPORT.md",
+      "size": 22092,
+      "sha256": "1c8e1c485ba319a78518ec1aca0cf7b4d5bdebbe442c57d32a71ce1ee4e93c1c",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/PRODUCT_FINALIZATION_G7_2_REPORT.md",
+      "size": 17706,
+      "sha256": "eecf4c1451ace4c0c4abdb7256d57f7de2bcfdf7ab6ac5a68def65cca1b5aaeb",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/PRODUCT_FINALIZATION_G7_3_REPORT.md",
+      "size": 6357,
+      "sha256": "1a3d4f45628722112caa0e9d4a3b89ef1964445d73d3218bc35c83db2d5786c0",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/PRODUCT_FINALIZATION_G7_4A_REPORT.md",
+      "size": 7430,
+      "sha256": "da30612e99861fceb2b3c74f36547cc311c70a581388124fded196f8a116fb28",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/PRODUCT_FINALIZATION_G7_4B1_REPORT.md",
+      "size": 7532,
+      "sha256": "43574c4f45c5587ceeb5b19816bd270fc6d7579592295cee0b3bdbfc28d13a89",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/PRODUCT_FINALIZATION_G7_4B2_REPORT.md",
+      "size": 7374,
+      "sha256": "72539723bc7217d82c911410fa5235430c86de2230bfb8410da1a27112d5dba8",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md",
+      "size": 22194,
+      "sha256": "62ae089def78760ffe631f7bacb06017993267b93f86cbcf54ae87d129929569",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/PRODUCT_FINALIZATION_G7_DESIGN.md",
+      "size": 121580,
+      "sha256": "ccdfd498b38908b37a7ae003e11a29c9a9480c5534236fa9a362274067a82419",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/README.md",
+      "size": 15518,
+      "sha256": "368f8d516dc68522d419d13419988608421f9aad8121bf6d74d3223eb260facd",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "replaced"
+    },
+    {
+      "path": "docs/handoff/REMEDIATION_PHASE1.md",
+      "size": 22948,
+      "sha256": "9278931edd90c6e30222ddb33eb4fb30ca8da64ed37bcd3a6243e36055362f0b",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/REREVIEW_PHASE1_RESULT.md",
+      "size": 61615,
+      "sha256": "84d5d96feda3d36e53dfc0d5581b66b37eecfe6f385dfc8829491996695af775",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/REVIEW_PHASE1.md",
+      "size": 6987,
+      "sha256": "982df0ae16710cc7ef6b1a9ac2e7d02fdd0944223ddca6c0755baf1f4f71eda5",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/REVIEW_PHASE1_RESULT.md",
+      "size": 23047,
+      "sha256": "92e8d156c3cff7b537a5ab1cf2680dc8cbb0b47ff9725cd1d37262c35fb1a872",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    },
+    {
+      "path": "docs/handoff/g0-station-snapshots.json",
+      "size": 16279,
+      "sha256": "f9d292705f34fc7415e72ff3fc57739010d42eb30e8121742c3d1e08d2e996a5",
+      "origin": "7c9754ad2fa9833ed2f21c57c84557c2948ae4df",
+      "disposition": "relocated"
+    }
+  ]
+}

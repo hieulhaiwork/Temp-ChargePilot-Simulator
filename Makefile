@@ -77,8 +77,11 @@ benchmark:
 typecheck:
 	mypy src/
 
-# Cổng tĩnh không chạy pytest hay khởi động PostgreSQL. Chạy từ snapshot test sạch.
+# Static + DB-free smoke tooling/config; no product DB. Run from a clean test snapshot.
 check-fast: lint format-check docs-check-product openapi-check
+	$(PYTHON) -m unittest discover -s scripts/tests -p 'test_*.py'
+	$(PYTHON) -m ruff check scripts/verify_g75b.py scripts/tests eval/run_benchmark.py scripts/check_docs.py
+	$(PYTHON) -m ruff format --check scripts/verify_g75b.py scripts/tests eval/run_benchmark.py scripts/check_docs.py
 
 # Bộ check bắt buộc sau mỗi thay đổi code (không sửa file): lint + format + test + docs.
 check: lint format-check test docs-check

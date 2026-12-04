@@ -39,7 +39,7 @@ src/
   agents/            # Vùng mở rộng cho AI agents (chỉ được qua services, khoá bằng test_architecture.py)
 
 config/
-  stations/          # hybrid_9port.yaml (profile sản phẩm mặc định: 9 cổng, 260 kW)
+  stations/          # hybrid_9port.yaml (profile sản phẩm mặc định: 9 cổng, 248,21 kW)
   scenarios/         # hybrid_9port/{interactive/typical_day.yaml, battle/{hybrid_evening,hybrid_power_drop}.yaml}
   seeds/             # Manifest xe canonical và biểu giá tuần để provision PostgreSQL
   vehicles.yaml      # Fixture danh mục nghiên cứu lịch sử được eval nạp tường minh

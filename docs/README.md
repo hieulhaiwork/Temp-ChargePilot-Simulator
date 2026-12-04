@@ -27,7 +27,7 @@
 - [`src/simulator/README.md`](../src/simulator/README.md) — Unified Core `StationKernel`, CLI nghiên cứu `src/simulator/run.py` và viewer standalone `src/simulator/viewer/chargepilot-replay.html`.
 - [`eval/README.md`](../eval/README.md) — Phân loại offline template smoke (`--smoke`), AI eval, research benchmark, performance benchmark và frozen baseline.
 - [Chỉ mục bằng chứng từng tệp](../eval/evidence/FILE_INDEX.md) · [Điều hướng nhóm gốc](../eval/evidence/README.md).
-- [Quick Start PostgreSQL test](../README.md#4-khởi-chạy-nhanh-quick-start) · [Các tầng kiểm thử và CI](../README.md#kiểm-thử-theo-tầng) · [Bàn giao reviewer](handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md). Thiết lập runner từ giai đoạn đầu có trong [hồ sơ CI](plan/55-ci-runner.md).
+- [Quick Start PostgreSQL test](../README.md#4-khởi-chạy-nhanh-quick-start) · [Các tầng kiểm thử và CI](../README.md#kiểm-thử-theo-tầng) · [Bàn giao reviewer](handoff/CURRENT_REPORT.md). Thiết lập runner từ giai đoạn đầu có trong [hồ sơ CI](plan/55-ci-runner.md).
 
 ---
 
@@ -49,7 +49,7 @@
 
 ## 5. Hồ sơ lịch sử & nghiên cứu (Historical — Không dùng làm hướng dẫn hiện hành)
 
-- **Lịch sử bàn giao:** [Bản lưu trước G6-C.3](handoff/HANDOFF_HISTORY_2026-12-03.md) · [Bản lưu khi G7.4 kết thúc](handoff/HANDOFF_HISTORY_2026-12-04_G74.md) · [Từng báo cáo theo giai đoạn](handoff/README.md).
+- **Lịch sử bàn giao:** [Bản lưu trước G6-C.3](handoff/README.md#archive-handoff_history_2026-12-03) · [Bản lưu khi G7.4 kết thúc](handoff/README.md#archive-handoff_history_2026-12-04_g74) · [Từng báo cáo theo giai đoạn](handoff/README.md).
 - **Nghiên cứu & hợp đồng tích hợp lịch sử:** `docs/ai1/` (kế hoạch, review & đánh giá AI-1 G0–G4), `docs/ai4/` (hợp đồng nền & báo cáo AI-4), `docs/refactor/` (báo cáo nghiệm thu Unified Core), `src/simulator/docs/` (hợp đồng tích hợp 22/11 & ghi chú MVP-2/3), và tài liệu nghiên cứu cục bộ/ngoài kho mã RESEARCH-SC-16.pdf (không theo dõi trong Git; chỉ lưu cục bộ khi cần tham khảo).
 - **Kế hoạch & thiết kế giai đoạn đầu (Historical):** `docs/plan/` (trừ `55-ci-runner.md`; lưu ý [`docs/plan/56-deploy-render-image.md`](plan/56-deploy-render-image.md) là bối cảnh deploy thử nghiệm cũ, không đại diện cho public Showcase deployment hiện hành), `docs/design/`, `docs/ui-demo-integration/` (giữ lại báo cáo/review kỹ thuật; 3 prompt nhiệm vụ cũ đã được gỡ bỏ và có thể khôi phục từ Git commit `bc1bae1`).
 - **Mockup UI cũ (đã gỡ bỏ trong G6-C.3):** Thư mục mockup cũ (60 tệp HTML/SVG/CSS của các màn hình tách rời cũ) đã bị loại khỏi nhánh Interactive Showcase vì không còn đại diện cho sản phẩm và không có phụ thuộc runtime/build/test; toàn bộ tệp gốc vẫn lưu trong lịch sử Git tại commit `bc1bae1`.
@@ -62,3 +62,5 @@
 - [`docs/guide/deliverables/checklist.md`](guide/deliverables/checklist.md) — Checklist 10 hạng mục nộp bài.
 - [`docs/guide/templates/README_boilerplate.md`](guide/templates/README_boilerplate.md) — Mẫu README gốc của BTC (chuyển từ thư mục gốc trong G6-C.3).
 - [`JOURNAL.md`](../JOURNAL.md) · [`WORKLOG.md`](../WORKLOG.md) · [`presentation/README.md`](../presentation/README.md) — Nhật ký, worklog và khung bài thuyết trình.
+
+Các báo cáo handoff cũ nằm ngoài repo theo [manifest archive](history-manifest.json). Các liên kết lịch sử nguyên byte trong hồ sơ cũ được tra theo original path; không dùng kết quả cũ làm bằng chứng candidate mới.

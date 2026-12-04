@@ -73,6 +73,9 @@ def render_markdown(report: BenchmarkReport) -> str:
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Benchmark các policy đã đăng ký trên cùng kịch bản (AC7)")
+    parser.add_argument(
+        "--g75-station-fixture", action="store_true", help="Use the frozen 260 kW station inputs, not product catalog"
+    )
     parser.add_argument("--station-profile", help="Profile trong config/stations (mặc định: STATION_PROFILE)")
     parser.add_argument("--scenario-purpose", choices=list(ScenarioPurpose), default=ScenarioPurpose.BATTLE)
     parser.add_argument("--out", type=Path, help="Thư mục xuất kết quả tạm (bắt buộc với canonical-seed)")
@@ -119,6 +122,10 @@ def _output_path(args) -> Path:
         raise ValueError("weekly-seed requires --reference-date and explicit --out")
     if args.tariff == "historical" and args.reference_date is not None:
         raise ValueError("--reference-date is only valid with weekly-seed")
+    if args.g75_station_fixture and (
+        args.out is None or (args.out.exists() and (not args.out.is_dir() or any(args.out.iterdir())))
+    ):
+        raise ValueError("Historical station fixture requires a new or empty output directory")
     if args.catalog == "canonical-seed":
         if args.dc_provider != "vinfast_profiles_v0_1" or args.out is None:
             raise ValueError("canonical-seed requires --dc-provider vinfast_profiles_v0_1 and explicit --out")
@@ -158,18 +165,44 @@ def main(argv: list[str] | None = None) -> int:
         if not strategies:
             raise ValueError("Cần ít nhất một policy")
         seeds = [int(s) for s in args.seeds.split(",") if s] or None
-        profile = catalog.station_profile_id(args.station_profile)
         purpose = ScenarioPurpose(args.scenario_purpose)
-        config = catalog.load_station_config(profile)
-        scenarios = (
-            [catalog.load_scenario(i, profile, purpose) for i in ids]
-            if ids
-            else catalog.list_scenarios(profile, purpose)
-        )
+        if args.g75_station_fixture:
+            if args.station_profile not in (None, "hybrid_9port") or args.out is None:
+                raise ValueError("Historical station fixture requires explicit output and no other profile")
+            import yaml
+
+            from src.models.simulation import Scenario
+            from src.models.station import StationConfig
+
+            fixtures = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
+            config = StationConfig.model_validate(
+                yaml.safe_load((fixtures / "stations/g75_260kw.yaml").read_text(encoding="utf-8")), extra="forbid"
+            )
+            folder = fixtures / "scenarios/g75_260kw" / purpose.value
+            available = {p.stem: p for p in folder.glob("*.yaml")}
+            scenarios = []
+            for scenario_id in ids or sorted(available):
+                raw = yaml.safe_load(available[scenario_id].read_text(encoding="utf-8"))
+                if raw.pop("station_profile") != "hybrid_9port" or raw.pop("purpose") != purpose:
+                    raise ValueError("Historical scenario provenance mismatch")
+                scenario = Scenario.model_validate(raw, extra="forbid")
+                if scenario.scenario_id != scenario_id:
+                    raise ValueError("Historical scenario ID mismatch")
+                catalog.validate_scenario(scenario, config)
+                scenarios.append(scenario)
+            profile = "g75_260kw_fixture"
+        else:
+            profile = catalog.station_profile_id(args.station_profile)
+            config = catalog.load_station_config(profile)
+            scenarios = (
+                [catalog.load_scenario(i, profile, purpose) for i in ids]
+                if ids
+                else catalog.list_scenarios(profile, purpose)
+            )
         if not scenarios:
             raise ValueError(f"Không có kịch bản {purpose} cho {profile}")
         provider_config = _benchmark_config(config, args.dc_provider)
-        source_profile_id = profile if provider_config == config else None
+        source_profile_id = profile if not args.g75_station_fixture and provider_config == config else None
         if args.catalog == "canonical-seed":
             from scripts.seed_catalog import load_manifest
             from src.services.vehicle_catalog import CatalogSnapshot

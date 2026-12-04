@@ -372,6 +372,14 @@ def test_benchmark_catalog_modes_and_output_guards(tmp_path):
     assert run_benchmark.main(["--catalog", "canonical-seed"]) == 2
     assert run_benchmark.main(["--catalog", "canonical-seed", "--out", str(tmp_path)]) == 2
     assert run_benchmark.main(["--out", str(ROOT / "eval" / "evidence")]) == 2
+    assert run_benchmark.main(["--g75-station-fixture"]) == 2
+    assert (
+        run_benchmark.main(["--g75-station-fixture", "--station-profile", "additional_station", "--out", str(tmp_path)])
+        == 2
+    )
+    (tmp_path / "sentinel").write_text("preserve")
+    assert run_benchmark.main(["--g75-station-fixture", "--out", str(tmp_path)]) == 2
+    assert (tmp_path / "sentinel").read_text() == "preserve"
     config = catalog.load_station_config().model_copy(
         update={
             "planning": PlanningPolicyConfig(

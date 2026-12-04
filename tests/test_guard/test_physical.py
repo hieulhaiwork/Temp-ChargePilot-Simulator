@@ -71,7 +71,7 @@ def test_guard_enforces_s9_product_limits():
         sessions=sessions,
         schedule_version=3,
     )
-    # Valid pre-state: 5 * 40 kW = 200 kW output (200 / 0.95 = 210.53 kW <= 260 kW grid input limit).
+    # Valid pre-state: 5 * 40 kW = 200 kW output (200 / 0.95 = 210.53 kW <= 248.21 kW grid input limit).
     base_ctx = replace(_ctx(state), config=s9, bookings={c.booking_id: _booking() for c in dc_conns})
 
     # Positive control: +10 kW on DC-03-2 -> 210 kW output (221.05 kW grid input <= 260 kW), cabinet 50 <= 120 kW.
@@ -79,7 +79,7 @@ def test_guard_enforces_s9_product_limits():
     verdict_ok = check(ok_cmd, replace(base_ctx, batch=(ok_cmd,)))
     assert verdict_ok.passed and not verdict_ok.violations
 
-    # Negative control: +55 kW on DC-03-2 -> 255 kW output (268.42 kW grid input > 260 kW), port 55 <= 60, cab 95 <= 120.
+    # Negative control: +55 kW on DC-03-2 -> 255 kW output (268.42 kW grid input > 248.21 kW), port 55 <= 60, cab 95 <= 120.
     bad_cmd = _cmd("DC-03-2", 55.0, booking_id="b-DC-03-2")
     verdict_bad = check(bad_cmd, replace(base_ctx, batch=(bad_cmd,)))
     assert not verdict_bad.passed

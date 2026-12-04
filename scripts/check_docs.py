@@ -12,6 +12,7 @@ Exit 0 = PASS, exit 1 = validation failure.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 from collections import Counter
@@ -68,8 +69,8 @@ PRODUCT_REQUIRED_DOCS = [
     "eval/evidence/FILE_INDEX.md",
     "docs/handoff/HANDOFF.md",
     "docs/handoff/README.md",
-    "docs/handoff/HANDOFF_HISTORY_2026-12-04_G74.md",
-    "docs/handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md",
+    "docs/handoff/CURRENT_REPORT.md",
+    "docs/handoff/G7_RELEASE_PLAN.md",
     "docs/adr/README.md",
     "docs/adr/ADR-021-interactive-showcase-runtime.md",
     "docs/adr/ADR-022-sqlite-local-persona.md",
@@ -92,10 +93,7 @@ HISTORICAL_REPO_PATHS = {
     ("docs/adr/ADR-022-sqlite-local-persona.md", "config/demo_personas.yaml"),
 }
 
-# The exact G7.4 archive records pre-cleanup paths. Its Markdown links and anchors are still checked.
-PRODUCT_REPO_PATH_DOCS = [
-    doc for doc in PRODUCT_REQUIRED_DOCS if doc != "docs/handoff/HANDOFF_HISTORY_2026-12-04_G74.md"
-]
+PRODUCT_REPO_PATH_DOCS = PRODUCT_REQUIRED_DOCS.copy()
 
 # Mandatory repository paths referenced by Showcase setup, catalog, contract, and runtime evidence.
 PRODUCT_REQUIRED_PATHS = [
@@ -103,6 +101,10 @@ PRODUCT_REQUIRED_PATHS = [
     "scripts/setup.sh",
     "scripts/ci_postgres.sh",
     "scripts/measure_showcase.py",
+    "scripts/verify_g75b.py",
+    "scripts/verify_g75b.sh",
+    "docs/history-manifest.json",
+    "tests/fixtures/stations/g0-station-snapshots.json",
     "scripts/smoke_docker_checkpoint.py",
     "scripts/seed_catalog.py",
     "scripts/seed_demo_accounts.py",
@@ -477,6 +479,42 @@ def indexed_source_files(root: Path, index_rel: str) -> set[str]:
     }
 
 
+def check_history_manifest(root: Path) -> list[str]:
+    """An archive locator never pretends an external file is present in the clone."""
+    try:
+        manifest = json.loads((root / "docs/history-manifest.json").read_text(encoding="utf-8"))
+        if manifest["schema"] != 1 or not re.fullmatch(r"[0-9a-f]{40}", manifest["source_commit"]):
+            raise ValueError("invalid schema or source commit")
+        entries = manifest["entries"]
+        if not entries:
+            raise ValueError("empty archive inventory")
+        anchors = extract_markdown_anchors(root / "docs/handoff/README.md")
+        seen = set()
+        for entry in entries:
+            name = entry["path"]
+            path = Path(name)
+            if (
+                path.is_absolute()
+                or ".." in path.parts
+                or path.as_posix() != name
+                or name in seen
+                or entry["origin"] != manifest["source_commit"]
+                or entry["disposition"] not in {"relocated", "replaced"}
+                or not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"])
+                or type(entry["size"]) is not int
+                or entry["size"] < 0
+            ):
+                raise ValueError(f"invalid archive entry: {name}")
+            seen.add(name)
+            if f"archive-{path.stem.lower()}" not in anchors:
+                raise ValueError(f"missing archive index row: {name}")
+            if entry["disposition"] == "relocated" and (root / name).exists():
+                raise ValueError(f"relocated history still present: {name}")
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        return [f"ARCHIVE manifest invalid: {exc}"]
+    return []
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="ChargePilot doc-code sync checker (guidebook + F06 product scope).")
     mode = parser.add_mutually_exclusive_group()
@@ -511,6 +549,7 @@ def main(argv: list[str] | None = None) -> int:
             f"{p_res.repo_paths_checked} declared repo paths."
         )
         all_errors.extend(p_res.errors)
+        all_errors.extend(check_history_manifest(args.root))
 
         if (args.root / ".git").exists():
             for index_rel in FILE_INDEXES:

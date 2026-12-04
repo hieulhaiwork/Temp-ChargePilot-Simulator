@@ -1,0 +1,99 @@
+# ChargePilot product station. Materialized from the resolved G0 S9 profile.
+station_id: CP-S9-DEMO
+name: Bãi sạc ChargePilot Demo 3D
+timezone: Asia/Ho_Chi_Minh
+power_limit_kw: 260.0
+grid_input_limit_kw: 260.0
+zone_budgets_kw:
+  AC: 33.0
+  DC: 214.0
+physical_zone_cap_kw:
+  AC: 33.0
+  DC: 360.0
+independent_grid_input_limit_kw: null
+power_conversion_efficiency: 0.95
+supply_mode: shared
+dc_unplug_delay_minutes: 5
+cabinets:
+- cabinet_id: AC-01
+  zone: AC
+  output_limit_kw: 11.0
+- cabinet_id: AC-02
+  zone: AC
+  output_limit_kw: 11.0
+- cabinet_id: AC-03
+  zone: AC
+  output_limit_kw: 11.0
+- cabinet_id: DC-01
+  zone: DC
+  output_limit_kw: 120.0
+- cabinet_id: DC-02
+  zone: DC
+  output_limit_kw: 120.0
+- cabinet_id: DC-03
+  zone: DC
+  output_limit_kw: 120.0
+step_minutes: 1
+horizon_hours: 24
+default_charging_efficiency: 0.98
+guard:
+  max_state_age_seconds: 60.0
+  flap_window_minutes: 10
+  flap_max_toggles: 3
+  approval_ttl_minutes: 15
+  after_apply_failsafe: true
+optimizer:
+  unmet_penalty_factor: 100.0
+  early_charge_factor: 0.001
+  smoothing_factor: 0.001
+  dc_turnover_factor: 0.05
+  planning_step_minutes: 15
+connectors:
+- connector_id: AC-01-1
+  max_power_kw: 11.0
+  cabinet_id: AC-01
+  zone: AC
+  bay_id: AC-01
+- connector_id: AC-02-1
+  max_power_kw: 11.0
+  cabinet_id: AC-02
+  zone: AC
+  bay_id: AC-02
+- connector_id: AC-03-1
+  max_power_kw: 11.0
+  cabinet_id: AC-03
+  zone: AC
+  bay_id: AC-03
+- connector_id: DC-01-1
+  max_power_kw: 60.0
+  cabinet_id: DC-01
+  zone: DC
+  bay_id: DC-01-A
+- connector_id: DC-01-2
+  max_power_kw: 60.0
+  cabinet_id: DC-01
+  zone: DC
+  bay_id: DC-01-B
+- connector_id: DC-02-1
+  max_power_kw: 60.0
+  cabinet_id: DC-02
+  zone: DC
+  bay_id: DC-02-A
+- connector_id: DC-02-2
+  max_power_kw: 60.0
+  cabinet_id: DC-02
+  zone: DC
+  bay_id: DC-02-B
+- connector_id: DC-03-1
+  max_power_kw: 60.0
+  cabinet_id: DC-03
+  zone: DC
+  bay_id: DC-03-A
+- connector_id: DC-03-2
+  max_power_kw: 60.0
+  cabinet_id: DC-03
+  zone: DC
+  bay_id: DC-03-B
+planning:
+  dc_charging_model: vinfast_profiles_v0_1
+layout: null

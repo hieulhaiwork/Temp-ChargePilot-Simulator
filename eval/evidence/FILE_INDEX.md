@@ -11,7 +11,7 @@ Các dòng có liên kết dẫn tới tệp trong cây nguồn. Mốc ở tiêu
 ## Quy ước lưu evidence
 
 - Giữ trong Git các fixture, checksums, benchmark/replay và hợp đồng có consumer, cùng tóm tắt có provenance. Cùng quy tắc cho AI-1, AI-4, simulator, optimizer, frontend, refactor và từng gate.
-- Đặt output sinh lại trong thư mục kết quả đã quy định. Dùng `.evidence-local/` cho raw scratch mới. Archive riêng nằm ngoài product repo. Bản gốc ổn định theo path và SHA. [Archive và danh sách đề xuất](../../docs/handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md).
+- Đặt output sinh lại trong thư mục kết quả đã quy định. Dùng `.evidence-local/` cho raw scratch mới. Archive riêng nằm ngoài product repo. Bản gốc ổn định theo path và SHA. [Archive và danh sách đề xuất](../../docs/handoff/CURRENT_REPORT.md).
 - Các hàng liên kết là evidence được giữ trong cây nguồn. Các hàng mirror-optional ở phụ lục chỉ áp dụng cho những đường dẫn gốc liệt kê tường minh. Repo nguồn đếm chúng khi có tệp. Raw local và bundle hạn chế chưa công bố chỉ được mô tả theo nhóm.
 
 
@@ -195,7 +195,7 @@ Bộ dữ liệu versioned baseline mà API và image đọc.
 
 ## G6-A và baseline G5 (2026-12-03)
 
-Nguồn trước thay đổi auth/storage khi đo lại. [Báo cáo G6-A](../../docs/handoff/PRODUCT_FINALIZATION_G6_REPORT.md).
+Nguồn trước thay đổi auth/storage khi đo lại. [Báo cáo G6-A](../../docs/handoff/README.md#archive-product_finalization_g6_report).
 
 | Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
 |---|---|---|---|---|
@@ -203,29 +203,29 @@ Nguồn trước thay đổi auth/storage khi đo lại. [Báo cáo G6-A](../../
 
 ## G6-B latency và đối chứng G6-A (2026-12-03)
 
-Codex triển khai G6-B và ghi phép đo tự kiểm theo [báo cáo G6-B](../../docs/handoff/PRODUCT_FINALIZATION_G6B_REPORT.md). Đo bằng SQLite WAL, WSL2 và mock graph.
+Codex triển khai G6-B và ghi phép đo tự kiểm theo [báo cáo G6-B](../../docs/handoff/README.md#archive-product_finalization_g6b_report). Đo bằng SQLite WAL, WSL2 và mock graph.
 
 | Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
 |---|---|---|---|---|
-| [g6-b-showcase/comparison.md](g6-b-showcase/comparison.md) | Báo cáo | Đối chứng G6-A/B có cùng topology và tải, tổng hợp station p95 trong Battle, Battle p50 và hạn chế của ASGI. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/PRODUCT_FINALIZATION_G6B_REPORT.md). | WSL2, SQLite WAL, ASGI và mock. |
-| [g6-b-showcase/diagnostics.json](g6-b-showcase/diagnostics.json) | JSON | Các probe G6-B tách chi phí từng đoạn, kiểm chat mock và parity KPI giữa các lượt. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/PRODUCT_FINALIZATION_G6B_REPORT.md). | WSL2, SQLite WAL, ASGI và mock. |
-| [g6-b-showcase/g6-a-credential-run-01.json](g6-b-showcase/g6-a-credential-run-01.json) | JSON | G6-A, lượt 01, auth credential. Station read p95 khi Battle 73.0879 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/PRODUCT_FINALIZATION_G6B_REPORT.md). | WSL2, SQLite WAL, ASGI và mock. |
-| [g6-b-showcase/g6-a-persona-run-01.json](g6-b-showcase/g6-a-persona-run-01.json) | JSON | G6-A, lượt 01, auth persona. Station read p95 khi Battle 90.8665 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/PRODUCT_FINALIZATION_G6B_REPORT.md). | WSL2, SQLite WAL, ASGI và mock. |
-| [g6-b-showcase/g6-a-persona-run-02.json](g6-b-showcase/g6-a-persona-run-02.json) | JSON | G6-A, lượt 02, auth persona. Station read p95 khi Battle 46.6760 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/PRODUCT_FINALIZATION_G6B_REPORT.md). | WSL2, SQLite WAL, ASGI và mock. |
-| [g6-b-showcase/g6-a-persona-run-03.json](g6-b-showcase/g6-a-persona-run-03.json) | JSON | G6-A, lượt 03, auth persona. Station read p95 khi Battle 77.2604 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/PRODUCT_FINALIZATION_G6B_REPORT.md). | WSL2, SQLite WAL, ASGI và mock. |
-| [g6-b-showcase/g6-a-persona-run-04.json](g6-b-showcase/g6-a-persona-run-04.json) | JSON | G6-A, lượt 04, auth persona. Station read p95 khi Battle 49.4276 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/PRODUCT_FINALIZATION_G6B_REPORT.md). | WSL2, SQLite WAL, ASGI và mock. |
-| [g6-b-showcase/g6-a-persona-run-05.json](g6-b-showcase/g6-a-persona-run-05.json) | JSON | G6-A, lượt 05, auth persona. Station read p95 khi Battle 60.5117 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/PRODUCT_FINALIZATION_G6B_REPORT.md). | WSL2, SQLite WAL, ASGI và mock. |
-| [g6-b-showcase/g6-b-credential-run-01.json](g6-b-showcase/g6-b-credential-run-01.json) | JSON | G6-B, lượt 01, auth credential. Station read p95 khi Battle 49.6578 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/PRODUCT_FINALIZATION_G6B_REPORT.md). | WSL2, SQLite WAL, ASGI và mock. |
-| [g6-b-showcase/g6-b-persona-run-01.json](g6-b-showcase/g6-b-persona-run-01.json) | JSON | G6-B, lượt 01, auth persona. Station read p95 khi Battle 45.1521 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/PRODUCT_FINALIZATION_G6B_REPORT.md). | WSL2, SQLite WAL, ASGI và mock. |
-| [g6-b-showcase/g6-b-persona-run-02.json](g6-b-showcase/g6-b-persona-run-02.json) | JSON | G6-B, lượt 02, auth persona. Station read p95 khi Battle 36.8766 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/PRODUCT_FINALIZATION_G6B_REPORT.md). | WSL2, SQLite WAL, ASGI và mock. |
-| [g6-b-showcase/g6-b-persona-run-03.json](g6-b-showcase/g6-b-persona-run-03.json) | JSON | G6-B, lượt 03, auth persona. Station read p95 khi Battle 72.5364 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/PRODUCT_FINALIZATION_G6B_REPORT.md). | WSL2, SQLite WAL, ASGI và mock. |
-| [g6-b-showcase/g6-b-persona-run-04.json](g6-b-showcase/g6-b-persona-run-04.json) | JSON | G6-B, lượt 04, auth persona. Station read p95 khi Battle 49.2646 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/PRODUCT_FINALIZATION_G6B_REPORT.md). | WSL2, SQLite WAL, ASGI và mock. |
-| [g6-b-showcase/g6-b-persona-run-05.json](g6-b-showcase/g6-b-persona-run-05.json) | JSON | G6-B, lượt 05, auth persona. Station read p95 khi Battle 43.9712 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/PRODUCT_FINALIZATION_G6B_REPORT.md). | WSL2, SQLite WAL, ASGI và mock. |
-| [g6-b-showcase/manifest.json](g6-b-showcase/manifest.json) | Manifest | Cấu hình, môi trường, mapping mirror và mã băm cho 12 lượt đo G6-A/B. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/PRODUCT_FINALIZATION_G6B_REPORT.md). | WSL2, SQLite WAL, ASGI và mock. |
+| [g6-b-showcase/comparison.md](g6-b-showcase/comparison.md) | Báo cáo | Đối chứng G6-A/B có cùng topology và tải, tổng hợp station p95 trong Battle, Battle p50 và hạn chế của ASGI. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/README.md#archive-product_finalization_g6b_report). | WSL2, SQLite WAL, ASGI và mock. |
+| [g6-b-showcase/diagnostics.json](g6-b-showcase/diagnostics.json) | JSON | Các probe G6-B tách chi phí từng đoạn, kiểm chat mock và parity KPI giữa các lượt. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/README.md#archive-product_finalization_g6b_report). | WSL2, SQLite WAL, ASGI và mock. |
+| [g6-b-showcase/g6-a-credential-run-01.json](g6-b-showcase/g6-a-credential-run-01.json) | JSON | G6-A, lượt 01, auth credential. Station read p95 khi Battle 73.0879 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/README.md#archive-product_finalization_g6b_report). | WSL2, SQLite WAL, ASGI và mock. |
+| [g6-b-showcase/g6-a-persona-run-01.json](g6-b-showcase/g6-a-persona-run-01.json) | JSON | G6-A, lượt 01, auth persona. Station read p95 khi Battle 90.8665 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/README.md#archive-product_finalization_g6b_report). | WSL2, SQLite WAL, ASGI và mock. |
+| [g6-b-showcase/g6-a-persona-run-02.json](g6-b-showcase/g6-a-persona-run-02.json) | JSON | G6-A, lượt 02, auth persona. Station read p95 khi Battle 46.6760 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/README.md#archive-product_finalization_g6b_report). | WSL2, SQLite WAL, ASGI và mock. |
+| [g6-b-showcase/g6-a-persona-run-03.json](g6-b-showcase/g6-a-persona-run-03.json) | JSON | G6-A, lượt 03, auth persona. Station read p95 khi Battle 77.2604 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/README.md#archive-product_finalization_g6b_report). | WSL2, SQLite WAL, ASGI và mock. |
+| [g6-b-showcase/g6-a-persona-run-04.json](g6-b-showcase/g6-a-persona-run-04.json) | JSON | G6-A, lượt 04, auth persona. Station read p95 khi Battle 49.4276 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/README.md#archive-product_finalization_g6b_report). | WSL2, SQLite WAL, ASGI và mock. |
+| [g6-b-showcase/g6-a-persona-run-05.json](g6-b-showcase/g6-a-persona-run-05.json) | JSON | G6-A, lượt 05, auth persona. Station read p95 khi Battle 60.5117 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/README.md#archive-product_finalization_g6b_report). | WSL2, SQLite WAL, ASGI và mock. |
+| [g6-b-showcase/g6-b-credential-run-01.json](g6-b-showcase/g6-b-credential-run-01.json) | JSON | G6-B, lượt 01, auth credential. Station read p95 khi Battle 49.6578 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/README.md#archive-product_finalization_g6b_report). | WSL2, SQLite WAL, ASGI và mock. |
+| [g6-b-showcase/g6-b-persona-run-01.json](g6-b-showcase/g6-b-persona-run-01.json) | JSON | G6-B, lượt 01, auth persona. Station read p95 khi Battle 45.1521 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/README.md#archive-product_finalization_g6b_report). | WSL2, SQLite WAL, ASGI và mock. |
+| [g6-b-showcase/g6-b-persona-run-02.json](g6-b-showcase/g6-b-persona-run-02.json) | JSON | G6-B, lượt 02, auth persona. Station read p95 khi Battle 36.8766 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/README.md#archive-product_finalization_g6b_report). | WSL2, SQLite WAL, ASGI và mock. |
+| [g6-b-showcase/g6-b-persona-run-03.json](g6-b-showcase/g6-b-persona-run-03.json) | JSON | G6-B, lượt 03, auth persona. Station read p95 khi Battle 72.5364 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/README.md#archive-product_finalization_g6b_report). | WSL2, SQLite WAL, ASGI và mock. |
+| [g6-b-showcase/g6-b-persona-run-04.json](g6-b-showcase/g6-b-persona-run-04.json) | JSON | G6-B, lượt 04, auth persona. Station read p95 khi Battle 49.2646 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/README.md#archive-product_finalization_g6b_report). | WSL2, SQLite WAL, ASGI và mock. |
+| [g6-b-showcase/g6-b-persona-run-05.json](g6-b-showcase/g6-b-persona-run-05.json) | JSON | G6-B, lượt 05, auth persona. Station read p95 khi Battle 43.9712 ms cho lần này. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/README.md#archive-product_finalization_g6b_report). | WSL2, SQLite WAL, ASGI và mock. |
+| [g6-b-showcase/manifest.json](g6-b-showcase/manifest.json) | Manifest | Cấu hình, môi trường, mapping mirror và mã băm cho 12 lượt đo G6-A/B. | Codex · phép đo tự báo cáo, theo [G6-B](../../docs/handoff/README.md#archive-product_finalization_g6b_report). | WSL2, SQLite WAL, ASGI và mock. |
 
 ## G7.5 (2026-12-04)
 
-Codex triển khai và tự kiểm. [Báo cáo G7.5](../../docs/handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md) ghi từng log ngoài repo, nguồn lệnh, kết quả và giới hạn. Các log tạm không phải đường dẫn Git. Bản lưu G7.4 được lập chỉ mục theo [hồ sơ bàn giao](../../docs/handoff/README.md).
+Codex triển khai và tự kiểm. [Báo cáo G7.5](../../docs/handoff/CURRENT_REPORT.md) ghi từng log ngoài repo, nguồn lệnh, kết quả và giới hạn. Các log tạm không phải đường dẫn Git. Bản lưu G7.4 được lập chỉ mục theo [hồ sơ bàn giao](../../docs/handoff/README.md).
 
 ## Phụ lục — Evidence AI-4 có thể vắng mặt trong mirror
 

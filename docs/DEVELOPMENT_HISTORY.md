@@ -14,7 +14,7 @@ Human duyệt G7.4 ngày 2026-12-04, gồm hotfix khi mất advisory lock. G7.5 
 | Căn chỉnh SC-16 · 2026-11-21 | Bãi hybrid, MVP-2 DC rolling LP, MVP-3 AC và điều phối hai vùng, Agent streaming và SiteMap. | LufkyMama tích hợp SC-16 và đối chiếu R&D, Le Hien Hieu triển khai optimizer, HaiVuu triển khai SSE và prompt, LamBui triển khai SiteMap/tích hợp phê duyệt. [WORKLOG 21/11](../WORKLOG.md#2026-11-21) · [R&D rerun](../eval/evidence/2026-11-21/RD_RERUN.md). |
 | Backend và web thử nghiệm · 2026-11-22 | LiveStation, repo, JWT, Guard và control loop. Benchmark A–D và bảy ca F1 thủ công của bản thử. | LufkyMama triển khai backend/CI và tích hợp môi trường thử, HaiVuu sửa Agent/DB và bổ sung bằng chứng F1 theo [WORKLOG 22/11](../WORKLOG.md#2026-11-22) · [F1 thủ công](../eval/evidence/2026-11-22/AGENT_MANUAL_EVAL.md). |
 | Hybrid backend · 2026-11-23 | HybridStation nối backend với simulator. Golden và replay dùng kiểm parity trước khi hợp nhất kernel. | Báo cáo tự kiểm của nhánh hybrid, chưa xác định cá nhân thực thi mỗi phép đo. [Báo cáo](../eval/evidence/2026-11-23/README.md). |
-| Unified Core · 2026-11-23–24 | Hợp nhất policy registry, giao diện vật lý và StationKernel. Đóng băng 100 lượt gồm năm kịch bản, bốn policy và năm seed. | Nghiệm thu kỹ thuật refactor. Claude Code ghi vai trò implementation lớn trong [audit căn chỉnh](handoff/AUDIT_BACKEND_SIMULATOR_ALIGNMENT.md). [Manifest đóng băng](../eval/evidence/2026-11-24-unified-core-frozen-baseline/manifest.json). |
+| Unified Core · 2026-11-23–24 | Hợp nhất policy registry, giao diện vật lý và StationKernel. Đóng băng 100 lượt gồm năm kịch bản, bốn policy và năm seed. | Nghiệm thu kỹ thuật refactor. Claude Code ghi vai trò implementation lớn trong [audit căn chỉnh](handoff/README.md#archive-audit_backend_simulator_alignment). [Manifest đóng băng](../eval/evidence/2026-11-24-unified-core-frozen-baseline/manifest.json). |
 
 Các benchmark MVP đo cấu hình bãi, seed và tập tải của thời điểm tạo. Dùng [hồ sơ simulator](../eval/evidence/2026-11-22/SIMULATOR_EVAL_EVIDENCE.md) để chọn đối chứng có cùng điều kiện.
 
@@ -22,39 +22,40 @@ Các benchmark MVP đo cấu hình bãi, seed và tập tải của thời đi�
 
 | Mốc | Sản phẩm hoặc đóng góp kỹ thuật | Trạng thái và vai trò có nguồn |
 |---|---|---|
-| Governance Phase 1 · 2026-11-24–25 | Phân định PRD, hiện trạng code và baseline. Review phát hiện workload vượt năng lực và giới hạn khi dùng số liệu sự cố cho MT1/MT4. | Claude Code soạn và remediation. Codex review độc lập, re-review kỹ thuật PASS, closure thuộc Human. [Review](handoff/REVIEW_PHASE1_RESULT.md) · [Re-review](handoff/REREVIEW_PHASE1_RESULT.md). |
-| Audit liên nhánh · 2026-11-25 | Đối chiếu AI-4 và tích hợp web/backend với Unified Core, tìm rủi ro sandbox, consent và hợp đồng. | Claude Code tự audit X-01. Codex review độc lập X-02, candidate khi đó CHANGES_REQUIRED. [X-01](handoff/CROSS_BRANCH_ALIGNMENT_AUDIT.md) · [X-02](handoff/CROSS_BRANCH_INDEPENDENT_REVIEW.md). |
+| Governance Phase 1 · 2026-11-24–25 | Phân định PRD, hiện trạng code và baseline. Review phát hiện workload vượt năng lực và giới hạn khi dùng số liệu sự cố cho MT1/MT4. | Claude Code soạn và remediation. Codex review độc lập, re-review kỹ thuật PASS, closure thuộc Human. [Review](handoff/README.md#archive-review_phase1_result) · [Re-review](handoff/README.md#archive-rereview_phase1_result). |
+| Audit liên nhánh · 2026-11-25 | Đối chiếu AI-4 và tích hợp web/backend với Unified Core, tìm rủi ro sandbox, consent và hợp đồng. | Claude Code tự audit X-01. Codex review độc lập X-02, candidate khi đó CHANGES_REQUIRED. [X-01](handoff/README.md#archive-cross_branch_alignment_audit) · [X-02](handoff/README.md#archive-cross_branch_independent_review). |
 | AI-4 · 2026-11-24–26 | WHY đọc DecisionTrace theo vai trò, WHAT-IF chạy fork, HOW-TO trả gợi ý hữu hạn. Các gate bổ sung fixture, measurement và harness trình duyệt. | Vai trò và môi trường ghi theo từng mốc trong [chỉ mục AI-4](../eval/evidence/FILE_INDEX.md) và [JOURNAL](../JOURNAL.md). |
-| AI-1 G0–G4 · 2026-11-26–12-01 | Thương lượng SLA, approval hai bước, idempotency và grounding NL. Hồ sơ ghi 48 lượt ablation và 40 câu holdout offline. | Tích hợp và kiểm thử theo journal, review độc lập có cổng riêng. [Registry](FEATURE_REGISTRY.md#2-registry-chức-năng) · [Hotfix re-acceptance](handoff/CHARGEPILOT_HOTFIX_REACCEPTANCE.md). |
-| Hotfix V2 · 2026-12-01 | Cô lập giới hạn đăng nhập trong test, ràng buộc thẻ xác nhận booking và sửa phủ định theo mệnh đề. | Codex triển khai/tự kiểm phần đầu, Antigravity tiếp quản phần AI-1 sau review. [Implementation](handoff/HOTFIX_V2_IMPLEMENTATION_REPORT.md) · [Final patch](handoff/HOTFIX_V2_FINAL_PATCH_REPORT.md). |
+| AI-1 G0–G4 · 2026-11-26–12-01 | Thương lượng SLA, approval hai bước, idempotency và grounding NL. Hồ sơ ghi 48 lượt ablation và 40 câu holdout offline. | Tích hợp và kiểm thử theo journal, review độc lập có cổng riêng. [Registry](FEATURE_REGISTRY.md#2-registry-chức-năng) · [Hotfix re-acceptance](handoff/README.md#archive-chargepilot_hotfix_reacceptance). |
+| Hotfix V2 · 2026-12-01 | Cô lập giới hạn đăng nhập trong test, ràng buộc thẻ xác nhận booking và sửa phủ định theo mệnh đề. | Codex triển khai/tự kiểm phần đầu, Antigravity tiếp quản phần AI-1 sau review. [Implementation](handoff/README.md#archive-hotfix_v2_implementation_report) · [Final patch](handoff/README.md#archive-hotfix_v2_final_patch_report). |
 
 ## 3. Demo 3D và Interactive Showcase
 
 | Gate | Sản phẩm hoặc đóng góp kỹ thuật | Trạng thái và vai trò có nguồn |
 |---|---|---|
-| G0 · 2026-12-02 | Khoá baseline demo 3D, route và snapshot trước đổi topology. | Codex kiểm theo chỉ thị Human. [Tiến độ port](handoff/DEMO_PORT_PROGRESS.md). |
-| G1 · 2026-12-02 | Trạm sản phẩm hybrid_9port 260 kW, kiểm cấu hình và parity. | Codex dựng nền v1, Gemini tiếp quản remediation theo Human. [G1](handoff/PRODUCT_FINALIZATION_G1_REPORT.md). |
-| G2 · 2026-12-03 | SimulationClock thống nhất với hold lease và heartbeat. | Gemini triển khai và tự kiểm. [G2](handoff/PRODUCT_FINALIZATION_G2_REPORT.md). |
-| G3 · 2026-12-03 | typical_day đưa nhu cầu và sự cố vào Live, kèm REST/WS metadata. | Commit 25e7f15 ghi hoàn tất. [G3](handoff/PRODUCT_FINALIZATION_G3_REPORT.md). |
-| G4 · 2026-12-03 | Battle Operator-only chạy hai simulator độc lập trên cùng đầu vào. | Gemini triển khai và kiểm chứng. [G4](handoff/PRODUCT_FINALIZATION_G4_REPORT.md). |
-| G5 · 2026-12-03 | Hợp nhất tính năng và hai vai trò trên route /, giữ redirect tương thích. | Gemini triển khai, accepted mirror 599050e theo bản lưu. [G5](handoff/PRODUCT_FINALIZATION_G5_REPORT.md). |
-| G6-A · 2026-12-03 | Phiên bản SQLite riêng từng run và persona loopback, rút các chế độ cũ. | Codex v1, Gemini remediation v2, accepted tại 2dff9d3. [G6-A](handoff/PRODUCT_FINALIZATION_G6_REPORT.md). |
-| G6-B · 2026-12-03 | Tối ưu trace readback với 12 lượt đo G6-A/B bằng SQLite WAL và mock. | Codex triển khai và đo, Human quyết phạm vi. [G6-B](handoff/PRODUCT_FINALIZATION_G6B_REPORT.md) · [Bảng đo](../eval/evidence/g6-b-showcase/comparison.md). |
-| G6-C.1–C.3 · 2026-12-03 | Inventory, đóng gói Docker, template smoke và hợp nhất tài liệu sản phẩm. | C.1, C.2 v2, C.3 v2 accepted. Gemini thực hiện C.3/remediation. Human hoãn C.4 tới G7.6. [C.1](handoff/G6C_CLEANUP_MANIFEST.md) · [C.2](handoff/PRODUCT_FINALIZATION_G6C2_REPORT.md) · [C.3](handoff/PRODUCT_FINALIZATION_G6C3_REPORT.md). |
+| G0 · 2026-12-02 | Khoá baseline demo 3D, route và snapshot trước đổi topology. | Codex kiểm theo chỉ thị Human. [Tiến độ port](handoff/README.md#archive-demo_port_progress). |
+| G1 · 2026-12-02 | Trạm sản phẩm hybrid_9port 260 kW, kiểm cấu hình và parity. | Codex dựng nền v1, Gemini tiếp quản remediation theo Human. [G1](handoff/README.md#archive-product_finalization_g1_report). |
+| G2 · 2026-12-03 | SimulationClock thống nhất với hold lease và heartbeat. | Gemini triển khai và tự kiểm. [G2](handoff/README.md#archive-product_finalization_g2_report). |
+| G3 · 2026-12-03 | typical_day đưa nhu cầu và sự cố vào Live, kèm REST/WS metadata. | Commit 25e7f15 ghi hoàn tất. [G3](handoff/README.md#archive-product_finalization_g3_report). |
+| G4 · 2026-12-03 | Battle Operator-only chạy hai simulator độc lập trên cùng đầu vào. | Gemini triển khai và kiểm chứng. [G4](handoff/README.md#archive-product_finalization_g4_report). |
+| G5 · 2026-12-03 | Hợp nhất tính năng và hai vai trò trên route /, giữ redirect tương thích. | Gemini triển khai, accepted mirror 599050e theo bản lưu. [G5](handoff/README.md#archive-product_finalization_g5_report). |
+| G6-A · 2026-12-03 | Phiên bản SQLite riêng từng run và persona loopback, rút các chế độ cũ. | Codex v1, Gemini remediation v2, accepted tại 2dff9d3. [G6-A](handoff/README.md#archive-product_finalization_g6_report). |
+| G6-B · 2026-12-03 | Tối ưu trace readback với 12 lượt đo G6-A/B bằng SQLite WAL và mock. | Codex triển khai và đo, Human quyết phạm vi. [G6-B](handoff/README.md#archive-product_finalization_g6b_report) · [Bảng đo](../eval/evidence/g6-b-showcase/comparison.md). |
+| G6-C.1–C.3 · 2026-12-03 | Inventory, đóng gói Docker, template smoke và hợp nhất tài liệu sản phẩm. | C.1, C.2 v2, C.3 v2 accepted. Gemini thực hiện C.3/remediation. Human hoãn C.4 tới G7.6. [C.1](handoff/README.md#archive-g6c_cleanup_manifest) · [C.2](handoff/README.md#archive-product_finalization_g6c2_report) · [C.3](handoff/README.md#archive-product_finalization_g6c3_report). |
 
 ## 4. Nền dữ liệu và quản trị bằng chứng
 
 | Gate | Sản phẩm hoặc đóng góp kỹ thuật | Trạng thái và vai trò có nguồn |
 |---|---|---|
-| G7.0 · 2026-12-04 | Thiết kế PostgreSQL, run scope, versioned catalogs và tài khoản bền. | ChatGPT thiết kế, Human cho triển khai G7.1 cô lập. [Thiết kế](handoff/PRODUCT_FINALIZATION_G7_DESIGN.md) · [ADR-023 Proposed](adr/ADR-023-postgresql-data-foundation.md). |
-| G7.1 · 2026-12-04 | PostgreSQL migration 0001–0006, schema test riêng, checkpoint trung gian một run. | ChatGPT v1, Codex remediation v2. Human duyệt tiếp G7.2. [G7.1](handoff/PRODUCT_FINALIZATION_G7_1_REPORT.md). |
-| G7.2 · 2026-12-04 | Revision VF3/VF8/VF9, ghim catalog, tách provider sản phẩm và benchmark lịch sử. | Copilot v2, ChatGPT hoàn thiện v3, Human chọn profile DC và xác nhận PASS. [G7.2](handoff/PRODUCT_FINALIZATION_G7_2_REPORT.md). |
-| G7.3 · 2026-12-04 | Migration 0008, biểu giá tuần theo ngày mô phỏng, chi phí điện lưới theo bản ghim. | Human xác nhận local verification và mở G7.4. [G7.3](handoff/PRODUCT_FINALIZATION_G7_3_REPORT.md). |
-| G7.4A/B1 · 2026-12-04 | Scope cho 13 bảng vận hành, credential và nhiều xe theo chủ sở hữu. | Human xác nhận hai checkpoint trước B2. [G7.4A](handoff/PRODUCT_FINALIZATION_G7_4A_REPORT.md) · [B1](handoff/PRODUCT_FINALIZATION_G7_4B1_REPORT.md). |
-| G7.4B2 · 2026-12-04 | Run tuần tự và fence request/job, snapshot cuối. Hotfix đảm bảo rollback khi advisory lock mất giữa thao tác. | Human quyết D7-02. ChatGPT triển khai B2, Codex tái hiện/sửa hotfix, Human duyệt sau review độc lập. [B2](handoff/PRODUCT_FINALIZATION_G7_4B2_REPORT.md) · [Hotfix](handoff/HANDOFF_HISTORY_2026-12-04_G74.md). |
-| G7.5 · 2026-12-04 | Dọn residue persona/SQLite, CI PostgreSQL, measurement credential và chỉ mục hồ sơ. | Human giao gate; Codex v1 triển khai/tự kiểm, ChatGPT tiếp quản v2 sau hết quota để sửa index sạch/CI và hoàn tất kiểm chứng. Review độc lập và phê duyệt G7.5 còn mở. [G7.5](handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md). |
+| G7.0 · 2026-12-04 | Thiết kế PostgreSQL, run scope, versioned catalogs và tài khoản bền. | ChatGPT thiết kế, Human cho triển khai G7.1 cô lập. [Thiết kế](handoff/README.md#archive-product_finalization_g7_design) · [ADR-023 Proposed](adr/ADR-023-postgresql-data-foundation.md). |
+| G7.1 · 2026-12-04 | PostgreSQL migration 0001–0006, schema test riêng, checkpoint trung gian một run. | ChatGPT v1, Codex remediation v2. Human duyệt tiếp G7.2. [G7.1](handoff/README.md#archive-product_finalization_g7_1_report). |
+| G7.2 · 2026-12-04 | Revision VF3/VF8/VF9, ghim catalog, tách provider sản phẩm và benchmark lịch sử. | Copilot v2, ChatGPT hoàn thiện v3, Human chọn profile DC và xác nhận PASS. [G7.2](handoff/README.md#archive-product_finalization_g7_2_report). |
+| G7.3 · 2026-12-04 | Migration 0008, biểu giá tuần theo ngày mô phỏng, chi phí điện lưới theo bản ghim. | Human xác nhận local verification và mở G7.4. [G7.3](handoff/README.md#archive-product_finalization_g7_3_report). |
+| G7.4A/B1 · 2026-12-04 | Scope cho 13 bảng vận hành, credential và nhiều xe theo chủ sở hữu. | Human xác nhận hai checkpoint trước B2. [G7.4A](handoff/README.md#archive-product_finalization_g7_4a_report) · [B1](handoff/README.md#archive-product_finalization_g7_4b1_report). |
+| G7.4B2 · 2026-12-04 | Run tuần tự và fence request/job, snapshot cuối. Hotfix đảm bảo rollback khi advisory lock mất giữa thao tác. | Human quyết D7-02. ChatGPT triển khai B2, Codex tái hiện/sửa hotfix, Human duyệt sau review độc lập. [B2](handoff/README.md#archive-product_finalization_g7_4b2_report) · [Hotfix](handoff/README.md#archive-handoff_history_2026-12-04_g74). |
+| G7.5 · 2026-12-04 | Dọn residue persona/SQLite, CI PostgreSQL, measurement credential và chỉ mục hồ sơ. | Human giao gate; Codex v1 triển khai/tự kiểm, ChatGPT tiếp quản v2 sau hết quota để sửa index sạch/CI và hoàn tất kiểm chứng. Review độc lập và phê duyệt G7.5 còn mở. [G7.5](handoff/CURRENT_REPORT.md). |
 | G7.5B · 2026-12-04 | Verifier v2 local PASS được đối chiếu với working tree. Archive byte-identical, ledger đóng góp, chính sách artifact và kiểm thử theo tầng. | Human giao lại Codex. Tình trạng ma trận và quyết định di dời xem [checkpoint](handoff/HANDOFF.md). |
-| G7.6 · Pending | Nghiệm thu trình duyệt và hiệu năng xuyên tầng, gồm phần C.4 đã hoãn. | Chờ Human. Public hosting và xử lý dữ liệu lịch sử có quyết định riêng. [Roadmap](handoff/PRODUCT_FINALIZATION_G7_DESIGN.md). |
+| G7.5B v2 · 2026-12-04 | Archive handoff nguyên byte, sửa verifier độc lập, trạm CP-01 248,21 kW. | Human chốt cấu hình, ChatGPT sửa candidate; chờ full local và review. [Báo cáo](handoff/CURRENT_REPORT.md). |
+| G7.6 · Pending | Nghiệm thu trình duyệt và hiệu năng xuyên tầng, gồm phần C.4 đã hoãn. | Chờ Human. Public hosting và xử lý dữ liệu lịch sử có quyết định riêng. [Roadmap](handoff/README.md#archive-product_finalization_g7_design). |
 
 ## Tra nhanh theo thành viên (tên trong WORKLOG)
 
@@ -75,11 +76,11 @@ Sau 22/11, WORKLOG có tổng kết cấp đội theo giai đoạn, không gắn
 | Le Hien Hieu | Implementation simulator hybrid, profile VinFast và replay. Sau đó phát triển optimizer MVP-2/MVP-3 | [19/11](../WORKLOG.md#2026-11-19) · [21/11](../WORKLOG.md#2026-11-21) · [Evidence simulator](../eval/evidence/2026-11-22/SIMULATOR_EVAL_EVIDENCE.md) |
 | LamBui | Implementation UI vận hành, SiteMap, hook Antigravity và tích hợp phê duyệt | [18/11](../WORKLOG.md#2026-11-18) · [19/11](../WORKLOG.md#2026-11-19) · [20/11](../WORKLOG.md#2026-11-20) · [21/11](../WORKLOG.md#2026-11-21) |
 | HaiVuu | Implementation SSE/prompt hybrid và bằng chứng F1 thủ công theo worklog. PR #12 còn mở tại mốc ghi | [21/11](../WORKLOG.md#2026-11-21) · [22/11](../WORKLOG.md#2026-11-22) · [F1 thủ công](../eval/evidence/2026-11-22/AGENT_MANUAL_EVAL.md) |
-| Human Supervisor | Quyết định phạm vi và phê duyệt checkpoint. G7.4 D7-02 về run tuần tự và dữ liệu bền | [Bản lưu G7.4](handoff/HANDOFF_HISTORY_2026-12-04_G74.md) · [Checkpoint](handoff/HANDOFF.md) |
+| Human Supervisor | Quyết định phạm vi và phê duyệt checkpoint. G7.4 D7-02 về run tuần tự và dữ liệu bền | [Bản lưu G7.4](handoff/README.md#archive-handoff_history_2026-12-04_g74) · [Checkpoint](handoff/HANDOFF.md) |
 | Tác giả, agent và reviewer theo từng báo cáo sau 22/11 | Triển khai, tự kiểm và review độc lập ghi theo từng gate. UNKNOWN khi chưa có nguồn gắn công việc cụ thể với thành viên | [Chỉ mục handoff](handoff/README.md) · [JOURNAL](../JOURNAL.md) |
 
 1. [WORKLOG](../WORKLOG.md) và [JOURNAL](../JOURNAL.md) ghi tên/handle theo nhiệm vụ và thời điểm tích hợp.
 2. [Chỉ mục handoff](handoff/README.md) phân biệt người quyết định, người thực hiện và reviewer. Báo cáo người thực hiện mô tả kết quả tự kiểm.
 3. [Chỉ mục evidence](../eval/evidence/FILE_INDEX.md) đưa đến tệp raw theo giai đoạn và môi trường. Thuộc tính tác giả của mirror chỉ nhận diện snapshot.
 
-Các mốc local PostgreSQL đã được Human xác nhận theo từng bước có điều kiện phụ thuộc ghi trong báo cáo. [Các checkpoint đã nghiệm thu](handoff/HANDOFF_HISTORY_2026-12-04_G74.md).
+Các mốc local PostgreSQL đã được Human xác nhận theo từng bước có điều kiện phụ thuộc ghi trong báo cáo. [Các checkpoint đã nghiệm thu](handoff/README.md#archive-handoff_history_2026-12-04_g74).

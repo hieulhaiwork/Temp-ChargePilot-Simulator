@@ -40,8 +40,9 @@ python eval/run_agent_eval.py --canonical-fixture --out /tmp/agent-eval-canonica
 # 3. Smoke pipeline template offline (fail nếu có exception, dataset rỗng, report hỏng hoặc chạm report mặc định)
 OPENAI_API_KEY="" python eval/run_eval.py --smoke --out /tmp/eval-report.md
 
-# 4. Benchmark lịch sử G7.1 (catalog, provider và tariff tường minh)
+# 4. Benchmark lịch sử G7.1–G7.5 (fixture trạm 260 kW, catalog/provider/tariff tường minh)
 python eval/run_benchmark.py \
+  --g75-station-fixture \
   --station-profile hybrid_9port \
   --scenario-purpose battle \
   --scenarios hybrid_evening,hybrid_power_drop \
@@ -50,14 +51,17 @@ python eval/run_benchmark.py \
   --strict-incidents --catalog historical --dc-provider synthetic_taper_v1 --tariff historical \
   --out /tmp/bench-s9-history
 
-# 5. Candidate G7.2: canonical seed fixture + profile DC tường minh (không claim DB)
+# 5. Candidate lịch sử G7.2: canonical seed fixture + profile DC tường minh (không claim DB)
 python eval/run_benchmark.py \
+  --g75-station-fixture \
   --station-profile hybrid_9port \
   --scenario-purpose battle \
   --catalog canonical-seed --dc-provider vinfast_profiles_v0_1 \
   --scenarios hybrid_evening,hybrid_power_drop --strategies B0,M3a --seeds 42 \
   --strict-incidents --out "$(mktemp -d)/g72-canonical"
 ```
+
+Bỏ `--g75-station-fixture` để dùng baseline sản phẩm CP-01 248,21 kW hiện hành; ghi đầu ra mới, không so KPI tuyệt đối với fixture 260 kW.
 
 Benchmark canonical-seed không mở DB và không giả run pin; nội dung revision được đối chiếu với PG thật ở test product. Manifest ghi source/catalog content và manifest hash, cấu hình/provider thực, fingerprint v2, raw workload và physical workload hash đã chuẩn hoá alias (không bỏ thông số vật lý). Legacy historical + profiles chỉ là counterfactual nghiên cứu. Canonical + synthetic bị từ chối; canonical cần output mới/rỗng. Không ghi vào evidence/archive. Bảng API baseline cũ vẫn đọc artifact đóng băng.
 
@@ -79,4 +83,4 @@ out=$(mktemp -d)
 python scripts/measure_showcase.py --smoke --reference G7.5 --out "$out/measurement.json"
 ```
 
-Bỏ `--smoke` để lấy ba lượt khởi động và workload đầy đủ. `--out` phải là tệp mới với thư mục cha đã có. Kết quả phục vụ chuẩn bị G7.6. Các script `eval/ai4/g6a/run_demo.py` và `eval/ai4/g6b/run_demo.py` thuộc đợt tái lập lịch sử SQLite. [Phạm vi kiểm chứng G7.5](../docs/handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md).
+Bỏ `--smoke` để lấy ba lượt khởi động và workload đầy đủ. `--out` phải là tệp mới với thư mục cha đã có. Kết quả phục vụ chuẩn bị G7.6. Các script `eval/ai4/g6a/run_demo.py` và `eval/ai4/g6b/run_demo.py` thuộc đợt tái lập lịch sử SQLite. [Phạm vi kiểm chứng G7.5](../docs/handoff/CURRENT_REPORT.md).

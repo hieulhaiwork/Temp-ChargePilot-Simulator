@@ -1,4 +1,6 @@
-"""Run the G7.5B checks with the preserved v2 workloads and immutable assertions."""
+"""Self-contained G7 acceptance runner. All Git and Docker test resources are disposable."""
+
+from __future__ import annotations
 
 import argparse
 import hashlib
@@ -8,212 +10,238 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-V2_SHA256 = "728a16d26da5242d47f2b5de172a439c2a0073476e0f1f646afbb6df2571aa8e"
-REVIEW_SUMMARIES = {
+ROOT = Path(__file__).resolve().parents[1]
+OMIT = {
     "docs/DEVELOPMENT_HISTORY.md",
+    "docs/handoff/CURRENT_REPORT.md",
     "docs/handoff/README.md",
-    "docs/handoff/HANDOFF_HISTORY_2026-12-03.md",
-    "docs/handoff/HANDOFF_HISTORY_2026-12-04_G74.md",
-    "docs/handoff/CHARGEPILOT_HOTFIX_REACCEPTANCE.md",
-    "docs/handoff/REVIEW_PHASE1_RESULT.md",
-    "docs/handoff/REREVIEW_PHASE1_RESULT.md",
     "eval/evidence/FILE_INDEX.md",
     "eval/evidence/g6-b-showcase/comparison.md",
 }
+LOCAL_COMPONENTS = {
+    ".git",
+    ".ai-log",
+    ".aws",
+    ".evidence-local",
+    ".local",
+    ".simulator",
+    ".venv",
+    "venv",
+    "env",
+    "node_modules",
+    ".next",
+}
 
 
-def make_review_tree(source: Path, target: Path) -> None:
-    """Copy the candidate into a separate workspace with known result summaries omitted."""
-    target.mkdir()
-    retained = []
-    omitted = []
-    manifest = json.loads((target.parent / "candidate-files.json").read_text(encoding="utf-8"))
-    shutil.copy2(source / ".git", target / ".git")
-    for rel, expected_sha in sorted(manifest.items()):
-        path = source / rel
-        if path.is_symlink() or path.resolve() != path:
-            raise ValueError("Review snapshot contains an unsafe path")
-        summary = rel in REVIEW_SUMMARIES or (
-            path.parent == source / "docs/handoff" and path.name.endswith("_REPORT.md")
-        )
-        entry = (hashlib.sha256(path.read_bytes()).hexdigest(), rel)
-        if entry[0] != expected_sha:
-            raise ValueError(f"Candidate byte mismatch: {rel}")
-        # These summaries are verified in the full candidate before this copy.
-        if summary:
-            omitted.append(entry)
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.check_output(["git", "-C", str(root), *args], text=True)
+
+
+def safe_relative(name: str) -> PurePosixPath:
+    path = PurePosixPath(name)
+    if not name or path.is_absolute() or ".." in path.parts or path.as_posix() != name:
+        raise ValueError(f"Unsafe path: {name!r}")
+    return path
+
+
+def snapshot_inventory(root: Path) -> dict[str, str]:
+    paths = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")
+    result = {}
+    for name in sorted(set(paths) - {""}):
+        rel = safe_relative(name)
+        if LOCAL_COMPONENTS.intersection(rel.parts) or (
+            rel.name == ".env" or (rel.name.startswith(".env.") and not rel.name.endswith(".example"))
+        ):
             continue
-        dst = target / rel
+        path = root / name
+        if path.is_symlink() or path.resolve() != path:
+            raise ValueError(f"Unsafe source path: {name}")
+        if not path.exists():
+            continue
+        if not path.is_file():
+            raise ValueError(f"Not a regular file: {name}")
+        result[name] = digest(path.read_bytes())
+    return result
+
+
+def make_snapshot(source: Path, target: Path, inventory: dict[str, str], *, omit: set[str] | None = None) -> None:
+    """Independent Git index and objects; no pointer or alternate to the source repo."""
+    head = git(source, "rev-parse", "HEAD").strip()
+    subprocess.run(
+        ["git", "clone", "--no-hardlinks", "--no-checkout", "--quiet", str(source), str(target)],
+        check=True,
+    )
+    subprocess.run(["git", "-C", str(target), "update-ref", "--no-deref", "HEAD", head], check=True)
+    subprocess.run(["git", "-C", str(target), "read-tree", head], check=True)
+    if not (target / ".git").is_dir() or (target / ".git/objects/info/alternates").exists():
+        raise ValueError("Review must have independent Git metadata")
+    for name, expected in inventory.items():
+        if omit and name in omit:
+            continue
+        path = source / safe_relative(name)
+        if path.is_symlink() or path.resolve() != path or digest(path.read_bytes()) != expected:
+            raise ValueError(f"Candidate changed during copy: {name}")
+        dst = target / name
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, dst)
-        retained.append(entry)
-    for label, records in (("review-inputs", retained), ("review-omitted", omitted)):
-        (target.parent / f"{label}.sha256").write_text(
-            "".join(f"{digest}  {name}\n" for digest, name in records), encoding="utf-8"
-        )
-    print(f"Behavior workspace: {target} ({len(retained)} retained, {len(omitted)} old result summaries omitted)")
+        if digest(dst.read_bytes()) != expected:
+            raise ValueError(f"Copy mismatch: {name}")
 
 
-def derive_driver(source: str) -> str:
-    """Preserve the pinned v2 matrix, removing only the duplicate focused invocation."""
+def archive_bytes(root: Path, archive: Path | None) -> dict[str, bytes]:
+    """Verify the exact manifest, every entry, and a separate restore trial."""
+    manifest_path = root / "docs/history-manifest.json"
+    raw = manifest_path.read_bytes()
+    manifest = json.loads(raw)
+    entries = manifest["entries"]
+    expected = {entry["path"]: entry for entry in entries}
+    if len(expected) != len(entries) or not entries:
+        raise ValueError("Invalid archive manifest")
+    for name, entry in expected.items():
+        safe_relative(name)
+        if len(entry["sha256"]) != 64 or entry["size"] < 0:
+            raise ValueError("Invalid archive digest or size")
+    if archive is None:
+        return {}
+    with zipfile.ZipFile(archive) as bundle:
+        names = bundle.namelist()
+        if len(names) != len(set(names)) or set(names) != {"MANIFEST.json", *("original/" + p for p in expected)}:
+            raise ValueError("Archive entry inventory mismatch")
+        if bundle.read("MANIFEST.json") != raw:
+            raise ValueError("Archive manifest bytes mismatch")
+        restored = {}
+        with tempfile.TemporaryDirectory(prefix="cp-history-restore-") as temp:
+            for name, entry in expected.items():
+                data = bundle.read("original/" + name)
+                if len(data) != entry["size"] or digest(data) != entry["sha256"]:
+                    raise ValueError(f"Archive integrity mismatch: {name}")
+                path = Path(temp) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                if digest(path.read_bytes()) != entry["sha256"]:
+                    raise ValueError(f"Restore mismatch: {name}")
+                restored[name] = data
+    print(f"Archive restore PASS: {len(restored)} exact files")
+    return restored
 
-    def replace(old: str, new: str) -> None:
-        nonlocal source
-        if source.count(old) != 1:
-            raise ValueError("Unexpected v2 verifier layout")
-        source = source.replace(old, new, 1)
 
-    replace('OUT=$(mktemp -d "${TMPDIR:-/tmp}/chargepilot-g75-v2-verify.XXXXXXXX")', 'OUT="${G75B_OUT:?}"')
-    replace('TREE="$OUT/source"', 'TREE="$OUT/source"\nRUN_TREE="$TREE"')
-    replace('(cd "$TREE" && bash scripts/ci_postgres.sh stop', '(cd "$RUN_TREE" && bash scripts/ci_postgres.sh stop')
-    replace("=== G7.5 v2 LOCAL VERIFICATION PASS ===", "=== G7.5B LOCAL VERIFICATION PASS ===")
-    replace("=== G7.5 v2 VERIFICATION FAILED", "=== G7.5B VERIFICATION FAILED")
-    replace("trap cleanup EXIT", "trap cleanup EXIT\ntrap 'exit 130' INT\ntrap 'exit 143' TERM")
-    replace(
-        '    rm -rf -- "$TREE" # Only this script\'s disposable source copy.', '    echo "Snapshots retained in $OUT."'
-    )
-    replace(
-        "# Clone locally without altering original branch/index/worktree.\n"
-        "head=$(git rev-parse HEAD)\n"
-        'git clone --shared --no-checkout --quiet "$ROOT" "$TREE"\n'
-        'git -C "$TREE" checkout --quiet --detach "$head"',
-        'mkdir "$TREE"\nprintf \'gitdir: %s\\n\' "$(git rev-parse --absolute-git-dir)" > "$TREE/.git"',
-    )
-    replace(
-        "import hashlib, pathlib, shutil, subprocess, sys",
-        "import hashlib, json, pathlib, shutil, subprocess, sys",
-    )
-    replace(
-        'for name in sorted(set(paths) - {""}):',
-        'manifest = {}\nfor name in sorted(set(paths) - {""}):',
-    )
-    replace(
-        '{".git", ".ai-log", ".local", ".simulator", ".venv", "node_modules", ".next"}',
-        '{".git", ".ai-log", ".aws", ".evidence-local", ".local", ".simulator", ".venv", "node_modules", ".next"}',
-    )
-    replace(
-        "if src.is_symlink() or not src.is_file() or dst.is_symlink():",
-        "if src.is_symlink() or src.resolve() != src or not src.is_file() or dst.is_symlink():",
-    )
-    replace(
-        '    count += 1\nprint(f"Source snapshot:',
-        "    manifest[name] = hashlib.sha256(data).hexdigest()\n"
-        "    count += 1\n"
-        '(target.parent / "candidate-files.json").write_text(json.dumps(manifest, indent=2, sort_keys=True))\n'
-        'print(f"Source snapshot:',
-    )
-    replace(
-        "backend() {\n  env -i",
-        "backend() {\n  { printf 'backend'; printf ' %q' \"$@\"; printf '\\n'; } >> \"$OUT/commands.log\"\n  env -i",
-    )
-    replace(
-        "scripts/smoke_docker_checkpoint.py scripts/measure_showcase.py)",
-        "scripts/smoke_docker_checkpoint.py scripts/measure_showcase.py scripts/verify_g75b.py)",
-    )
-    replace(
-        'if [[ "$MODE" == --preflight-only ]]; then finished=1; exit 0; fi',
-        """RUN_TREE="$OUT/behavior"
-"$PYTHON_BIN" "$G75B_ENTRY" --derive-review-tree "$TREE" "$RUN_TREE"
-if [[ "$MODE" == --preflight-only ]]; then finished=1; exit 0; fi
-cd "$RUN_TREE"
-docker --context default version --format 'Docker Engine {{.Server.Version}}'
-docker --context default compose version""",
-    )
-    replace(
-        "LANGCHAIN_TRACING_V2=false LANGSMITH_TRACING=false AGENT_DEMO_SERVICES=false",
-        "LANGCHAIN_TRACING_V2=false LANGSMITH_TRACING=false AGENT_DEMO_SERVICES=false GIT_OPTIONAL_LOCKS=0",
-    )
-    start = source.index('echo "=== Focused ==="')
-    end = source.index('echo "=== Backend full ==="', start)
-    source = source[:start] + source[end:]
-    replace(
-        'backend -m pytest tests/ -q --tb=short | tee "$OUT/backend.log"',
-        '''backend -m pytest tests/ --collect-only -q -p no:cacheprovider > "$OUT/backend-collect.log"
-backend -m pytest tests/ -q --tb=short --durations=40 --durations-min=0.1 -p no:cacheprovider \\
-  --junitxml="$OUT/backend.xml" | tee "$OUT/backend.log"''',
-    )
-    replace(
-        'backend -m pytest eval/tests/ -q --tb=short -p no:cacheprovider | tee "$OUT/eval.log"',
-        '''backend -m pytest eval/tests/ --collect-only -q -p no:cacheprovider > "$OUT/eval-collect.log"
-backend -m pytest eval/tests/ -q --tb=short -p no:cacheprovider --junitxml="$OUT/eval.xml" | tee "$OUT/eval.log"''',
-    )
-    replace(
-        'env -i PATH="$PATH" HOME="$HOME" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 "$MINIMAL_PYTHON" -m pytest src/simulator/tests/ -q --tb=short -p no:cacheprovider | tee "$OUT/simulator.log"',
-        '''"$MINIMAL_PYTHON" -m pytest src/simulator/tests/ --collect-only -q -p no:cacheprovider > "$OUT/simulator-collect.log"
-env -i PATH="$PATH" HOME="$HOME" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-  "$MINIMAL_PYTHON" -m pytest src/simulator/tests/ -q --tb=short -p no:cacheprovider \
-  --junitxml="$OUT/simulator.xml" | tee "$OUT/simulator.log"''',
-    )
-    replace(
-        '  npm test | tee "$OUT/frontend-test.log"',
-        '  node_modules/.bin/vitest list --json "$OUT/frontend-collect.json"\n'
-        '  npm test -- --reporter=default --reporter=json --outputFile.json="$OUT/frontend.json" | tee "$OUT/frontend-test.log"',
-    )
-    return source.replace("--reference G7.5-v2", "--reference G7.5B")
+def verify_integrity(root: Path, archive: Path | None) -> None:
+    restored = archive_bytes(root, archive)
+    manifest = json.loads((root / "docs/history-manifest.json").read_bytes())
+    mapped = {entry["path"]: entry["sha256"] for entry in manifest["entries"]}
+    checked = 0
+    pending = 0
+    protected = (root / "scripts/g75-protected.sha256").read_text().splitlines()
+    if len(protected) != 231:
+        raise ValueError("Protected baseline inventory must have 231 entries")
+    seen = set()
+    for line in protected:
+        expected, name = line.split("  ", 1)
+        safe_relative(name)
+        if name in seen:
+            raise ValueError("Duplicate protected path")
+        seen.add(name)
+        if name in mapped:
+            if mapped[name] != expected:
+                raise ValueError(f"Archive mapping changed protected digest: {name}")
+            if not restored:
+                pending += 1
+                continue
+            actual = digest(restored[name])
+        else:
+            actual = digest((root / name).read_bytes())
+        if actual != expected:
+            raise ValueError(f"Protected file changed: {name}")
+        checked += 1
+    if (
+        digest((root / "tests/fixtures/stations/g0-station-snapshots.json").read_bytes())
+        != mapped["docs/handoff/g0-station-snapshots.json"]
+    ):
+        raise ValueError("Relocated G0 fixture mismatch")
+    extra = (root / "scripts/g75-station-fixtures.sha256").read_text().splitlines()
+    for line in extra:
+        expected, name = line.split("  ", 1)
+        if digest((root / safe_relative(name)).read_bytes()) != expected:
+            raise ValueError(f"Historical station fixture changed: {name}")
+    print(f"Protected SHA-256: {checked}/231 verified, {pending} archive bytes NOT_RUN; station fixture hashes PASS")
 
 
 def main() -> int:
-    if len(sys.argv) == 4 and sys.argv[1] == "--derive-review-tree":
-        source, target = map(Path, sys.argv[2:])
-        make_review_tree(source, target)
-        return 0
-
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--backend", type=Path, required=True, help="Pinned Python 3.12 backend venv executable")
-    parser.add_argument("--simulator", type=Path, required=True, help="Pinned minimal simulator venv executable")
-    parser.add_argument("--baseline-verifier", type=Path, default=Path("../ChargePilot-G7.5-v2-verify.sh"))
-    parser.add_argument(
-        "--preflight-only", action="store_true", help="Check full candidate and prepare review workspaces"
-    )
+    parser.add_argument("--backend", type=Path, default=Path(sys.executable))
+    parser.add_argument("--simulator", type=Path)
+    parser.add_argument("--archive", type=Path, help="Verified handoff archive ZIP; required for full acceptance")
+    parser.add_argument("--preflight-only", action="store_true")
     args = parser.parse_args()
-    baseline = args.baseline_verifier.read_bytes()
-    if hashlib.sha256(baseline).hexdigest() != V2_SHA256:
-        parser.error("Baseline verifier differs from the reviewed v2 file")
-    driver_text = derive_driver(baseline.decode())
-    out = Path(tempfile.mkdtemp(prefix="chargepilot-g75b-verify."))
-    driver = out / "run.sh"
-    driver.write_text(driver_text, encoding="utf-8")
-    protected = driver_text.split("<<'PROTECTED'\n", 1)[1].split("\nPROTECTED\n", 1)[0]
-    if len(protected.splitlines()) != 231:
-        raise ValueError("Expected the 231 protected baseline paths")
-    (out / "protected.sha256").write_text(protected + "\n", encoding="utf-8")
+    if not args.archive and not args.preflight_only:
+        parser.error("--archive is required for full acceptance")
+    root = Path.cwd().resolve()
+    if root != ROOT:
+        parser.error("Run from repository root")
+    out = Path(tempfile.mkdtemp(prefix="chargepilot-g75b-v2-verify."))
     print(f"Verification output: {out}", flush=True)
-    env = {key: os.environ[key] for key in ("PATH", "HOME") if key in os.environ}
-    env.update(
-        G75B_OUT=str(out),
-        G75B_ENTRY=str(Path(__file__).resolve()),
-        PYTHON_BIN=str(args.backend.absolute()),
-        MINIMAL_PYTHON=str(args.simulator.absolute()),
-        GIT_OPTIONAL_LOCKS="0",
-        NPM_CONFIG_CACHE=str(out / "npm-cache"),
-        NPM_CONFIG_USERCONFIG="/dev/null",
-        NEXT_TELEMETRY_DISABLED="1",
-        PIP_DISABLE_PIP_VERSION_CHECK="1",
-        PIP_NO_CACHE_DIR="1",
-    )
-    start = datetime.now(UTC)
-    result = subprocess.run(
-        ["bash", str(driver), "--preflight-only" if args.preflight_only else "full"],
-        env=env,
-        check=False,
-    )
-    (out / "run-status.json").write_text(
-        json.dumps(
-            {
-                "started_at": start.isoformat(),
-                "finished_at": datetime.now(UTC).isoformat(),
-                "mode": "preflight" if args.preflight_only else "full",
-                "exit_status": result.returncode,
-            },
-            indent=2,
+    started = datetime.now(UTC)
+    status = 1
+    try:
+        inventory = snapshot_inventory(root)
+        (out / "candidate-files.json").write_text(json.dumps(inventory, indent=2, sort_keys=True))
+        fingerprint = hashlib.sha256()
+        for name, sha in inventory.items():
+            fingerprint.update(name.encode() + b"\0" + bytes.fromhex(sha))
+        print(f"Source snapshot: {len(inventory)} files, fingerprint={fingerprint.hexdigest()}", flush=True)
+        source, behavior = out / "source", out / "behavior"
+        make_snapshot(root, source, inventory)
+        verify_integrity(source, args.archive.resolve() if args.archive else None)
+        make_snapshot(source, behavior, inventory, omit=OMIT)
+        (out / "review-omitted.json").write_text(json.dumps(sorted(OMIT & inventory.keys()), indent=2))
+        if snapshot_inventory(root) != inventory:
+            raise ValueError("Source changed during snapshot creation")
+        env = {key: os.environ[key] for key in ("PATH", "HOME") if key in os.environ}
+        env.update(
+            G75B_OUT=str(out),
+            G75B_SOURCE=str(source),
+            G75B_BEHAVIOR=str(behavior),
+            PYTHON_BIN=str(args.backend.absolute()),
+            GIT_OPTIONAL_LOCKS="0",
+            NPM_CONFIG_USERCONFIG="/dev/null",
+            NEXT_TELEMETRY_DISABLED="1",
+            PYTHONUNBUFFERED="1",
         )
-        + "\n",
-        encoding="utf-8",
-    )
-    return result.returncode
+        if args.simulator:
+            env["MINIMAL_PYTHON"] = str(args.simulator.absolute())
+        result = subprocess.run(
+            ["bash", str(source / "scripts/verify_g75b.sh"), "--preflight-only" if args.preflight_only else "full"],
+            env=env,
+            check=False,
+        )
+        status = result.returncode
+        if snapshot_inventory(root) != inventory:
+            print("Source changed during verification; do not accept result", file=sys.stderr)
+            status = 1
+    except (OSError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as exc:
+        print(f"Verification failed: {exc}", file=sys.stderr)
+    finally:
+        (out / "run-status.json").write_text(
+            json.dumps(
+                {
+                    "started_at": started.isoformat(),
+                    "finished_at": datetime.now(UTC).isoformat(),
+                    "mode": "preflight" if args.preflight_only else "full",
+                    "exit_status": status,
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+    return status
 
 
 if __name__ == "__main__":

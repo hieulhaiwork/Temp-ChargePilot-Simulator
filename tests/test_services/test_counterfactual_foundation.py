@@ -10,6 +10,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
+import yaml
 from sqlalchemy import func, select
 
 pytest.importorskip("ev2gym")
@@ -43,8 +44,9 @@ from src.models.copilot import (  # noqa: E402
 from src.models.events import EventType, StationEvent  # noqa: E402
 from src.models.identity import UserRecord  # noqa: E402
 from src.models.scheduling.observations import SocEstimate, estimated  # noqa: E402
-from src.models.simulation import Incident, IncidentType  # noqa: E402
+from src.models.simulation import Incident, IncidentType, Scenario  # noqa: E402
 from src.models.simulation_core import LimitEvent  # noqa: E402
+from src.models.station import StationConfig  # noqa: E402
 from src.services import catalog, charging_service, control_loop, realtime, repository, runtime  # noqa: E402
 from src.services.copilot import (  # noqa: E402
     SandboxCancelledError,
@@ -58,16 +60,35 @@ from src.services.copilot import (  # noqa: E402
 )
 from src.services.runtime import StationRuntime, build_sim_runtime, visit_of  # noqa: E402
 from src.simulator.hybrid_station import HybridStation  # noqa: E402
-from tests.factories import VN, booking  # noqa: E402
+from tests.factories import SCENARIO_FIXTURE_DIR, STATION_FIXTURE_DIR, VN, booking  # noqa: E402
 
 
 def _sim_runtime(
     strategy: StrategyName = StrategyName.SIM_M3A,
     *,
     dc_charging_model: str | None = None,
+    frozen_260kw: bool = False,
 ) -> StationRuntime:
-    config, tariff = catalog.load_station_config(), catalog.load_tariff()
-    scenario = catalog.load_scenario("hybrid_evening")
+    tariff = catalog.load_tariff()
+    if frozen_260kw:
+        # Analytic/state-construction oracles need their original AC budget and scenario,
+        # not the adjustable product station. Only explicit callers opt in.
+        config = StationConfig.model_validate(
+            yaml.safe_load((STATION_FIXTURE_DIR / "g75_260kw.yaml").read_text(encoding="utf-8")),
+            extra="forbid",
+        )
+        path = SCENARIO_FIXTURE_DIR / "g75_260kw" / "battle" / "hybrid_evening.yaml"
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert raw.pop("station_profile") == "hybrid_9port"
+        assert raw.pop("purpose") == "battle"
+        scenario = Scenario.model_validate(raw, extra="forbid")
+        assert scenario.scenario_id == "hybrid_evening"
+        catalog.validate_scenario(scenario, config)
+        assert config.zone_budgets_kw["AC"] == 33.0
+        assert config.grid_input_limit_kw == scenario.power_limit_kw == 260.0
+    else:
+        config = catalog.load_station_config()
+        scenario = catalog.load_scenario("hybrid_evening")
     start = datetime.combine(datetime(2026, 11, 23).date(), scenario.start_time, tzinfo=VN)
     if dc_charging_model is not None:
         station = HybridStation(config, start, dc_charging_model=dc_charging_model)
@@ -436,7 +457,9 @@ async def test_sandbox_rollout_has_zero_db_ws_actuator_or_filesystem_side_effect
 
 
 async def test_safety_hold_pending_approval_and_rejected_consent_parity_in_forks():
-    rt = _sim_runtime()
+    # Construct exactly one pending approval and a distinct rejected booking.
+    # With CP-01's 19.8 kW AC budget the initial tick may legitimately open approvals.
+    rt = _sim_runtime(frozen_260kw=True)
     b_hold = booking("dc-hold", zone="DC", kwh=30, hours=2.0, now=rt.clock())
     b_ok = booking("dc-ok", zone="DC", kwh=25, hours=2.0, now=rt.clock())
     b_pend = booking(
@@ -459,6 +482,8 @@ async def test_safety_hold_pending_approval_and_rejected_consent_parity_in_forks
         rt.simulator.upsert_vehicle(visit_of(b, rt.clock()))
 
     await control_loop.on_event(StationEvent(type=EventType.TICK, occurred_at=rt.clock()), rt)
+
+    assert not rt.store.pending_approvals(), "Fixture must start without automatic consent requests"
 
     # Put dc-hold under Safety Hold with safe 0 kW held setpoint (resolved emergency state).
     rt.safety_hold_booking_ids.add("dc-hold")
@@ -723,7 +748,8 @@ async def test_live_replan_is_not_starved_by_concurrent_sandbox_workload(enable_
 
 async def test_outcome_ledger_hand_calculated_oracle_energy_and_timestamps():
     """Verify exact pre- vs post-snapshot kWh, plug-in vs first-charge, and completion vs DC unplug."""
-    rt = _sim_runtime(StrategyName.SIM_B0)
+    # The independent 11 kW arithmetic below assumes two AC ports can receive 11 kW each.
+    rt = _sim_runtime(StrategyName.SIM_B0, frozen_260kw=True)
     t0 = rt.clock()
 
     # 1) ac-pre arrives at T0 and charges for 10 minutes BEFORE snapshot capture at T0+10m.

@@ -1,0 +1,29 @@
+station_profile: hybrid_9port
+purpose: battle
+scenario_id: hybrid_power_drop
+name: Sụt nguồn và lỗi đầu nối · S9
+description: Bãi S9 (9 cổng · 260 kW) kèm sự cố sụt nguồn còn 150 kW (19:00–21:00)
+  và lỗi cổng DC-01-2 (20:00–22:00).
+start_time: '12:00:00'
+duration_hours: 24
+n_vehicles: 16
+power_limit_kw: 260.0
+session_source: synthetic
+seed: 42
+incidents:
+- type: power_limit_change
+  connector_id: null
+  new_power_limit_kw: 150.0
+  at_minute: 420
+- type: connector_fault
+  connector_id: DC-01-2
+  new_power_limit_kw: null
+  at_minute: 480
+- type: power_limit_change
+  connector_id: null
+  new_power_limit_kw: 260.0
+  at_minute: 540
+- type: connector_restored
+  connector_id: DC-01-2
+  new_power_limit_kw: null
+  at_minute: 600

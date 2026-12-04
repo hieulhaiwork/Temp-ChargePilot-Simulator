@@ -9,7 +9,7 @@
 > **Chỉ chuẩn hoá trong tài liệu** — tên trong source code, API, database, test giữ nguyên (chưa được duyệt đổi).
 >
 > **Checkpoint hiện hành G7.4B2, Human duyệt ngày 2026-12-04.** Interactive Showcase chạy tại `/` với một Primary Live Runtime và một worker FastAPI. Tài khoản credential và xe sở hữu bền qua các run trên PostgreSQL cục bộ. Dữ liệu vận hành, REST/SSE và WebSocket được fence theo run. Danh mục xe và biểu giá tuần được seed tường minh và ghim theo run.
-> - [Báo cáo G7.4B2](handoff/PRODUCT_FINALIZATION_G7_4B2_REPORT.md) và [bản lưu hotfix ownership](handoff/HANDOFF_HISTORY_2026-12-04_G74.md) ghi các kiểm chứng local PostgreSQL. [Bàn giao G7.5](handoff/HANDOFF.md) ghi trạng thái kiểm chứng cleanup và CI.
+> - [Báo cáo G7.4B2](handoff/README.md#archive-product_finalization_g7_4b2_report) và [bản lưu hotfix ownership](handoff/README.md#archive-handoff_history_2026-12-04_g74) ghi các kiểm chứng local PostgreSQL. [Bàn giao G7.5](handoff/HANDOFF.md) ghi trạng thái kiểm chứng cleanup và CI.
 > - Forecast, Normal Operation, product Replay Mode và Experiment Mode đã rút khỏi phạm vi. Live LLM, public deployment, E2E trình duyệt và Battle provenance trong Docker là các mốc kiểm chứng riêng.
 
 
@@ -37,7 +37,7 @@
 
 Trạm là mô phỏng. DB sản phẩm cục bộ và schema test chạy PostgreSQL thật. `MOCK` chỉ mô tả LLM giả lập hoặc offline. Các số đo SQLite trong bảng là bằng chứng lịch sử có nhãn.
 
-CI giữ một job backend với PostgreSQL dùng một lần, migration, pytest, F1 legacy/canonical offline và mock, template smoke, docs và OpenAPI. Simulator tối thiểu và frontend chạy độc lập. Job Docker smoke dùng image và PostgreSQL test với quyền truy cập loopback. [Báo cáo G7.5](handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md).
+CI giữ một job backend với PostgreSQL dùng một lần, migration, pytest, F1 legacy/canonical offline và mock, template smoke, docs và OpenAPI. Simulator tối thiểu và frontend chạy độc lập. Job Docker smoke dùng image và PostgreSQL test với quyền truy cập loopback. [Báo cáo G7.5](handoff/CURRENT_REPORT.md).
 
 ---
 
@@ -101,7 +101,7 @@ Ba hệ mã đang tồn tại song song:
 > **Hotfix V2, 01/12, candidate 4ef8370 + diff.** Xác nhận đặt lịch qua chat dùng mã của đúng thẻ. Lịch đã huỷ giữ khoá
 > chống xử lý lặp. Candidate hiện có AI-1 G0–G4 và hồ sơ demo cô lập để kiểm chứng tự tạo đề xuất. Cư dân vẫn phải xác
 > nhận tường minh. G5 và vận hành public tiếp tục hoãn. Bằng chứng của lượt này được lưu theo Gate ở
-> [báo cáo Hotfix V2](handoff/HOTFIX_V2_IMPLEMENTATION_REPORT.md). Các dòng quyết định lịch sử thuộc mốc của chúng.
+> [báo cáo Hotfix V2](handoff/README.md#archive-hotfix_v2_implementation_report). Các dòng quyết định lịch sử thuộc mốc của chúng.
 
 | ID | Chức năng (dễ hiểu) | Ưu tiên PRD | Trạng thái | Mức bằng chứng | Rủi ro / giới hạn chính |
 |---|---|---|---|---|---|
@@ -130,9 +130,9 @@ thời. Các phần này phục vụ F2 / F4 / F9.
 
 ## 3. Truy vết yêu cầu nghiệp vụ → chức năng → code → test → bằng chứng
 
-Product Finalization G3 bổ sung một đường vận hành Interactive cho F2, F3, F4 và F5. Nhu cầu nền và sự cố theo giờ đi qua Primary Runtime cùng với booking của cư dân. Bằng chứng tự kiểm và trạng thái nghiệm thu được ghi trong [báo cáo G3](handoff/PRODUCT_FINALIZATION_G3_REPORT.md).
+Product Finalization G3 bổ sung một đường vận hành Interactive cho F2, F3, F4 và F5. Nhu cầu nền và sự cố theo giờ đi qua Primary Runtime cùng với booking của cư dân. Bằng chứng tự kiểm và trạng thái nghiệm thu được ghi trong [báo cáo G3](handoff/README.md#archive-product_finalization_g3_report).
 
-Product Finalization G4 bổ sung chế độ **Independent Battle Mode & Dynamic Policy Selection** (`POST /api/v1/demo/battle`, `BattleModeModal`) cho F5 và F9: Ban quản lý trên Live Workspace chọn động kịch bản `battle` từ catalog và bất kỳ 2 policy phân biệt từ registry để chạy 2 simulator tách biệt trên cùng workload/config/tariff/seed/incidents, phát 2 cảnh 3D đồng bộ và đối chiếu KPI chính thức mà không ảnh hưởng Primary Live Runtime. Bằng chứng tự kiểm được ghi trong [báo cáo G4](handoff/PRODUCT_FINALIZATION_G4_REPORT.md).
+Product Finalization G4 bổ sung chế độ **Independent Battle Mode & Dynamic Policy Selection** (`POST /api/v1/demo/battle`, `BattleModeModal`) cho F5 và F9: Ban quản lý trên Live Workspace chọn động kịch bản `battle` từ catalog và bất kỳ 2 policy phân biệt từ registry để chạy 2 simulator tách biệt trên cùng workload/config/tariff/seed/incidents, phát 2 cảnh 3D đồng bộ và đối chiếu KPI chính thức mà không ảnh hưởng Primary Live Runtime. Bằng chứng tự kiểm được ghi trong [báo cáo G4](handoff/README.md#archive-product_finalization_g4_report).
 
 ### 3.1 Mục tiêu nghiệp vụ (PRD §7) → chức năng → bằng chứng hiện có
 
@@ -156,7 +156,7 @@ Nguồn số LỊCH SỬ: `eval/evidence/2026-11-24-unified-core-frozen-baseline
 `hybrid_evening`, `hybrid_power_drop` (topology `mvp1`, 106 kW) + `peak_evening`, `connector_failure`, `power_drop`
 (`legacy_ac_only`, header ghi "KHÔNG dùng cho nghiệm thu / benchmark", chạy với nguồn 35 kW trên trạm hybrid).
 **Dùng baseline này làm regression** (refactor không làm đổi kết quả), **không** dùng làm nghiệm thu MT1 / MT4 / chọn
-policy. Chi tiết: [`docs/handoff/REMEDIATION_PHASE1.md`](handoff/REMEDIATION_PHASE1.md) §2.
+policy. Chi tiết: [`REMEDIATION_PHASE1.md` (archive)](handoff/README.md#archive-remediation_phase1) §2.
 
 ### 3.2 Yêu cầu chức năng → code → test
 
@@ -259,7 +259,7 @@ Chức năng đã rút / cố ý ngoài phạm vi nhánh Interactive Showcase: *
 | I-4 | `src/simulator/AGENTS.md`, `src/simulator/docs/*` | Bộ tài liệu riêng của simulator; trong G6-C.3 đã rà soát `src/simulator/README.md`, `src/simulator/AGENTS.md` và thêm chú thích hiện trạng Unified Core cho tài liệu hợp đồng lịch sử 22/11 |
 | I-5 | Các worktree cũ giai đoạn refactor Phase 1 | Ghi nhận lịch sử từ 24/11 (vệ sinh worktree ngoài phạm vi chỉnh sửa tài liệu) |
 | I-6 | `presentation/README.md` liệt kê slide / video demo nhưng tệp nhị phân chưa có trong repo | Deliverable BTC chưa hoàn tất (xem `docs/DELIVERABLES.md`) |
-| I-7 | Kết quả tự audit backend ↔ simulator (`docs/handoff/AUDIT_BACKEND_SIMULATOR_ALIGNMENT.md`, chưa review độc lập) | AMBIGUOUS: B1 consent (→ §4, D-6), B2 ETA hàng chờ là heuristic riêng, B3 `Booking.connector_id` trộn cổng thật / dự kiến, B4 hai định nghĩa đúng hạn (→ §4). UNVERIFIED: U1 tiến đồng hồ ngoài `rt.lock` (nếu xảy ra thì hỏng theo hướng an toàn — lệnh bị chặn `stale_state`), U2 nhiều worker (Interactive Showcase cố ý 1 worker), U3 khôi phục sau restart. Không có MISALIGNED có bằng chứng. Không tự sửa |
+| I-7 | Kết quả tự audit backend ↔ simulator (`AUDIT_BACKEND_SIMULATOR_ALIGNMENT.md` (archive), chưa review độc lập) | AMBIGUOUS: B1 consent (→ §4, D-6), B2 ETA hàng chờ là heuristic riêng, B3 `Booking.connector_id` trộn cổng thật / dự kiến, B4 hai định nghĩa đúng hạn (→ §4). UNVERIFIED: U1 tiến đồng hồ ngoài `rt.lock` (nếu xảy ra thì hỏng theo hướng an toàn — lệnh bị chặn `stale_state`), U2 nhiều worker (Interactive Showcase cố ý 1 worker), U3 khôi phục sau restart. Không có MISALIGNED có bằng chứng. Không tự sửa |
 
 ---
 
@@ -268,7 +268,7 @@ Chức năng đã rút / cố ý ngoài phạm vi nhánh Interactive Showcase: *
 > **Bản chất mục này (Historical Governance Record):** Các bảng dưới đây lưu nguyên văn các quyết định ngày **2026-11-25** của Human Supervisor từ giai đoạn MVP / Phase 1 cùng nguyên nhãn gốc (`APPROVED` · `PROVISIONAL` · `DEFERRED`). Tài liệu **không** tự ý đổi nhãn phê duyệt hay xoá quyết định gốc của Human.
 > - **Tiến triển các gate được duyệt sau 2026-11-25:** AI-4 (G5, G6B), AI-1 (G0–G4) và Interactive Showcase (G1–G6-B, G6-C.1, G6-C.2 v2) đã được triển khai theo các chỉ thị gate sau đó; tuy nhiên các quyết định gốc như D-2 (giữ frozen policies v1), D-3 (cấm `mock` ở production), D-5 (giữ tên mã trong code), D-6 (consent tạm ở backend), không đổi trạng thái `Accepted` của ADR, và backlog R-1…R-6 (chưa giao thực thi) vẫn còn hiệu lực cho tới khi có chỉ thị mới của Human.
 
-**Quyết định Human 2026-11-25** (chỉ thị trong phiên Claude Code, sau Technical Acceptance PASS — `docs/handoff/REREVIEW_PHASE1_RESULT.md`
+**Quyết định Human 2026-11-25** (chỉ thị trong phiên Claude Code, sau Technical Acceptance PASS — `REREVIEW_PHASE1_RESULT.md` (archive)
 §T0–T5). Nhãn: **APPROVED** · **PROVISIONAL** (tạm giữ, có điều kiện xét lại) · **DEFERRED** (hoãn, có điều kiện mở lại).
 Không ADR nào chuyển sang `Accepted` (xem `docs/adr/README.md` §"Quyết định của Human Supervisor").
 
@@ -301,7 +301,7 @@ Bảng dưới đây là **lịch sử** câu hỏi và phương án trước kh
 ### 6.1 Backlog sản phẩm từ review (DEFERRED — chưa giao thực thi)
 
 Human 2026-11-25: giữ R-1…R-6 trong backlog, **chưa giao thực thi**, ưu tiên đề xuất P0 / P1 / P2. Cột "Vai trò theo
-dõi" là vai trò (theo `docs/handoff/REVIEW_PHASE1.md` §6) chịu trách nhiệm theo dõi điều kiện và báo Human khi đủ điều
+dõi" là vai trò (theo `REVIEW_PHASE1.md` (archive) §6) chịu trách nhiệm theo dõi điều kiện và báo Human khi đủ điều
 kiện giao — **không** phải người thực hiện; Human có thể đổi. Tiêu chí hoàn tất: `REMEDIATION_PHASE1.md` §5.1.
 
 | Task | Ưu tiên | Trạng thái | Vai trò theo dõi | Phụ thuộc (trạng thái 25/11) | Điều kiện mở lại = giao thực thi |
@@ -320,7 +320,7 @@ Ghi chú cũ (giữ):
 R-1 dataset nghiệm thu sự cố trên `mvp1` · R-2 khả thi cả bãi + một định nghĩa đúng hạn · R-3 so policy ghép cặp cùng
 mức phục vụ · R-4 vị trí consent (sau D-6) · R-5 ETA hàng chờ / cổng dự kiến · R-6 test tái hiện U1, U3. Tiêu chí
 hoàn tất kiểm được + phụ thuộc từng task:
-[`docs/handoff/REMEDIATION_PHASE1.md`](handoff/REMEDIATION_PHASE1.md) §5.1. Phụ thuộc chính: D-4 → R-2 → R-3; Q2 → R-1; D-6 → R-4.
+[`REMEDIATION_PHASE1.md` (archive)](handoff/README.md#archive-remediation_phase1) §5.1. Phụ thuộc chính: D-4 → R-2 → R-3; Q2 → R-1; D-6 → R-4.
 
 ---
 

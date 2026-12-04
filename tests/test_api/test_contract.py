@@ -111,9 +111,10 @@ async def test_energy_estimate_rejects_bad_input(client):
 
 async def test_station_config_endpoint(client):
     data = (await client.get("/api/v1/station/config")).json()
-    assert data["station_id"] == "CP-S9-DEMO"
-    assert len(data["connectors"]) == 9 and data["power_limit_kw"] == 260
-    assert data["grid_input_limit_kw"] == 260 and data["zone_budgets_kw"] == {"AC": 33.0, "DC": 214.0}
+    assert data["station_id"] == "CP-01"
+    assert len(data["connectors"]) == 9 and data["power_limit_kw"] == pytest.approx(248.21052631578948)
+    assert data["grid_input_limit_kw"] == pytest.approx(248.21052631578948)
+    assert data["zone_budgets_kw"] == {"AC": 19.8, "DC": 216.0}
     assert data["layout"] is None
 
 

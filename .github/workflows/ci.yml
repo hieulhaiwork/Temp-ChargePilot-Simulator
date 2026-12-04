@@ -59,12 +59,14 @@ jobs:
 
       - name: Lint and formatting
         run: |
-          tooling=(scripts/check_docs.py scripts/dependencies.py scripts/export_openapi.py scripts/pg_test_schema.py scripts/seed_catalog.py scripts/seed_demo_accounts.py scripts/checkpoint_test_env.py scripts/smoke_docker_checkpoint.py scripts/measure_showcase.py)
+          tooling=(scripts/check_docs.py scripts/dependencies.py scripts/export_openapi.py scripts/pg_test_schema.py scripts/seed_catalog.py scripts/seed_demo_accounts.py scripts/checkpoint_test_env.py scripts/smoke_docker_checkpoint.py scripts/measure_showcase.py scripts/verify_g75b.py scripts/tests)
           ruff check src tests migrations eval "${tooling[@]}"
           ruff format --check src tests migrations eval "${tooling[@]}"
 
-      - name: Check docs
-        run: python scripts/check_docs.py --all
+      - name: Check docs and DB-free tooling smoke
+        run: |
+          python scripts/check_docs.py --all
+          python -m unittest discover -s scripts/tests -p 'test_*.py'
 
       - name: Run backend including migrations and offline evaluation checks
         run: |

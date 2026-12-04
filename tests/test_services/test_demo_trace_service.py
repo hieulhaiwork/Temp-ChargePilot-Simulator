@@ -103,7 +103,7 @@ def test_s9_battle_matches_incident_schedule_and_preserves_live(clean_db):
     assert right["frames"][420]["gridInputLimitKw"] == 150.0
     dc012_at_480 = next(bay for bay in right["frames"][480]["bays"] if bay["connectorId"] == "DC-01-2")
     assert dc012_at_480["status"] == "fault" and dc012_at_480["powerKw"] == 0
-    assert right["frames"][540]["gridInputLimitKw"] == 260.0
+    assert right["frames"][540]["gridInputLimitKw"] == 248.21052631578948
     dc012_at_600 = next(bay for bay in right["frames"][600]["bays"] if bay["connectorId"] == "DC-01-2")
     assert dc012_at_600["status"] != "fault"
     assert right["keyEventMinutes"] == sorted(set(right["keyEventMinutes"]))

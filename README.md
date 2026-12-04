@@ -1,6 +1,6 @@
 # ChargePilot — Interactive Showcase (SC-16 · Nhóm T019)
 
-**ChargePilot** là hệ thống mô phỏng tương tác và AI Agent điều phối lịch sạc EV cho **một bãi sạc hỗn hợp AC + DC** (mặc định 9 cổng sạc: 3 cổng AC 11 kW + 6 cổng DC 60 kW trên 3 tủ đôi 120 kW, trần nguồn lưới 260 kW — `config/stations/hybrid_9port.yaml`), kết hợp tối ưu hoá xác định, chốt chặn an toàn vật lý Guard và trợ lý AI giải thích / thương lượng SLA.
+**ChargePilot** là hệ thống mô phỏng tương tác và AI Agent điều phối lịch sạc EV cho **một bãi sạc hỗn hợp AC + DC** (mặc định 9 cổng sạc: 3 cổng AC 11 kW + 6 cổng DC 60 kW trên 3 tủ đôi 120 kW, trần nguồn lưới 248,21 kW — `config/stations/hybrid_9port.yaml`), kết hợp tối ưu hoá xác định, chốt chặn an toàn vật lý Guard và trợ lý AI giải thích / thương lượng SLA.
 
 > **Phạm vi sản phẩm hiện hành:** Nhánh `feature/demo-showcase` là phiên bản **Interactive Showcase** (simulation-only, không điều khiển EVSE thật, không OCPP, không thanh toán). Trải nghiệm sản phẩm thống nhất tại route `/` trên Next.js 16 + backend FastAPI 1 worker. **Checkpoint G7.4B2** dùng PostgreSQL và ghim revision danh mục xe cùng biểu giá tuần theo run; một Primary Runtime chung, mỗi lần backend khởi động tạo run mới trên cùng DB local, giữ tài khoản và lịch sử; chưa public/deploy. Normal Operation, Forecast, product Replay Mode, Experiment Mode vẫn đã rút khỏi nhánh này.
 
@@ -48,7 +48,7 @@ Chi tiết kiến trúc và sơ đồ luồng: [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ## 4. Khởi chạy nhanh (Quick Start)
 
-> **Đây là hướng dẫn khởi chạy chuẩn duy nhất cho Interactive Showcase cục bộ.** G7.4B2 (Alembic head 0011) dùng một DB PostgreSQL local, nhiều run tuần tự trên cùng DB; mỗi thời điểm chỉ một backend sở hữu station. Chỉ migrate DB chưa có run từ checkpoint 0010 hoặc provision installation mới (không import dữ liệu lịch sử từ 0010/SQLite; giữ nguyên backup). Image smoke cục bộ có quy trình trong [báo cáo G7.5](docs/handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md). Public deployment và nghiệm thu trình duyệt/hiệu năng thuộc quyết định riêng.
+> **Đây là hướng dẫn khởi chạy chuẩn duy nhất cho Interactive Showcase cục bộ.** G7.4B2 (Alembic head 0011) dùng một DB PostgreSQL local, nhiều run tuần tự trên cùng DB; mỗi thời điểm chỉ một backend sở hữu station. Chỉ migrate DB chưa có run từ checkpoint 0010 hoặc provision installation mới (không import dữ liệu lịch sử từ 0010/SQLite; giữ nguyên backup). Image smoke cục bộ có quy trình trong [báo cáo G7.5](docs/handoff/CURRENT_REPORT.md). Public deployment và nghiệm thu trình duyệt/hiệu năng thuộc quyết định riêng.
 
 ### Yêu cầu môi trường
 - Python **3.12** (`.python-version`)
@@ -139,16 +139,16 @@ Từ cây mã sạch không có `.env`, dùng venv backend đã kiểm pin. Lệ
 )
 ```
 
-Mỗi tiến trình pytest migrate và dọn schema do nó tạo. CI chạy cùng service test, kiểm dư schema và thu hồi đúng tài nguyên của job. [Chi tiết kiểm chứng và image smoke](docs/handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md).
+Mỗi tiến trình pytest migrate và dọn schema do nó tạo. CI chạy cùng service test, kiểm dư schema và thu hồi đúng tài nguyên của job. [Chi tiết kiểm chứng và image smoke](docs/handoff/CURRENT_REPORT.md).
 
 ### Kiểm thử theo tầng
 
 | Khi cần | Lệnh và phạm vi |
 |---|---|
-| Rà nhanh khi đang sửa | `make check-fast` chạy lint, format, docs/indices và OpenAPI. Dùng backend venv trong snapshot sạch. Cổng này không mở kết nối PostgreSQL. |
+| Rà nhanh khi đang sửa | `make check-fast` chạy lint, format, docs/indices, OpenAPI và smoke kiểm cấu hình/tooling độc lập. Dùng backend venv trong snapshot sạch. Cổng này không mở kết nối PostgreSQL. |
 | Khoanh vùng thay đổi | `python -m pytest <path-or-nodeid> -q` với PostgreSQL test đã cấp như trên. Một lựa chọn trống trả mã lỗi của pytest. |
 | Hồi quy backend | `make check` giữ full `tests/`, gồm migration, cùng lint, format và guidebook. `make check-all` giữ thêm OpenAPI và F1, `make eval-test` chạy suite eval riêng. |
-| Nghiệm thu ứng viên | Verifier G7.5B chạy một lượt backend và một lượt eval. Simulator dùng venv tối thiểu, frontend dùng lockfile, Docker smoke dùng image thực và PG test. [Lệnh và evidence](docs/handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md). |
+| Nghiệm thu ứng viên | Verifier G7.5B chạy một lượt backend và một lượt eval. Simulator dùng venv tối thiểu, frontend dùng lockfile, Docker smoke dùng image thực và PG test. [Lệnh và evidence](docs/handoff/CURRENT_REPORT.md). |
 
 CI giữ các job backend, frontend, simulator và image smoke riêng. Backend chạy migration cases trong full `tests/`.
 

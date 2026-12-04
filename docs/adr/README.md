@@ -40,4 +40,4 @@ Mỗi quyết định kiến trúc lớn có một file `ADR-XXX-<tên>.md` theo
 - Đổi một quyết định kiến trúc → viết ADR mới và đánh dấu `Superseded` / `Partially superseded` ở ADR cũ, **không xoá lý do lịch sử**.
 - Mọi con số dẫn trong ADR phải trỏ tới bằng chứng trong `eval/evidence/`.
 - Nới ranh giới import trong `tests/test_architecture.py` bắt buộc đi kèm ADR.
-- Lịch sử triage Phase 1 và sổ quyết định Human 25/11 (Q1–Q4, D-3…D-6) được lưu tại [`docs/handoff/HANDOFF_HISTORY_2026-12-03.md`](../handoff/HANDOFF_HISTORY_2026-12-03.md) và [`docs/FEATURE_REGISTRY.md`](../FEATURE_REGISTRY.md).
+- Lịch sử triage Phase 1 và sổ quyết định Human 25/11 (Q1–Q4, D-3…D-6) được lưu tại [`HANDOFF_HISTORY_2026-12-03.md` (archive)](../handoff/README.md#archive-handoff_history_2026-12-03) và [`docs/FEATURE_REGISTRY.md`](../FEATURE_REGISTRY.md).

@@ -11,6 +11,7 @@ import yaml
 from src.config import Settings, get_settings
 from src.models.control import Role
 from src.models.simulation import ScenarioPurpose
+from src.models.station import StationConfig
 from src.optimizer import registry
 from src.services import catalog, runtime, simulation_service
 from src.services.experiment import canonical_sha256
@@ -18,7 +19,7 @@ from tests.factories import STATION_FIXTURE_DIR, load_4port_fixture
 
 S9 = "hybrid_9port"
 EXTRA = "additional_station"
-STATION = "CP-S9-DEMO"
+STATION = "CP-01"
 
 
 @pytest.fixture
@@ -59,7 +60,7 @@ def _copy_scenario(root: Path, directory: str, scenario_id: str, **changes) -> N
 
 def test_shipped_station_matches_g0_normalized_snapshots(monkeypatch):
     root = catalog.CONFIG_DIR.parent
-    snapshot_file = root / "docs" / "handoff" / "g0-station-snapshots.json"
+    snapshot_file = root / "tests" / "fixtures" / "stations" / "g0-station-snapshots.json"
     snapshots = json.loads(snapshot_file.read_text(encoding="utf-8"))["stations"]
     expected_s9 = snapshots["s9"]["after"]["sha256"]
     expected_4port = snapshots["canonical"]["after"]["sha256"]
@@ -78,7 +79,14 @@ def test_shipped_station_matches_g0_normalized_snapshots(monkeypatch):
     assert s9.planning.policy_id is None
     assert s9.planning.version is None
     assert s9.planning.parameters == {}
-    g0_projection = s9.model_copy(update={"planning": None})
+    historical = StationConfig.model_validate(
+        yaml.safe_load((STATION_FIXTURE_DIR / "g75_260kw.yaml").read_text(encoding="utf-8")),
+        extra="forbid",
+    )
+    g0_projection = historical.model_copy(update={"planning": None})
+    assert s9.grid_input_limit_kw == pytest.approx(248.21052631578948)
+    assert s9.zone_budgets_kw == {"AC": 19.8, "DC": 216.0}
+    assert s9.connectors == historical.connectors and s9.cabinets == historical.cabinets
     assert canonical_sha256(g0_projection.model_dump(mode="json")) == expected_s9
     assert canonical_sha256(s9.model_dump(mode="json")) != expected_s9
     assert canonical_sha256(load_4port_fixture().model_dump(mode="json")) == expected_4port
@@ -185,7 +193,7 @@ async def test_new_profile_discovers_and_starts_with_own_api_and_runtime(product
     assert (
         len(second.config.connectors) == len(other.connectors) == len(catalog.load_station_config(S9).connectors) == 9
     )
-    assert second.config.zone_budgets_kw["AC"] == 33.0
+    assert second.config.zone_budgets_kw["AC"] == 19.8
     assert len(primary.config.connectors) == 7
     monkeypatch.setattr(get_settings(), "station_profile", S9)
     assert runtime.primary_station_profile_id() == EXTRA
@@ -340,7 +348,7 @@ def test_invalid_coordinator_output_kw_rejected_at_load(product_config, output_k
     "output_kw",
     [
         {"AC": 20, "DC": 180},
-        # Valid physical zone shares whose sum (33 + 240 = 273 kW) exceeds shared site output (260 * 0.95 = 247 kW)
+        # Valid physical zone shares whose sum (33 + 240 = 273 kW) exceeds shared site output (248.21 * 0.95 = 235.8 kW)
         # and must be allowed so FixedShareCoordinator can derate proportionally at runtime.
         {"AC": 33, "DC": 240},
     ],

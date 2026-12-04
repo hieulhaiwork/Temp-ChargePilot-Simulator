@@ -1,96 +1,88 @@
-# Python
+# ChargePilot (P-019) — repository ignore policy
+# Ignore generated/local files, not deliverables or evidence already tracked.
+# Do not use git rm --cached to remove historical evidence merely because it matches a rule.
+
+# Python bytecode, build artifacts and packaging
 __pycache__/
 *.py[cod]
 *.so
 *.egg-info/
+.eggs/
 dist/
 build/
-.eggs/
 
-# Virtual environments
+# Python virtual environments and local development workspace
 venv/
 .venv/
 env/
-
-# Environment variables
-.env
-.env.local
-.env.production
-
-# Local workspace and caches
 /.local/
+.simulator/
+
+# Environment files and secrets; keep non-secret templates
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Developer and test caches
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
-.simulator
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Data (never commit large data)
-data/
-*.db
-*.sqlite3
-
-# Logs
-logs/
-*.log
-
-# Jupyter (notebooks/)
 .ipynb_checkpoints/
-
-# Test coverage
 htmlcov/
 .coverage
+.coverage.*
 coverage.xml
 
-# Docker
-docker-compose.override.yml
-
-# Node (frontend)
+# Frontend dependencies and generated builds
 node_modules/
 .next/
 out/
 .nuxt/
 
-# Build
-*.pyc
-*.pyo
+# IDE/editor and operating system artifacts
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
 
-# AI logs — tracked structure, ignored content
+# Local database files, runtime data and logs
+data/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+logs/
+*.log
+
+# Docker local overrides
+docker-compose.override.yml
+
+# AI tooling — preserve tracked hooks/settings and submission structure
 .ai-log/*.jsonl
 .ai-log/archive/
-
-# Claude Code — worktree tạm cục bộ, không commit
 .claude/worktrees/
 
-# Large research reference
-/docs/research/RESEARCH-SC-16.pdf
-
-# Local raw evidence for any phase or component. Keep curated summaries and
-# required inputs in their normal tracked locations.
+# Module-neutral local outputs and archive scratch
 /.evidence-local/
 
-# Transitional paths for historical bundles still stored in place. Keep these
-# until a verified durable archive, exact relocation approval, and link migration.
+# Transitional historical AI-4 bundles and generated recovery artifacts
+# Existing tracked files remain tracked. Untracked raw bundles stay local.
 /eval/evidence/*-ai4-*/
 
-# Generated evaluation and simulation outputs
+# Generated evaluation/simulator outputs; retain the curated historical archive
 /eval/results/*
 !/eval/results/.gitkeep
 !/eval/results/archive/
 /src/simulator/outputs/
 /docs/refactor/raw/
 
-# Local collaboration and legacy recovery paths retained pending archive approval
+# Local AI collaboration and review scratch artifacts
 **/collaboration_chat.md
 /G6B_V3_REVIEW_CODEX_HANDOFF/
 /G6B_TECH_LEAD_REVIEW.md
@@ -98,3 +90,6 @@ out/
 /docs/ai4/PHASE_*_REPORT.md
 /docs/ai4/BASELINE.md
 /docs/ai4/PROJECT_STATE.md
+
+# Large research reference stored separately
+/docs/research/RESEARCH-SC-16.pdf

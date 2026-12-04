@@ -160,7 +160,8 @@ async def test_typical_day_boots_through_lifespan_and_allows_fresh_run(
         assert rt.simulator.now == rt.clock() == run.start
         assert run.start.isoformat().split("T")[1] == "12:00:00+07:00"
         assert rt.simulation_clock.time_scale == 60
-        assert rt.simulator.state().available_power_kw == run.scenario.power_limit_kw == 260
+        assert rt.simulator.state().available_power_kw == run.scenario.power_limit_kw
+        assert run.scenario.power_limit_kw == pytest.approx(248.21052631578948)
         assert rt.scheduler.policy_id == "M3a"
         assert repository.list_bookings() == []
         with pytest.raises(ValueError, match="tiến trình sở hữu"):
