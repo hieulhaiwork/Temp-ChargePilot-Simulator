@@ -54,8 +54,8 @@ Các benchmark MVP đo cấu hình bãi, seed và tập tải của thời đi�
 | G7.4B2 · 2026-12-04 | Run tuần tự và fence request/job, snapshot cuối. Hotfix đảm bảo rollback khi advisory lock mất giữa thao tác. | Human quyết D7-02. ChatGPT triển khai B2, Codex tái hiện/sửa hotfix, Human duyệt sau review độc lập. [B2](handoff/README.md#archive-product_finalization_g7_4b2_report) · [Hotfix](handoff/README.md#archive-handoff_history_2026-12-04_g74). |
 | G7.5 · 2026-12-04 | Dọn residue persona/SQLite, CI PostgreSQL, measurement credential và chỉ mục hồ sơ. | Human giao gate; Codex v1 triển khai/tự kiểm, ChatGPT tiếp quản v2 sau hết quota để sửa index sạch/CI và hoàn tất kiểm chứng. Review độc lập và phê duyệt G7.5 còn mở. [G7.5](handoff/CURRENT_REPORT.md). |
 | G7.5B · 2026-12-04 | Verifier v2 local PASS được đối chiếu với working tree. Archive byte-identical, ledger đóng góp, chính sách artifact và kiểm thử theo tầng. | Human giao lại Codex. Tình trạng ma trận và quyết định di dời xem [checkpoint](handoff/HANDOFF.md). |
-| G7.5B v2 · 2026-12-04 | Archive handoff nguyên byte, sửa verifier độc lập, trạm CP-01 248,21 kW. | Human chốt cấu hình, ChatGPT sửa candidate; chờ full local và review. [Báo cáo](handoff/CURRENT_REPORT.md). |
-| G7.6 · Pending | Nghiệm thu trình duyệt và hiệu năng xuyên tầng, gồm phần C.4 đã hoãn. | Chờ Human. Public hosting và xử lý dữ liệu lịch sử có quyết định riêng. [Roadmap](handoff/README.md#archive-product_finalization_g7_design). |
+| G7.5B v2 · 2026-12-04 | Archive handoff nguyên byte, sửa verifier độc lập, trạm CP-01 248,21 kW. | Human chốt cấu hình, ChatGPT sửa candidate; Human cung cấp full verifier exit 0, mirror 20d7fc8. [Báo cáo](handoff/CURRENT_REPORT.md). |
+| G7.6 · 2026-12-04 | Tích hợp cuối (C.4): provenance Docker, restart, backup/restore, Chromium, đo PostgreSQL và đối chứng lịch sử. | Human giao ChatGPT thực hiện; patch ready, local matrix và review pending. Public hosting và xử lý dữ liệu lịch sử có quyết định riêng. [Roadmap](handoff/README.md#archive-product_finalization_g7_design). |
 
 ## Tra nhanh theo thành viên (tên trong WORKLOG)
 

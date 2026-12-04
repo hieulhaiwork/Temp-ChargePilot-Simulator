@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -180,17 +181,34 @@ def main() -> int:
     parser.add_argument("--simulator", type=Path)
     parser.add_argument("--archive", type=Path, help="Verified handoff archive ZIP; required for full acceptance")
     parser.add_argument("--preflight-only", action="store_true")
+    parser.add_argument("--g76", action="store_true", help="Final integration, browser, restart/restore and timing")
+    parser.add_argument("--playwright-dir", type=Path, help="External isolated Playwright installation")
+    parser.add_argument("--chromium", type=Path, help="Optional Chromium executable")
+    parser.add_argument("--pre-g7-baseline", type=Path, help="Pinned source archive of mirror 86d10ab")
+
     args = parser.parse_args()
     if not args.archive and not args.preflight_only:
         parser.error("--archive is required for full acceptance")
+    if args.g76 and not args.preflight_only:
+        if not args.playwright_dir or not args.pre_g7_baseline:
+            parser.error("G7.6 requires --playwright-dir and --pre-g7-baseline")
+        if not (args.playwright_dir / "node_modules/playwright/index.mjs").is_file():
+            parser.error("Playwright is not installed in --playwright-dir")
+        from compare_pre_g7 import verify_archive
+
+        try:
+            verify_archive(args.pre_g7_baseline)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
     root = Path.cwd().resolve()
     if root != ROOT:
         parser.error("Run from repository root")
-    out = Path(tempfile.mkdtemp(prefix="chargepilot-g75b-v2-verify."))
+    out = Path(tempfile.mkdtemp(prefix="chargepilot-g76-verify." if args.g76 else "chargepilot-g75b-v2-verify."))
     print(f"Verification output: {out}", flush=True)
     started = datetime.now(UTC)
     status = 1
     try:
+        original_head = git(root, "rev-parse", "HEAD").strip()
         inventory = snapshot_inventory(root)
         (out / "candidate-files.json").write_text(json.dumps(inventory, indent=2, sort_keys=True))
         fingerprint = hashlib.sha256()
@@ -202,7 +220,7 @@ def main() -> int:
         verify_integrity(source, args.archive.resolve() if args.archive else None)
         make_snapshot(source, behavior, inventory, omit=OMIT)
         (out / "review-omitted.json").write_text(json.dumps(sorted(OMIT & inventory.keys()), indent=2))
-        if snapshot_inventory(root) != inventory:
+        if snapshot_inventory(root) != inventory or git(root, "rev-parse", "HEAD").strip() != original_head:
             raise ValueError("Source changed during snapshot creation")
         env = {key: os.environ[key] for key in ("PATH", "HOME") if key in os.environ}
         env.update(
@@ -217,13 +235,30 @@ def main() -> int:
         )
         if args.simulator:
             env["MINIMAL_PYTHON"] = str(args.simulator.absolute())
+        if args.g76 and not args.preflight_only:
+            # Reserve two distinct ports together, then release immediately. Browser checks
+            # its unique run ID and owned child processes; collision fails closed.
+            with socket.socket() as api_port, socket.socket() as frontend_port:
+                api_port.bind(("127.0.0.1", 0))
+                frontend_port.bind(("127.0.0.1", 0))
+                env.update(
+                    CP_G76_API_PORT=str(api_port.getsockname()[1]),
+                    CP_G76_FRONTEND_PORT=str(frontend_port.getsockname()[1]),
+                )
+            env.update(
+                CP_G76_PLAYWRIGHT=str(args.playwright_dir.resolve()),
+                CP_G76_BASELINE=str(args.pre_g7_baseline.resolve()),
+            )
+            if args.chromium:
+                env["CP_G76_CHROMIUM"] = str(args.chromium.resolve())
+        mode = "--preflight-only" if args.preflight_only else "full-g76" if args.g76 else "full"
         result = subprocess.run(
-            ["bash", str(source / "scripts/verify_g75b.sh"), "--preflight-only" if args.preflight_only else "full"],
+            ["bash", str(source / "scripts/verify_g75b.sh"), mode],
             env=env,
             check=False,
         )
         status = result.returncode
-        if snapshot_inventory(root) != inventory:
+        if snapshot_inventory(root) != inventory or git(root, "rev-parse", "HEAD").strip() != original_head:
             print("Source changed during verification; do not accept result", file=sys.stderr)
             status = 1
     except (OSError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as exc:
@@ -234,13 +269,27 @@ def main() -> int:
                 {
                     "started_at": started.isoformat(),
                     "finished_at": datetime.now(UTC).isoformat(),
-                    "mode": "preflight" if args.preflight_only else "full",
+                    "mode": "preflight" if args.preflight_only else "full-g76" if args.g76 else "full",
                     "exit_status": status,
                 },
                 indent=2,
             )
             + "\n"
         )
+    if status == 0 and args.g76 and not args.preflight_only:
+        from g76_evidence import seal
+
+        try:
+            path = seal(out, fingerprint.hexdigest(), original_head)
+            print(f"G7.6 shareable evidence: {path}", flush=True)
+        except Exception as exc:  # Evidence is mandatory; any sealing failure invalidates acceptance.
+            print(f"Evidence sealing failed: {exc}", file=sys.stderr)
+            record = out / "run-status.json"
+            data = json.loads(record.read_text())
+            data["exit_status"] = 1
+            record.write_text(json.dumps(data, indent=2) + "\n")
+            (out / "g76-evidence.zip").unlink(missing_ok=True)
+            status = 1
     return status
 
 

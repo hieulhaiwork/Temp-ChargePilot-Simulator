@@ -107,6 +107,11 @@ async def lifespan(app: FastAPI):
                     "policy_id": runtime.live_policy(inputs.config)[0],
                     "source_revision": revision.base_commit if revision else None,
                     "source_fingerprint": revision.working_tree_fingerprint if revision else None,
+                    **(
+                        {"packaged_source_fingerprint": revision.packaged_source_fingerprint}
+                        if revision and revision.packaged_source_fingerprint
+                        else {}
+                    ),
                 },
             )
             catalog_service.attach_run_catalog(claim.snapshot)

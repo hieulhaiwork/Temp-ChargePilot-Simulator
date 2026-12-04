@@ -6,7 +6,7 @@
 |---|---|
 | [HANDOFF.md](HANDOFF.md) | Trạng thái, scope, lock, bước tiếp. |
 | [CURRENT_REPORT.md](CURRENT_REPORT.md) | Một báo cáo của gate đang chờ nghiệm thu. |
-| [G7_RELEASE_PLAN.md](G7_RELEASE_PLAN.md) | Yêu cầu tích hợp cuối chưa thực hiện. |
+| [G7_RELEASE_PLAN.md](G7_RELEASE_PLAN.md) | Yêu cầu tích hợp cuối và tiêu chí duyệt. |
 
 ## Bản lưu (ngoài repo)
 

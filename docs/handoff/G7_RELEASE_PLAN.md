@@ -1,6 +1,6 @@
 # G7.6 — Nghiệm thu tích hợp cuối
 
-Chưa được Human mở gate. G7.5B đổi baseline trạm CP-01, 248,21 kW; đối chứng 260 kW vẫn dùng fixture lịch sử. Sau đây là yêu cầu G7.6 từ thiết kế G7.0. Xem [ADR-023](../adr/ADR-023-postgresql-data-foundation.md) và [bản lưu thiết kế](README.md#archive-product_finalization_g7_design).
+Human đã mở gate trên mirror 20d7fc8 sau G7.5B v2 local PASS. Implementation candidate sẵn sàng; ma trận local, performance review và Human acceptance còn pending. G7.5B đổi baseline trạm CP-01, 248,21 kW; đối chứng 260 kW vẫn dùng fixture lịch sử. Sau đây là yêu cầu G7.6 từ thiết kế G7.0. Xem [ADR-023](../adr/ADR-023-postgresql-data-foundation.md) và [bản lưu thiết kế](README.md#archive-product_finalization_g7_design).
 
 ### G7.6 — Final integration & performance acceptance (includes deferred G6-C.4)
 
@@ -19,5 +19,7 @@ Chưa được Human mở gate. G7.5B đổi baseline trạm CP-01, 248,21 kW; �
 
 
 ## Bằng chứng và quyết định còn mở
+
+Xem [báo cáo hiện hành](CURRENT_REPORT.md). Verifier G7.6 tạo manifest và evidence ZIP ở ngoài repository khi full matrix và teardown PASS. Đối chứng offline 260 kW dùng cùng tariff/catalog lịch sử (overlay chỉ dữ liệu vào bản sao tạm 86d10ab, có hash), không suy diễn latency PostgreSQL từ latency của mô phỏng. So sánh API SQLite trước G7 với API PostgreSQL, 4-port performance và stress test tải đồng thời nhiều actor ở quy mô triển khai thật chưa có đối chứng tương đương; cần ghi ngoại lệ trong review. Không giả lập kết quả đo.
 
 Không deploy/public DB, không import dữ liệu cũ, không live LLM nếu chưa được Human duyệt. R08 public replay, E09 raw bundle và hồ sơ BTC vẫn pending. G8 UI chỉ tiếp sau G7.6 accepted. So sánh hiệu năng trên cùng workload, topology/seed/catalog/tariff/provider, tách baseline cũ và sản phẩm mới; lưu command, input/hash, kết quả/exit code thật, không ghi lại lịch sử.

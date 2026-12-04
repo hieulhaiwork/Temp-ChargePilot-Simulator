@@ -148,7 +148,7 @@ Mỗi tiến trình pytest migrate và dọn schema do nó tạo. CI chạy cùn
 | Rà nhanh khi đang sửa | `make check-fast` chạy lint, format, docs/indices, OpenAPI và smoke kiểm cấu hình/tooling độc lập. Dùng backend venv trong snapshot sạch. Cổng này không mở kết nối PostgreSQL. |
 | Khoanh vùng thay đổi | `python -m pytest <path-or-nodeid> -q` với PostgreSQL test đã cấp như trên. Một lựa chọn trống trả mã lỗi của pytest. |
 | Hồi quy backend | `make check` giữ full `tests/`, gồm migration, cùng lint, format và guidebook. `make check-all` giữ thêm OpenAPI và F1, `make eval-test` chạy suite eval riêng. |
-| Nghiệm thu ứng viên | Verifier G7.5B chạy một lượt backend và một lượt eval. Simulator dùng venv tối thiểu, frontend dùng lockfile, Docker smoke dùng image thực và PG test. [Lệnh và evidence](docs/handoff/CURRENT_REPORT.md). |
+| Nghiệm thu ứng viên | Verifier G7.6 mở rộng G7.5B: một lượt backend/eval, simulator tối thiểu, frontend lockfile, Chromium thật, Docker/PG restart/restore và đo hiệu năng. [Lệnh và evidence](docs/handoff/CURRENT_REPORT.md). |
 
 CI giữ các job backend, frontend, simulator và image smoke riêng. Backend chạy migration cases trong full `tests/`.
 
@@ -227,7 +227,7 @@ ChargePilot tách bạch hoàn toàn các lớp bằng chứng (chi tiết tại
    - Tổng CPU process: `18,04 s` → `11,43 s` (`-36,6%`), peak RSS `+0,2%`.
    - *Giới hạn:* Không đại diện cho FPS trình duyệt, độ trễ mạng công khai, live LLM provider hay SLA production.
 2. **Baseline thuật toán đóng băng (`eval/evidence/2026-11-24-unified-core-frozen-baseline/`):** 100 lượt chạy `B0`/`M2b`/`M3a`/`M3b` trên fixture 4 cổng `CP-01` (nguồn dữ liệu cho `GET /api/v1/simulation/benchmark`). Dùng làm mốc regression Unified Core, không so trực tiếp với profile 9 cổng Showcase.
-3. **Triển khai công khai & kiểm chứng còn bỏ ngỏ:** Public Showcase deployment, Docker build/run thật trên daemon (chờ G6-C.4), Battle provenance trong Docker không có `.git`, live LLM evaluation và E2E trình duyệt **chưa** được nghiệm thu cho snapshot này.
+3. **Triển khai công khai & kiểm chứng còn bỏ ngỏ:** G7.5B đã có Docker smoke local PASS. G7.6 bổ sung Battle provenance không cần Git trong image, restart/restore và E2E trình duyệt; kết quả full G7.6 còn chờ chạy và review. Public Showcase deployment và live LLM evaluation có phê duyệt riêng.
 
 ---
 

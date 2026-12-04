@@ -18,11 +18,12 @@ cleanup() {
     if [[ "$clean_rc" != 0 ]]; then echo "Owned Docker cleanup failed"; rc=1; fi
   fi
   if [[ "$rc" == 0 && "$finished" == 1 ]]; then
-    if [[ "$MODE" == full ]]; then echo "=== G7.5B v2 LOCAL VERIFICATION PASS ==="
+    if [[ "$MODE" == full-g76 ]]; then echo "=== G7.6 LOCAL MATRIX PASS — evidence sealing and review pending ==="
+    elif [[ "$MODE" == full ]]; then echo "=== G7.5B v2 LOCAL VERIFICATION PASS ==="
     else echo "=== PREFLIGHT ONLY PASS — runtime NOT_RUN ==="; fi
   else
     [[ "$rc" != 0 ]] || rc=1
-    echo "=== G7.5B v2 VERIFICATION FAILED (exit=$rc) ==="
+    echo "=== Candidate VERIFICATION FAILED (exit=$rc) ==="
   fi
   echo "Logs and snapshots retained: $OUT"
   exit "$rc"
@@ -43,7 +44,7 @@ backend() {
     OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 "$PYTHON_BIN" "$@"
 }
 echo "=== Static / docs / source integrity ==="
-tooling=(scripts/check_docs.py scripts/dependencies.py scripts/export_openapi.py scripts/pg_test_schema.py scripts/seed_catalog.py scripts/seed_demo_accounts.py scripts/checkpoint_test_env.py scripts/smoke_docker_checkpoint.py scripts/measure_showcase.py scripts/verify_g75b.py scripts/tests/test_review_tooling.py)
+tooling=(scripts/check_docs.py scripts/dependencies.py scripts/export_openapi.py scripts/pg_test_schema.py scripts/seed_catalog.py scripts/seed_demo_accounts.py scripts/checkpoint_test_env.py scripts/smoke_docker_checkpoint.py scripts/measure_showcase.py scripts/verify_g75b.py scripts/browser_g76.py scripts/compare_pre_g7.py scripts/g76_evidence.py scripts/tests)
 backend -m ruff check src tests migrations eval "${tooling[@]}"
 backend -m ruff format --check src tests migrations eval "${tooling[@]}"
 backend scripts/check_docs.py --all
@@ -186,8 +187,13 @@ print("12 current product benchmark runs PASS (new KPI baseline, not a historica
 PYPRODUCT
 
 echo "=== PostgreSQL Showcase measurement ==="
-backend scripts/measure_showcase.py --smoke --out "$OUT/measurement-smoke.json" --reference G7.5B-v2
-backend scripts/measure_showcase.py --out "$OUT/measurement-full.json" --reference G7.5B-v2
+reference=G7.5B-v2
+if [[ "$MODE" == full-g76 ]]; then
+  reference=G7.6
+  backend scripts/compare_pre_g7.py --archive "$CP_G76_BASELINE" --out "$OUT/pre-g7" | tee "$OUT/pre-g7.log"
+fi
+backend scripts/measure_showcase.py --smoke --out "$OUT/measurement-smoke.json" --reference "$reference"
+backend scripts/measure_showcase.py --out "$OUT/measurement-full.json" --reference "$reference"
 echo "=== Frontend reproducible build ==="
 (
   cd frontend
@@ -201,12 +207,27 @@ echo "=== Frontend reproducible build ==="
   npm run lint
   npm run typecheck
   npm test | tee "$OUT/frontend-test.log"
+  if [[ "$MODE" == full-g76 ]]; then
+    export NEXT_PUBLIC_API_URL="http://127.0.0.1:$CP_G76_API_PORT"
+  fi
   npm run build | tee "$OUT/frontend-build.log"
 )
+if [[ "$MODE" == full-g76 ]]; then
+  echo "=== Real Chromium browser on isolated PostgreSQL-backed Uvicorn + Next ==="
+  chromium=()
+  if [[ -n "${CP_G76_CHROMIUM:-}" ]]; then chromium=(--chromium "$CP_G76_CHROMIUM"); fi
+  backend scripts/browser_g76.py --api-port "$CP_G76_API_PORT" --frontend-port "$CP_G76_FRONTEND_PORT" \
+    --playwright-dir "$CP_G76_PLAYWRIGHT" "${chromium[@]}" --out "$OUT/browser.json"
+fi
 echo "=== Real Docker runtime smoke (same image CMD/PG/credentials as CI) ==="
+revision=$(backend -c 'from src.services.demo_trace_service import trace_revision; r = trace_revision(); print(r.base_commit, r.working_tree_fingerprint or "")')
+read -r commit dirty <<< "$revision"
 env -i PATH="$PATH" HOME="$HOME" docker --context default build \
+  --build-arg "CP_SOURCE_COMMIT=$commit" --build-arg "CP_SOURCE_DIRTY_FINGERPRINT=$dirty" \
   --label "com.chargepilot.test-owner=$project" -t "p019-backend:$project" .
-backend scripts/smoke_docker_checkpoint.py --project "$project" | tee "$OUT/docker-smoke.log"
+docker_final=()
+if [[ "$MODE" == full-g76 ]]; then docker_final=(--final-output "$OUT/docker-final.json"); fi
+backend scripts/smoke_docker_checkpoint.py --project "$project" "${docker_final[@]}" | tee "$OUT/docker-smoke.log"
 # Exit trap verifies zero test schemas, stops owned project, removes tagged image and copy.
 git diff --check HEAD
 finished=1

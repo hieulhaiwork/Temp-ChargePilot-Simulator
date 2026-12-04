@@ -2951,6 +2951,17 @@
           "incidents": {
             "$ref": "#/components/schemas/DemoIncidentCounts"
           },
+          "packagedSourceFingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packagedsourcefingerprint"
+          },
           "physicalWorkloadHash": {
             "anyOf": [
               {

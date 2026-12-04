@@ -57,6 +57,7 @@ class DemoTraceProvenance(_CamelModel):
     base_commit: str
     working_tree_dirty: bool
     working_tree_fingerprint: str | None = None
+    packaged_source_fingerprint: str | None = None
     policy_id: str
     policy_version: str
     policy_description: str

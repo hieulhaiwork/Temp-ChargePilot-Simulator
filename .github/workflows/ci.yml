@@ -59,7 +59,7 @@ jobs:
 
       - name: Lint and formatting
         run: |
-          tooling=(scripts/check_docs.py scripts/dependencies.py scripts/export_openapi.py scripts/pg_test_schema.py scripts/seed_catalog.py scripts/seed_demo_accounts.py scripts/checkpoint_test_env.py scripts/smoke_docker_checkpoint.py scripts/measure_showcase.py scripts/verify_g75b.py scripts/tests)
+          tooling=(scripts/check_docs.py scripts/dependencies.py scripts/export_openapi.py scripts/pg_test_schema.py scripts/seed_catalog.py scripts/seed_demo_accounts.py scripts/checkpoint_test_env.py scripts/smoke_docker_checkpoint.py scripts/measure_showcase.py scripts/verify_g75b.py scripts/browser_g76.py scripts/compare_pre_g7.py scripts/g76_evidence.py scripts/tests)
           ruff check src tests migrations eval "${tooling[@]}"
           ruff format --check src tests migrations eval "${tooling[@]}"
 
@@ -193,7 +193,7 @@ jobs:
 
       - name: Build image and record size
         run: |
-          env -i PATH="$PATH" HOME="$HOME" docker --context default build --label "com.chargepilot.test-owner=$TEST_PROJECT" -t "p019-backend:$TEST_PROJECT" .
+          env -i PATH="$PATH" HOME="$HOME" docker --context default build --build-arg "CP_SOURCE_COMMIT=$GITHUB_SHA" --label "com.chargepilot.test-owner=$TEST_PROJECT" -t "p019-backend:$TEST_PROJECT" .
           env -i PATH="$PATH" HOME="$HOME" docker --context default image inspect "p019-backend:$TEST_PROJECT" --format 'Image size - {{.Size}} bytes' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run checkpoint image and verify real PostgreSQL, auth, and frozen benchmark
@@ -234,7 +234,7 @@ jobs:
             echo "::warning::Chưa cấu hình DOCKERHUB_IMAGE / DOCKERHUB_USERNAME / DOCKERHUB_TOKEN — bỏ qua deploy."
             exit 0
           fi
-          docker build -t "$IMAGE:$GITHUB_SHA" -t "$IMAGE:$GITHUB_REF_NAME" .
+          docker build --build-arg "CP_SOURCE_COMMIT=$GITHUB_SHA" -t "$IMAGE:$GITHUB_SHA" -t "$IMAGE:$GITHUB_REF_NAME" .
           echo "$DOCKERHUB_TOKEN" | docker login docker.io -u "$DOCKERHUB_USERNAME" --password-stdin
           docker push "$IMAGE:$GITHUB_SHA"
           docker push "$IMAGE:$GITHUB_REF_NAME"

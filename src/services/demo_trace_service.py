@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from src.models.simulation import Scenario, SessionOutcome, SimulationRunResult
 from src.models.station import ConnectorStatus, StationConfig, TariffSnapshot
+from src.services.build_provenance import read_manifest
 from src.services.experiment import canonical_sha256
 from src.services.simulation_service import ON_TIME_TOL_KWH, ScenarioTraceFrame, list_policies
 from src.services.station_service import AT_RISK_KWH, AT_RISK_SLACK_MINUTES
@@ -24,6 +25,7 @@ _TARIFF_LABELS = {"off_peak": "Thấp điểm", "normal": "Bình thường", "pe
 class TraceRevision:
     base_commit: str
     working_tree_fingerprint: str | None = None
+    packaged_source_fingerprint: str | None = None
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -31,6 +33,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 def trace_revision() -> TraceRevision:
     """Identify the source and configuration used for a Battle trace."""
+    if not (REPO_ROOT / ".git").exists():
+        manifest = read_manifest(REPO_ROOT)
+        return TraceRevision(
+            manifest["base_commit"],
+            manifest["working_tree_fingerprint"],
+            manifest["packaged_source_fingerprint"],
+        )
     scope = ("src", "config")
 
     def git(*args):
@@ -317,6 +326,11 @@ class DemoTraceCollector:
                 "baseCommit": self._revision.base_commit,
                 "workingTreeDirty": self._revision.working_tree_fingerprint is not None,
                 "workingTreeFingerprint": self._revision.working_tree_fingerprint,
+                **(
+                    {"packagedSourceFingerprint": self._revision.packaged_source_fingerprint}
+                    if self._revision.packaged_source_fingerprint is not None
+                    else {}
+                ),
                 "policyId": self._policy.policy_id,
                 "policyVersion": self._policy.version,
                 "policyDescription": self._policy.description,

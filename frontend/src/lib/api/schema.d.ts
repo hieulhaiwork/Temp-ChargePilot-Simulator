@@ -2472,6 +2472,8 @@ export interface components {
             /** Horizonminutes */
             horizonMinutes: number;
             incidents: components["schemas"]["DemoIncidentCounts"];
+            /** Packagedsourcefingerprint */
+            packagedSourceFingerprint?: string | null;
             /** Physicalworkloadhash */
             physicalWorkloadHash?: string | null;
             /** Policydescription */

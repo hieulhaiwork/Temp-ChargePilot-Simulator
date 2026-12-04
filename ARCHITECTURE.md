@@ -119,5 +119,5 @@ scripts/             # dependencies.py, export_openapi.py, check_docs.py, measur
 
 ## 6. Triển khai & Giới hạn đã biết
 
-- **Docker packaging (F04):** `Dockerfile` dùng multi-stage build (profile `runtime`) và allowlist `COPY` tường minh (`alembic.ini`, `migrations/`, `config/`, `prompts/`, `src/`, cùng đúng 2 tệp bất biến `manifest.json` và `benchmark.json` của frozen baseline), loại `.git`, venv cục bộ, outputs nghiên cứu và `eval/results/`.
+- **Docker packaging (F04):** `Dockerfile` dùng multi-stage build (profile `runtime`) và allowlist `COPY` tường minh (`alembic.ini`, `migrations/`, `config/`, `prompts/`, `src/`, cùng đúng 2 tệp bất biến `manifest.json` và `benchmark.json` của frozen baseline), loại `.git`, venv cục bộ, outputs nghiên cứu và `eval/results/`. Manifest build provenance ghi commit nếu được cung cấp, cùng SHA-256 nội dung `src/` và `config/` thực tế trong image; Battle xác minh manifest mà không cần Git.
 - **Các quyết định triển khai đang trì hoãn:** Public Showcase deployment, `docker build`/`docker-smoke` trên daemon thật (chờ G6-C.4), và cách cung cấp Battle provenance (`demo_trace_service.trace_revision()`) khi container không chứa `.git`.

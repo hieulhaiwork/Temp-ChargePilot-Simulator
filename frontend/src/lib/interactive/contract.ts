@@ -121,6 +121,7 @@ export interface TraceProvenance {
   readonly baseCommit: string;
   readonly workingTreeDirty: boolean;
   readonly workingTreeFingerprint: string | null;
+  readonly packagedSourceFingerprint?: string | null;
   readonly policyId: string;
   readonly policyVersion: string;
   readonly policyDescription: string;

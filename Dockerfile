@@ -42,6 +42,12 @@ COPY eval/evidence/2026-11-24-unified-core-frozen-baseline/manifest.json \
      eval/evidence/2026-11-24-unified-core-frozen-baseline/benchmark.json \
      ./eval/evidence/2026-11-24-unified-core-frozen-baseline/
 
+# The source commit is build metadata (unknown is explicit for ad-hoc builds).
+# The content hash is computed from the actual packaged src/config, not the host Git tree.
+ARG CP_SOURCE_COMMIT=unknown
+ARG CP_SOURCE_DIRTY_FINGERPRINT=""
+RUN python -m src.services.build_provenance --root /app --commit "$CP_SOURCE_COMMIT" --dirty "$CP_SOURCE_DIRTY_FINGERPRINT"
+
 RUN mkdir -p /app/data \
     && chown -R appuser:appuser /app
 

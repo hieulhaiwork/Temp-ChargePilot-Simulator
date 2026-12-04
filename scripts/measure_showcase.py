@@ -8,6 +8,7 @@ import logging
 import math
 import os
 import platform
+import re
 import resource
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from importlib.metadata import version
 from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
+from threading import Lock
 from time import perf_counter, process_time
 from uuid import uuid4
 
@@ -41,6 +43,7 @@ def summarize(samples):
     return {
         "n": len(samples),
         "p50": round(median(samples), 4),
+        "max": round(max(samples), 4),
         "p95": round(sorted(samples)[math.ceil(0.95 * len(samples)) - 1], 4) if len(samples) >= 5 else None,
         "samples": [round(value, 4) for value in samples],
     }
@@ -51,11 +54,32 @@ async def measure(test_url: str, *, smoke: bool):
     from httpx import ASGITransport, AsyncClient
     from sqlalchemy import event
     from sqlalchemy.engine import Engine
+    from sqlalchemy.pool import Pool
 
     timings = defaultdict(list)
     sql = ContextVar("sql", default=None)
     query_counts = defaultdict(list)
     query_wall = defaultdict(list)
+    catalog_counts = defaultdict(list)
+    pool_lock = Lock()
+    active_connections = 0
+    peak_connections = 0
+    catalog_pattern = re.compile(
+        r"\b(vehicle_models|vehicle_model_revisions|run_vehicle_revisions|tariff_versions|tariff_periods)\b",
+        re.IGNORECASE,
+    )
+
+    def checkout(*_args):
+        nonlocal active_connections, peak_connections
+        with pool_lock:
+            active_connections += 1
+            peak_connections = max(peak_connections, active_connections)
+
+    def checkin(*_args):
+        nonlocal active_connections
+        with pool_lock:
+            active_connections -= 1
+
     cpu = process_time()
     wall = perf_counter()
 
@@ -65,7 +89,9 @@ async def measure(test_url: str, *, smoke: bool):
     def after_query(conn, cursor, statement, parameters, context, executemany):
         queries = sql.get()
         if queries is not None:
-            queries.append((perf_counter() - context.measure_started_at) * 1000)
+            queries.append(
+                ((perf_counter() - context.measure_started_at) * 1000, bool(catalog_pattern.search(statement)))
+            )
 
     async def call(client, label, method, path, warmup=False, **kwargs):
         queries = []
@@ -84,16 +110,20 @@ async def measure(test_url: str, *, smoke: bool):
         if not warmup:
             timings[label].append((perf_counter() - before) * 1000)
             query_counts[label].append(len(queries))
-            query_wall[label].append(sum(queries))
+            query_wall[label].append(sum(duration for duration, _ in queries))
+            catalog_counts[label].append(sum(is_catalog for _, is_catalog in queries))
         return response
 
     provenance = {}
     resident_user_id = ""
     mock_tool_counts = []
     app = None
-    repetitions = 1 if smoke else 3
+    repetitions = 1 if smoke else 5
     warmups = 0 if smoke else 2
     with ExitStack() as cleanup:
+        for name, listener in (("checkout", checkout), ("checkin", checkin)):
+            event.listen(Pool, name, listener)
+            cleanup.callback(event.remove, Pool, name, listener)
         for name, listener in (("before_cursor_execute", before_query), ("after_cursor_execute", after_query)):
             event.listen(Engine, name, listener)
             cleanup.callback(event.remove, Engine, name, listener)
@@ -179,10 +209,10 @@ async def measure(test_url: str, *, smoke: bool):
                         ("resident_notifications", "/api/v1/resident/notifications", resident),
                         ("resident_profile", "/api/v1/resident/profile", resident),
                     ):
-                        for i in range(1 if smoke else 22):
+                        for i in range(1 if smoke else 32):
                             await call(client, label, "GET", path, headers=actor, warmup=i < warmups)
                     token = operator["Authorization"].removeprefix("Bearer ")
-                    for i in range(1 if smoke else 7):
+                    for i in range(1 if smoke else 32):
                         incoming, outgoing = asyncio.Queue(), asyncio.Queue()
                         path = "/api/v1/ws/operator"
                         scope = {
@@ -238,7 +268,7 @@ async def measure(test_url: str, *, smoke: bool):
                         "soc_target": 60,
                         "deadline": (rt.simulator.now + timedelta(hours=4)).isoformat(),
                     }
-                    for i in range(1 if smoke else 10):
+                    for i in range(1 if smoke else 32):
                         replan_start = len(rt.recorder.replan_durations_s)
                         quote = await call(
                             client,
@@ -267,7 +297,13 @@ async def measure(test_url: str, *, smoke: bool):
                                 fork = rt.simulator.fork()
                             for tick in range(1 if smoke else 62):
                                 before = perf_counter()
-                                fork.step(1)
+                                queries = []
+                                token = sql.set(queries)
+                                try:
+                                    fork.step(1)
+                                finally:
+                                    sql.reset(token)
+                                assert not queries, "Pure simulator step executed SQL"
                                 if tick >= warmups:
                                     timings["simulator_step_1min"].append((perf_counter() - before) * 1000)
                         await call(
@@ -282,7 +318,7 @@ async def measure(test_url: str, *, smoke: bool):
                             timings["replan_book_cancel"].extend(
                                 t * 1000 for t in rt.recorder.replan_durations_s[replan_start:]
                             )
-                    for i in range(1 if smoke else 7):
+                    for i in range(1 if smoke else 32):
                         chat = await call(
                             client,
                             "resident_chat_mock",
@@ -308,25 +344,27 @@ async def measure(test_url: str, *, smoke: bool):
                         if i >= warmups:
                             mock_tool_counts.append(len(state.values.get("tool_trace", [])))
 
-                    stream = await call(
-                        client,
-                        "resident_chat_mock_sse",
-                        "POST",
-                        "/api/v1/chat/stream",
-                        headers=resident,
-                        json={"message": "Tôi muốn xem các xe được hỗ trợ sạc", "session_id": "bench-sse"},
-                    )
-                    assert stream.headers["Content-Type"].startswith("text/event-stream")
-                    events = [json.loads(line.removeprefix("data: ")) for line in stream.text.splitlines() if line]
-                    assert events and events[-1]["type"] == "done" and events[-1]["data"]
-                    assert all(event["type"] != "error" for event in events)
+                    for i in range(1 if smoke else 32):
+                        stream = await call(
+                            client,
+                            "resident_chat_mock_sse",
+                            "POST",
+                            "/api/v1/chat/stream",
+                            headers=resident,
+                            warmup=i < warmups,
+                            json={"message": "Tôi muốn xem các xe được hỗ trợ sạc", "session_id": f"bench-sse-{i}"},
+                        )
+                        assert stream.headers["Content-Type"].startswith("text/event-stream")
+                        events = [json.loads(line.removeprefix("data: ")) for line in stream.text.splitlines() if line]
+                        assert events and events[-1]["type"] == "done" and events[-1]["data"]
+                        assert all(event["type"] != "error" for event in events)
 
                     current = await client.get("/api/v1/resident/bookings/current", headers=resident)
                     assert current.raise_for_status().json() is None
 
                     battle_input = {"scenario_id": "hybrid_evening", "left_policy_id": "B0", "right_policy_id": "M3a"}
-                    # One warm-up Battle, then two measured runs. Sample concurrent reads at 5 Hz.
-                    for i in range(1 if smoke else 3):
+                    # One warm-up Battle, then five measured runs. Sample concurrent reads at 5 Hz.
+                    for i in range(1 if smoke else 6):
                         warm_battle = not smoke and i == 0
                         task = asyncio.create_task(
                             call(
@@ -377,9 +415,18 @@ async def measure(test_url: str, *, smoke: bool):
                     )
                     assert release.json()["released"]
 
+    assert active_connections == 0, "Connection checkout leak"
+    assert not any(catalog_counts["battle_wall"]), "Battle queried mutable catalog tables"
     metrics = {key: summarize(samples) for key, samples in timings.items() if samples}
     return {
         "metrics_ms": metrics,
+        "db_pool": {
+            "peak_concurrent_checkouts": peak_connections,
+            "outstanding_at_end": active_connections,
+            "scope": "all SQLAlchemy pools, includes dedicated lock and migration/seed phases",
+        },
+        "pure_step_sql_count": 0,
+        "catalog_statement_count": {key: summarize(samples) for key, samples in catalog_counts.items()},
         "db_statement_count": {key: summarize(samples) for key, samples in query_counts.items()},
         "db_statement_wall_ms_per_request": {key: summarize(samples) for key, samples in query_wall.items()},
         "simulated_minutes_per_second": 1000
@@ -438,7 +485,7 @@ def main():
             item: version(item) for item in ("sqlalchemy", "fastapi", "numpy", "scipy", "ev2gym", "langgraph")
         },
         "mode": "smoke" if args.smoke else "measurement",
-        "reference_scope": "PostgreSQL credential checkpoint; G5/G6 timing evidence used different inputs",
+        "reference_scope": "PostgreSQL credential checkpoint; do not compare product latency to G5/G6 timings",
         "fixture": "canonical v1 vehicles, weekly tariff v1, synthetic accounts, mock LLM/ASR",
         "profile": "hybrid_9port",
         "interactive": "typical_day",

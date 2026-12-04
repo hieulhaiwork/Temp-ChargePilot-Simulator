@@ -1,6 +1,6 @@
 # HANDOFF — ChargePilot
 
-**G7.5B v2 · PATCH_READY / LOCAL_MATRIX_PENDING** · Lock RELEASED. Human đã duyệt G7.4 và giao hoàn tất G7.5B v2 (archive/tinh gọn, sửa verifier, CP-01 248,21 kW). Chưa phê duyệt G7.5/G7.6/G8.
+**G7.6 · PATCH_READY / LOCAL_MATRIX_PENDING** · Lock RELEASED (ChatGPT). Human giao triển khai cổng tích hợp cuối sau G7.5B v2 local PASS. Chưa duyệt kết quả G7.6/G8.
 
 ## 0. Giao thức tiếp nhận
 
@@ -10,9 +10,9 @@ Ghi approval, phạm vi, khoá chỉnh sửa trước khi sửa; giữ work củ
 
 ## 1. Checkpoint hiện hành
 
-- Baseline mirror: 7c9754ad2fa9833ed2f21c57c84557c2948ae4df; takeover RECOVERABLE vì ref mirror và local khác. Patch chỉ áp trên đúng nội dung, không overwrite work khác.
+- Baseline mirror: 20d7fc8b2cc4a609afe18c6b4ce55d2334ba4e51; detached sạch khi nhận. Human đã gửi G7.5B v2 verifier exit 0 và giao G7.6. Không overwrite work khác.
 - Hiện trạng: PG/Alembic 0011, một Primary Runtime/worker, account và owned vehicles giữ qua run, dữ liệu vận hành scoped theo run. Giữ auth, advisory-lock fence, Guard, AI-1 consent/CAS, AI-4 read-only và Battle isolation theo [AGENTS](../../AGENTS.md).
 - Bản gốc lịch sử được sao nguyên byte vào archive. Human kiểm bản sao bền vững trước khi áp patch; raw local 217 log chưa được duyệt di dời, transitional ignore còn hiệu lực.
 - [Báo cáo hiện hành](CURRENT_REPORT.md) · [Archive index](README.md) · [Timeline và đóng góp](../DEVELOPMENT_HISTORY.md).
 - Git của candidate: detached mirror, index trống; không commit/push. Code là nguồn sự thật; chạy kiểm thử thật, không đọc kết quả lịch sử thay test.
-- Tiếp theo: Human áp patch có kiểm archive, chạy verifier đầy đủ, gửi log/mirror cho reviewer độc lập. Nếu PASS và Human duyệt, [G7.6](G7_RELEASE_PLAN.md) là cổng tích hợp cuối; G8 UI sau đó. Không deploy, không live LLM, không import dữ liệu lịch sử hoặc tự approve ADR-023.
+- Tiếp theo: Human áp G7.6, chuẩn hóa format/contract với các generator đã khóa, chạy verifier đầy đủ, gửi evidence ZIP/log và mirror để review độc lập (kể cả timing baseline). G8 UI chỉ sau G7.6 accepted. Không deploy, live LLM, import lịch sử hoặc tự approve ADR-023.
