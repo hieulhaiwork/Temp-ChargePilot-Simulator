@@ -13,8 +13,8 @@ Mỗi quyết định kiến trúc lớn có một file `ADR-XXX-<tên>.md` theo
 | [ADR-002](ADR-002-guard-chokepoint.md) | Guard dispatcher là cửa duy nhất tới trạm | **Current** | Proposed · khoá bởi `tests/test_architecture.py` |
 | [ADR-003](ADR-003-tham-so-trong-config.md) | Tham số mô phỏng nằm trong `config/` (YAML + Pydantic) | **Partially superseded** | Proposed · mở rộng sang `config/stations/` và `config/scenarios/` bởi ADR-010, ADR-012, ADR-021 |
 | [ADR-004](ADR-004-contract-first-501.md) | Skeleton contract-first, stub trả HTTP 501 | **Historical** | Proposed · handler 501 vẫn giữ; không còn stub trong `src/` |
-| [ADR-005](ADR-005-persistence-sqlalchemy-alembic.md) | SQLAlchemy 2 + Alembic sau `services/repository.py` | **Partially superseded** | Proposed · phần Postgres/Neon bị thay bởi **ADR-022** (SQLite-only); giữ SQLAlchemy + Alembic |
-| [ADR-006](ADR-006-danh-tinh-jwt-resident-id-server-side.md) | JWT, `resident_id` phía server, phân quyền 2 vai trò | **Current** | Proposed · bổ sung persona cục bộ loopback bởi **ADR-022** |
+| [ADR-005](ADR-005-persistence-sqlalchemy-alembic.md) | SQLAlchemy 2 + Alembic sau repository | **Current** | Proposed · G7.4B2 triển khai PostgreSQL cục bộ và scope run |
+| [ADR-006](ADR-006-danh-tinh-jwt-resident-id-server-side.md) | JWT và phân quyền phía server | **Current** | Proposed · G7.4B2 dùng credential, quyền theo xe sở hữu và bootstrap Operator cục bộ opt-in |
 | [ADR-007](ADR-007-station-runtime-va-control-loop.md) | `StationRuntime` là composition root, 1 worker | **Partially superseded** | Proposed · bổ sung `SimulationClock` hold leases và Battle cô lập bởi **ADR-021** |
 | [ADR-008](ADR-008-quy-uoc-api.md) | Quy ước API: error envelope, idempotency, `/ready` | **Current** | Proposed · mở rộng bởi ADR-014, ADR-020 |
 | [ADR-009](ADR-009-frontend-nextjs.md) | Frontend Next.js trong `frontend/`, sinh type từ `frontend/openapi.json` | **Current** | Proposed · hợp nhất giao diện tại `/` theo **ADR-021** |
@@ -30,8 +30,8 @@ Mỗi quyết định kiến trúc lớn có một file `ADR-XXX-<tên>.md` theo
 | [ADR-019](ADR-019-unified-core-hop-dong-dung-chung.md) | Unified Core: một kernel `StationKernel`, hợp đồng thuần stdlib ở `src/models/`, một policy registry | **Current** | Proposed · refactor đã hoàn tất và đóng băng (24/11) |
 | [ADR-020](ADR-020-chuan-hoa-restful-api.md) | Chuẩn hoá RESTful API trên `/api/v1` | **Current** | Proposed · sửa đổi một phần ADR-008 |
 | [ADR-021](ADR-021-interactive-showcase-runtime.md) | Interactive Showcase thống nhất trên `/`, 1 worker, clock hold leases & Battle Mode cô lập | **Current** | Proposed · ghi nhận quyết định đã triển khai ở G2–G5, G6-B |
-| [ADR-022](ADR-022-sqlite-local-persona.md) | SQLite-only persistence & persona demo cục bộ khoá loopback | **Current** | Proposed · ghi nhận quyết định đã triển khai ở G6-A v2 |
-| [ADR-023](ADR-023-postgresql-data-foundation.md) | PostgreSQL-only, shared DB + run isolation, versioned catalogs và persistent auth | **Proposed — chưa triển khai** | Human duyệt hướng G7.0, chờ independent review; khi triển khai nghiệm thu mới supersede phần tương ứng ADR-022/012/005 |
+| [ADR-022](ADR-022-sqlite-local-persona.md) | Persistence SQLite và persona cục bộ của G6-A | **Historical implementation** | Proposed · Hồ sơ giai đoạn G6-A. Runtime chuyển sang PostgreSQL/credential qua G7.1–G7.4B2 |
+| [ADR-023](ADR-023-postgresql-data-foundation.md) | PostgreSQL, run isolation, versioned catalogs, persistent auth | **Proposed** | Hồ sơ thiết kế G7.0. Human đã duyệt checkpoint cục bộ G7.4B2. Phê duyệt ADR và public deployment là quyết định riêng |
 
 ---
 

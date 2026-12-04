@@ -2,11 +2,11 @@
 
 | Đề tài | Nhóm | Ngày lập | Cập nhật | Nguồn |
 |---|---|---|---|---|
-| SC-16 | T019 | 2026-11-20 | 2026-12-03 | PRD v0.4 [`docs/PRD.md`](PRD.md) · [`docs/FEATURE_REGISTRY.md`](FEATURE_REGISTRY.md) · [`ARCHITECTURE.md`](../ARCHITECTURE.md) |
+| SC-16 | T019 | 2026-11-20 | 2026-12-04 | PRD v0.4 [`docs/PRD.md`](PRD.md) · [`docs/FEATURE_REGISTRY.md`](FEATURE_REGISTRY.md) · [`ARCHITECTURE.md`](../ARCHITECTURE.md) |
 
-> **Phạm vi sản phẩm hiện hành — Interactive Showcase (03/12/2026):**
-> Báo cáo này giữ nguyên mô tả bài toán và mục tiêu nghiệp vụ gốc để truy vết. Trên nhánh `feature/demo-showcase`, sản phẩm được hoàn thiện ở dạng **Interactive Showcase** trên một màn hình thống nhất `/` (bãi 9 cổng `hybrid_9port` 260 kW, một worker FastAPI, SQLite + Alembic, persona cục bộ có khoá loopback, AI-1 Negotiation, AI-4 WHY/WHAT-IF/HOW-TO, và Operator-only Battle Mode).
-> - **Đã rút khỏi nhánh sản phẩm:** Normal Operation, Forecast (F12/F13), product Replay Mode, Experiment Mode, PostgreSQL/Neon và các trang dashboard tách rời cũ (chỉ còn redirect về `/`).
+> **Phạm vi sản phẩm hiện hành — Interactive Showcase (04/12/2026):**
+> Báo cáo này giữ nguyên mô tả bài toán và mục tiêu nghiệp vụ gốc để truy vết. Trên nhánh `feature/demo-showcase`, sản phẩm được hoàn thiện ở dạng **Interactive Showcase** trên một màn hình thống nhất `/` (bãi 9 cổng `hybrid_9port` 260 kW, một worker FastAPI, PostgreSQL + Alembic, credential và dữ liệu theo run, Operator bootstrap giới hạn loopback, AI-1 Negotiation, AI-4 WHY/WHAT-IF/HOW-TO, và Operator-only Battle Mode).
+> - **Đã rút khỏi nhánh sản phẩm:** Normal Operation, Forecast (F12/F13), product Replay Mode, Experiment Mode và các trang dashboard tách rời cũ (chỉ còn redirect về `/`).
 > - **Chưa nghiệm thu:** Live LLM evaluation, public Showcase deployment và khảo sát người dùng thật.
 > - Chi tiết truy vết từng yêu cầu → code → test: [`docs/FEATURE_REGISTRY.md`](FEATURE_REGISTRY.md).
 

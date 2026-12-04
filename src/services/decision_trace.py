@@ -1,6 +1,6 @@
 """Versioned backend DecisionTrace for deterministic evidence and replay.
 
-The decision opens after dispatch and closes when the next decision starts. Postgres/SQLite hold the full
+The decision opens after dispatch and closes when the next decision starts. PostgreSQL holds the full
 backend payload. Optional JSONL is a debug export. Simulation uses its in-memory recorder.
 """
 

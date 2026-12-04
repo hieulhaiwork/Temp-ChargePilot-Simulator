@@ -1,4 +1,4 @@
-# G7.1: offline PostgreSQL services only. Run backend on host loopback (README §4).
+# Local checkpoint and disposable test PostgreSQL services only. Run backend on host loopback (README §4).
 services:
   postgres:
     image: postgres:16
@@ -20,6 +20,8 @@ services:
   postgres-test:
     image: postgres:16
     profiles: [test]
+    labels:
+      com.chargepilot.test-owner: ${POSTGRES_TEST_OWNER:-local}
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: chargepilot_test_admin_only

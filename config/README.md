@@ -8,10 +8,9 @@ Tài liệu này mô tả cấu trúc cấu hình sản phẩm từ **Product Fi
 |---|---|---|
 | **Station profile sản phẩm** | `config/stations/<profile_id>.yaml` | Catalog trạm sản phẩm chính thức. Mặc định: [`stations/hybrid_9port.yaml`](stations/hybrid_9port.yaml) (`station_id: CP-S9-DEMO`, 3 AC 11 kW + 6 DC 60 kW, lưới 260 kW). |
 | **Kịch bản theo trạm & mục đích** | `config/scenarios/<profile_id>/<purpose>/<scenario_id>.yaml` | `battle` dành cho đối chứng và benchmark. `interactive` cung cấp nhu cầu và các mốc sự cố cho Primary Runtime khi khởi động Live. |
-| **Nhân vật Showcase cục bộ** | [`demo_personas.yaml`](demo_personas.yaml) | Danh mục nhân vật Resident và Operator dùng cho luồng chọn persona cục bộ (`/api/v1/demo/personas`, `/api/v1/demo/session`). |
 | **Fixture nghiên cứu & hồi quy 4 cổng** | `tests/fixtures/stations/hybrid_4port.yaml`, `tests/fixtures/scenarios/`, `src/simulator/scenario/` | Topology `mvp1` (2 AC + 2 DC, 106 kW) chỉ dùng cho kiểm thử hồi quy lịch sử, CLI simulator độc lập và đối chiếu evidence đóng băng, **không** nằm trong product catalog. |
-| **Seed xe và biểu giá** | [`vehicle_models.v1.yaml`](seeds/vehicle_models.v1.yaml), [`tariff.yaml`](tariff.yaml) | Seed xe và biểu giá tuần từ [`tariffs.v1.yaml`](seeds/tariffs.v1.yaml) vào PostgreSQL; cả hai ghim theo run. `tariff.yaml` là fixture lịch sử bất biến, không dùng product fallback. |
-| **Danh mục nghiên cứu lịch sử** | [`vehicles.yaml`](vehicles.yaml) | Input có mã xe G7.1 dành cho regression và benchmark lịch sử explicit. |
+| **Seed xe và biểu giá** | [`vehicle_models.v1.yaml`](seeds/vehicle_models.v1.yaml), [`tariffs.v1.yaml`](seeds/tariffs.v1.yaml) | Seed xe và biểu giá tuần vào PostgreSQL. Mỗi run ghim cả hai phiên bản. |
+| **Danh mục nghiên cứu lịch sử** | [`vehicles.yaml`](vehicles.yaml) | Cùng [`tariff.yaml`](tariff.yaml), đây là đầu vào lịch sử explicit của `eval/vehicle_catalog_fixtures.py`. Giữ đường dẫn để xác minh checksum của verifier G7.4B2. |
 
 ## 2. Cách thêm một station profile mới bằng YAML
 
@@ -79,11 +78,9 @@ Sự cố dùng phút tương đối từ lúc bắt đầu. Cùng phút, trạm
 
 ### Khởi động một lượt `typical_day` (Showcase cục bộ)
 
-Mỗi lượt dùng một DB SQLite cô lập dưới `data/interactive-runs/` (được claim một lần theo `INTERACTIVE_RUN_ID`), chạy đúng một worker (`--workers 1`), không bật `--reload`. API chọn nhân vật cục bộ (`/api/v1/demo/personas`, `/api/v1/demo/session`) chỉ mở khi đồng thời thoả: `APP_ENV != production`, `CHARGEPILOT_DEMO_ENABLED=1`, `APP_HOST` là loopback (`127.0.0.1` / `localhost` / `::1`), request đi trực tiếp qua loopback (không qua proxy header) và `Origin` thuộc `CORS_ORIGINS` trên loopback.
+Mỗi lần khởi động sinh một run UUID trong PostgreSQL cục bộ. Một worker giữ quyền vận hành độc quyền. Tài khoản và xe sở hữu dùng lại qua các run, còn booking và dữ liệu vận hành được cô lập theo run.
 
-Lệnh khởi chạy chuẩn đầy đủ (backend + frontend) được duy trì tại một nơi duy nhất: [`README.md` §4 Khởi chạy nhanh](../README.md#4-khởi-chạy-nhanh-quick-start).
-
-Sau khi khởi chạy, mở `http://localhost:3000` và chọn nhân vật **Resident** hoặc **Operator** từ danh mục [`demo_personas.yaml`](demo_personas.yaml) (không cần seed `SEED_USERS_JSON` cho luồng Showcase cục bộ chính; `/api/v1/auth/login` vẫn tồn tại cho xác thực credential).
+Lệnh khởi chạy và cấp tài khoản nằm tại [README §4 Khởi chạy nhanh](../README.md#4-khởi-chạy-nhanh-quick-start). Resident dùng thông tin đăng nhập đã cấp. Operator có thể dùng credential hoặc bootstrap cục bộ khi được bật và thoả kiểm tra peer, host và Origin loopback.
 
 > **Lưu ý triển khai:** Public Showcase deployment chưa được nghiệm thu. Đây là quyết định triển khai đang trì hoãn, không mở lại Normal Operation và không nới ranh giới loopback để cho phép truy cập công khai không xác thực.
 

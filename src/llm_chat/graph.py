@@ -205,8 +205,7 @@ def build_graph(
     graph.add_edge("finalize", END)
     graph.add_edge("finalize_with_partial", END)
 
-    # (c) Checkpointer — MemorySaver (in-process). Prod đổi sang SqliteSaver/
-    # PostgresSaver giữ nguyên phần còn lại (team 011 dùng SqliteSaver).
+    # (c) Checkpointer — MemorySaver cho hội thoại trong tiến trình hiện tại.
     return graph.compile(checkpointer=checkpointer if checkpointer is not None else MemorySaver())
 
 

@@ -13,18 +13,18 @@ Thư mục `eval/` quản lý toàn bộ công cụ kiểm chứng offline/onlin
 | **1. Offline Template Smoke** | `eval/run_eval.py --smoke --out <tmp>` | Thực thi pipeline LangGraph offline stub (10 ca mẫu), xác nhận 0 lỗi thực thi (exit `2` nếu có exception hoặc dataset rỗng), kiểm cấu trúc report và bảo vệ đường dẫn sinh mặc định `eval/results/report.md` (cả khi có mặt lẫn vắng mặt ở clean checkout). Dùng trong CI; không đo chất lượng AI thật. |
 | **2. Agent regression và đánh giá AI** | `eval/run_agent_eval.py`, `eval/ai1/run_g4_eval.py`, `eval/ai4/` | `--legacy-fixture --offline` xác thực 55 ca lịch sử (`eval/datasets/charging_requests.jsonl`) và ngưỡng `eval/thresholds.yaml`. AI-1 G4 (`eval/ai1/run_g4_eval.py`) chạy đối chứng ghép cặp 48 lượt `B0`/`B1`/`B1+`/`B2` và bộ blind NL holdout 40 câu (`eval/datasets/negotiation_nl_blind_holdout.jsonl`). Đánh giá live LLM với dataset phù hợp catalog sản phẩm hiện `NOT_RUN`. |
 | **3. Research Benchmark** | `eval/run_benchmark.py` | Chạy benchmark các policy trong `src/optimizer/registry.py` (`B0`, `M2b`, `M3a`, `M3b`) trên `HybridStation` với `--strict-incidents`. Xuất ra `eval/results/benchmark.{json,md}` (`kind: generated`, chưa phải baseline). |
-| **4. Performance Benchmark** | `scripts/measure_showcase.py`, `eval/evidence/g6-a-showcase/`, `eval/evidence/g6-b-showcase/` | Đo độ trễ đọc trạm khi Battle chạy, thời gian chạy Battle và CPU của Interactive Showcase (`hybrid_9port`, SQLite WAL, 12 lượt JSON khoá SHA-256). |
+| **4. Performance Benchmark** | `scripts/measure_showcase.py`, `eval/evidence/g6-a-showcase/`, `eval/evidence/g6-b-showcase/` | Harness hiện dùng PostgreSQL và credential test với schema mới mỗi lifespan. Hai nhóm G6-A/B lưu số đo SQLite lịch sử và JSON khoá SHA-256. |
 | **5. Frozen Versioned Evidence** | `eval/evidence/2026-11-24-unified-core-frozen-baseline/` | Baseline bất biến (100 lượt chạy trên 4 cổng `CP-01`, `manifest.json` + `benchmark.json`) mà `GET /api/v1/simulation/benchmark` đọc trực tiếp và Docker image đóng gói nguyên vẹn. |
 | **6. Generated Temporary Outputs** | `eval/results/` (gitignored, trừ `.gitkeep` và `archive/`) | Thư mục chứa đầu ra tạm khi chạy cục bộ (`benchmark.{json,md}`, `report.md`, `ai1/`). Khi chạy thử hoặc chạy CI, luôn truyền `--out <thư mục tạm>`. |
 
-Chi tiết toàn bộ các nhóm bằng chứng lịch sử và chuẩn tạo evidence mới: [`eval/evidence/README.md`](evidence/README.md).
+[Chỉ mục bằng chứng từng tệp](evidence/FILE_INDEX.md) · [Điều hướng nhóm gốc](evidence/README.md).
 
 ---
 
 ## 2. Các lệnh thường dùng
 
 ```bash
-# 1. Bộ kiểm thử eval/tooling đầy đủ (AI-1 G4, eval scripts, refactor tools)
+# 1. Bộ kiểm thử eval/tooling, sau khi cấp TEST_DATABASE_URL theo README Quick Start
 make eval-test
 
 # 2. Kiểm tra dataset & ngưỡng F1 lịch sử (offline)
@@ -40,14 +40,14 @@ python eval/run_agent_eval.py --canonical-fixture --out /tmp/agent-eval-canonica
 # 3. Smoke pipeline template offline (fail nếu có exception, dataset rỗng, report hỏng hoặc chạm report mặc định)
 OPENAI_API_KEY="" python eval/run_eval.py --smoke --out /tmp/eval-report.md
 
-# 4. Benchmark lịch sử G7.1 (historical catalog + synthetic provider mặc định)
+# 4. Benchmark lịch sử G7.1 (catalog, provider và tariff tường minh)
 python eval/run_benchmark.py \
   --station-profile hybrid_9port \
   --scenario-purpose battle \
   --scenarios hybrid_evening,hybrid_power_drop \
   --strategies B0,M3a \
   --seeds 42 \
-  --strict-incidents \
+  --strict-incidents --catalog historical --dc-provider synthetic_taper_v1 --tariff historical \
   --out /tmp/bench-s9-history
 
 # 5. Candidate G7.2: canonical seed fixture + profile DC tường minh (không claim DB)
@@ -68,3 +68,15 @@ Bản canonical v1 giữ ID, nhóm, hành động, thời gian, SOC và ngưỡn
 ### G7.3 tariff mode
 
 Historical default preserves the G7.2 cost fixture. To compare the weekly tariff on the exact same Monday workload, choose explicit `--tariff weekly-seed --reference-date 2026-11-23` with a new `--out`; Sunday example `--reference-date 2026-11-29`. Combine with `--catalog canonical-seed --dc-provider vinfast_profiles_v0_1` for product-like vehicle inputs. Seed benchmark is not a PostgreSQL claim; provenance includes tariff content, version and reference date.
+
+
+### Measurement trên PostgreSQL
+
+Chuẩn bị `TEST_DATABASE_URL` cục bộ theo [Quick Start](../README.md#4-khởi-chạy-nhanh-quick-start). Công cụ dùng schema mới, migrate và seed xe/giá chuẩn, đăng nhập hai tài khoản tổng hợp, xác minh xe sở hữu, run fence, clock hold, SSE/WS, booking và Battle tách biệt. Kết quả dùng ASGI trong tiến trình với mock graph. Các bản đo G5/G6 dùng DB/inputs khác, lưu riêng để truy vết.
+
+```bash
+out=$(mktemp -d)
+python scripts/measure_showcase.py --smoke --reference G7.5 --out "$out/measurement.json"
+```
+
+Bỏ `--smoke` để lấy ba lượt khởi động và workload đầy đủ. `--out` phải là tệp mới với thư mục cha đã có. Kết quả phục vụ chuẩn bị G7.6. Các script `eval/ai4/g6a/run_demo.py` và `eval/ai4/g6b/run_demo.py` thuộc đợt tái lập lịch sử SQLite. [Phạm vi kiểm chứng G7.5](../docs/handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md).

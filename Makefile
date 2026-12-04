@@ -12,7 +12,7 @@ EV2GYM_VERSION := 2.0.0
 install:
 	$(PYTHON) scripts/dependencies.py install backend
 
-# Local G7.1 checkpoint only; requires configuration and explicit migration in README §4.
+# Local PostgreSQL checkpoint; see README §4 for explicit migration, catalog and account seeding.
 run:
 	$(PYTHON) -m uvicorn src.main:app --host 127.0.0.1 --port 8000 --workers 1 --no-proxy-headers
 

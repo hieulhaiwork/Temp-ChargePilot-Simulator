@@ -1,9 +1,7 @@
-"""Nạp tham số cấu hình từ config/*.yaml — trạm, danh mục xe, biểu giá, kịch bản.
+"""Load station, scenario and negotiation YAML, and expose the pinned business snapshots.
 
-Vì sao tồn tại: PRD yêu cầu tham số mô phỏng nằm trong file cấu hình (không hardcode)
-để phân tích độ nhạy chỉ cần đổi YAML. Đây là chỗ DUY NHẤT đọc các file đó và validate
-bằng Pydantic: file sai thì raise ngay lúc nạp (fail loudly), không chạy tiếp với số liệu
-hỏng. Kết quả cache bằng lru_cache — đổi YAML thì khởi động lại server.
+Product vehicle and tariff snapshots come from PostgreSQL. Tests and benchmarks
+may inject explicit fixtures using the scoped providers below.
 """
 
 import math
@@ -16,12 +14,9 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
-from pydantic import TypeAdapter
 
 from src.config import get_settings
-from src.models.api import DemoPersona
 from src.models.charging import VehicleSpec
-from src.models.control import Role
 from src.models.negotiation import NegotiationConfig
 from src.models.simulation import IncidentType, Scenario, ScenarioPurpose, SessionSource
 from src.models.station import StationConfig, SupplyMode, TariffSnapshot, WeeklyTariff
@@ -159,21 +154,6 @@ def _validate_station_planning(config: StationConfig, profile_id: str) -> None:
 
 def load_negotiation_config() -> NegotiationConfig:
     return _load_negotiation_profile(get_settings().negotiation_profile)
-
-
-def load_demo_personas() -> tuple[DemoPersona, ...]:
-    items = _read_yaml(CONFIG_DIR / "demo_personas.yaml").get("personas")
-    personas = TypeAdapter(tuple[DemoPersona, ...]).validate_python(items)
-    if {persona.role for persona in personas} != set(Role):
-        raise ValueError("demo_personas.yaml cần persona cho cả Resident và Operator")
-    if len({persona.persona_id for persona in personas}) != len(personas):
-        raise ValueError("demo_personas.yaml có persona_id trùng")
-    return tuple(
-        persona.model_copy(update={"vehicle_model": get_vehicle(persona.vehicle_model).vehicle_model})
-        if persona.vehicle_model is not None
-        else persona
-        for persona in personas
-    )
 
 
 @lru_cache(maxsize=2)

@@ -73,12 +73,7 @@ class Settings(BaseSettings):
     database_url: str = DEFAULT_DATABASE_URL
     g7_isolated_checkpoint: bool = False
 
-    # Vector Store
-    chroma_persist_dir: str = "./data/chroma"
-
-    # ChargePilot — tham số trạm/xe/giá nằm ở config/*.yaml (services/catalog.py),
-    # ở đây chỉ còn lựa chọn hạ tầng.
-    simulator_backend: Literal["ev2gym", "acnsim"] = "ev2gym"  # FR11 — ACN-Sim dự phòng (Go/No-Go T1.4)
+    # Cấu hình hạ tầng cho Showcase. Trạm/kịch bản dùng YAML, xe/giá ghim qua PostgreSQL.
     # FR1 / T1.7 — bắt buộc ở production (validator dưới + render.yaml/render.test.yaml + docker-smoke trong CI).
     jwt_secret: str = ""
     jwt_ttl_minutes: int = Field(

@@ -1,13 +1,13 @@
 # Sơ đồ kiến trúc ChargePilot (Interactive Showcase)
 
-> Phản ánh kiến trúc hiện hành trên nhánh `feature/demo-showcase` (Single Primary Live Runtime, SQLite + Alembic, Unified Core `StationKernel`, Operator-only Battle Mode, AI-1 & AI-4).
+> Phản ánh kiến trúc hiện hành trên nhánh `feature/demo-showcase` (Single Primary Live Runtime, PostgreSQL + Alembic, Unified Core `StationKernel`, Operator-only Battle Mode, AI-1 & AI-4).
 > Chi tiết module và ranh giới import: [`ARCHITECTURE.md`](../ARCHITECTURE.md).
 >
 > *Lưu ý xác minh:* Các khối Mermaid bên dưới được rà soát cú pháp theo mã nguồn hiện hành; việc render hình ảnh trình duyệt chưa được chạy lại trong đợt tài liệu G6-C.3 này.
 
 ---
 
-## 1. Kiến trúc tổng thể (Frontend · Backend · Unified Core · SQLite)
+## 1. Kiến trúc tổng thể (Frontend · Backend · Unified Core · PostgreSQL)
 
 ```mermaid
 flowchart LR
@@ -44,8 +44,8 @@ flowchart LR
     end
 
     subgraph Storage["Config & Persistence"]
-        Cfg["config/ (hybrid_9port, scenarios, vehicles, tariff, personas)"]
-        DB["SQLite + Alembic (FK + WAL · data/interactive-runs/)"]
+        Cfg["config/ (trạm, kịch bản, seed catalogs)"]
+        DB["PostgreSQL + Alembic 0011 (accounts/vehicles, run-scoped ops)"]
         Frozen["Frozen Baseline (eval/evidence/2026-11-24-.../)"]
     end
 
@@ -90,7 +90,7 @@ sequenceDiagram
     participant Loop as control_loop + HybridPlanner
     participant G as Guard Dispatcher
     participant Sim as HybridStation (StationKernel)
-    participant DB as SQLite
+    participant DB as PostgreSQL
 
     R->>API: POST /demo/clock/holds (tạm dừng đồng hồ khi thao tác)
     R->>API: POST /resident/quotes
@@ -115,7 +115,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    Trace["DecisionTrace + Atomic Snapshot (SQLite + Live Runtime)"]
+    Trace["DecisionTrace + Atomic Snapshot (PostgreSQL + Live Runtime)"]
 
     subgraph AI4["AI-4 Decision Copilot"]
         WHY["WHY Engine (truy vết facts từ DecisionTrace)"]
@@ -148,7 +148,7 @@ flowchart LR
         Op["Operator JWT"] -->|POST /api/v1/demo/battle| Slot["Single Battle Admission Slot (429 nếu bận)"]
         Slot --> Left["Memory Runtime Left (Policy A · strict_incidents)"]
         Slot --> Right["Memory Runtime Right (Policy B · strict_incidents)"]
-        Left --> Compare["So sánh KPI + 4 Hash Provenance (không chạm SQLite / Live WS / Clock)"]
+        Left --> Compare["So sánh KPI + 4 Hash Provenance (không chạm PostgreSQL / Live WS / Clock)"]
         Right --> Compare
     end
 
@@ -165,6 +165,6 @@ flowchart LR
 ## 5. Mô hình 4 tầng hiểu hệ thống
 
 1. **Tầng nghiệp vụ:** Bài toán phân bổ công suất lưới chung AC/DC, giữ cam kết giờ rời (SLA) và bảo vệ quyền tự quyết của cư dân — xem [`docs/business-overview.md`](business-overview.md) và [`docs/PRD.md`](PRD.md).
-2. **Tầng kiến trúc:** Ranh giới 3 trụ (AI · Optimizer · Guard), 1 worker, SQLite, Battle cô lập và biên standalone — xem [`ARCHITECTURE.md`](../ARCHITECTURE.md) và các ADR tại [`docs/adr/README.md`](adr/README.md).
+2. **Tầng kiến trúc:** Ranh giới 3 trụ (AI · Optimizer · Guard), 1 worker, PostgreSQL, Battle cô lập và biên standalone — xem [`ARCHITECTURE.md`](../ARCHITECTURE.md) và các ADR tại [`docs/adr/README.md`](adr/README.md).
 3. **Tầng nguyên lý & thuật toán:** `StationKernel`, 4 policy đóng băng (`B0`, `M2b`, `M3a`, `M3b`), Guard vật lý + 7 luật chính sách, Dual-SLA của AI-1 và sandbox đối chứng của AI-4 — xem [`src/simulator/README.md`](../src/simulator/README.md).
 4. **Tầng kiểm chứng & bằng chứng:** 4 ranh giới kiểm thử (`tests/`, `eval/tests/`, `src/simulator/tests/`, `frontend/src/test/`), các lớp benchmark tách biệt và checksum SHA-256 — xem [`eval/README.md`](../eval/README.md) và [`eval/evidence/README.md`](../eval/evidence/README.md).

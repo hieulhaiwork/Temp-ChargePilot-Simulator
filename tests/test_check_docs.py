@@ -145,3 +145,17 @@ def test_product_docs_allows_documented_generated_output_without_hiding_stale_pa
     )
     bad = check_docs.check_product_docs(tmp_path, required_docs=docs, required_paths=paths, repo_path_docs=docs)
     assert any("REPOPATH missing [README.md:3] -> `src/forecast/train.py`" in e for e in bad.errors)
+
+
+def test_retired_persona_path_allowed_only_in_historical_adr(tmp_path: Path) -> None:
+    archive = "docs/adr/ADR-022-sqlite-local-persona.md"
+    reference = "Historical source: `config/demo_personas.yaml`."
+    for doc in (archive, "README.md"):
+        _write(tmp_path, doc, reference)
+    result = check_docs.check_product_docs(
+        tmp_path,
+        required_docs=[archive, "README.md"],
+        required_paths=[],
+        repo_path_docs=[archive, "README.md"],
+    )
+    assert result.errors == ["REPOPATH missing [README.md:1] -> `config/demo_personas.yaml`"]

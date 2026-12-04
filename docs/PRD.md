@@ -4,10 +4,10 @@
 |:---:|:---:|:---:|---|
 | **v0.4** | 2026-11-21 | T019 | **Bản nháp chờ nhóm + mentor duyệt.** Thay thế PRD v0.3 (20/11, bản nháp nội bộ chưa commit) |
 
-> **Phạm vi sản phẩm hiện hành — Interactive Showcase (cập nhật 03/12/2026):**
+> **Phạm vi sản phẩm hiện hành — Interactive Showcase (cập nhật 04/12/2026):**
 > Tài liệu PRD v0.4 này giữ nguyên các **yêu cầu gốc** (F1–F15, FR1–FR46) để bảo toàn truy vết. Hiện trạng triển khai thực tế của nhánh `feature/demo-showcase` nằm ở [`FEATURE_REGISTRY.md`](FEATURE_REGISTRY.md) và [`ARCHITECTURE.md`](../ARCHITECTURE.md):
-> - **Đã triển khai trong Interactive Showcase:** Ứng dụng thống nhất tại `/` (Next.js 16), backend FastAPI 1 worker, cấu hình trạm sản phẩm `hybrid_9port` (`config/stations/hybrid_9port.yaml`, 9 cổng, 260 kW), SQLite + Alembic, persona demo cục bộ (loopback only), `SimulationClock` hold leases, Unified Core `StationKernel` (`src/simulator/core/kernel.py`, thay thế hoàn toàn `LiveStation` và đề xuất giao diện cũ ADR-011), Guard chokepoint + fail-safe, AI-1 G0–G4 (consent + NL grounding + phê duyệt 2 bước), AI-4 (WHY / WHAT-IF / HOW-TO), và Operator-only Battle Mode (`POST /api/v1/demo/battle`).
-> - **Đã loại bỏ / cố ý ngoài phạm vi nhánh này:** Normal Operation, Forecast (F12/F13), product Replay Mode, Experiment Mode, PostgreSQL/Neon, topology 4 cổng làm mặc định sản phẩm (giữ riêng tại `tests/fixtures/stations/hybrid_4port.yaml` và `src/simulator/scenario/mvp1.json` cho nghiên cứu/regression).
+> - **Đã triển khai trong Interactive Showcase:** Ứng dụng thống nhất tại `/` (Next.js 16), backend FastAPI 1 worker, cấu hình trạm sản phẩm `hybrid_9port` (`config/stations/hybrid_9port.yaml`, 9 cổng, 260 kW), PostgreSQL + Alembic, credential và xe sở hữu bền qua run, Operator bootstrap giới hạn loopback, `SimulationClock` hold leases, Unified Core `StationKernel` (`src/simulator/core/kernel.py`, thay thế hoàn toàn `LiveStation` và đề xuất giao diện cũ ADR-011), Guard chokepoint + fail-safe, AI-1 G0–G4 (consent + NL grounding + phê duyệt 2 bước), AI-4 (WHY / WHAT-IF / HOW-TO), và Operator-only Battle Mode (`POST /api/v1/demo/battle`).
+> - **Đã loại bỏ / cố ý ngoài phạm vi nhánh này:** Normal Operation, Forecast (F12/F13), product Replay Mode, Experiment Mode, topology 4 cổng làm mặc định sản phẩm (giữ riêng tại `tests/fixtures/stations/hybrid_4port.yaml` và `src/simulator/scenario/mvp1.json` cho nghiên cứu/regression).
 > - **Chưa nghiệm thu (Future / Unverified):** Live LLM evaluation, public Showcase deployment, Battle provenance trong Docker không `.git`, và E2E trình duyệt.
 >
 > Nội dung yêu cầu gốc bên dưới được giữ để truy vết; chỉ chỉnh sửa các đường dẫn tệp cũ đã ngừng tồn tại.

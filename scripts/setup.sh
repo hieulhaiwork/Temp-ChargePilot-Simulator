@@ -25,5 +25,5 @@ mkdir -p data
 
 echo "Setup complete."
 echo "Activate environment: source .venv/bin/activate"
-echo "Generic dev server: make migrate && make run"
-echo "Interactive Showcase (loopback personas + isolated SQLite run): follow README.md Quick Start."
+echo "Follow README.md Quick Start to migrate PostgreSQL, seed catalogs and accounts, and start Showcase on loopback."
+echo "For tests, use the separate postgres-test profile and set TEST_DATABASE_URL."

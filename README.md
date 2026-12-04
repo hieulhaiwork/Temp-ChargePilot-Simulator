@@ -40,13 +40,15 @@ Trong bãi sạc chung cư / văn phòng có cả trụ AC qua đêm và trụ D
 | **Frontend Web** | Next.js 16 (App Router + Turbopack), TypeScript, React, Three.js | Interactive Showcase duy nhất tại `/`, type sinh từ `frontend/openapi.json` |
 | **Dependency Management** | `requirements.txt` + `scripts/dependencies.py` (`backend`/`runtime`/`simulator`), `frontend/package-lock.json` | Một manifest Python thống nhất, biên tối thiểu cho simulator |
 
+Các đợt phát triển và nguồn đóng góp: [Lịch sử phát triển](docs/DEVELOPMENT_HISTORY.md) · [Handoff từng tệp](docs/handoff/README.md) · [Bằng chứng từng tệp](eval/evidence/FILE_INDEX.md).
+
 Chi tiết kiến trúc và sơ đồ luồng: [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`docs/architecture_diagram.md`](docs/architecture_diagram.md) · [`docs/README.md`](docs/README.md).
 
 ---
 
 ## 4. Khởi chạy nhanh (Quick Start)
 
-> **Đây là hướng dẫn khởi chạy chuẩn duy nhất cho Interactive Showcase cục bộ.** G7.4B2 (Alembic head 0011) dùng một DB PostgreSQL local, nhiều run tuần tự trên cùng DB; mỗi thời điểm chỉ một backend sở hữu station. Chỉ migrate DB chưa có run từ checkpoint 0010 hoặc provision installation mới (không import dữ liệu lịch sử từ 0010/SQLite; giữ nguyên backup). Không public; Docker image/deploy phải đợi G7.6 và phê duyệt riêng.
+> **Đây là hướng dẫn khởi chạy chuẩn duy nhất cho Interactive Showcase cục bộ.** G7.4B2 (Alembic head 0011) dùng một DB PostgreSQL local, nhiều run tuần tự trên cùng DB; mỗi thời điểm chỉ một backend sở hữu station. Chỉ migrate DB chưa có run từ checkpoint 0010 hoặc provision installation mới (không import dữ liệu lịch sử từ 0010/SQLite; giữ nguyên backup). Image smoke cục bộ có quy trình trong [báo cáo G7.5](docs/handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md). Public deployment và nghiệm thu trình duyệt/hiệu năng thuộc quyết định riêng.
 
 ### Yêu cầu môi trường
 - Python **3.12** (`.python-version`)
@@ -65,7 +67,7 @@ python3.12 -m venv .venv
 source .venv/bin/activate
 python scripts/dependencies.py install backend
 
-cp .env.example .env
+test -e .env || cp .env.example .env
 cd frontend && npm ci && cd ..
 ```
 
@@ -118,17 +120,26 @@ Seed account là create-only và atomic cả manifest; chạy lại trước cla
 
 Cư dân có thể đăng nhập cùng tài khoản ở nhiều thiết bị: profile, xe, booking và thông báo của **đúng tài khoản** đồng bộ; bản nháp/chat/hold của mỗi phiên độc lập. Các tài khoản chia sẻ cùng tình trạng bãi sạc, không thấy dữ liệu riêng của nhau. JWT còn hạn với cùng secret có thể dùng lại; nếu secret thay đổi, đăng nhập lại. Frontend tự xác minh run (REST `X-Expected-Run-ID`, WebSocket auth `expected_run_id`); dữ liệu/lệnh cũ bị từ chối. Đến horizon, run chuyển `completed` và chỉ xem snapshot cuối cho đến lần khởi động mới. Không xóa marker, dữ liệu hoặc volume để reset station.
 
-**Test backend/eval (tách biệt khỏi DB Showcase):**
+**Test backend/eval (PostgreSQL dùng một lần):**
+
+Từ cây mã sạch không có `.env`, dùng venv backend đã kiểm pin. Lệnh cấp project riêng và cổng loopback động. Tài khoản dưới đây thuộc test fixture.
 
 ```bash
-docker compose --profile test up -d --wait postgres-test
-export TEST_DATABASE_URL='postgresql+psycopg://chargepilot_test:chargepilot_test_only@127.0.0.1:55432/chargepilot_test'
-make test
-make eval-test
-docker compose --profile test stop postgres-test
+(
+  set -euo pipefail
+  test ! -e .env && test ! -L .env
+  out=$(mktemp -d)
+  project="cp-g75-local-${out##*.}"
+  project=${project,,}
+  trap 'bash scripts/ci_postgres.sh stop "$project" "$out/owner"' EXIT
+  port=$(bash scripts/ci_postgres.sh start "$project" "$out/owner")
+  test_url="postgresql+psycopg://chargepilot_test:chargepilot_test_only@127.0.0.1:$port/chargepilot_test"
+  env -i PATH="$PATH" TEST_DATABASE_URL="$test_url" APP_ENV=test OPENAI_API_KEY= \
+    LANGCHAIN_TRACING_V2=false LANGSMITH_TRACING=false bash -e -c 'make test && make eval-test'
+)
 ```
 
-Credentials trên là cố định cho test service dùng một lần, không dùng cho Showcase hoặc production. Mỗi pytest process có schema ngẫu nhiên được migrate riêng; fixture chỉ dọn schema nó tạo. Không có fallback vào `.env` khi thiếu TEST_DATABASE_URL.
+Mỗi tiến trình pytest migrate và dọn schema do nó tạo. CI chạy cùng service test, kiểm dư schema và thu hồi đúng tài nguyên của job. [Chi tiết kiểm chứng và image smoke](docs/handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md).
 
 - Khi có API key LLM thật, đổi `LLM_PROVIDER=openai` và đặt `OPENAI_API_KEY` (để trống khi không có key thật; chuỗi placeholder sẽ bị coi là key thật).
 - Swagger API: `http://127.0.0.1:8000/docs` · Health/Ready: `http://127.0.0.1:8000/health`, `http://127.0.0.1:8000/ready`.
@@ -152,7 +163,7 @@ Trạm và kịch bản Interactive/Battle được nạp từ `config/`. Danh m
 - Kịch bản Battle (Operator-only): `config/scenarios/hybrid_9port/battle/hybrid_evening.yaml` và `hybrid_power_drop.yaml`.
 - Policy Live mặc định: `LIVE_STRATEGY=M3a` (danh sách hợp lệ từ `GET /api/v1/simulation/policies`: `B0`, `M2b`, `M3a`, `M3b`).
 - Input seed mẫu xe: [`vehicle_models.v1.yaml`](config/seeds/vehicle_models.v1.yaml). API, booking, Live, Battle và sandbox dùng revision đã ghim. Xe có mã canonical `VINFAST_VF3_P001`, `VINFAST_VF8_P001`, `VINFAST_VF9_P001`.
-- Biểu giá tuần và danh mục xe sản phẩm được seed từ `config/seeds/` vào PostgreSQL, ghim bất biến theo run; persona YAML cũ chỉ giữ cho tương thích lịch sử. `config/tariff.yaml` và `config/vehicles.yaml` chỉ được nạp tường minh cho research/regression lịch sử. Giá là chi phí điện lưới chưa VAT, không phải giá bán dịch vụ cư dân.
+- Biểu giá tuần và danh mục xe sản phẩm được seed từ `config/seeds/` vào PostgreSQL, ghim bất biến theo run. `config/tariff.yaml` và `config/vehicles.yaml` chỉ được nạp tường minh cho research/regression lịch sử. Giá là chi phí điện lưới chưa VAT, không phải giá bán dịch vụ cư dân.
 
 Hướng dẫn chi tiết cách chọn hoặc thêm cấu hình trạm/kịch bản mới: [`config/README.md`](config/README.md).
 

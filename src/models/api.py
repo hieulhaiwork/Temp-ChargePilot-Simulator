@@ -7,7 +7,7 @@ phần riêng của API.
 """
 
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
@@ -69,26 +69,6 @@ class TokenResponse(BaseModel):
     role: Role
     user_id: str
     display_name: str
-
-
-DemoPersonaId = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]*$", max_length=40)]
-
-
-class DemoPersona(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    persona_id: DemoPersonaId
-    display_name: str = Field(min_length=1, max_length=80)
-    role: Role
-    vehicle_model: str | None = None
-    default_soc_target: float | None = Field(default=None, gt=0, le=100)
-
-
-class DemoSessionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    persona_id: DemoPersonaId
-    role: Role
 
 
 class UserProfile(BaseModel):

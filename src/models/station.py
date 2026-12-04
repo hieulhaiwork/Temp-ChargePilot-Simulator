@@ -385,7 +385,7 @@ class TariffPeriod(BaseModel):
 
 
 class Tariff(BaseModel):
-    """Biểu giá mô phỏng (config/tariff.yaml)."""
+    """Biểu giá theo khung giờ cho mô phỏng với fixture lịch sử explicit."""
 
     currency: str = "VND"
     source: str

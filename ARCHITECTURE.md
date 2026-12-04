@@ -12,9 +12,9 @@ ChargePilot Interactive Showcase chạy theo mô hình **một Primary Live Runt
 
 - **Frontend (`frontend/`):** Next.js 16 (App Router + Turbopack, TypeScript, React, Three.js). Toàn bộ trải nghiệm sản phẩm nằm ở `frontend/src/components/interactive/InteractiveShowcase.tsx` (render tại `frontend/src/app/page.tsx`). Các route cũ (`/demo`, `/login`, `/resident/*`, `/operator/*`) chỉ còn lightweight `redirect("/")` để giữ deep link.
 - **Backend (`src/`):** FastAPI (`src/main.py`) phục vụ REST `/api/v1/*` và WebSocket `/api/v1/ws/{resident,operator}`. Toàn bộ trạng thái trạm Live, `SimulationClock` (kèm hold leases), event bus và checkpoint LangGraph nằm trong RAM tiến trình.
-- **Persistence (`src/db/`, `migrations/`):** SQLAlchemy 2 + Alembic trên **SQLite** (bật `PRAGMA foreign_keys=ON` và WAL cho DB file). Mỗi lần chạy Showcase cục bộ dùng một DB cô lập tại `data/interactive-runs/<run-id>/station.db`.
+- **Persistence (`src/db/`, `migrations/`):** PostgreSQL + SQLAlchemy 2 + Alembic head 0011. Tài khoản và xe sở hữu bền qua các run. Dữ liệu vận hành có run scope. Advisory lock và owner fence giới hạn một runtime active. Xe và biểu giá tuần được ghim từ catalog đã provision.
 - **Unified Core (`src/simulator/core/`, `src/optimizer/`, `src/guard/physical/`):** Một kernel duy nhất `StationKernel` (`src/simulator/core/kernel.py`) dùng chung cho cả backend Live (`HybridStation`) lẫn CLI nghiên cứu độc lập (`HybridSimulator`).
-- **Battle Mode (`src/services/battle_service.py`):** Chức năng chỉ dành cho Operator (`POST /api/v1/demo/battle`), khởi tạo hai runtime mô phỏng tách biệt hoàn toàn trong RAM với giới hạn một lượt chạy đồng thời, không chạm SQLite, Live WS, Live clock hay AI.
+- **Battle Mode (`src/services/battle_service.py`):** Operator chạy hai simulator trong RAM với cùng đầu vào đã ghim (`POST /api/v1/demo/battle`). Battle có giới hạn đồng thời và tách khỏi kho dữ liệu vận hành, WebSocket Live, đồng hồ Live và AI.
 
 ---
 
@@ -22,8 +22,8 @@ ChargePilot Interactive Showcase chạy theo mô hình **một Primary Live Runt
 
 ```text
 src/
-  main.py            # FastAPI app, lifespan (DB/Alembic check, persona/user seed, control loop, AI-1 coordinator)
-  config.py          # Pydantic Settings (SQLite-only, loopback persona gate, negotiation profile, LLM provider)
+  main.py            # FastAPI app, lifespan (claim run, ghim catalog, control loop, AI-1 coordinator)
+  config.py          # Pydantic Settings (PostgreSQL, loopback gate, negotiation profile, LLM provider)
   models/            # Hợp đồng dữ liệu Pydantic + hợp đồng core thuần stdlib (ADR-019)
   api/               # REST & WS routers: auth, catalog, resident, operations, simulation, demo, copilot, routes (/chat), ws
   services/          # Tầng ứng dụng: runtime, simulation_clock, control_loop, charging_service, admission,
@@ -35,25 +35,25 @@ src/
                      #   physical/{validator.py, adapter.py}
   simulator/         # Unified Core: core/ (StationKernel, ev2gym_adapter, charging_models, queue, isolation, algorithms),
                      #   hybrid.py, hybrid_station.py, evaluation/, run.py, viewer/chargepilot-replay.html, tests/
-  db/                # SQLAlchemy ORM (tables.py, session.py, mappers.py, types.py) — chỉ SQLite
+  db/                # SQLAlchemy ORM (tables.py, session.py, mappers.py, types.py) — PostgreSQL
   agents/            # Vùng mở rộng cho AI agents (chỉ được qua services, khoá bằng test_architecture.py)
 
 config/
   stations/          # hybrid_9port.yaml (profile sản phẩm mặc định: 9 cổng, 260 kW)
   scenarios/         # hybrid_9port/{interactive/typical_day.yaml, battle/{hybrid_evening,hybrid_power_drop}.yaml}
-  vehicles.yaml      # Danh mục xe (VF3, VF8, VF9...)
-  tariff.yaml        # Biểu giá điện theo khung giờ
-  demo_personas.yaml # Danh mục persona demo cục bộ (non-production + loopback only)
+  seeds/             # Manifest xe canonical và biểu giá tuần để provision PostgreSQL
+  vehicles.yaml      # Fixture danh mục nghiên cứu lịch sử được eval nạp tường minh
+  tariff.yaml        # Fixture biểu giá nghiên cứu lịch sử được eval nạp tường minh
   negotiation*.yaml  # Cấu hình AI-1 (default: auto_trigger_enabled=false; demo: bật có kiểm soát ngoài production)
 
 prompts/             # Prompt ngoài mã nguồn (*.md) cho chat, copilot, negotiation parser
-migrations/          # Alembic schema migrations 0001–0005 (target SQLite)
+migrations/          # Alembic schema migrations 0001–0011 (PostgreSQL)
 frontend/            # Next.js 16 app, openapi.json, src/lib/api/schema.d.ts, Vitest suite
 eval/                # Offline/online eval harnesses, frozen evidence, G6-A/B benchmarks, eval/tests/
 scripts/             # dependencies.py, export_openapi.py, check_docs.py, measure_showcase.py, setup.sh, hooks
 ```
 
-*Ghi chú về các thành phần đã rút khỏi nhánh:* module Forecast cũ, loader kịch bản demo cũ, script xuất trace tĩnh, cấu hình demo S9 cũ, các trang sản phẩm Replay/Experiment và hỗ trợ PostgreSQL/Neon đã được loại bỏ trong G5 và G6-A.
+*Ghi chú về các thành phần đã rút khỏi nhánh:* module Forecast cũ, loader kịch bản demo cũ, script xuất trace tĩnh, cấu hình demo S9 cũ, các trang sản phẩm Replay/Experiment đã được loại bỏ trong G5 và G6-A. G7 dùng PostgreSQL cục bộ.
 
 ---
 
@@ -80,6 +80,9 @@ scripts/             # dependencies.py, export_openapi.py, check_docs.py, measur
 ## 4. Các luồng runtime chính
 
 ### 4.1 Primary Live Runtime & Interaction Clock Hold
+
+- Khi boot, runtime claim run UUID mới trên PostgreSQL đã migrate và seed. REST/SSE cần `X-Expected-Run-ID` cho request có scope. Frame xác thực WebSocket mang `expected_run_id`. Mất quyền sở hữu dẫn đến rollback, dừng worker và kết thúc stream cũ.
+- JWT xác định người dùng và vai trò phía server. Resident đăng nhập bằng credential và chọn xe mình sở hữu. Operator dùng credential hoặc bootstrap cục bộ opt-in với peer, host và Origin hợp lệ. Run hoàn tất chỉ phục vụ snapshot cuối.
 - `StationRuntime` (`src/services/runtime.py`) sở hữu `HybridStation`, `SimulationClock` (`src/services/simulation_clock.py`), `booking_lock`, `decision_lock`, hàng đợi sự kiện `outbox` và kết nối WebSocket.
 - Khi Cư dân hoặc Vận hành mở luồng tương tác (chat, đặt/đổi/huỷ lịch, duyệt HITL, thương lượng AI-1, Copilot), frontend xin hold lease qua `/api/v1/demo/clock/holds` (TTL + heartbeat) để tạm dừng trôi đồng hồ mô phỏng mà không làm mất sự kiện hay chặn an toàn. Khi quay lại tab chỉ đọc hoặc mở Battle Mode, lease được giải phóng ngay.
 - Mọi thay đổi booking (`book` / `change`) chạy admission trên bản fork cô lập của `HybridStation` (`src/services/admission.py`), sau đó commit dưới `booking_lock` kèm kiểm tra `admission_fingerprint()`.
@@ -98,7 +101,7 @@ scripts/             # dependencies.py, export_openapi.py, check_docs.py, measur
 - Dựng 2 runtime mô phỏng hoàn toàn trong RAM với cùng kịch bản Battle (`hybrid_evening` hoặc `hybrid_power_drop`), cùng workload/tariff/seed/incidents (`strict_incidents=True`) cho 2 policy phân biệt từ `src/optimizer/registry.py`, trả về trace + KPI đối chứng kèm 4 hash provenance.
 
 ### 4.5 Biên nghiên cứu độc lập (Standalone CLI)
-- `src/simulator/run.py` chạy trực tiếp `HybridSimulator` bằng profile `simulator` tối thiểu (`python scripts/dependencies.py install simulator`), không khởi động FastAPI hay SQLite.
+- `src/simulator/run.py` chạy trực tiếp `HybridSimulator` bằng profile `simulator` tối thiểu (`python scripts/dependencies.py install simulator`), chạy độc lập với FastAPI và PostgreSQL.
 - Xuất báo cáo (`report.json`, `replay.json`, `events.json`, `power_trace.csv`, `vehicles.csv`) và `viewer.html` từ template `src/simulator/viewer/chargepilot-replay.html`.
 
 ---

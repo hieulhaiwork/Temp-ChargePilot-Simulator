@@ -4459,7 +4459,7 @@ export interface components {
         };
         /**
          * Tariff
-         * @description Biểu giá mô phỏng (config/tariff.yaml).
+         * @description Biểu giá theo khung giờ cho mô phỏng với fixture lịch sử explicit.
          */
         Tariff: {
             /**

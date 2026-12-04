@@ -1,3 +1,5 @@
+# Blueprint giữ cho triển khai về sau. Checkpoint hiện chỉ khởi động trên loopback.
+# Cần provision PostgreSQL, migration, catalog và account tường minh trước khi nghiệm thu hosting.
 # Render Blueprint — backend FastAPI (Docker), bản PRODUCTION, theo nhánh main.
 # Tạo trên Render: New > Blueprint > chọn repo này. Các biến `sync: false`
 # là secret: Render hỏi giá trị lúc tạo, KHÔNG ghi giá trị vào file này.
@@ -12,7 +14,7 @@ services:
     branch: main
     # Chỉ deploy khi CI (lint, test, docker-smoke) trên commit đó đã xanh.
     autoDeployTrigger: checksPass
-    # Liveness, không đụng DB. Container chạy `alembic upgrade head` trước khi mở cổng (xem Dockerfile).
+    # Liveness độc lập với PostgreSQL.
     healthCheckPath: /health
     envVars:
       - key: APP_ENV
@@ -25,12 +27,11 @@ services:
       # (nhiều domain thì phân cách bằng dấu phẩy).
       - key: CORS_ORIGINS
         sync: false
-      # SQLite nằm trên filesystem của dịch vụ. Hosting cần đĩa bền trước khi đưa dữ liệu thật vào.
       - key: DATABASE_URL
-        value: sqlite:///./data/app.db
+        sync: false
       - key: JWT_SECRET
         sync: false
-      # Tài khoản demo (JSON một dòng, xem .env.example). Seed lúc khởi động.
+      # Giữ biến cho provisioning tường minh sau khi hosting được duyệt.
       - key: SEED_USERS_JSON
         sync: false
       # ADR-007 — vòng nền: trạm tự chạy theo thời gian (TICK, hết hạn phê duyệt). Cần instance không ngủ (Starter).

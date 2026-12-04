@@ -53,6 +53,7 @@ PRODUCT_REQUIRED_DOCS = [
     "README.md",
     "ARCHITECTURE.md",
     "docs/README.md",
+    "docs/DEVELOPMENT_HISTORY.md",
     "docs/DELIVERABLES.md",
     "docs/architecture_diagram.md",
     "docs/PRD.md",
@@ -63,10 +64,15 @@ PRODUCT_REQUIRED_DOCS = [
     "frontend/AGENTS.md",
     "eval/README.md",
     "eval/evidence/README.md",
+    "eval/evidence/FILE_INDEX.md",
     "docs/handoff/HANDOFF.md",
+    "docs/handoff/README.md",
+    "docs/handoff/HANDOFF_HISTORY_2026-12-04_G74.md",
+    "docs/handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md",
     "docs/adr/README.md",
     "docs/adr/ADR-021-interactive-showcase-runtime.md",
     "docs/adr/ADR-022-sqlite-local-persona.md",
+    "docs/adr/ADR-023-postgresql-data-foundation.md",
     "docs/guide/deliverables/checklist.md",
     "docs/guide/templates/README_boilerplate.md",
     "src/simulator/README.md",
@@ -79,15 +85,26 @@ DOCUMENTED_GENERATED_PATHS = {
     "eval/results/report.md",
 }
 
-# Active product docs where inline backticked repo paths must resolve on disk.
-# (HANDOFF.md is a chronological checkpoint ledger that records historically deleted paths;
-# its markdown links and anchors are still strictly verified above.)
-PRODUCT_REPO_PATH_DOCS = [doc for doc in PRODUCT_REQUIRED_DOCS if doc != "docs/handoff/HANDOFF.md"]
+# ADR-022 records the persona YAML used by the accepted G6-A implementation.
+# Its source is retained in Git at 2dff9d322cb8e3ab90a0b60d9828a398c5f4a9f2.
+HISTORICAL_REPO_PATHS = {
+    ("docs/adr/ADR-022-sqlite-local-persona.md", "config/demo_personas.yaml"),
+}
+
+# The exact G7.4 archive records pre-cleanup paths. Its Markdown links and anchors are still checked.
+PRODUCT_REPO_PATH_DOCS = [
+    doc for doc in PRODUCT_REQUIRED_DOCS if doc != "docs/handoff/HANDOFF_HISTORY_2026-12-04_G74.md"
+]
 
 # Mandatory repository paths referenced by Showcase setup, catalog, contract, and runtime evidence.
 PRODUCT_REQUIRED_PATHS = [
     "scripts/dependencies.py",
     "scripts/setup.sh",
+    "scripts/ci_postgres.sh",
+    "scripts/measure_showcase.py",
+    "scripts/smoke_docker_checkpoint.py",
+    "scripts/seed_catalog.py",
+    "scripts/seed_demo_accounts.py",
     "Makefile",
     "requirements.txt",
     ".env.example",
@@ -96,9 +113,10 @@ PRODUCT_REQUIRED_PATHS = [
     "config/scenarios/hybrid_9port/interactive/typical_day.yaml",
     "config/scenarios/hybrid_9port/battle/hybrid_evening.yaml",
     "config/scenarios/hybrid_9port/battle/hybrid_power_drop.yaml",
+    "config/seeds/vehicle_models.v1.yaml",
+    "config/seeds/tariffs.v1.yaml",
     "config/vehicles.yaml",
     "config/tariff.yaml",
-    "config/demo_personas.yaml",
     "alembic.ini",
     "migrations",
     "frontend/openapi.json",
@@ -345,7 +363,7 @@ def check_product_docs(
                     if cand is None:
                         continue
                     res.repo_paths_checked += 1
-                    if cand in DOCUMENTED_GENERATED_PATHS:
+                    if cand in DOCUMENTED_GENERATED_PATHS or (rel_src, cand) in HISTORICAL_REPO_PATHS:
                         continue
                     exists = (root_resolved / cand).exists() or (
                         md.parent != root_resolved and (md.parent / cand).exists()

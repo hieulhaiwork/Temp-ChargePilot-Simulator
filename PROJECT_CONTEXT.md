@@ -31,6 +31,8 @@
 
 ## 4. Liên kết tài liệu chuẩn
 
+- Các giai đoạn và nguồn đóng góp: [Lịch sử phát triển](docs/DEVELOPMENT_HISTORY.md) · [Chỉ mục handoff](docs/handoff/README.md) · [Chỉ mục evidence](eval/evidence/FILE_INDEX.md)
+
 - Khởi chạy & tổng quan sản phẩm: [`README.md`](README.md)
 - Chỉ mục tài liệu trung tâm: [`docs/README.md`](docs/README.md)
 - Kiến trúc & sơ đồ luồng: [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`docs/architecture_diagram.md`](docs/architecture_diagram.md)

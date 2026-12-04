@@ -1,9 +1,9 @@
 """Tầng persistence — package DUY NHẤT biết SQLAlchemy (ADR-005).
 
     base.py      DeclarativeBase + quy ước đặt tên khoá/index (để Alembic sinh tên ổn định)
-    types.py     UtcDateTime (SQLite không giữ múi giờ), JsonDoc (JSON / JSONB)
+    types.py     UtcDateTime (TIMESTAMPTZ), JsonDoc (JSONB)
     tables.py    9 bảng — cột khoá + cột `payload` chứa model Pydantic đã dump
-    session.py   engine, session_scope(), cấu hình SQLite
+    session.py   engine, session_scope(), PostgreSQL và scope của giao dịch
     mappers.py   Pydantic ↔ hàng ORM — chỗ DUY NHẤT ghi cả cột khoá lẫn payload
 
 Ranh giới (tests/test_architecture.py):

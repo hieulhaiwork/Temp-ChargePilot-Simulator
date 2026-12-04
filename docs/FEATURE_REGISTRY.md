@@ -8,11 +8,10 @@
 > **Hệ mã:** dùng mã của PRD v0.4 (F1–F15, FR1–FR46, MT, AC). Mã cũ chỉ còn trong code / test / kế hoạch cũ; tra ở §1.
 > **Chỉ chuẩn hoá trong tài liệu** — tên trong source code, API, database, test giữ nguyên (chưa được duyệt đổi).
 >
-> **Cập nhật Interactive Showcase (03/12/2026 — bằng chứng đã nghiệm thu trước đó tại G6-C.2 v2 @ mirror `3a3b3ab`):**
-> Nhánh `feature/demo-showcase` tập trung duy nhất vào sản phẩm **Interactive Showcase** trên route `/` (SQLite + Alembic là CSDL duy nhất được hỗ trợ, local personas khoá loopback, `hybrid_9port`, Single Primary Live Runtime, AI-1 G0–G4, AI-4 WHY/WHAT-IF/HOW-TO, Operator-only Battle Mode).
-> - **Bằng chứng tự động đã nghiệm thu ở G6-C.2 v2 (lịch sử chấp nhận gần nhất, không chạy lại trong lượt tài liệu G6-C.3 v2):** Backend `1115/1115` (`tests/`), Eval `30/30` (`eval/tests/`), Minimal simulator `180/180` (`src/simulator/tests/`), Frontend `107/107` (`frontend/src/test/`, 22 tệp) + default Turbopack `18/18` — chạy trên SQLite cục bộ và LLM giả lập (`MOCK`).
-> - **Các chức năng đã rút / cố ý ngoài phạm vi nhánh này:** Forecast (F12/F13, đã xoá module và bộ test forecast ở G6-A; không còn stub hay test bị bỏ qua), Normal Operation, product Replay Mode, Experiment Mode, PostgreSQL/Neon.
-> - **Giới hạn hiện tại (Chưa đạt `Validated`):** Live LLM evaluation chưa xác minh, public Showcase deployment chưa xác minh, E2E trình duyệt chưa xác minh, Battle provenance trong Docker chưa quyết định/chưa kiểm, và real Docker build/run smoke đang chờ G6-C.4.
+> **Checkpoint hiện hành G7.4B2, Human duyệt ngày 2026-12-04.** Interactive Showcase chạy tại `/` với một Primary Live Runtime và một worker FastAPI. Tài khoản credential và xe sở hữu bền qua các run trên PostgreSQL cục bộ. Dữ liệu vận hành, REST/SSE và WebSocket được fence theo run. Danh mục xe và biểu giá tuần được seed tường minh và ghim theo run.
+> - [Báo cáo G7.4B2](handoff/PRODUCT_FINALIZATION_G7_4B2_REPORT.md) và [bản lưu hotfix ownership](handoff/HANDOFF_HISTORY_2026-12-04_G74.md) ghi các kiểm chứng local PostgreSQL. [Bàn giao G7.5](handoff/HANDOFF.md) ghi trạng thái kiểm chứng cleanup và CI.
+> - Forecast, Normal Operation, product Replay Mode và Experiment Mode đã rút khỏi phạm vi. Live LLM, public deployment, E2E trình duyệt và Battle provenance trong Docker là các mốc kiểm chứng riêng.
+
 
 ## 0. Cách đọc nhãn
 
@@ -30,15 +29,15 @@
 | `LỊCH SỬ @G6-C.2 v2 (3a3b3ab)` | Bằng chứng tự động đã được review độc lập chấp nhận ở G6-C.2 v2 (không chạy lại trong lượt sửa tài liệu G6-C.3 v2) |
 | `LỊCH SỬ @24/11 (ce23136)` | Bằng chứng từ đợt audit Phase 1 ngày 2026-11-24, giữ lại cho các hạng mục chưa đổi kể từ mốc đó |
 | `MOCK` | Chạy đạt nhưng dùng LLM giả lập / deterministic offline (`tests/conftest.py`, `mock_llm.py`) |
-| `THẬT` | Chạy với dịch vụ / dữ liệu thật (LLM thật, public deploy, E2E trình duyệt, Docker daemon thật). **Hiện: chưa xác minh** |
-| `CHƯA CHẠY` | Kiểm tra tồn tại hoặc được yêu cầu nhưng chưa chạy trên môi trường mục tiêu (vd. live LLM, E2E trình duyệt, real Docker smoke) |
+| `THẬT` | Chạy đúng thành phần được nêu, ví dụ PostgreSQL test hoặc Docker cục bộ. Live LLM, public deployment và E2E trình duyệt có cổng riêng |
+| `CHƯA CHẠY` | Kiểm tra tồn tại hoặc được yêu cầu nhưng chưa chạy trên môi trường mục tiêu (vd. live LLM, E2E trình duyệt) |
 | `KHÔNG TEST` | Có code, chưa có test tự động kiểm đúng yêu cầu |
 | `KHÔNG CODE` | Chưa có implementation |
 | `LỊCH SỬ @<commit>` | Số liệu lấy từ báo cáo / evidence đóng băng trước đó, **không** chạy lại hôm nay |
 
-Lưu ý phạm vi: sản phẩm là **mô phỏng** (PRD §2) và sử dụng **SQLite + Alembic là cơ sở dữ liệu duy nhất được hỗ trợ** trên nhánh `feature/demo-showcase` (`ADR-022`; PostgreSQL/Neon đã rút khỏi nhánh). "Trạm" trong mọi test là trạm mô phỏng và SQLite là DB sản phẩm thực của nhánh — không tính là mock. Nhãn `MOCK` chỉ nói về lớp LLM giả lập / offline.
+Trạm là mô phỏng. DB sản phẩm cục bộ và schema test chạy PostgreSQL thật. `MOCK` chỉ mô tả LLM giả lập hoặc offline. Các số đo SQLite trong bảng là bằng chứng lịch sử có nhãn.
 
-CI: trên nhánh `feature/demo-showcase`, pipeline CI hiện kiểm tra backend SQLite, minimal simulator, eval offline `--smoke`, OpenAPI/TS schema, frontend Vitest + Turbopack build và `scripts/check_docs.py` (mở rộng `--all` vào CI chờ sau khi G6-C.3 đạt review độc lập). Ghi chú lịch sử Phase 1 về lỗi CI `develop` (`68692ee`, 22/11) và nhánh `feature/unified-core` đã lưu tại `docs/handoff/HANDOFF_HISTORY_2026-12-03.md`.
+CI giữ một job backend với PostgreSQL dùng một lần, migration, pytest, F1 legacy/canonical offline và mock, template smoke, docs và OpenAPI. Simulator tối thiểu và frontend chạy độc lập. Job Docker smoke dùng image và PostgreSQL test với quyền truy cập loopback. [Báo cáo G7.5](handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md).
 
 ---
 
@@ -55,7 +54,7 @@ Ba hệ mã đang tồn tại song song:
 
 | Mã | Nghĩa trong PRD v0.4 (chuẩn) | Nghĩa cũ (còn trong code / plan / test) | Nơi còn nghĩa cũ |
 |---|---|---|---|
-| **F6** | DecisionTrace + Counterfactual sandbox | Dự báo giờ rút đầu nối (LightGBM) = **F12** mới (đã rút khỏi nhánh ở G6-A) | `docs/plan/00-overview.md`, `docs/plan/30-ai.md` (lịch sử) |
+| **F6** | Ghi lý do quyết định và thử giả định cách ly | Must | XONG (mức kỹ thuật) | Tested @G7.4B2 (PostgreSQL) | DecisionTrace theo scope, atomic snapshot và sandbox WHAT-IF chỉ đọc. PRD acceptance đầy đủ còn mở |
 | **F7** | AI-1 thương lượng xung đột | Màn benchmark / kịch bản S8 = **F9** mới | `docs/plan/21-ui-spec.md`, docstring `src/api/simulation.py`, `src/services/simulation_service.py`, `src/models/simulation.py`, `src/models/charging.py` |
 | **F8** | AI-4 Decision Copilot | Hồ sơ cư dân (xe mặc định, mức pin, đồng ý trước) = **F10** mới | `src/db/tables.py`, `src/models/api.py`, `src/api/resident.py`, `src/services/{auth,charging_service,repository}.py`, `docs/plan/10-backend.md`, `20-frontend.md`, `21-ui-spec.md`, `40-database.md` |
 | **FR12** | Simulator | 7 luật Guard = **FR13** mới | `ARCHITECTURE.md` (đã thay bảng), `docs/plan/*` |
@@ -109,13 +108,13 @@ Ba hệ mã đang tồn tại song song:
 | **F1** | Cư dân gửi yêu cầu sạc (form hoặc chat), hệ thống tính điện cần nạp | Must | MỘT PHẦN | Tested (`LỊCH SỬ @G6-C.2 v2`, `MOCK` LLM) | Chưa kiểm chứng với LLM thật (`CHƯA CHẠY`); FR4a (nói mục đích chuyến đi) chưa có code |
 | **F2** | Xếp xe vào cổng và chia công suất tối ưu (AC, DC, điều phối hai vùng) | Must | XONG (theo yêu cầu kỹ thuật) | Tested (`LỊCH SỬ @G6-C.2 v2`) | Tỷ lệ đúng hạn 29–32% trên baseline đóng băng (`LỊCH SỬ @a9def2f`) **không đo được MT1**: workload vượt năng lực vật lý (chứng minh cho seed 1), 60/100 run là kịch bản legacy — xem §3.1, I-1 |
 | **F3** | Phản ứng khi giới hạn điện thay đổi / sự cố, tính lại ngay | Must | XONG (theo yêu cầu kỹ thuật) | Tested (`LỊCH SỬ @G6-C.2 v2`) | Chỉ mô phỏng; kiến trúc Interactive Showcase giới hạn đúng 1 worker FastAPI (`ADR-021`) |
-| **F4** | Cổng kiểm soát an toàn (Guard) + phê duyệt của người + nhật ký | Must | MỘT PHẦN | Tested (`LỊCH SỬ @G6-C.2 v2`, SQLite) | Guard chokepoint, phê duyệt theo phạm vi đồng ý, vòng đời đề nghị AI-1 (`negotiation_proposals`, `negotiation_consents`, `vehicle_revisions`) và `decision_log` / `decision_traces` đã triển khai & test trên SQLite; chưa có bảng `audit_log` tổng hợp riêng và chưa nghiệm thu `Validated` (xem FR15, FR16) |
+| **F4** | Cổng kiểm soát an toàn (Guard) + phê duyệt + nhật ký | Must | MỘT PHẦN | Tested @G7.4B2 (PostgreSQL) | Guard chokepoint, phê duyệt theo consent, đề nghị AI-1 và lưu vết quyết định theo run. Chưa có bảng audit tổng hợp riêng (FR15, FR16) |
 | **F5** | Web cho cư dân và vận hành | Must | MỘT PHẦN | Tested (`LỊCH SỬ @G6-C.2 v2`: `107/107` Vitest / 22 tệp + `18/18` Turbopack) | Hợp nhất trên route `/` (`InteractiveShowcase.tsx`; 14 route cũ redirect về `/`), gồm điều khiển cư dân, vận hành, AI-4 WHY/WHAT-IF/HOW-TO, `NegotiationCard` cho AI-1 và Operator-only `BattleModeModal`. E2E trình duyệt và public Showcase deployment `CHƯA CHẠY` |
-| **F6** | Ghi lại lý do mỗi quyết định và thử giả định cách ly | Must | XONG (mức kỹ thuật trên SQLite) | Tested (`LỊCH SỬ @G6-C.2 v2`, SQLite) | `DecisionTrace`, atomic snapshot và sandbox counterfactual WHAT-IF đã triển khai và kiểm chứng trên SQLite + Alembic (`ADR-022`; PostgreSQL/Neon đã rút khỏi nhánh). Chưa đạt `Validated` trên điều kiện nghiệm thu đầy đủ |
+| **F6** | Ghi lý do quyết định và thử giả định cách ly | Must | XONG (mức kỹ thuật) | Tested @G7.4B2 (PostgreSQL) | DecisionTrace theo scope, atomic snapshot và sandbox WHAT-IF chỉ đọc. PRD acceptance đầy đủ còn mở |
 | **F7** | AI-1: phát hiện xe sắp trễ, đề xuất thay đổi, xin chủ xe đồng ý | Must | MỘT PHẦN (đã triển khai AI-1 G0–G4) | Tested (`LỊCH SỬ @G6-C.2 v2`, `MOCK` / offline) | Đã triển khai đầy đủ vòng đời AI-1 G0–G4 (`negotiation.py`, `negotiation_lifecycle.py`, `negotiation_nl.py`, migration `0005`, `NegotiationCard.tsx`) kèm phê duyệt tường minh 2 bước, 48 lượt ablation ghép cặp và 40/40 holdout NL offline. Giới hạn: live LLM `CHƯA CHẠY`, `auto_trigger_enabled` mặc định tắt (`false`) ngoài hồ sơ demo cô lập, E2E trình duyệt `CHƯA CHẠY` |
 | **F8** | AI-4: WHY, WHAT-IF và gợi ý HOW-TO hữu hạn | Must (amendment HOW-TO đã duyệt G5) | MỘT PHẦN | Tested (`LỊCH SỬ @G6-C.2 v2`, `MOCK` / offline) | WHY, WHAT-IF (`applied=false`) và HOW-TO hữu hạn tích hợp typed tools cho cả hai vai trò qua `src/api/copilot.py` và Chat Agent (kèm cô lập phiên voice/REST/WS). Giới hạn: live LLM evaluation `CHƯA CHẠY`, E2E trình duyệt `CHƯA CHẠY` |
 | Lớp LLM | LLM chỉ ở hai đầu, kiểm từng câu với dữ kiện, chạy được khi không có LLM | Must | MỘT PHẦN | Tested (`LỊCH SỬ @G6-C.2 v2`, `MOCK`) | AI-4 dùng typed claims + grounding từ `DecisionTrace`, AI-1 dùng deterministic NL grounding (`negotiation_nl.py`), booking giữ guardrails hiện hành. Live LLM provider thật `CHƯA CHẠY`; `mock` bị cấm ở `APP_ENV=production` |
-| **F9** | Benchmark so sánh chính sách trên kịch bản sự cố + Operator Battle Mode | Should | XONG (công cụ & Battle API/UI) | Tested (`LỊCH SỬ @G6-C.2 v2`) + LỊCH SỬ @`a9def2f` | Baseline đóng băng 100 run = **regression refactor**, không phải nghiệm thu MT1/MT4 (§3.1). Battle Mode (`POST /api/v1/demo/battle`) đã test cục bộ; Battle provenance trong Docker (không `.git`) và real Docker smoke đang chờ quyết định/G6-C.4 |
+| **F9** | Benchmark so sánh chính sách trên kịch bản sự cố + Operator Battle Mode | Should | XONG (công cụ & Battle API/UI) | Tested (`LỊCH SỬ @G6-C.2 v2`) + LỊCH SỬ @`a9def2f` | Baseline đóng băng 100 run = **regression refactor**, không phải nghiệm thu MT1/MT4 (§3.1). Battle Mode (`POST /api/v1/demo/battle`) đã test cục bộ; Battle provenance trong Docker và nghiệm thu G7.6 đang hoãn |
 | **F10** | Cá nhân hoá (xe mặc định, mức pin, phạm vi đồng ý) | Could | MỘT PHẦN | Tested (`LỊCH SỬ @G6-C.2 v2`, API/service + UI thành phần) | `test_service_contracts.py::test_profile_update_and_unknown_vehicle` đạt; giao diện hồ sơ cư dân đã có tại `frontend/src/components/resident/ResidentProfileView.tsx` trong `/`, nhưng E2E trình duyệt `CHƯA CHẠY` |
 | **F11** | AI-2 cảnh báo dữ liệu bất thường (luật) | Could | CHƯA LÀM | — | — |
 | **F12** | Dự báo hành vi (giờ rời, đỗ quá giờ) — "F6 cũ" | Hoãn / Rút | ĐÃ RÚT / NGOÀI PHẠM VI | Không còn trong nhánh Interactive Showcase | Đã gỡ module dự báo và bộ test forecast khỏi nhánh `feature/demo-showcase` ở G6-A (không còn stub hay test bị bỏ qua); giữ mã `F12` để truy vết |
@@ -163,7 +162,7 @@ policy. Chi tiết: [`docs/handoff/REMEDIATION_PHASE1.md`](handoff/REMEDIATION_P
 
 | FR | Chức năng | Code chính | Test | Bằng chứng |
 |---|---|---|---|---|
-| FR1 đăng nhập 2 vai trò + persona cục bộ | F1 | `src/services/auth.py`, `src/api/auth.py`, `src/api/demo.py` (persona cục bộ khoá loopback) | `tests/test_api/test_contract.py`, `tests/test_api/test_errors.py`, `tests/test_api/test_demo_capability.py`, `tests/test_services/test_service_contracts.py` | `LỊCH SỬ @G6-C.2 v2` |
+| FR1 đăng nhập 2 vai trò, quyền sở hữu xe | F1, F10 | `src/api/auth.py`, `src/api/local_operator.py`, `src/services/auth.py` | `tests/test_api/test_owned_vehicles.py`, `tests/test_api/test_demo_capability.py`, `tests/test_db/test_run_scope.py` | Tested @G7.4B2 (PostgreSQL cục bộ). Credential Resident và Operator, bootstrap Operator opt-in khóa loopback |
 | FR2 phiếu yêu cầu và catalog xe | F1 | `src/models/charging.py`, `src/services/vehicle_catalog.py` | `tests/test_models/test_contracts.py`, `tests/test_api/test_contract.py` | G7.2 ghim revision xe từ PostgreSQL và trả mã canonical. |
 | FR3 kWh do code tính | F1 | `src/services/energy.py` | `tests/test_services/test_energy.py`, `tests/test_api/test_flows.py` | `LỊCH SỬ @G6-C.2 v2` |
 | FR4 tiếp nhận bằng lời | F1 | `src/llm_chat/` | `tests/test_llm_chat/*` | `LỊCH SỬ @G6-C.2 v2` · `MOCK` · LLM thật: `CHƯA CHẠY` |
@@ -180,10 +179,10 @@ policy. Chi tiết: [`docs/handoff/REMEDIATION_PHASE1.md`](handoff/REMEDIATION_P
 | FR13 Guard hai lớp | F4 | `src/guard/` | `tests/test_guard/*` | `LỊCH SỬ @G6-C.2 v2` |
 | FR14 bảo vệ khẩn cấp | F4 | `src/guard/emergency.py` | `tests/test_guard/test_load_reduction.py`, `tests/test_services/test_failsafe_after_apply.py`, `tests/test_services/test_safety_event_delivery.py` | `LỊCH SỬ @G6-C.2 v2` |
 | FR15 ba mức can thiệp + phê duyệt AI-1 | F4 | `src/guard/approval.py`, `src/services/copilot/negotiation_lifecycle.py` | `tests/test_guard/test_dispatcher.py`, `tests/test_llm_chat/test_hitl.py`, `tests/test_services/test_ai1_g2_lifecycle.py` | `LỊCH SỬ @G6-C.2 v2` · đã có cả phê duyệt Guard và phê duyệt tường minh 2 bước cho đề nghị AI-1 (`MOCK`) |
-| FR16 nhật ký & lưu vết giao dịch | F4 | `src/db/tables.py`, `src/services/repository.py`, `src/services/decision_trace.py`, `migrations/versions/0005_negotiation_lifecycle.py` — các bảng SQLite đã xác minh: `decision_log`, `decision_traces`, `decision_trace_bookings`, `negotiation_proposals`, `negotiation_consents`, `vehicle_revisions` | `tests/test_services/test_repository.py`, `tests/test_services/test_decision_trace.py`, `tests/test_services/test_ai1_g2_lifecycle.py`, `tests/test_db/test_migrations.py` | `LỊCH SỬ @G6-C.2 v2` (SQLite là DB duy nhất được hỗ trợ, `ADR-022`) · `MỘT PHẦN` (đã có các bảng quyết định, trace và vòng đời đề nghị/đồng ý AI-1; chưa có bảng `audit_log` tổng hợp riêng ngoài các bảng trên và chưa nghiệm thu `Validated`) |
+| FR16 nhật ký & lưu vết giao dịch | F4 | `src/db/tables.py`, `src/services/repository.py`, `src/services/decision_trace.py`, `migrations/versions/0009_run_scope.py` | `tests/test_services/test_repository.py`, `tests/test_services/test_decision_trace.py`, `tests/test_db/test_run_scope.py` | Tested @G7.4B2 (PostgreSQL). Quyết định, trace và vòng đời đồng ý theo run. Bảng audit tổng hợp vẫn là phần yêu cầu chưa triển khai |
 | FR17 web cư dân | F5 | `frontend/src/components/resident/` (hợp nhất trong `/` — `frontend/src/components/interactive/InteractiveShowcase.tsx`; các route cũ dưới `frontend/src/app/resident/` chỉ còn redirect) | `frontend/src/test/demo-page-ui.test.tsx`, `frontend/src/test/resident-plan.test.tsx`, `frontend/src/test/change-booking.test.tsx`, `frontend/src/test/negotiation-card.test.tsx`, `frontend/src/test/demo-role-auth-isolation.test.tsx` | `LỊCH SỬ @G6-C.2 v2` (`107/107` Vitest + `18/18` Turbopack) · E2E trình duyệt: `CHƯA CHẠY` |
 | FR18 web vận hành | F5 | `frontend/src/components/operator/`, `frontend/src/components/battle/` (hợp nhất trong `/`; các route cũ dưới `frontend/src/app/operator/` chỉ còn redirect) | `frontend/src/test/operator-actions.test.tsx`, `frontend/src/test/battle-mode-modal.test.tsx`, `frontend/src/test/blocked-load-more.test.tsx`, `frontend/src/test/demo-clock-freeze.test.tsx` | `LỊCH SỬ @G6-C.2 v2` (`107/107` Vitest + `18/18` Turbopack) · E2E trình duyệt: `CHƯA CHẠY` |
-| FR19 DecisionTrace | F6 | `src/services/decision_trace.py`, `migrations/versions/0002_decision_traces.py`, `migrations/versions/0004_full_decision_traces.py` | `tests/test_services/test_decision_trace.py`, `tests/test_services/test_demo_trace_service.py` | `LỊCH SỬ @G6-C.2 v2` (SQLite) |
+| FR19 DecisionTrace | F6 | `src/services/decision_trace.py`, `migrations/versions/0002_decision_traces.py`, `migrations/versions/0004_full_decision_traces.py` | `tests/test_services/test_decision_trace.py`, `tests/test_services/test_demo_trace_service.py` | Tested @G7.4B2 (PostgreSQL, scope và quyền theo run) |
 | FR20 sandbox cách ly | F6 | `src/services/copilot/snapshot.py`, `src/services/copilot/counterfactual.py`, admission và kernel fork | `tests/test_services/test_counterfactual_foundation.py`, `tests/test_services/test_fork_isolation.py` | `LỊCH SỬ @G6-C.2 v2` |
 | FR21 Patch có schema | F6 | `src/models/what_if.py` | `tests/test_services/test_what_if.py` | `LỊCH SỬ @G6-C.2 v2` · revise vehicle, site limit, outage |
 | FR22–FR27 AI-1 | F7 | `src/services/copilot/negotiation.py`, `src/services/copilot/negotiation_lifecycle.py`, `src/services/copilot/negotiation_nl.py`, `src/api/resident.py`, `frontend/src/components/resident/NegotiationCard.tsx` | `tests/test_services/test_ai1_dual_sla.py`, `tests/test_services/test_ai1_negotiation.py`, `tests/test_services/test_ai1_g2_lifecycle.py`, `tests/test_services/test_ai1_g3_negotiation_nl.py`, `eval/tests/test_ai1_g4_evaluation.py`, `frontend/src/test/negotiation-card.test.tsx` | `LỊCH SỬ @G6-C.2 v2` (`MOCK` / offline deterministic NL `40/40`, 48 lượt ablation; live LLM & E2E trình duyệt: `CHƯA CHẠY`) |
@@ -208,7 +207,7 @@ nay chỉ dùng bảng §3.2.
 
 ### 3.4 Tiêu chí nghiệm thu PRD §8 (AC1–AC17) → bằng chứng
 
-Cập nhật theo hiện trạng Interactive Showcase (bằng chứng test tự động dẫn từ `LỊCH SỬ @G6-C.2 v2`, SQLite cục bộ, LLM giả lập `MOCK`; không chạy lại trong lượt sửa tài liệu G6-C.3 v2). Có test tự động **không** có nghĩa AC đã đạt `Validated`: AC cần đủ điều kiện nghiệm thu (dữ liệu, LLM thật, môi trường triển khai, E2E trình duyệt) và phê duyệt của người giám sát.
+Bảng giữ các bằng chứng AC từ mốc G6-C.2 v2. Hồ sơ G7.4B2 bổ sung kiểm thử PostgreSQL và hợp đồng theo run, xem phần đầu registry. Có test tự động **không** có nghĩa AC đã đạt `Validated`: AC cần đủ điều kiện nghiệm thu (dữ liệu, LLM thật, môi trường triển khai, E2E trình duyệt) và phê duyệt của người giám sát.
 
 | AC | Nội dung ngắn | Test liên quan (một phần) | Chưa có / chưa xác minh | Kết luận |
 |---|---|---|---|---|

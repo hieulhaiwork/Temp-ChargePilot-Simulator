@@ -1,4 +1,4 @@
-"""Measure the local Showcase with a fresh SQLite DB and ASGI test transport."""
+"""Measure the credential-authenticated local PostgreSQL Showcase over in-process ASGI."""
 
 import argparse
 import asyncio
@@ -12,6 +12,7 @@ import resource
 import subprocess
 import sys
 from collections import defaultdict
+from contextlib import ExitStack
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
@@ -21,10 +22,19 @@ from tempfile import TemporaryDirectory
 from time import perf_counter, process_time
 from uuid import uuid4
 
-import uvloop
-
 ROOT = Path(__file__).resolve().parents[1]
-LOCAL_ORIGIN = "http://localhost:3000"
+sys.path.insert(0, str(ROOT))
+
+from scripts.checkpoint_test_env import (  # noqa: E402
+    OPERATOR,
+    RESIDENT,
+    checkpoint_environment,
+    configure_scratch_environment,
+    seed_catalogs,
+)
+from scripts.pg_test_schema import alembic_config, base_url, isolated_schema  # noqa: E402
+from src.config import DEMO_LOOPBACK_HOSTS  # noqa: E402
+from src.db.session import postgresql_url  # noqa: E402
 
 
 def summarize(samples):
@@ -36,19 +46,11 @@ def summarize(samples):
     }
 
 
-async def measure(auth_mode: str = "persona"):
+async def measure(test_url: str, *, smoke: bool):
     from alembic import command
-    from alembic.config import Config
     from httpx import ASGITransport, AsyncClient
     from sqlalchemy import event
     from sqlalchemy.engine import Engine
-
-    started = perf_counter()
-    from src.api import routes
-    from src.config import get_settings
-    from src.main import app
-    from src.models.events import WsMessage, WsMessageType
-    from src.services import realtime, runtime
 
     timings = defaultdict(list)
     sql = ContextVar("sql", default=None)
@@ -56,17 +58,14 @@ async def measure(auth_mode: str = "persona"):
     query_wall = defaultdict(list)
     cpu = process_time()
     wall = perf_counter()
-    timings["cold_app_import"].append((wall - started) * 1000)
 
-    @event.listens_for(Engine, "before_cursor_execute")
     def before_query(conn, cursor, statement, parameters, context, executemany):
-        context.g6_sent = perf_counter()
+        context.measure_started_at = perf_counter()
 
-    @event.listens_for(Engine, "after_cursor_execute")
     def after_query(conn, cursor, statement, parameters, context, executemany):
         queries = sql.get()
         if queries is not None:
-            queries.append((perf_counter() - context.g6_sent) * 1000)
+            queries.append((perf_counter() - context.measure_started_at) * 1000)
 
     async def call(client, label, method, path, warmup=False, **kwargs):
         queries = []
@@ -79,6 +78,9 @@ async def measure(auth_mode: str = "persona"):
         finally:
             sql.reset(token)
         response.raise_for_status()
+        expected = kwargs.get("headers", {}).get("X-Expected-Run-ID")
+        if expected is not None and path != "/api/v1/auth/login":
+            assert response.headers["X-Run-ID"] == expected
         if not warmup:
             timings[label].append((perf_counter() - before) * 1000)
             query_counts[label].append(len(queries))
@@ -88,232 +90,295 @@ async def measure(auth_mode: str = "persona"):
     provenance = {}
     resident_user_id = ""
     mock_tool_counts = []
-    for repetition in range(3):
-        run_id = f"g6-measure-{repetition}"
-        database = Path("data/interactive-runs") / run_id / "station.db"
-        settings = get_settings()
-        settings.interactive_run_id = run_id
-        settings.database_url = f"sqlite:///{database}"
-        migration = Config(ROOT / "alembic.ini")
-        migration.set_main_option("script_location", str(ROOT / "migrations"))
-        before = perf_counter()
-        command.upgrade(migration, "head")
-        timings["fresh_alembic"].append((perf_counter() - before) * 1000)
-        before = perf_counter()
-        transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
-        async with (
-            app.router.lifespan_context(app),
-            AsyncClient(transport=transport, base_url="http://localhost:8000") as client,
-        ):
-            ready = (await client.get("/ready")).raise_for_status()
-            assert ready.json()["status"] == "ok"
-            timings["lifespan_plus_ready"].append((perf_counter() - before) * 1000)
-            if repetition < 2:
-                continue
-            headers = {}
-            for role in ("resident", "operator"):
-                if auth_mode == "credential":
-                    response = (
-                        await call(
-                            client,
-                            "credential_login",
-                            "POST",
-                            "/api/v1/auth/login",
-                            json={"email": f"{role}@baseline.invalid", "password": "benchmark-fixture"},
-                        )
-                    ).json()
-                else:
-                    origin_headers = {"Origin": LOCAL_ORIGIN}
-                    personas = (
-                        await call(
-                            client,
-                            "persona_list",
-                            "GET",
-                            "/api/v1/demo/personas",
-                            headers=origin_headers,
-                            params={"role": role},
-                        )
-                    ).json()
-                    assert personas, f"No local demo persona configured for role={role}"
-                    response = (
-                        await call(
-                            client,
-                            "persona_session",
-                            "POST",
-                            "/api/v1/demo/session",
-                            headers=origin_headers,
-                            json={"role": role, "persona_id": personas[0]["persona_id"]},
-                        )
-                    ).json()
-                if role == "resident":
-                    resident_user_id = response["user_id"]
-                headers[role] = {"Authorization": f"Bearer {response['access_token']}"}
-            operator, resident = headers["operator"], headers["resident"]
-            hold = (
-                await call(client, "hold_acquire", "POST", "/api/v1/demo/clock/holds", headers=operator, json={})
-            ).json()
-            rt = runtime.get_runtime()
-            assert rt.interactive.scenario.seed == 42 and rt.scheduler.policy_id == "M3a"
-            provenance["station_now"] = hold["clock"]["station_now"]
-            provenance["interactive_seed"] = rt.interactive.scenario.seed
-            for label, path, actor in (
-                ("ready", "/ready", {}),
-                ("station", "/api/v1/operator/station", operator),
-                ("resident_session", "/api/v1/resident/session", resident),
-                ("resident_notifications", "/api/v1/resident/notifications", resident),
-                ("resident_profile", "/api/v1/resident/profile", resident),
-            ):
-                for i in range(22):
-                    await call(client, label, "GET", path, headers=actor, warmup=i < 2)
-            print("Baseline progress: token", file=sys.stderr)
-            token = operator["Authorization"].removeprefix("Bearer ")
-            for i in range(7):
-                incoming, outgoing = asyncio.Queue(), asyncio.Queue()
-                path = "/api/v1/ws/operator"
-                scope = {
-                    "type": "websocket",
-                    "asgi": {"version": "3.0", "spec_version": "2.4"},
-                    "scheme": "ws",
-                    "path": path,
-                    "raw_path": path.encode(),
-                    "query_string": b"",
-                    "headers": [],
-                    "client": ("127.0.0.1", 50001),
-                    "server": ("localhost", 8000),
-                    "subprotocols": [],
-                }
-                await incoming.put({"type": "websocket.connect"})
-                await incoming.put({"type": "websocket.receive", "text": json.dumps({"type": "auth", "token": token})})
+    app = None
+    repetitions = 1 if smoke else 3
+    warmups = 0 if smoke else 2
+    with ExitStack() as cleanup:
+        for name, listener in (("before_cursor_execute", before_query), ("after_cursor_execute", after_query)):
+            event.listen(Engine, name, listener)
+            cleanup.callback(event.remove, Engine, name, listener)
+
+        for repetition in range(repetitions):
+            with isolated_schema() as url:
+                env = checkpoint_environment(test_url, url, resident=True)
+                os.environ.update(env, SIM_TIME_SCALE="60")
                 before = perf_counter()
-                task = asyncio.create_task(app(scope, incoming.get, outgoing.put))
-                try:
-                    assert (await asyncio.wait_for(outgoing.get(), 5))["type"] == "websocket.accept"
-                    snapshot = json.loads((await asyncio.wait_for(outgoing.get(), 5))["text"])
-                    assert snapshot["type"] == "station_snapshot"
-                    if i >= 2:
-                        timings["ws_authenticated_snapshot"].append((perf_counter() - before) * 1000)
-                    update = WsMessage(
-                        type=WsMessageType.STATION_SNAPSHOT, payload=snapshot["payload"], sent_at=datetime.now(UTC)
-                    )
+                command.upgrade(alembic_config(url), "head")
+                timings["fresh_alembic"].append((perf_counter() - before) * 1000)
+                before = perf_counter()
+                seed_catalogs(url)
+                timings["seed_catalogs"].append((perf_counter() - before) * 1000)
+
+                from src.config import get_settings
+
+                get_settings.cache_clear()
+                if app is None:
                     before = perf_counter()
-                    await realtime.broadcast(update)
-                    assert json.loads((await asyncio.wait_for(outgoing.get(), 5))["text"])["type"] == "station_snapshot"
-                    if i >= 2:
-                        timings["ws_broadcast_snapshot"].append((perf_counter() - before) * 1000)
-                finally:
-                    await incoming.put({"type": "websocket.disconnect", "code": 1000})
-                    await asyncio.wait_for(task, 5)
+                    from src.api import routes
+                    from src.main import app
+                    from src.models.events import WsMessage, WsMessageType
+                    from src.services import realtime, runtime
 
-            print("Baseline progress: body", file=sys.stderr)
-            body = {
-                "mode": "walk_in",
-                "vehicle_model": "VF3",
-                "zone": "AC",
-                "soc_now": 30,
-                "soc_target": 60,
-                "deadline": (rt.simulator.now + timedelta(hours=4)).isoformat(),
-            }
-            for i in range(10):
-                print(f"Baseline booking sample {i + 1}/10", file=sys.stderr)
-                replan_start = len(rt.recorder.replan_durations_s)
-                quote = await call(
-                    client, "quote", "POST", "/api/v1/resident/quotes", headers=resident, json=body, warmup=i < 2
-                )
-                assert quote.json()["feasible"]
-                booking = (
-                    await call(
-                        client,
-                        "confirm",
-                        "POST",
-                        "/api/v1/resident/bookings",
-                        json=body,
-                        warmup=i < 2,
-                        headers={**resident, "Idempotency-Key": uuid4().hex},
-                    )
-                ).json()
-                if i == 2:
-                    fork = rt.simulator.fork()
-                    for tick in range(62):
+                    timings["cold_app_import"].append((perf_counter() - before) * 1000)
+
+                before = perf_counter()
+                transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
+                async with (
+                    app.router.lifespan_context(app),
+                    AsyncClient(transport=transport, base_url="http://localhost:8000") as client,
+                ):
+                    ready = (await client.get("/ready")).raise_for_status()
+                    assert ready.json()["status"] == "ok"
+                    capability = (await client.get("/api/v1/demo/capability")).raise_for_status().json()
+                    run_id = capability["run_id"]
+                    assert capability["run_status"] == "active" and run_id == env["INTERACTIVE_RUN_ID"]
+                    timings["lifespan_plus_ready"].append((perf_counter() - before) * 1000)
+                    if repetition < repetitions - 1:
+                        continue
+
+                    headers = {}
+                    for account in (RESIDENT, OPERATOR):
+                        role = account["role"]
+                        response = (
+                            await call(
+                                client,
+                                "credential_login",
+                                "POST",
+                                "/api/v1/auth/login",
+                                json={field: account[field] for field in ("email", "password")},
+                            )
+                        ).json()
+                        assert response["role"] == role
+                        if role == "resident":
+                            resident_user_id = response["user_id"]
+                        headers[role] = {
+                            "Authorization": f"Bearer {response['access_token']}",
+                            "X-Expected-Run-ID": run_id,
+                        }
+                    operator, resident = headers["operator"], headers["resident"]
+                    vehicles = (
+                        await call(client, "resident_vehicles", "GET", "/api/v1/resident/vehicles", headers=resident)
+                    ).json()
+                    assert len(vehicles) == 1 and vehicles[0]["vehicle_model"] == RESIDENT["vehicle_model"]
+                    owned_vehicle = vehicles[0]
+                    hold = (
+                        await call(
+                            client, "hold_acquire", "POST", "/api/v1/demo/clock/holds", headers=operator, json={}
+                        )
+                    ).json()
+                    authority = app.state.run_authority
+                    with authority.bind():
+                        rt = runtime.get_runtime()
+                    assert rt.interactive.scenario.seed == 42 and rt.scheduler.policy_id == "M3a"
+                    provenance["station_now"] = hold["clock"]["station_now"]
+                    provenance["interactive_seed"] = rt.interactive.scenario.seed
+                    for label, path, actor in (
+                        ("ready", "/ready", {}),
+                        ("station", "/api/v1/operator/station", operator),
+                        ("resident_session", "/api/v1/resident/session", resident),
+                        ("resident_notifications", "/api/v1/resident/notifications", resident),
+                        ("resident_profile", "/api/v1/resident/profile", resident),
+                    ):
+                        for i in range(1 if smoke else 22):
+                            await call(client, label, "GET", path, headers=actor, warmup=i < warmups)
+                    token = operator["Authorization"].removeprefix("Bearer ")
+                    for i in range(1 if smoke else 7):
+                        incoming, outgoing = asyncio.Queue(), asyncio.Queue()
+                        path = "/api/v1/ws/operator"
+                        scope = {
+                            "type": "websocket",
+                            "asgi": {"version": "3.0", "spec_version": "2.4"},
+                            "scheme": "ws",
+                            "path": path,
+                            "raw_path": path.encode(),
+                            "query_string": b"",
+                            "headers": [],
+                            "client": ("127.0.0.1", 50001),
+                            "server": ("localhost", 8000),
+                            "subprotocols": [],
+                        }
+                        await incoming.put({"type": "websocket.connect"})
+                        await incoming.put(
+                            {
+                                "type": "websocket.receive",
+                                "text": json.dumps({"type": "auth", "token": token, "expected_run_id": run_id}),
+                            }
+                        )
                         before = perf_counter()
-                        fork.step(1)
-                        if tick >= 2:
-                            timings["simulator_step_1min"].append((perf_counter() - before) * 1000)
-                await call(
-                    client,
-                    "cancel",
-                    "DELETE",
-                    f"/api/v1/resident/bookings/{booking['booking_id']}",
-                    headers=resident,
-                    warmup=i < 2,
-                )
-                if i >= 2:
-                    timings["replan_book_cancel"].extend(
-                        t * 1000 for t in rt.recorder.replan_durations_s[replan_start:]
-                    )
-            for i in range(7):
-                chat = await call(
-                    client,
-                    "resident_chat_mock",
-                    "POST",
-                    "/api/v1/chat",
-                    headers=resident,
-                    warmup=i < 2,
-                    json={"message": "Tôi muốn xem các xe được hỗ trợ sạc", "session_id": f"bench-{i}"},
-                )
-                thread = hashlib.sha256(
-                    json.dumps(
-                        [resident_user_id, "resident", resident["Authorization"][7:], chat.json()["session_id"]]
-                    ).encode()
-                ).hexdigest()
-                state = await routes.agent.aget_state({"configurable": {"thread_id": thread}})
-                assert state.values
-                if i >= 2:
-                    mock_tool_counts.append(len(state.values.get("tool_trace", [])))
+                        task = asyncio.create_task(app(scope, incoming.get, outgoing.put))
+                        try:
+                            assert (await asyncio.wait_for(outgoing.get(), 5))["type"] == "websocket.accept"
+                            snapshot = json.loads((await asyncio.wait_for(outgoing.get(), 5))["text"])
+                            assert snapshot["type"] == "station_snapshot"
+                            if i >= warmups:
+                                timings["ws_authenticated_snapshot"].append((perf_counter() - before) * 1000)
+                            update = WsMessage(
+                                type=WsMessageType.STATION_SNAPSHOT,
+                                payload=snapshot["payload"],
+                                sent_at=datetime.now(UTC),
+                            )
+                            before = perf_counter()
+                            await realtime.broadcast(update, run_id=run_id)
+                            assert (
+                                json.loads((await asyncio.wait_for(outgoing.get(), 5))["text"])["type"]
+                                == "station_snapshot"
+                            )
+                            if i >= warmups:
+                                timings["ws_broadcast_snapshot"].append((perf_counter() - before) * 1000)
+                        finally:
+                            await incoming.put({"type": "websocket.disconnect", "code": 1000})
+                            await asyncio.wait_for(task, 5)
 
-            print("Baseline progress: battle_input", file=sys.stderr)
-            battle_input = {"scenario_id": "hybrid_evening", "left_policy_id": "B0", "right_policy_id": "M3a"}
-            # One warm-up Battle, then two measured runs. Sample concurrent reads at 5 Hz.
-            for i in range(3):
-                task = asyncio.create_task(
-                    call(
-                        client,
-                        "battle_wall",
-                        "POST",
-                        "/api/v1/demo/battle",
-                        headers=operator,
-                        json=battle_input,
-                        warmup=i == 0,
-                    )
-                )
-                while not task.done():
-                    await call(
-                        client,
-                        "station_during_battle",
-                        "GET",
-                        "/api/v1/operator/station",
-                        headers=operator,
-                        warmup=i == 0,
-                    )
-                    await asyncio.sleep(0.2)
-                result = (await task).json()
-                provenance["battle"] = result["left"]["provenance"]
-                provenance["battle_policy_kpis"] = {
-                    side: {
-                        key: result[side]["finalKpis"][key]
-                        for key in ("replanP95Seconds", "appliedConstraintViolations")
+                    body = {
+                        "mode": "walk_in",
+                        "vehicle_model": owned_vehicle["vehicle_model"],
+                        "owned_vehicle_id": owned_vehicle["vehicle_id"],
+                        "zone": "AC",
+                        "soc_now": 30,
+                        "soc_target": 60,
+                        "deadline": (rt.simulator.now + timedelta(hours=4)).isoformat(),
                     }
-                    for side in ("left", "right")
-                }
-            print("Baseline progress: end_clock", file=sys.stderr)
-            end_clock = (await client.get("/api/v1/demo/clock", headers=operator)).raise_for_status().json()
-            assert end_clock["station_now"] == hold["clock"]["station_now"] and end_clock["active_hold_count"] == 1
+                    for i in range(1 if smoke else 10):
+                        replan_start = len(rt.recorder.replan_durations_s)
+                        quote = await call(
+                            client,
+                            "quote",
+                            "POST",
+                            "/api/v1/resident/quotes",
+                            headers=resident,
+                            json=body,
+                            warmup=i < warmups,
+                        )
+                        assert quote.json()["feasible"]
+                        booking = (
+                            await call(
+                                client,
+                                "confirm",
+                                "POST",
+                                "/api/v1/resident/bookings",
+                                json=body,
+                                warmup=i < warmups,
+                                headers={**resident, "Idempotency-Key": uuid4().hex},
+                            )
+                        ).json()
+                        assert booking["request"]["owned_vehicle_id"] == owned_vehicle["vehicle_id"]
+                        if i == warmups:
+                            with authority.bind():
+                                fork = rt.simulator.fork()
+                            for tick in range(1 if smoke else 62):
+                                before = perf_counter()
+                                fork.step(1)
+                                if tick >= warmups:
+                                    timings["simulator_step_1min"].append((perf_counter() - before) * 1000)
+                        await call(
+                            client,
+                            "cancel",
+                            "DELETE",
+                            f"/api/v1/resident/bookings/{booking['booking_id']}",
+                            headers=resident,
+                            warmup=i < warmups,
+                        )
+                        if i >= warmups:
+                            timings["replan_book_cancel"].extend(
+                                t * 1000 for t in rt.recorder.replan_durations_s[replan_start:]
+                            )
+                    for i in range(1 if smoke else 7):
+                        chat = await call(
+                            client,
+                            "resident_chat_mock",
+                            "POST",
+                            "/api/v1/chat",
+                            headers=resident,
+                            warmup=i < warmups,
+                            json={"message": "Tôi muốn xem các xe được hỗ trợ sạc", "session_id": f"bench-{i}"},
+                        )
+                        thread = hashlib.sha256(
+                            json.dumps(
+                                [
+                                    resident_user_id,
+                                    "resident",
+                                    resident["Authorization"][7:],
+                                    chat.json()["session_id"],
+                                    run_id,
+                                ]
+                            ).encode()
+                        ).hexdigest()
+                        state = await routes.agent.aget_state({"configurable": {"thread_id": thread}})
+                        assert state.values
+                        if i >= warmups:
+                            mock_tool_counts.append(len(state.values.get("tool_trace", [])))
+
+                    stream = await call(
+                        client,
+                        "resident_chat_mock_sse",
+                        "POST",
+                        "/api/v1/chat/stream",
+                        headers=resident,
+                        json={"message": "Tôi muốn xem các xe được hỗ trợ sạc", "session_id": "bench-sse"},
+                    )
+                    assert stream.headers["Content-Type"].startswith("text/event-stream")
+                    events = [json.loads(line.removeprefix("data: ")) for line in stream.text.splitlines() if line]
+                    assert events and events[-1]["type"] == "done" and events[-1]["data"]
+                    assert all(event["type"] != "error" for event in events)
+
+                    current = await client.get("/api/v1/resident/bookings/current", headers=resident)
+                    assert current.raise_for_status().json() is None
+
+                    battle_input = {"scenario_id": "hybrid_evening", "left_policy_id": "B0", "right_policy_id": "M3a"}
+                    # One warm-up Battle, then two measured runs. Sample concurrent reads at 5 Hz.
+                    for i in range(1 if smoke else 3):
+                        warm_battle = not smoke and i == 0
+                        task = asyncio.create_task(
+                            call(
+                                client,
+                                "battle_wall",
+                                "POST",
+                                "/api/v1/demo/battle",
+                                headers=operator,
+                                json=battle_input,
+                                warmup=warm_battle,
+                            )
+                        )
+                        while not task.done():
+                            await call(
+                                client,
+                                "station_during_battle",
+                                "GET",
+                                "/api/v1/operator/station",
+                                headers=operator,
+                                warmup=warm_battle,
+                            )
+                            await asyncio.sleep(0.2)
+                        result = (await task).json()
+                        provenance["battle"] = result["left"]["provenance"]
+                        provenance["battle_policy_kpis"] = {
+                            side: {
+                                key: result[side]["finalKpis"][key]
+                                for key in ("replanP95Seconds", "appliedConstraintViolations")
+                            }
+                            for side in ("left", "right")
+                        }
+                    end_clock = (await client.get("/api/v1/demo/clock", headers=operator)).raise_for_status().json()
+                    assert (
+                        end_clock["station_now"] == hold["clock"]["station_now"] and end_clock["active_hold_count"] == 1
+                    )
+                    release = await call(
+                        client,
+                        "hold_release",
+                        "DELETE",
+                        f"/api/v1/demo/clock/holds/{hold['hold_id']}",
+                        headers=operator,
+                    )
+                    assert release.json()["released"]
 
     metrics = {key: summarize(samples) for key, samples in timings.items() if samples}
     return {
         "metrics_ms": metrics,
         "db_statement_count": {key: summarize(samples) for key, samples in query_counts.items()},
         "db_statement_wall_ms_per_request": {key: summarize(samples) for key, samples in query_wall.items()},
-        "simulated_minutes_per_second": 60000 / sum(timings["simulator_step_1min"]),
+        "simulated_minutes_per_second": 1000
+        * len(timings["simulator_step_1min"])
+        / sum(timings["simulator_step_1min"]),
         "process_cpu_seconds": process_time() - cpu,
         "elapsed_seconds": perf_counter() - wall,
         "peak_rss_kib_linux": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
@@ -332,63 +397,23 @@ def main():
     )
     parser.add_argument(
         "--auth-mode",
-        choices=("persona", "credential"),
-        default="persona",
-        help="Session acquisition mode: 'persona' (local Showcase persona API) or 'credential' (G5 /auth/login parity)",
+        choices=("credential",),
+        default="credential",
+        help="Authenticate synthetic, owned-vehicle test accounts using the current credential contract",
     )
+    parser.add_argument("--smoke", action="store_true", help="One sample per workload on one fresh schema")
     args = parser.parse_args()
-    out = args.out.resolve()
-    if out.exists():
+    out = args.out.absolute()
+    if out.exists() or out.is_symlink():
         parser.error("Output already exists")
-    command = [
-        sys.executable,
-        "-m",
-        "scripts.measure_showcase",
-        "--out",
-        str(args.out),
-        "--reference",
-        args.reference,
-        "--auth-mode",
-        args.auth_mode,
-    ]
-    seed_users_json = (
-        json.dumps(
-            [
-                {
-                    "email": f"{role}@baseline.invalid",
-                    "password": "benchmark-fixture",
-                    "role": role,
-                    "display_name": role,
-                }
-                for role in ("resident", "operator")
-            ]
-        )
-        if args.auth_mode == "credential"
-        else ""
-    )
-    environment = {
-        "APP_ENV": "test",
-        "APP_HOST": "127.0.0.1",
-        "CORS_ORIGINS": LOCAL_ORIGIN,
-        "CHARGEPILOT_DEMO_ENABLED": "1",
-        "CONTROL_LOOP_ENABLED": "true",
-        "AGENT_DEMO_SERVICES": "false",
-        "STATION_PROFILE": "hybrid_9port",
-        "LIVE_STRATEGY": "M3a",
-        "INTERACTIVE_SCENARIO": "typical_day",
-        "SIM_TIME_SCALE": "60",
-        "NEGOTIATION_PROFILE": "default",
-        "LLM_PROVIDER": "mock",
-        "ASR_PROVIDER": "mock",
-        "ASR_FALLBACK_PROVIDER": "none",
-        "OPENAI_API_KEY": "",
-        "GOOGLE_API_KEY": "",
-        "LANGCHAIN_TRACING_V2": "false",
-        "LANGSMITH_TRACING": "false",
-        "DECISION_TRACE_DIR": "",
-        "JWT_SECRET": "",
-        "SEED_USERS_JSON": seed_users_json,
-    }
+    if not out.parent.is_dir():
+        parser.error("Output parent directory does not exist")
+    try:
+        test_url = base_url()
+        if postgresql_url(test_url).host not in DEMO_LOOPBACK_HOSTS:
+            raise ValueError("Measurement requires a dedicated PostgreSQL test service on loopback")
+    except ValueError as exc:
+        parser.error(str(exc))
 
     def git(*parts):
         return subprocess.check_output(["git", *parts], cwd=ROOT)
@@ -397,33 +422,41 @@ def main():
         "reference": args.reference,
         "auth_mode": args.auth_mode,
         "local_head": git("rev-parse", "HEAD").decode().strip(),
-        "tracked_diff_sha256": hashlib.sha256(git("diff", "--binary", "HEAD", "--")).hexdigest(),
+        "tracked_diff_sha256": hashlib.sha256(
+            git("diff", "--binary", "HEAD", "--", "src/", "config/", "scripts/", "migrations/")
+        ).hexdigest(),
         "python": sys.version,
         "platform": platform.platform(),
         "cpu_count_logical": os.cpu_count(),
         "versions": {
             item: version(item) for item in ("sqlalchemy", "fastapi", "numpy", "scipy", "ev2gym", "langgraph")
         },
-        "command": command,
+        "mode": "smoke" if args.smoke else "measurement",
+        "reference_scope": "PostgreSQL credential checkpoint; G5/G6 timing evidence used different inputs",
+        "fixture": "canonical v1 vehicles, weekly tariff v1, synthetic accounts, mock LLM/ASR",
         "profile": "hybrid_9port",
         "interactive": "typical_day",
         "live_policy": "M3a",
         "battle": {"scenario": "hybrid_evening", "seed": 42, "policies": ["B0", "M3a"]},
         "transport": "in-process ASGI; local scheduling/serialization, excludes TCP/network/browser",
-        "db": "fresh SQLite per lifespan, WAL",
+        "db": "PostgreSQL, freshly migrated and seeded schema per lifespan; server-owned run scope",
         "event_loop": "uvloop",
-        "math_threads": {k: os.getenv(k) for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS")},
     }
-    os.environ.update(environment)
+    executable_path = os.environ.get("PATH", os.defpath)
+    configure_scratch_environment(test_url)
+    os.environ.update(PATH=executable_path, GIT_OPTIONAL_LOCKS="0", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
+    meta["math_threads"] = {"OPENBLAS_NUM_THREADS": 1, "OMP_NUM_THREADS": 1}
     log = logging.getLogger("chargepilot")
     log.setLevel(logging.WARNING)
     with TemporaryDirectory(prefix="chargepilot-measure-") as scratch:
+        from uvloop import run
+
+        previous = Path.cwd()
         os.chdir(scratch)
         try:
-            asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
-            results = asyncio.run(measure(auth_mode=args.auth_mode))
+            results = run(measure(test_url, smoke=args.smoke))
         finally:
-            os.chdir(ROOT)
+            os.chdir(previous)
     with out.open("x", encoding="utf-8") as handle:
         json.dump({**meta, **results}, handle, indent=2, ensure_ascii=False)
         handle.write("\n")

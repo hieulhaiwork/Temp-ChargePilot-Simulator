@@ -40,42 +40,55 @@ jobs:
           cache-dependency-path: requirements.txt
 
       # ev2gym --no-deps ở bước riêng (pip không cho --no-deps từng gói trong requirements file) — như `make install`.
-      - name: Install dependencies
+      - name: Install and verify backend dependencies
         run: |
           venv="$RUNNER_TEMP/cp-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
           python -m venv "$venv"
           "$venv/bin/python" scripts/dependencies.py install backend
+          "$venv/bin/python" scripts/dependencies.py check backend
           echo "$venv/bin" >> "$GITHUB_PATH"
 
-      - name: Lint with ruff
-        run: ruff check src/ tests/
+      - name: Start dedicated PostgreSQL test service
+        run: |
+          out=$(mktemp -d "$RUNNER_TEMP/cp-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB.XXXXXXXX")
+          project="cp-g75-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-${out##*.}"
+          project=${project,,}
+          printf 'TEST_PROJECT=%s\nTEST_OUT=%s\n' "$project" "$out" >> "$GITHUB_ENV"
+          port=$(bash scripts/ci_postgres.sh start "$project" "$out/owner")
+          printf 'TEST_DATABASE_URL=postgresql+psycopg://chargepilot_test:chargepilot_test_only@127.0.0.1:%s/chargepilot_test\n' "$port" >> "$GITHUB_ENV"
 
-      - name: Check formatting
-        run: ruff format --check src/ tests/
+      - name: Lint and formatting
+        run: |
+          tooling=(scripts/check_docs.py scripts/dependencies.py scripts/export_openapi.py scripts/pg_test_schema.py scripts/seed_catalog.py scripts/seed_demo_accounts.py scripts/checkpoint_test_env.py scripts/smoke_docker_checkpoint.py scripts/measure_showcase.py)
+          ruff check src tests migrations eval "${tooling[@]}"
+          ruff format --check src tests migrations eval "${tooling[@]}"
 
-      - name: Run tests
-        run: pytest tests/ -q --tb=short
-        env:
-          OPENAI_API_KEY: test-key
-
-      # Guidebook + stricter product documentation gate (F06, activated in G6-C.3).
       - name: Check docs
         run: python scripts/check_docs.py --all
 
-      # frontend/openapi.json phải khớp code — nếu đỏ: python scripts/export_openapi.py rồi npm run gen:api
-      - name: Check OpenAPI snapshot
-        run: python scripts/export_openapi.py --check
+      - name: Run migration, backend and offline evaluation checks
+        run: |
+          # Checkout is clean, and no inherited provider keys or tracing endpoint enter the test subprocess.
+          [[ ! -e .env && ! -L .env ]]
+          env -i PATH="$PATH" TEST_OUT="$TEST_OUT" TEST_DATABASE_URL="${TEST_DATABASE_URL:?}" \
+            APP_ENV=test OPENAI_API_KEY= OPENAI_BASE_URL= LLM_PROVIDER=openai \
+            LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+            bash --noprofile --norc -euo pipefail <<'CHECKS'
+          python -m pytest tests/test_db/test_migrations.py -q --tb=short
+          python -m pytest tests/ -q --tb=short
+          python -m pytest eval/tests/ -q --tb=short -p no:cacheprovider
+          python scripts/export_openapi.py --check
+          for fixture in legacy canonical; do
+            python eval/run_agent_eval.py --"$fixture"-fixture --offline --out "$TEST_OUT/f1-$fixture-offline"
+            python eval/run_agent_eval.py --"$fixture"-fixture --out "$TEST_OUT/f1-$fixture-mock"
+          done
+          python eval/run_eval.py --smoke --out "$TEST_OUT/eval-report.md"
+          CHECKS
 
-      # Eval OFFLINE: OPENAI_API_KEY phải RỖNG (code coi mọi chuỗi không rỗng là key thật); kết quả ghi ra thư mục tạm.
-      - name: Agent eval (offline — dataset + thresholds)
-        run: python eval/run_agent_eval.py --legacy-fixture --offline --out "$RUNNER_TEMP/agent-eval"
-        env:
-          OPENAI_API_KEY: ""
-
-      - name: Template eval (offline stub pipeline smoke)
-        run: python eval/run_eval.py --smoke --out "$RUNNER_TEMP/eval-report.md"
-        env:
-          OPENAI_API_KEY: ""
+      - name: Verify and remove owned test resources
+        if: always() && env.TEST_PROJECT != ''
+        shell: bash
+        run: bash scripts/ci_postgres.sh stop "$TEST_PROJECT" "$TEST_OUT/owner" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Simulator (HybridSimulator + golden regression) — môi trường TỐI THIỂU riêng, giữ để bắt engine lỡ cần gói mà
   # backend có sẵn. Từ 2026-11-23 image backend cũng cài ev2gym (Dockerfile) để chạy trạm trên engine này.
@@ -101,6 +114,7 @@ jobs:
           venv="$RUNNER_TEMP/cp-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
           python -m venv "$venv"
           "$venv/bin/python" scripts/dependencies.py install simulator
+          "$venv/bin/python" scripts/dependencies.py check simulator
           echo "$venv/bin" >> "$GITHUB_PATH"
 
       - name: Simulator tests (golden regression included)
@@ -146,82 +160,48 @@ jobs:
       - name: Build
         run: npm run build
 
-  # Build đúng image mà Render sẽ deploy, chạy thử (migration chạy trong CMD) và gọi /health + /ready.
-  # Render chỉ deploy khi các check này xanh (autoDeployTrigger: checksPass).
-  # JWT_SECRET bắt buộc ở production (T1.7) — CI truyền giá trị giả, không phải secret thật.
+  # Build the real image and run its official CMD inside a local test network namespace.
   docker-smoke:
     runs-on: [self-hosted, team-19]
-    # Build không có cache trên VM mất ~15 phút (pip ~8', unpack image ~5' vì đĩa ảo chậm).
     timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build image
-        run: docker build -t p019-backend:ci .
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: ".python-version"
+          cache: pip
+          cache-dependency-path: requirements.txt
 
-      - name: Image size (thông tin)
-        run: docker image inspect p019-backend:ci --format 'Image size - {{.Size}} bytes' >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Run container and check /health + /ready + versioned benchmark
+      - name: Install smoke provisioning dependencies
         run: |
-          docker rm -f app 2>/dev/null || true
-          docker run -d --name app -p 8000:10000 \
-            -e PORT=10000 -e APP_ENV=production -e OPENAI_API_KEY=ci-dummy-key \
-            -e JWT_SECRET=ci-dummy-jwt-secret-not-for-production-use \
-            -e 'SEED_USERS_JSON=[{"email":"ci-op@example.invalid","password":"ci-smoke-password-123","role":"operator","display_name":"CI Operator"}]' \
-            p019-backend:ci
-          ready=0
-          for i in $(seq 1 30); do
-            if curl -fsS http://localhost:8000/health && curl -fsS http://localhost:8000/ready; then
-              ready=1
-              break
-            fi
-            sleep 2
-          done
-          if [ "$ready" -ne 1 ]; then
-            docker logs app
-            exit 1
-          fi
-          docker exec app python -c '
-          from pathlib import Path
-          assert not Path("/app/.git").exists(), ".git must not be packaged"
-          assert not Path("/app/.local").exists(), ".local must not be packaged"
-          assert not Path("/app/.simulator").exists(), ".simulator must not be packaged"
-          assert not Path("/app/eval/results/benchmark.json").exists(), "generated benchmark must not be packaged"
-          base = Path("/app/eval/evidence/2026-11-24-unified-core-frozen-baseline")
-          assert (base / "manifest.json").is_file(), "frozen manifest.json missing"
-          assert (base / "benchmark.json").is_file(), "frozen benchmark.json missing"
-          '
-          unauth_status=$(curl -sS -o /dev/null -w "%{http_code}" http://localhost:8000/api/v1/simulation/benchmark)
-          if [ "$unauth_status" != "401" ]; then
-            echo "Expected 401 for unauthenticated /api/v1/simulation/benchmark, got $unauth_status"
-            docker logs app
-            exit 1
-          fi
-          token=$(curl -fsS -X POST http://localhost:8000/api/v1/auth/login \
-            -H "Content-Type: application/json" \
-            -d '{"email":"ci-op@example.invalid","password":"ci-smoke-password-123"}' \
-            | docker exec -i app python -c 'import json, sys; print(json.load(sys.stdin)["access_token"])')
-          curl -fsS -H "Authorization: Bearer $token" http://localhost:8000/api/v1/simulation/benchmark \
-            | docker exec -i app python -c '
-          import json, sys
-          data = json.load(sys.stdin)
-          src = data["source"]
-          assert src["kind"] == "versioned_baseline", src
-          assert src["baseline_id"] == "backend-unified-core-frozen", src
-          assert src["version"], src
-          assert src["path"] == "eval/evidence/2026-11-24-unified-core-frozen-baseline/benchmark.json", src
-          assert len(data["runs"]) == 100, len(data["runs"])
-          print("Docker smoke benchmark OK:", src["baseline_id"], src["version"], len(data["runs"]), "runs")
-          '
+          venv="$RUNNER_TEMP/cp-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          python -m venv "$venv"
+          "$venv/bin/python" scripts/dependencies.py install backend
+          echo "$venv/bin" >> "$GITHUB_PATH"
 
-      # Self-hosted: container và image tầng trung gian còn lại sau mỗi lần chạy — dọn để không đầy đĩa VM.
-      - name: Clean up container
-        if: always()
+      - name: Start dedicated PostgreSQL test service
         run: |
-          docker rm -f app 2>/dev/null || true
-          docker image prune -f >/dev/null
+          out=$(mktemp -d "$RUNNER_TEMP/cp-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB.XXXXXXXX")
+          project="cp-g75-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-${out##*.}"
+          project=${project,,}
+          printf 'TEST_PROJECT=%s\nTEST_OUT=%s\n' "$project" "$out" >> "$GITHUB_ENV"
+          port=$(bash scripts/ci_postgres.sh start "$project" "$out/owner")
+          printf 'TEST_DATABASE_URL=postgresql+psycopg://chargepilot_test:chargepilot_test_only@127.0.0.1:%s/chargepilot_test\n' "$port" >> "$GITHUB_ENV"
+
+      - name: Build image and record size
+        run: |
+          docker build --label "com.chargepilot.test-owner=$TEST_PROJECT" -t "p019-backend:$TEST_PROJECT" .
+          docker image inspect "p019-backend:$TEST_PROJECT" --format 'Image size - {{.Size}} bytes' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run checkpoint image and verify real PostgreSQL, auth, and frozen benchmark
+        run: python scripts/smoke_docker_checkpoint.py --project "$TEST_PROJECT"
+
+      - name: Verify and remove owned test resources
+        if: always() && env.TEST_PROJECT != ''
+        shell: bash
+        run: bash scripts/ci_postgres.sh stop "$TEST_PROJECT" "$TEST_OUT/owner" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Deploy backend lên Render bằng Docker image (docs/plan/56-deploy-render-image.md). Org chặn cài GitHub App nên
   # Render không đọc được repo: CI build image → đẩy lên Docker Hub → gọi Deploy Hook của Render kèm đúng tag commit.

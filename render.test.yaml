@@ -1,3 +1,5 @@
+# Blueprint giữ cho triển khai về sau. Checkpoint hiện chỉ khởi động trên loopback.
+# Cần provision PostgreSQL, migration, catalog và account tường minh trước khi nghiệm thu hosting.
 # Render Blueprint — BẢN TEST (gói free), theo nhánh develop.
 # Khi tạo Blueprint trên Render, đặt Blueprint Path = render.test.yaml.
 # Các biến `sync: false` là secret: Render hỏi giá trị lúc tạo, KHÔNG ghi giá trị vào file này.
@@ -26,9 +28,8 @@ services:
       # Regex cho URL preview của Vercel (đổi theo từng PR). CHỈ đặt ở bản test.
       - key: CORS_ORIGIN_REGEX
         sync: false
-      # SQLite nằm trên filesystem của dịch vụ. Hosting cần đĩa bền trước khi đưa dữ liệu thật vào.
       - key: DATABASE_URL
-        value: sqlite:///./data/app.db
+        sync: false
       - key: JWT_SECRET
         sync: false
       - key: SEED_USERS_JSON
