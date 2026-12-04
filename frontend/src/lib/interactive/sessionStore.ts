@@ -132,26 +132,27 @@ export function getDemoApiClient(role: Role): ApiClient {
   return clients[role];
 }
 
-export type DemoPersona = components["schemas"]["DemoPersona"];
-
-export async function listDemoPersonas(role: Role, signal: AbortSignal): Promise<DemoPersona[]> {
-  const url = new URL("/api/v1/demo/personas", API_URL);
-  url.searchParams.set("role", role);
-  const res = await demoFetch(url, { signal });
-  const body: unknown = await res.json().catch(() => null);
-  if (!res.ok) throw toApiError(res.status, body, res.headers.get("X-Request-ID"));
-  if (!Array.isArray(body)) throw new Error("Danh sách nhân vật demo không hợp lệ.");
-  return (body as DemoPersona[]).filter((persona) => persona.role === role);
+export async function loginRoleCredentials(
+  expectedRole: Role,
+  email: string,
+  password: string,
+  signal?: AbortSignal,
+): Promise<DemoScopedSession> {
+  return loginRole(expectedRole, "/api/v1/auth/login", { email, password }, signal);
 }
 
-export async function loginDemoRole(
+export async function loginLocalOperator(signal?: AbortSignal): Promise<DemoScopedSession> {
+  return loginRole("operator", "/api/v1/demo/operator/session", {}, signal);
+}
+
+async function loginRole(
   expectedRole: Role,
-  personaId: string,
+  path: string,
+  payload: object,
   signal?: AbortSignal,
 ): Promise<DemoScopedSession> {
   const attempt = ++loginEpoch[expectedRole];
-  const payload: components["schemas"]["DemoSessionRequest"] = { persona_id: personaId, role: expectedRole };
-  const res = await demoFetch(`${API_URL}/api/v1/demo/session`, {
+  const res = await demoFetch(`${API_URL}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

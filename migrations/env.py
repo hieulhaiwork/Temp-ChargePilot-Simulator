@@ -122,8 +122,10 @@ def _guard_online_target(url: str, connection, test_schema: str | None) -> None:
         operational = CHECKPOINT_0007_TABLES - VEHICLE_CATALOG_TABLES
     elif revisions == {"0008"} and existing == CHECKPOINT_0008_TABLES | {"alembic_version"}:
         operational = CHECKPOINT_0008_TABLES - CATALOG_TABLES
+    elif revisions == {"0009"} and existing == CHECKPOINT_0008_TABLES | {"alembic_version"}:
+        operational = CHECKPOINT_0008_TABLES - CATALOG_TABLES
     elif revisions == {context.get_head_revision()} and existing == {*target_metadata.tables, "alembic_version"}:
-        operational = target_metadata.tables.keys() - CATALOG_TABLES
+        operational = target_metadata.tables.keys() - CATALOG_TABLES - {"users", "owned_vehicles"}
     else:
         raise ValueError(refusal)
     if any(connection.scalar(text(f'SELECT EXISTS (SELECT 1 FROM "{table}")')) for table in sorted(operational)):

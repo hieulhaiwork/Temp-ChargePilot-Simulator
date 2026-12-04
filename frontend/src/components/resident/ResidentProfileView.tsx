@@ -23,12 +23,6 @@ function ProfileEditor({
   const api = useApiClient();
   const canWrite = useCanWrite();
   const queryClient = useQueryClient();
-  const vehicles = useQuery({
-    queryKey: ["catalog", "vehicles"],
-    queryFn: () => unwrap(api.GET("/api/v1/vehicles")),
-    staleTime: 5 * 60_000,
-  });
-
   const [draft, setDraft] = useState<Profile>(profile);
   const consent = draft.consent ?? {
     max_start_delay_minutes: 30,
@@ -43,7 +37,6 @@ function ProfileEditor({
         api.PUT("/api/v1/resident/profile", {
           body: {
             display_name: next.display_name.trim(),
-            vehicle_model: next.vehicle_model,
             default_soc_target: next.default_soc_target,
             consent: next.consent,
           },
@@ -78,21 +71,6 @@ function ProfileEditor({
       </label>
 
       <div className="grid grid-cols-2 gap-2">
-        <label className="flex flex-col gap-1">
-          <span className="font-semibold text-slate-300">Xe mặc định</span>
-          <select
-            value={draft.vehicle_model ?? ""}
-            onChange={(e) => setDraft({ ...draft, vehicle_model: e.target.value || null })}
-            className="rounded-lg border border-white/15 bg-[#16212b] px-2 py-2 text-xs text-white"
-          >
-            <option value="">Chưa chọn</option>
-            {vehicles.data?.map((v) => (
-              <option key={v.vehicle_model} value={v.vehicle_model}>
-                {v.display_name}
-              </option>
-            ))}
-          </select>
-        </label>
         <label className="flex flex-col gap-1">
           <span className="font-semibold text-slate-300">Mức pin mặc định (%)</span>
           <input
@@ -176,6 +154,10 @@ export function ResidentProfileView({
   onSavingChange?: (saving: boolean) => void;
 }) {
   const api = useApiClient();
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [carSaving, setCarSaving] = useState(false);
+  useLayoutEffect(() => { onSavingChange?.(profileSaving || carSaving); }, [onSavingChange, profileSaving, carSaving]);
+  useLayoutEffect(() => () => onSavingChange?.(false), [onSavingChange]);
   const profile = useQuery({
     queryKey: ["resident", "profile"],
     queryFn: () => unwrap(api.GET("/api/v1/resident/profile")),
@@ -191,5 +173,77 @@ export function ResidentProfileView({
       </div>
     );
   }
-  return <ProfileEditor key={profile.data.display_name} profile={profile.data} liveReady={liveReady} onSavingChange={onSavingChange} />;
+  return <>
+    <ProfileEditor key={profile.data.user_id} profile={profile.data} liveReady={liveReady} onSavingChange={setProfileSaving} />
+    <OwnedVehiclesEditor liveReady={liveReady} onSavingChange={setCarSaving} />
+  </>;
+}
+
+function OwnedVehiclesEditor({ liveReady, onSavingChange }: { liveReady: boolean; onSavingChange: (saving: boolean) => void }) {
+  const api = useApiClient();
+  const canWrite = useCanWrite();
+  const queryClient = useQueryClient();
+  const cars = useQuery({ queryKey: ["resident", "owned-vehicles"], queryFn: () => unwrap(api.GET("/api/v1/resident/vehicles")) });
+  const models = useQuery({ queryKey: ["catalog", "vehicles"], queryFn: () => unwrap(api.GET("/api/v1/vehicles")), staleTime: 300_000 });
+  const [model, setModel] = useState("");
+  const [nickname, setNickname] = useState("");
+  const [renameId, setRenameId] = useState<string | null>(null);
+  const [rename, setRename] = useState("");
+  const refresh = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["resident", "owned-vehicles"] }),
+      queryClient.invalidateQueries({ queryKey: ["resident", "profile"] }),
+      queryClient.invalidateQueries({ queryKey: ["auth", "me"] }),
+    ]);
+  };
+  const mutation = useMutation({
+    mutationFn: async (action: { kind: "add" } | { kind: "archive" | "default" | "rename"; id: string }) => {
+      if (!liveReady || !canWrite(false)) throw new Error("Chờ xác minh Live.");
+      if (action.kind === "add") {
+        await unwrap(api.POST("/api/v1/resident/vehicles", { body: { vehicle_model: model, nickname: nickname.trim(), is_default: !cars.data?.length } }));
+      } else if (action.kind === "archive") {
+        await unwrap(api.DELETE("/api/v1/resident/vehicles/{vehicle_id}", { params: { path: { vehicle_id: action.id } } }));
+      } else {
+        await unwrap(api.PATCH("/api/v1/resident/vehicles/{vehicle_id}", {
+          params: { path: { vehicle_id: action.id } },
+          body: action.kind === "default" ? { is_default: true } : { nickname: rename.trim() },
+        }));
+      }
+    },
+    onSuccess: async () => { setNickname(""); setRenameId(null); await refresh(); },
+  });
+  useLayoutEffect(() => { onSavingChange(mutation.isPending); }, [onSavingChange, mutation.isPending]);
+  useLayoutEffect(() => () => onSavingChange(false), [onSavingChange]);
+  const disabled = !liveReady || mutation.isPending;
+  return <section className="flex flex-col gap-2 border-t border-white/10 p-3 text-xs text-slate-100">
+    <h3 className="font-bold">Xe của tôi</h3>
+    {cars.isError && <ErrorPanel error={cars.error} />}
+    {cars.data?.length === 0 && <p>Chưa có xe. Thêm xe để đặt lịch.</p>}
+    {cars.data?.map((car) => <div key={car.vehicle_id} className="rounded border border-white/15 p-2">
+      <p className="font-semibold">{car.nickname} · {car.display_name}{car.is_default ? " (mặc định)" : ""}</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {!car.is_default && <button type="button" disabled={disabled} onClick={() => mutation.mutate({ kind: "default", id: car.vehicle_id })}>Đặt mặc định</button>}
+        <button type="button" disabled={disabled} onClick={() => { setRenameId(car.vehicle_id); setRename(car.nickname); }}>Đổi tên</button>
+        <button type="button" disabled={disabled} onClick={() => {
+          if (window.confirm("Lưu trữ xe này? Lịch sử sạc được giữ lại.")) mutation.mutate({ kind: "archive", id: car.vehicle_id });
+        }}>Lưu trữ</button>
+      </div>
+      {renameId === car.vehicle_id && <div className="mt-2 flex gap-2">
+        <input aria-label="Tên xe mới" maxLength={80} value={rename} onChange={(e) => setRename(e.target.value)} className="min-w-0 flex-1 rounded bg-[#16212b] px-2 py-1" />
+        <button type="button" disabled={disabled || !rename.trim()} onClick={() => mutation.mutate({ kind: "rename", id: car.vehicle_id })}>Lưu tên</button>
+      </div>}
+    </div>)}
+    <label className="flex flex-col gap-1">Mẫu xe mới
+      <select value={model} onChange={(e) => setModel(e.target.value)} className="rounded bg-[#16212b] p-2">
+        <option value="">Chọn mẫu xe</option>
+        {models.data?.map((v) => <option key={v.vehicle_model} value={v.vehicle_model}>{v.display_name}</option>)}
+      </select>
+    </label>
+    <label className="flex flex-col gap-1">Tên xe
+      <input value={nickname} maxLength={80} onChange={(e) => setNickname(e.target.value)} className="rounded bg-[#16212b] p-2" />
+    </label>
+    <button type="button" disabled={disabled || !model || !nickname.trim()} onClick={() => mutation.mutate({ kind: "add" })}
+      className="rounded bg-emerald-500 px-3 py-2 font-bold text-slate-950 disabled:opacity-40">Thêm xe</button>
+    {mutation.isError && <ErrorPanel error={mutation.error} />}
+  </section>;
 }

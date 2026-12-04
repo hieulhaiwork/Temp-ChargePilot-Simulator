@@ -29,6 +29,8 @@ def test_unmigrated_and_wrong_head_are_rejected(claim_url):
             claim_url, "new", reference_at=datetime(2026, 11, 23, tzinfo=UTC), test_schema=True
         )
     command.upgrade(alembic_config(claim_url), "head")
+    repository.seed_vehicle_catalog(claim_url, load_manifest(), test_schema=True)
+    repository.publish_tariff_version(claim_url, load_tariff_manifest(), test_schema=True)
     engine = make_engine(claim_url)
     try:
         with engine.begin() as conn:
@@ -41,8 +43,10 @@ def test_unmigrated_and_wrong_head_are_rejected(claim_url):
         engine.dispose()
 
 
-def test_nonempty_data_is_not_erased(claim_url):
+def test_preprovisioned_account_is_not_erased(claim_url):
     command.upgrade(alembic_config(claim_url), "head")
+    repository.seed_vehicle_catalog(claim_url, load_manifest(), test_schema=True)
+    repository.publish_tariff_version(claim_url, load_tariff_manifest(), test_schema=True)
     engine = make_engine(claim_url)
     try:
         with engine.begin() as conn:
@@ -52,13 +56,15 @@ def test_nonempty_data_is_not_erased(claim_url):
                     "VALUES ('old','old@example.invalid','resident','Old','{}'::jsonb,now())"
                 )
             )
-        with pytest.raises(ValueError, match="không rỗng"):
-            repository.claim_interactive_run(
-                claim_url, "new", reference_at=datetime(2026, 11, 23, tzinfo=UTC), test_schema=True
-            )
-        with engine.connect() as conn:
-            assert conn.execute(text("SELECT count(*) FROM users")).scalar_one() == 1
-            assert conn.execute(text("SELECT count(*) FROM runs")).scalar_one() == 0
+        claim = repository.claim_interactive_run(
+            claim_url, "new", reference_at=datetime(2026, 11, 23, tzinfo=UTC), test_schema=True
+        )
+        try:
+            with engine.connect() as conn:
+                assert conn.execute(text("SELECT count(*) FROM users")).scalar_one() == 1
+                assert conn.execute(text("SELECT count(*) FROM runs")).scalar_one() == 1
+        finally:
+            claim.close(failed=False)
     finally:
         engine.dispose()
 

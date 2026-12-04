@@ -50,6 +50,14 @@ class UserRow(Base):
     """FR1, F8 — tài khoản. Bảng DUY NHẤT chứa email; nơi khác chỉ dùng user_id giả danh."""
 
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "(account_kind = 'account' AND origin_run_id IS NULL) OR "
+            "(account_kind = 'background' AND origin_run_id IS NOT NULL AND role = 'resident' AND password_hash IS NULL) OR "
+            "(account_kind = 'local_operator' AND origin_run_id IS NULL AND role = 'operator' AND password_hash IS NULL)",
+            name="account_kind",
+        ),
+    )
 
     user_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     email: Mapped[str] = mapped_column(String(254), unique=True)
@@ -61,6 +69,31 @@ class UserRow(Base):
     consent: Mapped[dict] = mapped_column(JsonDoc)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
     deleted_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    account_kind: Mapped[str] = mapped_column(String(16), default="account", server_default="account")
+    origin_run_id: Mapped[str | None] = mapped_column(ForeignKey("runs.run_id"))
+
+
+class OwnedVehicleRow(Base):
+    __tablename__ = "owned_vehicles"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "vehicle_id", "model_id", name="uq_owned_vehicle_owner_model"),
+        CheckConstraint("NOT is_default OR archived_at IS NULL", name="default_active"),
+        Index("ix_owned_vehicles_owner", "owner_id"),
+        Index(
+            "uq_owned_vehicles_default",
+            "owner_id",
+            unique=True,
+            postgresql_where=text("is_default AND archived_at IS NULL"),
+        ),
+    )
+
+    vehicle_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(32), ForeignKey("users.user_id"))
+    model_id: Mapped[str] = mapped_column(String(32), ForeignKey("vehicle_models.model_id"))
+    nickname: Mapped[str] = mapped_column(String(80))
+    is_default: Mapped[bool] = mapped_column(Boolean)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    archived_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
 
 class BookingRow(RunOwned, Base):
@@ -71,6 +104,12 @@ class BookingRow(RunOwned, Base):
         UniqueConstraint("run_id", "booking_id", name="uq_bookings_run_booking"),
         UniqueConstraint("run_id", "booking_id", "resident_id", name="uq_bookings_run_booking_owner"),
         CheckConstraint("vehicle_run_id IS NULL OR vehicle_run_id = run_id", name="vehicle_run_scope"),
+        CheckConstraint("owned_vehicle_id IS NULL OR vehicle_model_id IS NOT NULL", name="owned_vehicle_pin"),
+        ForeignKeyConstraint(
+            ["resident_id", "owned_vehicle_id", "vehicle_model_id"],
+            ["owned_vehicles.owner_id", "owned_vehicles.vehicle_id", "owned_vehicles.model_id"],
+            name="fk_bookings_owned_vehicle",
+        ),
         Index("ix_bookings_resident_status", "run_id", "resident_id", "status"),
         Index("ix_bookings_status_deadline", "run_id", "status", "deadline"),
         ForeignKeyConstraint(
@@ -99,6 +138,7 @@ class BookingRow(RunOwned, Base):
     status: Mapped[str] = mapped_column(String(16))
     mode: Mapped[str] = mapped_column(String(16))
     vehicle_model: Mapped[str] = mapped_column(String(64))
+    owned_vehicle_id: Mapped[str | None] = mapped_column(String(32))
     vehicle_run_id: Mapped[str | None] = mapped_column(String(64))
     vehicle_model_id: Mapped[str | None] = mapped_column(String(32))
     model_revision_id: Mapped[str | None] = mapped_column(String(32))

@@ -24,8 +24,9 @@ PLANNED_PATHS = {
     "/api/v1/operator/decision-log",
     "/api/v1/simulation/scenarios",
     "/api/v1/demo/battle",
-    "/api/v1/demo/personas",
-    "/api/v1/demo/session",
+    "/api/v1/demo/operator/session",
+    "/api/v1/resident/vehicles",
+    "/api/v1/resident/vehicles/{vehicle_id}",
     "/api/v1/simulation/benchmark",
     # Bổ sung ở Pha B (docs/plan/10-backend.md §3)
     "/api/v1/auth/me",

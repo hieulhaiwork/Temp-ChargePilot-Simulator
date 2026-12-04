@@ -1,19 +1,18 @@
-"""Interactive Showcase personas, simulation clock and isolated Battle."""
+"""Interactive Showcase capability, local operator, simulation clock and isolated Battle."""
 
 from datetime import datetime
 from subprocess import SubprocessError
 from threading import Lock
 from typing import Literal
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from src.api.deps import CurrentUser, OperatorUser
-from src.config import DEMO_LOOPBACK_HOSTS, demo_backend_enabled, get_settings, local_demo_personas_enabled
-from src.models.api import DemoPersona, DemoSessionRequest, ErrorResponse, TokenResponse
-from src.models.control import Role
+from src.api.local_operator import local_operator_available, trusted_local_operator
+from src.config import demo_backend_enabled, get_settings
+from src.models.api import ErrorResponse, TokenResponse
 from src.models.simulation import ScheduledIncident
 from src.services import auth, catalog
 from src.services.battle_service import BattleRequest, BattleValidationError, run_battle
@@ -193,6 +192,7 @@ def require_demo_backend() -> None:
 class DemoCapability(BaseModel):
     protocol: Literal["chargepilot-demo-v1"] = "chargepilot-demo-v1"
     live_profile: str
+    local_operator_bootstrap: bool = False
 
 
 class DemoClockStatusResponse(BaseModel):
@@ -251,7 +251,9 @@ def _clock_status_response(status: ClockStatus) -> DemoClockStatusResponse:
 def capability(response: Response) -> DemoCapability:
     require_demo_backend()
     response.headers["Cache-Control"] = "no-store"
-    return DemoCapability(live_profile=primary_station_profile_id())
+    return DemoCapability(
+        live_profile=primary_station_profile_id(), local_operator_bootstrap=local_operator_available()
+    )
 
 
 @router.get("/clock", response_model=DemoClockStatusResponse)
@@ -325,46 +327,18 @@ def demo_clock_release_hold(
     )
 
 
-def require_local_personas(request: Request) -> None:
-    settings = get_settings()
-    if not local_demo_personas_enabled(settings):
-        raise HTTPException(404, "Phiên demo chỉ khả dụng trên Showcase cục bộ")
-    if (
-        request.client is None
-        or request.client.host not in DEMO_LOOPBACK_HOSTS
-        or request.url.hostname not in DEMO_LOOPBACK_HOSTS
-        or any(
-            header.startswith("x-forwarded-") or header in {"forwarded", "via", "x-real-ip"}
-            for header in request.headers
-        )
-    ):
-        raise HTTPException(403, "Phiên demo yêu cầu kết nối loopback trực tiếp")
-    origin = request.headers.get("origin")
-    if origin is not None:
-        if origin not in {item.strip() for item in settings.cors_origins.split(",")}:
-            raise HTTPException(403, "Origin không được cấp quyền chọn nhân vật demo")
-        parsed = urlsplit(origin)
-        if parsed.scheme not in {"http", "https"} or parsed.hostname not in DEMO_LOOPBACK_HOSTS:
-            raise HTTPException(403, "Origin demo phải dùng loopback")
+class LocalOperatorSessionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
 
-@router.get("/personas", response_model=list[DemoPersona])
-def personas(role: Role, request: Request, response: Response) -> list[DemoPersona]:
-    require_local_personas(request)
+@router.post("/operator/session", response_model=TokenResponse)
+def operator_session(body: LocalOperatorSessionRequest, request: Request, response: Response) -> TokenResponse:
+    if not local_operator_available():
+        raise HTTPException(404, "Phiên vận hành cục bộ chưa được bật")
+    if not trusted_local_operator(request):
+        raise HTTPException(403, "Yêu cầu browser Origin và kết nối loopback trực tiếp")
     response.headers["Cache-Control"] = "no-store"
-    return [persona for persona in catalog.load_demo_personas() if persona.role == role]
-
-
-@router.post("/session", response_model=TokenResponse)
-def demo_session(body: DemoSessionRequest, request: Request, response: Response) -> TokenResponse:
-    require_local_personas(request)
-    response.headers["Cache-Control"] = "no-store"
-    persona = next((item for item in catalog.load_demo_personas() if item.persona_id == body.persona_id), None)
-    if persona is None:
-        raise HTTPException(404, "Không tìm thấy nhân vật demo")
-    if body.role != persona.role:
-        raise HTTPException(403, "Nhân vật demo không thuộc vai trò đã chọn")
-    return auth.start_demo_session(persona)
+    return auth.start_local_operator_session()
 
 
 @router.post("/battle", response_model=BattleRunResponse, responses={429: {"model": ErrorResponse}})

@@ -23,6 +23,9 @@ from src.models.api import (
     BookingChangeRequest,
     Notification,
     NotificationUpdateRequest,
+    OwnedVehicle,
+    OwnedVehicleCreate,
+    OwnedVehicleUpdate,
     ProfileUpdateRequest,
     QueueStatus,
     ResidentProfile,
@@ -60,7 +63,9 @@ IdempotencyKey = Annotated[
 @router.post("/quotes", response_model=ScheduleProposal)
 def quote(body: ChargeRequest, user: ResidentUser) -> ScheduleProposal:
     """S3 — phương án what-if (chưa giữ chỗ); không khả thi thì có phương án thay thế (FR4)."""
-    return charging_service.quote(body, user.user_id)
+    return charging_service.quote(
+        charging_service.resolve_owned_request(body, user.user_id, explicit=True), user.user_id
+    )
 
 
 @router.post("/bookings", response_model=Booking, status_code=201)
@@ -71,7 +76,11 @@ async def create_booking(
 
     Gửi lại cùng `Idempotency-Key` + cùng body sẽ nhận lại đúng booking cũ (bấm hai lần không tạo hai lịch).
     """
-    booking = await charging_service.book(body, user.user_id, idempotency_key=idempotency_key)
+    booking = await charging_service.book(
+        charging_service.resolve_owned_request(body, user.user_id, explicit=True),
+        user.user_id,
+        idempotency_key=idempotency_key,
+    )
     response.headers["Location"] = f"{API_PREFIX}/resident/bookings/{booking.booking_id}"
     return booking
 
@@ -257,7 +266,38 @@ def update_profile(body: ProfileUpdateRequest, user: ResidentUser) -> ResidentPr
 
 
 @router.delete("/profile", status_code=204)
-def delete_profile(user: ResidentUser) -> Response:
+async def delete_profile(user: ResidentUser) -> Response:
     """NFR "cho phép xoá thông tin": ẩn danh hoá tài khoản, huỷ booking đang hiệu lực."""
-    auth_service.delete_account(user.user_id)
+    await auth_service.delete_account(user.user_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/vehicles", response_model=list[OwnedVehicle])
+def resident_vehicles(user: ResidentUser) -> list[OwnedVehicle]:
+    return repository.list_owned_vehicles(user.user_id)
+
+
+@router.post("/vehicles", response_model=OwnedVehicle, status_code=201)
+def add_vehicle(body: OwnedVehicleCreate, user: ResidentUser) -> OwnedVehicle:
+    from src.models.api import ErrorCode
+    from src.services import catalog
+    from src.services.errors import DomainError
+
+    try:
+        model = catalog.get_vehicle(body.vehicle_model)
+    except catalog.UnknownVehicleError:
+        raise DomainError(ErrorCode.NOT_FOUND, "Không có mẫu xe trong danh mục") from None
+    if model.model_id is None:
+        raise DomainError(ErrorCode.NOT_FOUND, "Danh mục xe chưa được ghim")
+    return repository.add_owned_vehicle(user.user_id, model.model_id, body.nickname, body.is_default)
+
+
+@router.patch("/vehicles/{vehicle_id}", response_model=OwnedVehicle)
+def edit_vehicle(vehicle_id: str, body: OwnedVehicleUpdate, user: ResidentUser) -> OwnedVehicle:
+    return repository.update_owned_vehicle(user.user_id, vehicle_id, nickname=body.nickname, is_default=body.is_default)
+
+
+@router.delete("/vehicles/{vehicle_id}", status_code=204)
+def archive_vehicle(vehicle_id: str, user: ResidentUser) -> Response:
+    repository.archive_owned_vehicle(user.user_id, vehicle_id)
+    return Response(status_code=204)

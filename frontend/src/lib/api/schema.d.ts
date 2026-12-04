@@ -334,24 +334,7 @@ export interface paths {
         patch: operations["demo_clock_renew_hold_api_v1_demo_clock_holds__hold_id__patch"];
         trace?: never;
     };
-    "/api/v1/demo/personas": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Personas */
-        get: operations["personas_api_v1_demo_personas_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/demo/session": {
+    "/api/v1/demo/operator/session": {
         parameters: {
             query?: never;
             header?: never;
@@ -360,8 +343,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Demo Session */
-        post: operations["demo_session_api_v1_demo_session_post"];
+        /** Operator Session */
+        post: operations["operator_session_api_v1_demo_operator_session_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1058,6 +1041,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/resident/vehicles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resident Vehicles */
+        get: operations["resident_vehicles_api_v1_resident_vehicles_get"];
+        put?: never;
+        /** Add Vehicle */
+        post: operations["add_vehicle_api_v1_resident_vehicles_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resident/vehicles/{vehicle_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Archive Vehicle */
+        delete: operations["archive_vehicle_api_v1_resident_vehicles__vehicle_id__delete"];
+        options?: never;
+        head?: never;
+        /** Edit Vehicle */
+        patch: operations["edit_vehicle_api_v1_resident_vehicles__vehicle_id__patch"];
+        trace?: never;
+    };
     "/api/v1/simulation/benchmark": {
         parameters: {
             query?: never;
@@ -1646,6 +1665,8 @@ export interface components {
              */
             deadline: string;
             mode: components["schemas"]["ChargeMode"];
+            /** Owned Vehicle Id */
+            owned_vehicle_id?: string | null;
             /**
              * Soc Now
              * @description % pin hiện tại
@@ -2165,6 +2186,11 @@ export interface components {
             /** Live Profile */
             live_profile: string;
             /**
+             * Local Operator Bootstrap
+             * @default false
+             */
+            local_operator_bootstrap: boolean;
+            /**
              * Protocol
              * @default chargepilot-demo-v1
              * @constant
@@ -2357,24 +2383,6 @@ export interface components {
             label: string;
             /** Minuteindex */
             minuteIndex: number;
-        };
-        /** DemoPersona */
-        DemoPersona: {
-            /** Default Soc Target */
-            default_soc_target?: number | null;
-            /** Display Name */
-            display_name: string;
-            /** Persona Id */
-            persona_id: string;
-            role: components["schemas"]["Role"];
-            /** Vehicle Model */
-            vehicle_model?: string | null;
-        };
-        /** DemoSessionRequest */
-        DemoSessionRequest: {
-            /** Persona Id */
-            persona_id: string;
-            role: components["schemas"]["Role"];
         };
         /** DemoTariffInfo */
         DemoTariffInfo: {
@@ -2920,6 +2928,8 @@ export interface components {
             /** Total Power Kw */
             total_power_kw: number;
         };
+        /** LocalOperatorSessionRequest */
+        LocalOperatorSessionRequest: Record<string, never>;
         /**
          * LoginRequest
          * @description S1 — đăng nhập (FR1).
@@ -3163,6 +3173,45 @@ export interface components {
             op: "outage";
             /** Starts At */
             starts_at?: string | null;
+        };
+        /**
+         * OwnedVehicle
+         * @description A resident's car, identified independently from the global technical model.
+         */
+        OwnedVehicle: {
+            /** Archived At */
+            archived_at?: string | null;
+            /** Display Name */
+            display_name: string;
+            /** Is Default */
+            is_default: boolean;
+            /** Model Id */
+            model_id: string;
+            /** Nickname */
+            nickname: string;
+            /** Vehicle Id */
+            vehicle_id: string;
+            /** Vehicle Model */
+            vehicle_model: string;
+        };
+        /** OwnedVehicleCreate */
+        OwnedVehicleCreate: {
+            /**
+             * Is Default
+             * @default false
+             */
+            is_default: boolean;
+            /** Nickname */
+            nickname: string;
+            /** Vehicle Model */
+            vehicle_model: string;
+        };
+        /** OwnedVehicleUpdate */
+        OwnedVehicleUpdate: {
+            /** Is Default */
+            is_default?: boolean | null;
+            /** Nickname */
+            nickname?: string | null;
         };
         /** PendingChatAction */
         PendingChatAction: {
@@ -3542,6 +3591,8 @@ export interface components {
             consent?: components["schemas"]["ConsentScope"];
             /** Default Soc Target */
             default_soc_target?: number | null;
+            /** Default Vehicle Id */
+            default_vehicle_id?: string | null;
             /** Display Name */
             display_name: string;
             /** User Id */
@@ -3880,6 +3931,8 @@ export interface components {
             estimated_cost_vnd?: number | null;
             /** Feasible */
             feasible: boolean;
+            /** Owned Vehicle Id */
+            owned_vehicle_id?: string | null;
             /** Planned End */
             planned_end?: string | null;
             /** Planned Start */
@@ -4550,6 +4603,8 @@ export interface components {
          * @description User đã xác thực — `get_current_user` trả về model này.
          */
         UserProfile: {
+            /** Default Vehicle Id */
+            default_vehicle_id?: string | null;
             /** Display Name */
             display_name: string;
             role: components["schemas"]["Role"];
@@ -4557,7 +4612,7 @@ export interface components {
             user_id: string;
             /**
              * Vehicle Model
-             * @description Xe mặc định của cư dân (F8)
+             * @description Mẫu xe mặc định của cư dân (F8)
              */
             vehicle_model?: string | null;
         };
@@ -6889,92 +6944,7 @@ export interface operations {
             };
         };
     };
-    personas_api_v1_demo_personas_get: {
-        parameters: {
-            query: {
-                role: components["schemas"]["Role"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DemoPersona"][];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    demo_session_api_v1_demo_session_post: {
+    operator_session_api_v1_demo_operator_session_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -6983,7 +6953,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DemoSessionRequest"];
+                "application/json": components["schemas"]["LocalOperatorSessionRequest"];
             };
         };
         responses: {
@@ -10302,6 +10272,339 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    resident_vehicles_api_v1_resident_vehicles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnedVehicle"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    add_vehicle_api_v1_resident_vehicles_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnedVehicleCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnedVehicle"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    archive_vehicle_api_v1_resident_vehicles__vehicle_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vehicle_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    edit_vehicle_api_v1_resident_vehicles__vehicle_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vehicle_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnedVehicleUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnedVehicle"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
             /** @description Not Implemented */

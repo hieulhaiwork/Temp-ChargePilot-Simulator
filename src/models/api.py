@@ -95,7 +95,8 @@ class UserProfile(BaseModel):
     user_id: str
     role: Role
     display_name: str
-    vehicle_model: str | None = Field(default=None, description="Xe mặc định của cư dân (F8)")
+    vehicle_model: str | None = Field(default=None, description="Mẫu xe mặc định của cư dân (F8)")
+    default_vehicle_id: str | None = None
 
 
 class EnergyEstimateRequest(BaseModel):
@@ -190,6 +191,7 @@ class ResidentProfile(BaseModel):
     user_id: str
     display_name: str
     vehicle_model: str | None = None
+    default_vehicle_id: str | None = None
     default_soc_target: float | None = Field(default=None, gt=0, le=100)
     consent: ConsentScope = Field(default_factory=ConsentScope)
 
@@ -246,3 +248,28 @@ class DecisionLogPage(BaseModel):
     items: list[DecisionLogEntry]
     next_cursor: int | None = Field(default=None, description="Giá trị `before` cho trang kế tiếp")
     has_more: bool = False
+
+
+class OwnedVehicle(BaseModel):
+    """A resident's car, identified independently from the global technical model."""
+
+    vehicle_id: str
+    model_id: str
+    vehicle_model: str
+    display_name: str
+    nickname: str
+    is_default: bool
+    archived_at: AwareDatetime | None = None
+
+
+class OwnedVehicleCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    vehicle_model: str = Field(min_length=1, max_length=64)
+    nickname: str = Field(min_length=1, max_length=80)
+    is_default: bool = False
+
+
+class OwnedVehicleUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    nickname: str | None = Field(default=None, min_length=1, max_length=80)
+    is_default: bool | None = None

@@ -44,7 +44,7 @@ from src.models.charging import ChargeRequest, ScheduleProposal
 from src.models.control import Role
 from src.models.copilot_integration import JobReply
 from src.models.schemas import ChatRequest, ChatResponse, PendingChatAction, TranscribeRequest, TranscribeResponse
-from src.services import charging_service, speech
+from src.services import catalog, charging_service, repository, speech
 from src.services.errors import DomainError
 from src.services.llm import describe_provider
 from src.services.runtime import get_runtime
@@ -79,7 +79,21 @@ def _turn_context(context: ChatContext) -> dict:
     rt = get_runtime()
     tz_name = rt.config.timezone
     station_now = rt.clock().astimezone(ZoneInfo(tz_name))
+    owned_context = {}
+    if user.role == Role.RESIDENT and catalog.current_vehicle_catalog().versioned:
+        owned_context = {
+            "owned_vehicles": [
+                {
+                    "owned_vehicle_id": car.vehicle_id,
+                    "vehicle_model": car.vehicle_model,
+                    "nickname": car.nickname,
+                    "is_default": car.is_default,
+                }
+                for car in repository.list_owned_vehicles(user.user_id)
+            ]
+        }
     return {
+        **owned_context,
         "now": station_now.isoformat(),
         "station_now": rt.simulator.now.isoformat() if context.copilot else station_now.isoformat(),
         "timezone": tz_name,

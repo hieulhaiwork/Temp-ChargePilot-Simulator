@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from src.api.local_operator import trusted_local_operator
 from src.models.control import Role
 from src.models.events import WsMessage, WsMessageType
 from src.services import auth as auth_service
@@ -42,25 +43,44 @@ async def _authenticate(websocket: WebSocket, role: Role):
         message = json.loads(first)
         if message.get("type") != "auth" or not isinstance(message.get("token"), str):
             raise ValueError("bản tin đầu phải là auth")
-        user = await asyncio.to_thread(auth_service.decode_token, message["token"])
+        user = await asyncio.to_thread(
+            auth_service.decode_token, message["token"], local_operator_allowed=trusted_local_operator(websocket)
+        )
     except (TimeoutError, ValueError, DomainError, WebSocketDisconnect):
         await websocket.close(code=CLOSE_UNAUTHENTICATED, reason="Chưa xác thực")
         return None
     if user.role != role:
         await websocket.close(code=CLOSE_FORBIDDEN, reason=f"Cần vai trò {role.value}")
         return None
-    return user
+    return user, message["token"]
 
 
 async def _serve(websocket: WebSocket, role: Role, snapshot) -> None:
-    user = await _authenticate(websocket, role)
-    if user is None:
+    credentials = await _authenticate(websocket, role)
+    if credentials is None:
         return
+    user, token = credentials
+    send_lock = asyncio.Lock()
+    closed = False
 
     async def send(msg: WsMessage) -> None:
-        await websocket.send_text(msg.model_dump_json())
+        nonlocal closed
+        async with send_lock:
+            if closed:
+                return
+            try:
+                await asyncio.to_thread(
+                    auth_service.decode_token, token, local_operator_allowed=trusted_local_operator(websocket)
+                )
+            except DomainError:
+                closed = True
+                await websocket.close(code=CLOSE_UNAUTHENTICATED, reason="Phiên đăng nhập hết hiệu lực")
+                return
+            await websocket.send_text(msg.model_dump_json())
 
     await send(await asyncio.to_thread(snapshot, user))
+    if closed:
+        return
     connection_id = realtime.register(send, role, user.user_id)
     try:
         while True:

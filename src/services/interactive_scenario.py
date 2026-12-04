@@ -120,6 +120,8 @@ class InteractiveScenario:
                 vehicle_model=booking.request.vehicle_model,
                 consent=booking.consent,
                 created_at=item.at,
+                account_kind="background",
+                origin_run_id=repository.current_run_id(),
             )
         )
         try:

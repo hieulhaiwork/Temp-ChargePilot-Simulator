@@ -33,25 +33,29 @@
 
 | **G7.2 v3** | `ACCEPTED_FOR_G7.3_ISOLATED_IMPLEMENTATION` | Mirror `3c89e8e` + exact G7.2 v3 completion patch; Human local verify PASS và phê duyệt G7.3 | [G7.2 Report](PRODUCT_FINALIZATION_G7_2_REPORT.md) |
 
+| **G7.4A** | `ACCEPTED_FOR_G7.4B_ISOLATED_IMPLEMENTATION` | `58301c5f81d18e9b8abbb6f663e5e15012ee2cc4`; Human local full verification PASS | [G7.4A Report](PRODUCT_FINALIZATION_G7_4A_REPORT.md) |
 | **G7.3** | `ACCEPTED_FOR_G7.4_ISOLATED_IMPLEMENTATION` | `06bf22b6e12b554470553461321c98f5b5b95a90`; Human local full verification PASS | [G7.3 Report](PRODUCT_FINALIZATION_G7_3_REPORT.md) |
 
 ---
 
-## 2. Phạm vi gate hiện tại — G7.4A (Run-scoped storage; G7.4 chưa hoàn tất)
+## 2. Phạm vi gate hiện tại — G7.4B1 (Persistent identity; G7.4 chưa hoàn tất)
 
 - **Human-approved direction:** G7 Data Foundation: PostgreSQL-only + shared logical run scope, versioned vehicle/tariff catalogs, resident credential auth; preserve Interactive Showcase, Primary Live Runtime, Battle/sandbox isolation, Guard/AI/physics invariants. Chi tiết [G7 Design](PRODUCT_FINALIZATION_G7_DESIGN.md) và [ADR-023 Proposed](../adr/ADR-023-postgresql-data-foundation.md); không tự nâng ADR Accepted.
 - **G7.0 review:** `ACCEPTED_FOR_G7.1_ISOLATED_IMPLEMENTATION`; Human áp dụng patch G7.0 (doc-check PASS) và cho phép G7.1. Chỉ triển khai fresh isolated PG checkpoint, không migration dữ liệu lịch sử.
 - **G7.1:** driver, explicit PG URL + schema/migration 0001→0006, JSONB/TIMESTAMPTZ/SQLSTATE + native upsert, Compose local/test, fixture PG, durable singleton run claim trước seed + advisory session lock, direct loopback only. Báo cáo [G7.1 Report](PRODUCT_FINALIZATION_G7_1_REPORT.md).
 - **G7.2 v3 hoàn thiện:** Human đã chốt 3 mã canonical và profile DC; PG migration 0007 + seed bất biến + pin, explicit product provider, terminal residual đã qua Guard, isolated Battle/AI, benchmark lịch sử/canonical tách biệt. Xem [G7.2 Report](PRODUCT_FINALIZATION_G7_2_REPORT.md). Human đã gửi local verification PASS và cho phép G7.3; mirror chưa có commit G7.2 hoàn thiện.
 - **G7.3:** migration 0008, immutable weekly tariff seed/pin theo ngày mô phỏng, aware lookup, AC projection, phí điện lưới, chat/tool và API/FE, benchmark legacy parity. [G7.3 Report](PRODUCT_FINALIZATION_G7_3_REPORT.md). Human local verification PASS và đã phê duyệt triển khai G7.4; mirror `06bf22b`.
-- **G7.4A:** migration 0009 và server-owned DB scope, kiểm thử hai run trên schema test. [Báo cáo G7.4A](PRODUCT_FINALIZATION_G7_4A_REPORT.md). G7.4B còn thiếu account/owned vehicle, full lifecycle/heartbeat, REST/WS/SSE/AI/FE fencing; chưa bật chạy nhiều run thật.
+- **G7.4A:** migration 0009 và server-owned DB scope, kiểm thử hai run trên schema test. [Báo cáo G7.4A](PRODUCT_FINALIZATION_G7_4A_REPORT.md). G7.4A accepted sau local verification và mirror exact.
+- **G7.4B1:** migration 0010, persistent accounts/owned cars, credential auth, trusted local operator, owner-bound booking and role UI. [Báo cáo G7.4B1](PRODUCT_FINALIZATION_G7_4B1_REPORT.md). Full lifecycle/heartbeat, REST/WS/SSE/AI/FE run fencing còn G7.4B2; product vẫn one-run-ever.
 - **Ranh giới còn giữ:** một run duy nhất trên DB checkpoint local, không tái dùng, không public; persona/auth như trước; catalog xe và tariff PG canonical đã triển khai, YAML lịch sử chỉ fixture; G7.5 cleanup docs/scripts/CI; G6-C.4 deferred vào G7.6. Không commit/push/merge/deploy, không xoá/import DB.
 
 ---
 
 ## 3. Trạng thái kiểm chứng gần nhất
 
-- **G7.4A: `G7_4A_READY_FOR_REVIEW` · `HANDOFF_READY` (G7.4 INCOMPLETE).** Backend 1186 PASS, eval 37, focused PostgreSQL 40 and Copilot 56 PASS, simulator 183, frontend 109, build 18/18; F1 4 × 55, 16 benchmark parity, zero test schemas, lint/format/docs/OpenAPI PASS. Actual PG16.2/Uvicorn upgrade unused 0008→0009 + idempotent seeds + scoped plan + reuse refused. 320 protected files identical; no product DB/import/deploy. [Report](PRODUCT_FINALIZATION_G7_4A_REPORT.md). Chờ Human kiểm chứng local G7.4A; G7.4B còn pending.
+- **G7.4B1: `G7_4B1_READY_FOR_REVIEW` · `HANDOFF_READY` (G7.4 INCOMPLETE).** Backend 1188 PASS, focused 87 PASS, eval 37, minimal simulator 183, FE 109, build 18/18, F1 4 × 55, 16 benchmark parity, zero test schemas, static checks PASS. Real local PG16.2/Uvicorn credential + explicit seed + origin + reuse refusal PASS. 220 protected files identical; user local verification and independent review pending. [Report](PRODUCT_FINALIZATION_G7_4B1_REPORT.md).
+
+- **G7.4A: `G7_4A_READY_FOR_REVIEW` · `HANDOFF_READY` (G7.4 INCOMPLETE).** Backend 1186 PASS, eval 37, focused PostgreSQL 40 and Copilot 56 PASS, simulator 183, frontend 109, build 18/18; F1 4 × 55, 16 benchmark parity, zero test schemas, lint/format/docs/OpenAPI PASS. Actual PG16.2/Uvicorn upgrade unused 0008→0009 + idempotent seeds + scoped plan + reuse refused. 320 protected files identical; no product DB/import/deploy. [Report](PRODUCT_FINALIZATION_G7_4A_REPORT.md). Human local PASS, mirror `58301c5` exact; G7.4A đã accepted cho G7.4B.
 
 - **G7.3: `G7_3_READY_FOR_REVIEW` · `HANDOFF_READY`.** Backend 1183 PASS, eval 37, minimal simulator 183, frontend 109, F1 4 × 55 offline/mock PASS; lint/format/docs/OpenAPI/build PASS. PG16.2/Uvicorn smoke upgrade 0007→0008, vehicle seed preserved, tariff 1/0 inserts 26 periods; Sunday 2700 / Monday 4212; 3 vehicle pins + tariff pin, stopped, reuse refused exit 3. 16 benchmark runs safety 0, historical and Monday parity, Sunday cost lower. [Report](PRODUCT_FINALIZATION_G7_3_REPORT.md). Human local verify PASS và G7.3 đã accepted cho G7.4. Docker image/CI NOT_RUN.
 
@@ -87,13 +91,15 @@
 
 ## 5. Trạng thái Git hiện tại
 
-- **Remote implementation:** detached exact mirror `06bf22b6e12b554470553461321c98f5b5b95a90`, G7.4A incremental patch. Không commit/push/merge.
-- **Human local:** áp patch G7.4A trên cây G7.3 đúng baseline; chỉ apply nếu `git apply --check` thành công. Test DB riêng, không migrate DB đã dùng.
-- **Protected:** revisions 0001–0008, seed catalog/tariff, curve/physics/Guard/optimizer, frontend, frozen evidence, CI/logging hooks giữ nguyên.
+- **Remote implementation:** detached exact mirror `58301c5f81d18e9b8abbb6f663e5e15012ee2cc4`, G7.4B1 incremental patch; tracked/untracked work only, no commit/push/merge.
+- **Human local:** áp patch G7.4B1 trên G7.4A đúng baseline; chỉ apply nếu `git apply --check` thành công. Verify DB test riêng, không migrate DB đã dùng.
+- **Protected:** revisions 0001–0009, seed catalog/tariff, curve/physics/Guard/optimizer, frozen evidence, CI/logging hooks giữ nguyên. Frontend chỉ auth/owned vehicles và contracts/tests liên quan.
 
 ---
 
 ## 6. Agent & Khoá chỉnh sửa
+
+- **ChatGPT ĐÃ NHẢ KHOÁ G7.4B1 (04/12/2026)** — Human local G7.4A PASS, mirror `58301c5f81d18e9b8abbb6f663e5e15012ee2cc4` exact 851 files; RECOVERABLE handoff. G7.4B1 READY_FOR_REVIEW; identity checkpoint, lifecycle/fencing pending. No commit/push/deploy/import historical data/CI changes.
 
 - **ChatGPT ĐÃ NHẢ KHOÁ G7.4A (04/12/2026)** — Human xác nhận local G7.3 PASS (1183 backend, 37 eval, 183 simulator, 109 FE, 16 benchmark, zero test schemas); mirror 06bf22b matches G7.3 byte-for-byte. G7.4A partial implementation `G7_4A_READY_FOR_REVIEW`; G7.4 overall INCOMPLETE. no commit/push/deploy/import historical data/CI change.
 
@@ -114,13 +120,15 @@
 
 ## 7. Việc tiếp theo
 
-1. **Human / Independent Reviewer:** apply patch G7.4A trên baseline G7.3, chạy verification script trên test DB riêng, gửi log/mirror cập nhật. G7.4A chưa được nghiệm thu local; tiếp tục G7.4B theo report, không chuyển G7.5. CI provisioning và Docker image smoke ngoài gate.
+1. **Human / Independent Reviewer:** apply patch G7.4B1 trên baseline G7.4A, chạy verification script trên test DB riêng, gửi log/mirror cập nhật. G7.4B2 còn lifecycle + fencing + shared DB acceptance theo report; không chuyển G7.5 trước nghiệm thu. CI provisioning và Docker image smoke ngoài gate.
 2. **Human Supervisor:** hoàn tất kiểm kê dữ liệu lịch sử ngoài workspace, backup có checksum và diễn tập restore trước khi duyệt migration/import.
 3. **G7.4B–6:** hoàn thiện scope/auth và nghiệm thu G7.4, G7.5 cleanup, cuối cùng G7.6 real Docker smoke & regression xuyên tầng (postponed G6-C.4). Public deployment, replay HTML, raw evidence và deliverable còn thiếu vẫn quyết định riêng (§4).
 
 ---
 
 ## 8. Nhật ký checkpoint gần nhất
+
+- **04/12/2026, ChatGPT, mirror `58301c5` + patch** — G7.4A accepted, G7.4B1 partial identity checkpoint; migration 0010, credential auth/owned cars, isolated PG verification PASS. 1188 backend, 87 focused, 37 eval, 183 simulator, 109 FE. G7.4B2 pending; one-run-ever and non-public retained. [Report](PRODUCT_FINALIZATION_G7_4B1_REPORT.md). Nhả khóa; no push.
 
 - **04/12/2026, ChatGPT, mirror `06bf22b` + patch** — G7.4A partial checkpoint, G7.3 accepted. Migration 0009, 13 operational tables run-scoped, server fence, shared DB chỉ test; product one-run-ever. [Report](PRODUCT_FINALIZATION_G7_4A_REPORT.md). Nhả khóa; no push.
 

@@ -83,7 +83,7 @@ def seeded(clean_db, monkeypatch):
 def test_token_roundtrip(seeded):
     """FR1. Given tài khoản resident đã seed. When authenticate rồi decode_token. Then nhận UserProfile đúng user_id/role."""
     token = auth.authenticate("res@example.invalid", "pw-res-1")
-    assert token.role == "resident" and token.user_id.startswith("res-")
+    assert token.role == "resident" and token.user_id.startswith("acct-")
     user = auth.decode_token(token.access_token)
     assert (user.user_id, user.role, user.vehicle_model) == (token.user_id, "resident", "VF3")
     assert auth.decode_token(auth.authenticate("op@example.invalid", "pw-op-1").access_token).role == "operator"
@@ -120,11 +120,11 @@ def test_expired_or_tampered_token_is_rejected(seeded, monkeypatch):
             auth.decode_token(bad)
 
 
-def test_deleted_account_token_stops_working(seeded):
+async def test_deleted_account_token_stops_working(seeded):
     from src.services.errors import DomainError
 
     token = auth.authenticate("res@example.invalid", "pw-res-1")
-    auth.delete_account(token.user_id)
+    await auth.delete_account(token.user_id)
     with pytest.raises(DomainError):
         auth.decode_token(token.access_token)
     with pytest.raises(DomainError):

@@ -144,13 +144,10 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
         fetchedUrls.push(url);
 
         if (url.endsWith("/api/v1/demo/capability")) {
-          return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
+          return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port", local_operator_bootstrap: true });
         }
-        if (url.includes("/api/v1/demo/personas?role=operator")) {
-          return Response.json([{ persona_id: "operator-an", display_name: "An", role: "operator" }]);
-        }
-        if (url.endsWith("/api/v1/demo/session")) {
-          expect(JSON.parse(String(init?.body))).toEqual({ persona_id: "operator-an", role: "operator" });
+        if (url.endsWith("/api/v1/demo/operator/session")) {
+          expect(JSON.parse(String(init?.body))).toEqual({});
           return Response.json({ access_token: "op-g5-relogin", role: "operator", user_id: "op-g5", display_name: "Operator G5" });
         }
         if (url.endsWith("/api/v1/station/config")) return Response.json(s9StationConfig);
@@ -210,8 +207,8 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
             { policy_id: "M3a", version: "1", description: "Global-Coord", primary: true },
           ]);
         }
-        if (url.endsWith("/api/v1/vehicles")) {
-          return Response.json([{ vehicle_model: "VF8_NEW_2026", display_name: "VinFast VF8", battery_kwh: 87.7, ac_max_kw: 11, dc_max_kw: 150 }]);
+        if (url.endsWith("/api/v1/resident/vehicles")) {
+          return Response.json([{ vehicle_id: "car-vf8", model_id: "model-vf8", nickname: "Xe VF8", is_default: true, vehicle_model: "VF8_NEW_2026", display_name: "VinFast VF8" }]);
         }
         if (url.includes("/api/v1/tariff/at?")) {
           return Response.json({at: "2026-11-23T20:00:00+07:00", weekday: 1, period: "peak", window: "17:30–22:30", price_vnd_per_kwh: 4212, vat_included: false, purpose: "grid_procurement"});
@@ -220,7 +217,7 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
           return Response.json({ currency: "VND", verified: false, source: "Synthetic", periods: [] });
         }
         if (url.endsWith("/api/v1/auth/me")) {
-          return Response.json({ user_id: "res-g5", role: "resident", display_name: "Resident G5", vehicle_model: "VF8_NEW_2026" });
+          return Response.json({ user_id: "res-g5", role: "resident", display_name: "Resident G5", vehicle_model: "VF8_NEW_2026", default_vehicle_id: "car-vf8" });
         }
         if (url.includes("/api/v1/energy-estimates")) {
           return Response.json({ vehicle_model: "VF8_NEW_2026", soc_now: 30, soc_target: 80, battery_energy_kwh: 43.8, grid_energy_kwh: 46.1, efficiency: 0.95 });
@@ -377,8 +374,8 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
 
     // Re-login Operator -> reconnects Live WS -> Battle stays closed until explicitly clicked
     fireEvent.click(screen.getByRole("button", { name: "Đăng nhập Operator" }));
-    const submitLogin = await screen.findByRole<HTMLButtonElement>("button", { name: "Vào vai Operator" });
-    expect(screen.queryByLabelText(/Email|Mật khẩu/)).toBeNull();
+    const submitLogin = await screen.findByRole<HTMLButtonElement>("button", { name: "Vào vận hành cục bộ" });
+    expect(screen.getByLabelText("Email Operator")).toBeTruthy();
     await waitFor(() => expect(submitLogin.disabled).toBe(false));
     fireEvent.click(submitLogin);
     await waitFor(() => expect(sockets).toHaveLength(2));
@@ -401,8 +398,8 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
   it("R2: ResidentBookingForm auto-adjusts deadline after arrival_time (including midnight rollover) and never submits arrival > deadline", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     vi.spyOn(api, "GET").mockImplementation(async (path: string) => {
-      if (path === "/api/v1/vehicles") {
-        return { data: [{ vehicle_model: "VF8_NEW_2026", display_name: "VinFast VF8", usable_capacity_kwh: 87.7 }], response: new Response() } as never;
+      if (path === "/api/v1/resident/vehicles") {
+        return { data: [{ vehicle_id: "car-vf8", model_id: "model-vf8", nickname: "Xe VF8", is_default: true, vehicle_model: "VF8_NEW_2026", display_name: "VinFast VF8" }], response: new Response() } as never;
       }
       if (path === "/api/v1/tariff/at") {
         return { data: { at: "2026-11-23T20:00:00+07:00", weekday: 1, period: "peak", window: "17:30–22:30", price_vnd_per_kwh: 4212, vat_included: false, purpose: "grid_procurement" }, response: new Response() } as never;
@@ -411,7 +408,7 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
         return { data: { currency: "VND", verified: false, source: "Synthetic", periods: [] }, response: new Response() } as never;
       }
       if (path === "/api/v1/auth/me") {
-        return { data: { user_id: "res-1", role: "resident", display_name: "Res", vehicle_model: "VF8_NEW_2026" }, response: new Response() } as never;
+        return { data: { user_id: "res-1", role: "resident", display_name: "Res", vehicle_model: "VF8_NEW_2026", default_vehicle_id: "car-vf8" }, response: new Response() } as never;
       }
       if (path === "/api/v1/energy-estimates") {
         return { data: { vehicle_model: "VF8_NEW_2026", soc_now: 30, soc_target: 80, battery_energy_kwh: 43.8, grid_energy_kwh: 46.1, efficiency: 0.95 }, response: new Response() } as never;
@@ -486,8 +483,8 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
   it("R4: ResidentBookingForm renders infeasible alternatives (requiring re-quote) and certainty='conditional' approval dependency", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     vi.spyOn(api, "GET").mockImplementation(async (path: string) => {
-      if (path === "/api/v1/vehicles") {
-        return { data: [{ vehicle_model: "VF8_NEW_2026", display_name: "VinFast VF8", usable_capacity_kwh: 87.7 }], response: new Response() } as never;
+      if (path === "/api/v1/resident/vehicles") {
+        return { data: [{ vehicle_id: "car-vf8", model_id: "model-vf8", nickname: "Xe VF8", is_default: true, vehicle_model: "VF8_NEW_2026", display_name: "VinFast VF8" }], response: new Response() } as never;
       }
       if (path === "/api/v1/tariff/at") {
         return { data: { at: "2026-11-23T20:00:00+07:00", weekday: 1, period: "peak", window: "17:30–22:30", price_vnd_per_kwh: 4212, vat_included: false, purpose: "grid_procurement" }, response: new Response() } as never;
@@ -496,7 +493,7 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
         return { data: { currency: "VND", verified: false, source: "Synthetic", periods: [] }, response: new Response() } as never;
       }
       if (path === "/api/v1/auth/me") {
-        return { data: { user_id: "res-1", role: "resident", display_name: "Res", vehicle_model: "VF8_NEW_2026" }, response: new Response() } as never;
+        return { data: { user_id: "res-1", role: "resident", display_name: "Res", vehicle_model: "VF8_NEW_2026", default_vehicle_id: "car-vf8" }, response: new Response() } as never;
       }
       if (path === "/api/v1/energy-estimates") {
         return { data: { vehicle_model: "VF8_NEW_2026", soc_now: 30, soc_target: 80, battery_energy_kwh: 43.8, grid_energy_kwh: 46.1, efficiency: 0.95 }, response: new Response() } as never;

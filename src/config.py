@@ -87,6 +87,7 @@ class Settings(BaseSettings):
     # Tài khoản demo (ADR-006): JSON [{"email","password","role","display_name","vehicle_model"}].
     # Chỉ đặt ở .env local / dashboard hosting — KHÔNG commit giá trị. Trống = không seed.
     seed_users_json: str = ""
+    local_operator_bootstrap: bool = False
     # ADR-007: vòng nền (bước simulator, TICK → tính lại lịch, hết hạn phê duyệt) — trạm tự vận hành theo thời
     # gian, không cần request. Mặc định TẮT cho local / test (đồng hồ thật làm test không tất định); deploy BẬT
     # (render*.yaml, docs/plan/56). Sự kiện vẫn luôn được xử lý ngay trong request dù bật hay tắt.

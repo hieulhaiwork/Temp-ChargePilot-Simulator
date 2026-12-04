@@ -107,13 +107,54 @@ def canonical_charge_request(request: ChargeRequest) -> ChargeRequest:
     return request if request.vehicle_model == canonical else request.model_copy(update={"vehicle_model": canonical})
 
 
+def resolve_owned_request(
+    request: ChargeRequest, resident_id: str, *, explicit: bool = False, scheduled: bool = False
+) -> ChargeRequest:
+    """Server resolves the exact car/model pin. Historical unpinned research fixtures are not product."""
+    snapshot = catalog.current_vehicle_catalog()
+    if not snapshot.versioned:
+        if request.owned_vehicle_id is not None:
+            raise DomainError(ErrorCode.NOT_FOUND, "Không có xe thuộc sở hữu trong fixture lịch sử")
+        return request
+    user = repository.get_user(resident_id)
+    if user is None or user.deleted_at is not None:
+        raise DomainError(ErrorCode.NOT_FOUND, "Không tìm thấy tài khoản")
+    if scheduled:
+        if user.account_kind != "background" or user.origin_run_id != snapshot.run_id or request.owned_vehicle_id:
+            raise DomainError(ErrorCode.FORBIDDEN, "Yêu cầu nền không thuộc run hiện tại")
+        return canonical_charge_request(request)
+    if user.account_kind != "account" or user.role.value != "resident":
+        raise DomainError(ErrorCode.FORBIDDEN, "Cần tài khoản cư dân")
+    canonical = canonical_charge_request(request)
+    cars = repository.list_owned_vehicles(resident_id)
+    if request.owned_vehicle_id is not None:
+        car = next((car for car in cars if car.vehicle_id == request.owned_vehicle_id), None)
+        if car is None:
+            raise DomainError(ErrorCode.NOT_FOUND, "Không tìm thấy xe")
+        if car.vehicle_model != canonical.vehicle_model:
+            raise DomainError(ErrorCode.BOOKING_CONFLICT, "Mẫu xe không khớp xe thuộc sở hữu")
+    else:
+        if explicit:
+            raise DomainError(ErrorCode.BOOKING_CONFLICT, "Cần chọn xe thuộc sở hữu")
+        found = [car for car in cars if car.vehicle_model == canonical.vehicle_model]
+        if len(found) != 1:
+            raise DomainError(ErrorCode.BOOKING_CONFLICT, "Hãy chọn đúng một xe thuộc sở hữu (không thể tự suy đoán)")
+        car = found[0]
+    pin = snapshot.pin(car.vehicle_model)
+    if pin is None or pin.model_id != car.model_id:
+        raise DomainError(ErrorCode.BOOKING_CONFLICT, "Xe không có revision trong phiên mô phỏng")
+    return canonical.model_copy(update={"owned_vehicle_id": car.vehicle_id})
+
+
 def chat_booking_key(thread_id: str, quote_id: str) -> str:
     """Opaque key within the existing 80-character idempotency column."""
     return f"chat:{hashlib.sha256(f'{thread_id}:{quote_id}'.encode()).hexdigest()}"
 
 
 def chat_booking_receipt(request: ChargeRequest, resident_id: str, thread_id: str, quote_id: str) -> Booking | None:
-    return repository.find_idempotent(chat_booking_key(thread_id, quote_id), resident_id, _request_hash(request))
+    return repository.find_idempotent(
+        chat_booking_key(thread_id, quote_id), resident_id, _request_hash(resolve_owned_request(request, resident_id))
+    )
 
 
 def _hypothetical(rt: StationRuntime, request: ChargeRequest, resident_id: str, booking_id: str) -> Booking:
@@ -198,6 +239,7 @@ async def _what_if(
         feasible=feasible,
         energy=energy,
         vehicle_pin=candidate.vehicle_pin,
+        owned_vehicle_id=candidate.request.owned_vehicle_id,
         connector_id=connector_id,
         planned_start=planned_start,
         planned_end=planned_end,
@@ -286,6 +328,7 @@ def quote(request: ChargeRequest, resident_id: str) -> ScheduleProposal:
     rt = get_runtime()
     rt.sync_clock()
     # Final Acceptance §2.4: quote giữ consent mặc định như cũ (chưa có consent cuối) nhưng ghi rõ giả định đó.
+    request = resolve_owned_request(request, resident_id)
     candidate = _hypothetical(rt, request, resident_id, QUOTE_ID)
     return admission.run_sync(_what_if(rt, candidate, assume_consent=True))
 
@@ -295,7 +338,7 @@ def quote_change(booking_id: str, patch: BookingChangeRequest, resident_id: str)
     rt = get_runtime()
     rt.sync_clock()
     booking = _own_active(booking_id, resident_id)
-    new_req = _changed_request(booking, patch)
+    new_req = resolve_owned_request(_changed_request(booking, patch), resident_id)
     candidate = _hypothetical(rt, new_req, resident_id, booking.booking_id).model_copy(
         update={"consent": booking.consent}
     )
@@ -327,6 +370,7 @@ class AcceptedQuote:
             or shown.connector_id != fresh.connector_id
             or shown.energy != fresh.energy
             or shown.vehicle_pin != fresh.vehicle_pin
+            or shown.owned_vehicle_id != fresh.owned_vehicle_id
             or bool(shown.queue_position) != bool(fresh.queue_position)
             or shown.certainty != fresh.certainty
             or time_changed
@@ -360,6 +404,7 @@ async def book(
     # Scheduled background requests have one durable identity and enter the same admission and commit path.
     if scheduled_at is not None and idempotency_key is None:
         raise ValueError("Scheduled booking requires a scenario event ID")
+    request = resolve_owned_request(request, resident_id, scheduled=scheduled_at is not None)
     request_hash = _request_hash(request)
     if idempotency_key:
         existing = repository.find_idempotent(idempotency_key, resident_id, request_hash)

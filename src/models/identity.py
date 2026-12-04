@@ -5,6 +5,8 @@ module thì không router nào vô tình dùng nó làm response_model. API tr�
 ResidentProfile (src/models/api.py), chỉ có `user_id` giả danh (NFR riêng tư).
 """
 
+from typing import Literal
+
 from pydantic import AwareDatetime, BaseModel, Field
 
 from src.models.charging import ConsentScope
@@ -22,3 +24,6 @@ class UserRecord(BaseModel):
     consent: ConsentScope = Field(default_factory=ConsentScope)
     created_at: AwareDatetime
     deleted_at: AwareDatetime | None = None
+
+    account_kind: Literal["account", "background", "local_operator"] = "account"
+    origin_run_id: str | None = None

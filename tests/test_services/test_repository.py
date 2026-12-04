@@ -291,6 +291,10 @@ def test_anonymize_removes_email_keeps_log(clean_db):
     repository.upsert_user(_user())
     repository.save_booking(_booking())
     repository.append_decision(_decision(True))
+    with pytest.raises(DomainError, match="Cần hủy lịch"):
+        repository.anonymize_user("res-a", NOW)
+    assert repository.get_user("res-a").deleted_at is None
+    repository.save_booking(_booking().model_copy(update={"status": BookingStatus.CANCELLED}))
     repository.anonymize_user("res-a", NOW)
     user = repository.get_user("res-a")
     assert user.password_hash is None

@@ -138,8 +138,10 @@ async def test_booking_alias_idempotency_and_live_physics_use_pinned_revision(
                 created_at=NOW,
             )
         )
+        car = repository.add_owned_vehicle("fixture-res", claim.snapshot.pin(canonical).model_id, "Test car", True)
         now = runtime.get_runtime().clock()
         request = ChargeRequest(
+            owned_vehicle_id=car.vehicle_id,
             vehicle_model=alias,
             soc_now=20,
             soc_target=50,

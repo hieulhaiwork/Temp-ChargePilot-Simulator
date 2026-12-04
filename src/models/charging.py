@@ -76,6 +76,9 @@ class ChargeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     vehicle_model: str = Field(min_length=1, description="Mã mẫu xe trong danh mục /vehicles")
+    owned_vehicle_id: str | None = Field(
+        default=None, min_length=1, max_length=32, exclude_if=lambda value: value is None
+    )
     soc_now: float = Field(ge=0, le=100, description="% pin hiện tại")
     soc_target: float = Field(gt=0, le=100, description="% pin mong muốn")
     arrival_time: AwareDatetime | None = Field(default=None, description="Giờ cắm xe; None = đến ngay (walk-in)")
@@ -221,6 +224,7 @@ class ScheduleProposal(BaseModel):
 
     feasible: bool
     energy: EnergyEstimate
+    owned_vehicle_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     vehicle_pin: VehiclePin | None = Field(default=None, exclude_if=lambda value: value is None)
     connector_id: str | None = None
     planned_start: AwareDatetime | None = None

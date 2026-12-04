@@ -17,6 +17,7 @@ Owner: TV3. Task: T1.6.
 """
 
 import re
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from os import getenv
 from pathlib import Path
@@ -46,6 +47,7 @@ from src.db.tables import (
     NegotiationConsentRow,
     NegotiationProposalRow,
     NotificationRow,
+    OwnedVehicleRow,
     RunRow,
     RunVehicleRevisionRow,
     SchedulePlanRow,
@@ -57,7 +59,7 @@ from src.db.tables import (
     VehicleModelRow,
     VehicleRevisionRow,
 )
-from src.models.api import ErrorCode, Notification
+from src.models.api import ErrorCode, Notification, OwnedVehicle
 from src.models.charging import Booking, BookingStatus, SchedulePlan
 from src.models.control import Approval, ApprovalStatus, DecisionLogEntry
 from src.models.decision_trace import DecisionTraceSummary
@@ -165,7 +167,10 @@ def _ensure_unused_checkpoint(connection: Connection) -> None:
     if connection.execute(select(RunRow.run_id).limit(1)).first():
         raise ValueError("G7.2 checkpoint đã được dùng. Không được chạy lại trước G7.4.")
     for table in Base.metadata.sorted_tables:
-        if table.name not in _CATALOG_TABLES and connection.execute(select(table).limit(1)).first():
+        if (
+            table.name not in _CATALOG_TABLES | {"users", "owned_vehicles"}
+            and connection.execute(select(table).limit(1)).first()
+        ):
             raise ValueError("G7.2 checkpoint không rỗng; không tự động xoá hoặc migrate dữ liệu cũ.")
 
 
@@ -612,29 +617,229 @@ def upsert_user(record: UserRecord) -> None:
             setattr(row, col, getattr(new, col))
 
 
+def current_run_id() -> str:
+    return db_session.current_scope().run_id
+
+
 def insert_background_resident(record: UserRecord) -> None:
     """Insert a run-owned identity without updating a seeded account on collision."""
     _ensure()
-    with db_session.session_scope() as s:
+    if record.account_kind != "background" or record.origin_run_id != current_run_id():
+        raise ValueError("Background identity must belong to the current run")
+    with db_session.run_session_scope() as s:
         s.add(mappers.user_to_row(record))
 
 
-def seed_demo_personas(records: list[UserRecord]) -> None:
-    """Create run-owned persona identities while retaining edits and deleted-account records."""
+@contextmanager
+def unused_account_provisioning(url: str):
+    """Explicit CLI guard; no writes to a running or previously used product DB."""
+    db_session.checkpoint_url(url)
+    engine = db_session.make_engine(url, dedicated=True)
+    try:
+        with engine.connect() as conn:
+            _checkpoint_schema(conn, schema=None, url=url)
+            if not conn.scalar(text("SELECT pg_try_advisory_lock(hashtextextended(current_schema()::text, 701019))")):
+                raise ValueError("Checkpoint already owned")
+            _ensure_unused_checkpoint(conn)
+            if not _published_vehicles(conn):
+                raise ValueError("Seed the published vehicle catalog first")
+            conn.commit()
+            init(url)
+            try:
+                yield
+            finally:
+                dispose()
+    finally:
+        engine.dispose()
+
+
+def create_seed_account(record: UserRecord, *, require_catalog: bool = False) -> bool:
+    return bool(create_seed_accounts([record], require_catalog=require_catalog))
+
+
+def create_seed_accounts(records: list[UserRecord], *, require_catalog: bool = False) -> int:
+    """Create-only provisioning, atomic across the entire manifest."""
     _ensure()
     with db_session.session_scope() as s:
-        for record in records:
-            if s.get(UserRow, record.user_id) is None:
-                s.add(mappers.user_to_row(record))
+        s.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(current_schema()::text, 701020))"))
+        return sum(_create_seed_account(s, record, require_catalog=require_catalog) for record in records)
+
+
+def _create_seed_account(s, record: UserRecord, *, require_catalog: bool) -> bool:
+    by_id = s.get(UserRow, record.user_id)
+    by_email = s.scalar(select(UserRow).where(UserRow.email == record.email.lower()))
+    if by_id is not None or by_email is not None:
+        existing = by_id or by_email
+        if (
+            existing.user_id != record.user_id
+            or (by_email is not None and by_email.user_id != record.user_id)
+            or existing.account_kind != record.account_kind
+            or existing.role != record.role.value
+            or (existing.deleted_at is None and existing.email != record.email.lower())
+        ):
+            raise ValueError("Seed account identity or role conflict")
+        return False
+    row = mappers.user_to_row(record)
+    model = None
+    if record.vehicle_model:
+        code = ALIASES.get(record.vehicle_model, record.vehicle_model)
+        model = s.scalar(
+            select(VehicleModelRow).where(VehicleModelRow.model_code == code, VehicleModelRow.status == "active")
+        )
+        if require_catalog and model is None:
+            raise ValueError("Seed vehicle model is not published in the catalog")
+        if model is not None:
+            row.vehicle_model = None  # actual preference derives from owned vehicles
+    s.add(row)
+    s.flush()
+    if model is not None:
+        s.add(
+            OwnedVehicleRow(
+                vehicle_id=uuid4().hex,
+                owner_id=row.user_id,
+                model_id=model.model_id,
+                nickname=model.display_name[:80],
+                is_default=True,
+                created_at=datetime.now(UTC),
+            )
+        )
+    return True
+
+
+def update_profile_fields(user_id: str, changes: dict) -> UserRecord:
+    """Patch only profile fields; never write back an old password, kind, role or deletion flag."""
+    if set(changes) - {"display_name", "vehicle_model", "default_soc_target", "consent"}:
+        raise ValueError("Invalid account profile field")
+    _ensure()
+    with db_session.session_scope() as s:
+        row = s.scalar(select(UserRow).where(UserRow.user_id == user_id).with_for_update())
+        if row is None or row.deleted_at is not None or row.account_kind != "account":
+            raise DomainError(ErrorCode.NOT_FOUND, "Không tìm thấy tài khoản")
+        for key, value in changes.items():
+            setattr(row, key, value)
+        s.flush()
+        return mappers.row_to_user(row)
+
+
+def list_owned_vehicles(owner_id: str) -> list[OwnedVehicle]:
+    _ensure()
+    with db_session.session_scope() as s:
+        return [
+            mappers.row_to_owned_vehicle(row, model)
+            for row, model in s.execute(
+                select(OwnedVehicleRow, VehicleModelRow)
+                .join(VehicleModelRow, VehicleModelRow.model_id == OwnedVehicleRow.model_id)
+                .where(OwnedVehicleRow.owner_id == owner_id, OwnedVehicleRow.archived_at.is_(None))
+                .order_by(OwnedVehicleRow.is_default.desc(), OwnedVehicleRow.created_at, OwnedVehicleRow.vehicle_id)
+            )
+        ]
+
+
+def _lock_resident(s, owner_id: str) -> None:
+    row = s.scalar(select(UserRow).where(UserRow.user_id == owner_id).with_for_update())
+    if row is None or row.deleted_at is not None or row.account_kind != "account" or row.role != "resident":
+        raise DomainError(ErrorCode.NOT_FOUND, "Không tìm thấy tài khoản cư dân")
+
+
+def _clear_default(s, owner_id: str) -> None:
+    s.execute(
+        update(OwnedVehicleRow)
+        .where(OwnedVehicleRow.owner_id == owner_id, OwnedVehicleRow.is_default.is_(True))
+        .values(is_default=False)
+    )
+
+
+def add_owned_vehicle(owner_id: str, model_id: str, nickname: str, is_default: bool) -> OwnedVehicle:
+    _ensure()
+    with db_session.session_scope() as s:
+        _lock_resident(s, owner_id)
+        model = s.get(VehicleModelRow, model_id)
+        if model is None or model.status != "active":
+            raise DomainError(ErrorCode.NOT_FOUND, "Không có mẫu xe trong danh mục")
+        if is_default:
+            _clear_default(s, owner_id)
+        row = OwnedVehicleRow(
+            vehicle_id=uuid4().hex,
+            owner_id=owner_id,
+            model_id=model_id,
+            nickname=nickname,
+            is_default=is_default,
+            created_at=datetime.now(UTC),
+        )
+        s.add(row)
+        s.flush()
+        return mappers.row_to_owned_vehicle(row, model)
+
+
+def update_owned_vehicle(
+    owner_id: str, vehicle_id: str, *, nickname: str | None, is_default: bool | None
+) -> OwnedVehicle:
+    _ensure()
+    with db_session.session_scope() as s:
+        _lock_resident(s, owner_id)
+        row = s.get(OwnedVehicleRow, vehicle_id)
+        if row is None or row.owner_id != owner_id or row.archived_at is not None:
+            raise DomainError(ErrorCode.NOT_FOUND, "Không tìm thấy xe")
+        if nickname is not None:
+            row.nickname = nickname
+        if is_default is True and not row.is_default:
+            _clear_default(s, owner_id)
+            row.is_default = True
+        elif is_default is False:
+            row.is_default = False
+        s.flush()
+        return mappers.row_to_owned_vehicle(row, s.get(VehicleModelRow, row.model_id))
+
+
+def archive_owned_vehicle(owner_id: str, vehicle_id: str) -> None:
+    _ensure()
+    with db_session.run_session_scope() as s:
+        _lock_resident(s, owner_id)
+        row = s.get(OwnedVehicleRow, vehicle_id)
+        if row is None or row.owner_id != owner_id or row.archived_at is not None:
+            raise DomainError(ErrorCode.NOT_FOUND, "Không tìm thấy xe")
+        if (
+            s.scalar(
+                select(BookingRow.booking_id)
+                .where(
+                    BookingRow.owned_vehicle_id == vehicle_id,
+                    BookingRow.status.in_([st.value for st in ACTIVE_STATUSES]),
+                )
+                .limit(1)
+            )
+            is not None
+        ):
+            raise DomainError(ErrorCode.BOOKING_CONFLICT, "Không thể lưu trữ xe đang có lịch sạc")
+        row.is_default = False
+        row.archived_at = datetime.now(UTC)
 
 
 def anonymize_user(user_id: str, at: datetime) -> None:
     """NFR riêng tư: email → giá trị vô nghĩa, xoá password_hash, đặt deleted_at. Giữ user_id giả danh."""
     _ensure()
-    with db_session.session_scope() as s:
-        row = s.get(UserRow, user_id)
+    with db_session.run_session_scope() as s:
+        row = s.scalar(select(UserRow).where(UserRow.user_id == user_id).with_for_update())
         if row is None:
             return
+        if (
+            s.scalar(
+                select(BookingRow.booking_id)
+                .where(
+                    BookingRow.resident_id == user_id,
+                    BookingRow.status.in_([status.value for status in ACTIVE_STATUSES]),
+                )
+                .limit(1)
+            )
+            is not None
+        ):
+            raise DomainError(ErrorCode.BOOKING_CONFLICT, "Cần hủy lịch đang hiệu lực trước khi xóa tài khoản")
+        s.execute(
+            update(OwnedVehicleRow)
+            .where(OwnedVehicleRow.owner_id == user_id, OwnedVehicleRow.archived_at.is_(None))
+            .values(is_default=False, archived_at=at)
+        )
+        s.execute(update(OwnedVehicleRow).where(OwnedVehicleRow.owner_id == user_id).values(nickname="Xe đã ẩn danh"))
+        row.consent = {}
         row.email = f"deleted-{user_id}@invalid"
         row.password_hash = None
         row.display_name = "Tài khoản đã xoá"
@@ -654,6 +859,17 @@ def save_booking(booking: Booking, *, idempotency_key: str | None = None, reques
     _ensure()
     try:
         with db_session.run_session_scope() as s:
+            if booking.request.owned_vehicle_id is not None and booking.status in ACTIVE_STATUSES:
+                _lock_resident(s, booking.resident_id)
+                car = s.get(OwnedVehicleRow, booking.request.owned_vehicle_id)
+                if (
+                    car is None
+                    or car.owner_id != booking.resident_id
+                    or car.archived_at is not None
+                    or booking.vehicle_pin is None
+                    or car.model_id != booking.vehicle_pin.model_id
+                ):
+                    raise DomainError(ErrorCode.NOT_FOUND, "Không tìm thấy xe")
             s.merge(mappers.booking_to_row(booking))
             s.flush()
             if idempotency_key:

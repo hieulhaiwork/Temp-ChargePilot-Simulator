@@ -21,12 +21,14 @@ from src.db.tables import (
     NegotiationConsentRow,
     NegotiationProposalRow,
     NotificationRow,
+    OwnedVehicleRow,
     SchedulePlanRow,
     StationEventRow,
     UserRow,
+    VehicleModelRow,
     VehicleRevisionRow,
 )
-from src.models.api import Notification
+from src.models.api import Notification, OwnedVehicle
 from src.models.charging import Booking, SchedulePlan
 from src.models.control import Approval, DecisionLogEntry
 from src.models.decision_trace import DecisionTraceSummary
@@ -48,6 +50,8 @@ def user_to_row(record: UserRecord) -> UserRow:
         consent=record.consent.model_dump(mode="json"),
         created_at=record.created_at,
         deleted_at=record.deleted_at,
+        account_kind=record.account_kind,
+        origin_run_id=record.origin_run_id,
     )
 
 
@@ -63,6 +67,8 @@ def row_to_user(row: UserRow) -> UserRecord:
         consent=row.consent or {},
         created_at=row.created_at,
         deleted_at=row.deleted_at,
+        account_kind=row.account_kind,
+        origin_run_id=row.origin_run_id,
     )
 
 
@@ -74,6 +80,7 @@ def booking_to_row(booking: Booking) -> BookingRow:
         status=booking.status.value,
         mode=booking.request.mode.value,
         vehicle_model=booking.request.vehicle_model,
+        owned_vehicle_id=booking.request.owned_vehicle_id,
         vehicle_run_id=booking.vehicle_pin.run_id if booking.vehicle_pin is not None else None,
         vehicle_model_id=booking.vehicle_pin.model_id if booking.vehicle_pin is not None else None,
         model_revision_id=booking.vehicle_pin.model_revision_id if booking.vehicle_pin is not None else None,
@@ -91,6 +98,8 @@ def booking_to_row(booking: Booking) -> BookingRow:
 
 def row_to_booking(row: BookingRow) -> Booking:
     booking = Booking.model_validate(row.payload)
+    if booking.request.owned_vehicle_id != row.owned_vehicle_id:
+        raise ValueError("Booking owned vehicle payload mismatch")
     pin = booking.vehicle_pin
     if pin is not None and (pin.run_id, pin.model_id, pin.model_revision_id, pin.vehicle_model) != (
         row.vehicle_run_id,
@@ -314,3 +323,15 @@ def vehicle_revision_to_row(revision: VehicleRevisionRecord) -> VehicleRevisionR
 
 def row_to_vehicle_revision(row: VehicleRevisionRow) -> VehicleRevisionRecord:
     return VehicleRevisionRecord.model_validate(row.payload)
+
+
+def row_to_owned_vehicle(row: OwnedVehicleRow, model: VehicleModelRow) -> OwnedVehicle:
+    return OwnedVehicle(
+        vehicle_id=row.vehicle_id,
+        model_id=row.model_id,
+        vehicle_model=model.model_code,
+        display_name=model.display_name,
+        nickname=row.nickname,
+        is_default=row.is_default,
+        archived_at=row.archived_at,
+    )

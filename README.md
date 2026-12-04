@@ -2,7 +2,7 @@
 
 **ChargePilot** là hệ thống mô phỏng tương tác và AI Agent điều phối lịch sạc EV cho **một bãi sạc hỗn hợp AC + DC** (mặc định 9 cổng sạc: 3 cổng AC 11 kW + 6 cổng DC 60 kW trên 3 tủ đôi 120 kW, trần nguồn lưới 260 kW — `config/stations/hybrid_9port.yaml`), kết hợp tối ưu hoá xác định, chốt chặn an toàn vật lý Guard và trợ lý AI giải thích / thương lượng SLA.
 
-> **Phạm vi sản phẩm hiện hành:** Nhánh `feature/demo-showcase` là phiên bản **Interactive Showcase** (simulation-only, không điều khiển EVSE thật, không OCPP, không thanh toán). Trải nghiệm sản phẩm thống nhất tại route `/` trên Next.js 16 + backend FastAPI 1 worker. **Checkpoint G7.4A** dùng PostgreSQL và ghim revision danh mục xe cùng biểu giá tuần theo run, chỉ cho một run mới duy nhất trên DB cô lập, local loopback; chưa hỗ trợ shared multi-run hoặc deploy. Normal Operation, Forecast, product Replay Mode, Experiment Mode vẫn đã rút khỏi nhánh này.
+> **Phạm vi sản phẩm hiện hành:** Nhánh `feature/demo-showcase` là phiên bản **Interactive Showcase** (simulation-only, không điều khiển EVSE thật, không OCPP, không thanh toán). Trải nghiệm sản phẩm thống nhất tại route `/` trên Next.js 16 + backend FastAPI 1 worker. **Checkpoint G7.4B1** dùng PostgreSQL và ghim revision danh mục xe cùng biểu giá tuần theo run, chỉ cho một run mới duy nhất trên DB cô lập, local loopback; chưa hỗ trợ shared multi-run hoặc deploy. Normal Operation, Forecast, product Replay Mode, Experiment Mode vẫn đã rút khỏi nhánh này.
 
 ---
 
@@ -25,7 +25,7 @@ Trong bãi sạc chung cư / văn phòng có cả trụ AC qua đêm và trụ D
 - **Không gian 3D & trạng thái Live thời gian thực (`/`):** Đồng bộ qua WebSocket (`/api/v1/ws/operator`) và snapshot REST, hỗ trợ tạm dừng đồng hồ khi thao tác tương tác bằng lease (`SimulationClock` + `/api/v1/demo/clock*`).
 - **Trải nghiệm Cư dân (Resident Phone Panel):** Trợ lý chat, đặt lịch độc lập không phụ thuộc LLM (kèm báo giá điều kiện và phương án thay thế), xem tiến độ sạc thực tế, sửa/huỷ lịch, thông báo & thẻ thương lượng AI-1 (`NegotiationCard` với phê duyệt tường minh + `Idempotency-Key` + `patch_sha256`), hồ sơ cư dân.
 - **Trải nghiệm Vận hành (Operator Control Panel):** Giám sát trạm & lịch sạc, hàng đợi duyệt HITL / lệnh bị Guard chặn / nhật ký quyết định phân trang cursor, AI-4 Copilot theo vai trò và **Battle Mode** (`POST /api/v1/demo/battle`) chạy 2 simulator độc lập trong RAM để so sánh 2 policy bất kỳ trên cùng kịch bản và tải.
-- **Định danh & phân quyền phía server:** JWT theo vai trò `resident` / `operator` (`src/services/auth.py`). Persona demo cục bộ (`config/demo_personas.yaml`) chỉ bật ở môi trường non-production với `CHARGEPILOT_DEMO_ENABLED=1` và `APP_HOST` loopback, chặn proxy header và origin ngoài loopback.
+- **Định danh & phân quyền phía server:** JWT theo vai trò `resident` / `operator` (`src/services/auth.py`). Cư dân đăng nhập bằng email/mật khẩu đã provision vào PostgreSQL, chỉ đặt lịch bằng xe thuộc sở hữu. Operator credential hoặc bootstrap cục bộ tường minh (`LOCAL_OPERATOR_BOOTSTRAP=true`, non-production, loopback trực tiếp, Origin chính xác, không proxy).
 
 ---
 
@@ -36,7 +36,7 @@ Trong bãi sạc chung cư / văn phòng có cả trụ AC qua đêm và trụ D
 | **Backend API & Runtime** | Python 3.12, FastAPI, Uvicorn (`--workers 1 --no-proxy-headers`), Pydantic v2 | Single Primary Live Runtime, REST `/api/v1`, WebSocket |
 | **Simulator & Optimizer** | `StationKernel` (EV2Gym `2.0.0` AC + DC taper), SciPy HiGHS LP | Lõi mô phỏng & tối ưu dùng chung (backend + CLI độc lập) |
 | **AI & Copilot** | LangGraph 1.x, LangChain 1.x (OpenAI-compatible / `local` / `mock`) | Chat cư dân, AI-1 Negotiation, AI-4 WHY/WHAT-IF/HOW-TO |
-| **Persistence** | SQLAlchemy 2, Alembic (`migrations/`), **PostgreSQL** (G7.4A isolated checkpoint) | Bền vững booking, user, approval, decision trace, negotiation |
+| **Persistence** | SQLAlchemy 2, Alembic (`migrations/`), **PostgreSQL** (G7.4B1 isolated checkpoint) | Bền vững booking, user, approval, decision trace, negotiation |
 | **Frontend Web** | Next.js 16 (App Router + Turbopack), TypeScript, React, Three.js | Interactive Showcase duy nhất tại `/`, type sinh từ `frontend/openapi.json` |
 | **Dependency Management** | `requirements.txt` + `scripts/dependencies.py` (`backend`/`runtime`/`simulator`), `frontend/package-lock.json` | Một manifest Python thống nhất, biên tối thiểu cho simulator |
 
@@ -46,7 +46,7 @@ Chi tiết kiến trúc và sơ đồ luồng: [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ## 4. Khởi chạy nhanh (Quick Start)
 
-> **Đây là hướng dẫn khởi chạy chuẩn duy nhất cho Interactive Showcase cục bộ.** Các tài liệu khác dẫn về mục này. G7.4A dùng PostgreSQL checkpoint mới (migration 0009 chỉ áp dụng DB chưa có run/user/dữ liệu nghiệp vụ), không public, không restart cùng DB sau khi nhận run. Nếu đang giữ DB SQLite cũ, bảo quản nguyên vẹn; không import/xoá tự động. Shared multi-run chỉ bật sau khi G7.4B hoàn thành và được nghiệm thu, public deployment từ G7.6 sau nghiệm thu.
+> **Đây là hướng dẫn khởi chạy chuẩn duy nhất cho Interactive Showcase cục bộ.** Các tài liệu khác dẫn về mục này. G7.4B1 dùng PostgreSQL checkpoint mới (migration 0010 chỉ áp dụng DB chưa có run/user/dữ liệu nghiệp vụ), không public, không restart cùng DB sau khi nhận run. Nếu đang giữ DB SQLite cũ, bảo quản nguyên vẹn; không import/xoá tự động. Shared multi-run chỉ bật sau khi G7.4B hoàn thành và được nghiệm thu, public deployment từ G7.6 sau nghiệm thu.
 
 ### Yêu cầu môi trường
 - Python **3.12** (`.python-version`)
@@ -94,7 +94,7 @@ ALTER DATABASE chargepilot_g71 OWNER TO chargepilot_app;
 ```bash
 unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGOPTIONS
 export INTERACTIVE_RUN_ID="run-$(date +%s)" G7_ISOLATED_CHECKPOINT=true
-export APP_ENV=development CHARGEPILOT_DEMO_ENABLED=1 APP_HOST=127.0.0.1
+export APP_ENV=development CHARGEPILOT_DEMO_ENABLED=1 APP_HOST=127.0.0.1 LOCAL_OPERATOR_BOOTSTRAP=true
 export CORS_ORIGINS=http://localhost:3000
 export STATION_PROFILE=hybrid_9port INTERACTIVE_SCENARIO=typical_day LIVE_STRATEGY=M3a
 export SIM_TIME_SCALE=60 CONTROL_LOOP_ENABLED=true AGENT_DEMO_SERVICES=false
@@ -102,8 +102,16 @@ export NEGOTIATION_PROFILE=default LLM_PROVIDER=mock LANGCHAIN_TRACING_V2=false
 
 make migrate
 python scripts/seed_catalog.py
+
+# Tạo account cư dân thật, không lưu password vào lịch sử lệnh / repo.
+# Ví dụ 1 account với VF3; chạy một manifest nhiều account nếu cần.
+export SEED_USERS_JSON="$(python -c 'import json,getpass; print(json.dumps([{"email": "resident@example.invalid", "password": getpass.getpass("Mật khẩu cư dân (>=12 ký tự): "), "role": "resident", "display_name": "Cư dân", "vehicle_model": "VINFAST_VF3_P001"}]))')"
+python scripts/seed_demo_accounts.py
+unset SEED_USERS_JSON
 python -m uvicorn src.main:app --host 127.0.0.1 --port 8000 --workers 1 --no-proxy-headers
 ```
+
+Seed account là create-only và atomic cả manifest; chạy lại trước claim không đổi mật khẩu, hồ sơ hoặc xe. Chỉ dùng account do bạn provision; không có credential mặc định. Operator có thể dùng nút vận hành cục bộ khi bật flag hoặc provision account role operator bằng cùng CLI. Nếu không có xe, thêm trong Hồ sơ trước khi đặt lịch.
 
 Kể cả sau khi shutdown hoặc lỗi giữa startup, run marker tồn tại vĩnh viễn trong DB checkpoint. Một lần thử mới cần **DB trống khác do Human chủ động provision**, không chỉ đổi run ID; không xoá marker, không tự downgrade/upgrade để reset marker và không dùng `docker compose down -v`.
 
@@ -135,13 +143,13 @@ Mở `http://localhost:3000` để vào Interactive Showcase.
 
 ## 5. Cấu hình & Chọn kịch bản / Policy
 
-Trạm, kịch bản Interactive/Battle và persona được nạp từ `config/`. Danh mục xe và biểu giá tuần được seed vào PostgreSQL và ghim khi claim run.
+Trạm và kịch bản Interactive/Battle được nạp từ `config/`. Danh mục xe và biểu giá tuần được seed vào PostgreSQL và ghim khi claim run.
 - Trạm sản phẩm mặc định: `config/stations/hybrid_9port.yaml` (`STATION_PROFILE=hybrid_9port`).
 - Kịch bản Live Interactive: `config/scenarios/hybrid_9port/interactive/typical_day.yaml` (`INTERACTIVE_SCENARIO=typical_day`).
 - Kịch bản Battle (Operator-only): `config/scenarios/hybrid_9port/battle/hybrid_evening.yaml` và `hybrid_power_drop.yaml`.
 - Policy Live mặc định: `LIVE_STRATEGY=M3a` (danh sách hợp lệ từ `GET /api/v1/simulation/policies`: `B0`, `M2b`, `M3a`, `M3b`).
 - Input seed mẫu xe: [`vehicle_models.v1.yaml`](config/seeds/vehicle_models.v1.yaml). API, booking, Live, Battle và sandbox dùng revision đã ghim. Xe có mã canonical `VINFAST_VF3_P001`, `VINFAST_VF8_P001`, `VINFAST_VF9_P001`.
-- Biểu giá tuần và danh mục xe sản phẩm được seed từ `config/seeds/` vào PostgreSQL, ghim bất biến theo run; persona cục bộ vẫn dùng `config/demo_personas.yaml`. `config/tariff.yaml` và `config/vehicles.yaml` chỉ được nạp tường minh cho research/regression lịch sử. Giá là chi phí điện lưới chưa VAT, không phải giá bán dịch vụ cư dân.
+- Biểu giá tuần và danh mục xe sản phẩm được seed từ `config/seeds/` vào PostgreSQL, ghim bất biến theo run; persona YAML cũ chỉ giữ cho tương thích lịch sử. `config/tariff.yaml` và `config/vehicles.yaml` chỉ được nạp tường minh cho research/regression lịch sử. Giá là chi phí điện lưới chưa VAT, không phải giá bán dịch vụ cư dân.
 
 Hướng dẫn chi tiết cách chọn hoặc thêm cấu hình trạm/kịch bản mới: [`config/README.md`](config/README.md).
 
@@ -149,7 +157,7 @@ Hướng dẫn chi tiết cách chọn hoặc thêm cấu hình trạm/kịch b�
 
 ## 6. Kịch bản trải nghiệm nhanh (Demo Walkthrough)
 
-1. **Mở `/` và chọn vai trò:** Dùng bộ chọn persona cục bộ (`RoleLoginForm`) để đăng nhập song song hoặc luân phiên hai vai trò Resident (`resident-minh`...) và Operator (`operator-an`).
+1. **Mở `/` và chọn vai trò:** Dùng `RoleLoginForm` đăng nhập bằng email/mật khẩu ở Resident và Operator, hoặc nút vận hành cục bộ cho Operator khi đã bật flag. Các phiên role giữ token riêng trong RAM.
 2. **Quan sát Live 3D:** Xem trạng thái 9 cổng sạc (`AC-01..03`, `DC-01..03`), công suất tải lưới, hàng chờ và đồng hồ mô phỏng chạy trực tiếp.
 3. **Thao tác Cư dân:** Mở tab Đặt lịch trên Resident Panel (đồng hồ tự giữ lease `clock hold` khi tương tác), lấy báo giá (`POST /api/v1/resident/quotes`), xác nhận đặt lịch, theo dõi tiến độ sạc hoặc thử đổi/huỷ lịch.
 4. **Thao tác Vận hành & AI Copilot:** Chuyển sang Operator Panel để xem lịch phân bổ, duyệt yêu cầu HITL, xem lệnh bị Guard chặn / nhật ký quyết định, hoặc hỏi AI-4 WHY / WHAT-IF / HOW-TO.

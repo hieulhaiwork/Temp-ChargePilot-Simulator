@@ -8,7 +8,7 @@ import { RoleSessionProvider as DemoRoleSessionProvider } from "@/lib/interactiv
 import {
   getDemoApiClient,
   getDemoRoleSession,
-  loginDemoRole,
+  loginRoleCredentials,
   resetAllDemoSessions,
   setDemoRoleSession,
 } from "@/lib/interactive/sessionStore";
@@ -47,7 +47,7 @@ describe("Demo dual-role RAM auth & ChatPanel boundary isolation (G4)", () => {
   it("checks non-demo localhost without sending a persona request or token", async () => {
     const fetchMock = vi.fn(async () => Response.json({ detail: "not demo" }, { status: 404 }));
     vi.stubGlobal("fetch", fetchMock);
-    await expect(loginDemoRole("operator", "op")).rejects.toThrow(/chưa xác nhận/);
+    await expect(loginRoleCredentials("operator", "op@example.invalid", "pw")).rejects.toThrow(/chưa xác nhận/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/v1/demo/capability"), expect.not.objectContaining({ body: expect.anything(), headers: expect.anything() }));
     expect(getDemoRoleSession("operator")).toBeNull();
@@ -64,9 +64,9 @@ describe("Demo dual-role RAM auth & ChatPanel boundary isolation (G4)", () => {
       "fetch",
       vi.fn().mockImplementation(async (url, init) => {
         if (String(url).endsWith("/api/v1/demo/capability")) return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "CANONICAL" });
-        expect(String(url)).toContain("/api/v1/demo/session");
-        const body = JSON.parse(String(init?.body ?? "{}")) as { persona_id: string; role: string };
-        if (body.persona_id === "res") {
+        expect(String(url)).toContain("/api/v1/auth/login");
+        const body = JSON.parse(String(init?.body ?? "{}")) as { email: string; password: string };
+        if (body.email === "res@example.invalid") {
           return new Response(
             JSON.stringify({
               access_token: "demo-res-jwt",
@@ -91,8 +91,8 @@ describe("Demo dual-role RAM auth & ChatPanel boundary isolation (G4)", () => {
       }),
     );
 
-    await loginDemoRole("resident", "res");
-    await loginDemoRole("operator", "op");
+    await loginRoleCredentials("resident", "res@example.invalid", "pw");
+    await loginRoleCredentials("operator", "op@example.invalid", "pw");
 
     expect(getDemoRoleSession("resident")?.token).toBe("demo-res-jwt");
     expect(getDemoRoleSession("operator")?.token).toBe("demo-op-jwt");
@@ -101,7 +101,7 @@ describe("Demo dual-role RAM auth & ChatPanel boundary isolation (G4)", () => {
     expect(window.sessionStorage.getItem("chargepilot.session")).toContain("prod-operator-token");
 
     // Sai vai trò phải từ chối và không ghi đè token hiện có
-    await expect(loginDemoRole("operator", "res")).rejects.toThrow(/Ban quản lý/);
+    await expect(loginRoleCredentials("operator", "res@example.invalid", "pw")).rejects.toThrow(/Ban quản lý/);
     expect(getDemoRoleSession("operator")?.token).toBe("demo-op-jwt");
   });
 

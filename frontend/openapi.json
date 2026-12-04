@@ -1001,6 +1001,19 @@
           "mode": {
             "$ref": "#/components/schemas/ChargeMode"
           },
+          "owned_vehicle_id": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owned Vehicle Id"
+          },
           "soc_now": {
             "description": "% pin hiện tại",
             "maximum": 100.0,
@@ -2264,6 +2277,11 @@
             "title": "Live Profile",
             "type": "string"
           },
+          "local_operator_bootstrap": {
+            "default": false,
+            "title": "Local Operator Bootstrap",
+            "type": "boolean"
+          },
           "protocol": {
             "const": "chargepilot-demo-v1",
             "default": "chargepilot-demo-v1",
@@ -2779,77 +2797,6 @@
           "label"
         ],
         "title": "DemoKeyEventResponse",
-        "type": "object"
-      },
-      "DemoPersona": {
-        "additionalProperties": false,
-        "properties": {
-          "default_soc_target": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "maximum": 100.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Default Soc Target"
-          },
-          "display_name": {
-            "maxLength": 80,
-            "minLength": 1,
-            "title": "Display Name",
-            "type": "string"
-          },
-          "persona_id": {
-            "maxLength": 40,
-            "pattern": "^[a-z0-9][a-z0-9_-]*$",
-            "title": "Persona Id",
-            "type": "string"
-          },
-          "role": {
-            "$ref": "#/components/schemas/Role"
-          },
-          "vehicle_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Vehicle Model"
-          }
-        },
-        "required": [
-          "persona_id",
-          "display_name",
-          "role"
-        ],
-        "title": "DemoPersona",
-        "type": "object"
-      },
-      "DemoSessionRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "persona_id": {
-            "maxLength": 40,
-            "pattern": "^[a-z0-9][a-z0-9_-]*$",
-            "title": "Persona Id",
-            "type": "string"
-          },
-          "role": {
-            "$ref": "#/components/schemas/Role"
-          }
-        },
-        "required": [
-          "persona_id",
-          "role"
-        ],
-        "title": "DemoSessionRequest",
         "type": "object"
       },
       "DemoTariffInfo": {
@@ -4192,6 +4139,12 @@
         "title": "LoadPoint",
         "type": "object"
       },
+      "LocalOperatorSessionRequest": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "LocalOperatorSessionRequest",
+        "type": "object"
+      },
       "LoginRequest": {
         "description": "S1 — đăng nhập (FR1).",
         "properties": {
@@ -4766,6 +4719,116 @@
           "duration_minutes"
         ],
         "title": "Outage",
+        "type": "object"
+      },
+      "OwnedVehicle": {
+        "description": "A resident's car, identified independently from the global technical model.",
+        "properties": {
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "nickname": {
+            "title": "Nickname",
+            "type": "string"
+          },
+          "vehicle_id": {
+            "title": "Vehicle Id",
+            "type": "string"
+          },
+          "vehicle_model": {
+            "title": "Vehicle Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "vehicle_id",
+          "model_id",
+          "vehicle_model",
+          "display_name",
+          "nickname",
+          "is_default"
+        ],
+        "title": "OwnedVehicle",
+        "type": "object"
+      },
+      "OwnedVehicleCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "is_default": {
+            "default": false,
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "nickname": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Nickname",
+            "type": "string"
+          },
+          "vehicle_model": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Vehicle Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "vehicle_model",
+          "nickname"
+        ],
+        "title": "OwnedVehicleCreate",
+        "type": "object"
+      },
+      "OwnedVehicleUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "is_default": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Default"
+          },
+          "nickname": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nickname"
+          }
+        },
+        "title": "OwnedVehicleUpdate",
         "type": "object"
       },
       "PendingChatAction": {
@@ -5809,6 +5872,17 @@
             ],
             "title": "Default Soc Target"
           },
+          "default_vehicle_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Vehicle Id"
+          },
           "display_name": {
             "title": "Display Name",
             "type": "string"
@@ -6584,6 +6658,17 @@
           "feasible": {
             "title": "Feasible",
             "type": "boolean"
+          },
+          "owned_vehicle_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owned Vehicle Id"
           },
           "planned_end": {
             "anyOf": [
@@ -8095,6 +8180,17 @@
       "UserProfile": {
         "description": "User đã xác thực — `get_current_user` trả về model này.",
         "properties": {
+          "default_vehicle_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Vehicle Id"
+          },
           "display_name": {
             "title": "Display Name",
             "type": "string"
@@ -8115,7 +8211,7 @@
                 "type": "null"
               }
             ],
-            "description": "Xe mặc định của cư dân (F8)",
+            "description": "Mẫu xe mặc định của cư dân (F8)",
             "title": "Vehicle Model"
           }
         },
@@ -11986,119 +12082,14 @@
         ]
       }
     },
-    "/api/v1/demo/personas": {
-      "get": {
-        "operationId": "personas_api_v1_demo_personas_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "role",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Role"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/DemoPersona"
-                  },
-                  "title": "Response Personas Api V1 Demo Personas Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Not Implemented"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "Personas",
-        "tags": [
-          "demo"
-        ]
-      }
-    },
-    "/api/v1/demo/session": {
+    "/api/v1/demo/operator/session": {
       "post": {
-        "operationId": "demo_session_api_v1_demo_session_post",
+        "operationId": "operator_session_api_v1_demo_operator_session_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DemoSessionRequest"
+                "$ref": "#/components/schemas/LocalOperatorSessionRequest"
               }
             }
           },
@@ -12186,7 +12177,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Demo Session",
+        "summary": "Operator Session",
         "tags": [
           "demo"
         ]
@@ -16477,6 +16468,415 @@
           }
         ],
         "summary": "Site Map",
+        "tags": [
+          "resident"
+        ]
+      }
+    },
+    "/api/v1/resident/vehicles": {
+      "get": {
+        "operationId": "resident_vehicles_api_v1_resident_vehicles_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OwnedVehicle"
+                  },
+                  "title": "Response Resident Vehicles Api V1 Resident Vehicles Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Resident Vehicles",
+        "tags": [
+          "resident"
+        ]
+      },
+      "post": {
+        "operationId": "add_vehicle_api_v1_resident_vehicles_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnedVehicleCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnedVehicle"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add Vehicle",
+        "tags": [
+          "resident"
+        ]
+      }
+    },
+    "/api/v1/resident/vehicles/{vehicle_id}": {
+      "delete": {
+        "operationId": "archive_vehicle_api_v1_resident_vehicles__vehicle_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vehicle_id",
+            "required": true,
+            "schema": {
+              "title": "Vehicle Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Archive Vehicle",
+        "tags": [
+          "resident"
+        ]
+      },
+      "patch": {
+        "operationId": "edit_vehicle_api_v1_resident_vehicles__vehicle_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vehicle_id",
+            "required": true,
+            "schema": {
+              "title": "Vehicle Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnedVehicleUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnedVehicle"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Edit Vehicle",
         "tags": [
           "resident"
         ]

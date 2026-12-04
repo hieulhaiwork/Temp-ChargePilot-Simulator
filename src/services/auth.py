@@ -2,7 +2,7 @@
 
 Thiết kế (docs/plan/10-backend.md §4.3):
 - Tài khoản ở bảng `users`, đọc/ghi qua services.repository. KHÔNG có mật khẩu nào trong repo:
-  tài khoản demo seed lúc khởi động từ biến môi trường SEED_USERS_JSON (ensure_seed_users).
+  tài khoản được provision tường minh từ SEED_USERS_JSON trước khi chạy sản phẩm.
 - Mật khẩu: hashlib.scrypt của stdlib, so sánh bằng hmac.compare_digest.
 - Token: JWT HS256 ký bằng settings.jwt_secret (PyJWT). Claim: sub = user_id GIẢ DANH, role,
   name, iat, exp (settings.jwt_ttl_minutes). Không có refresh token.
@@ -22,13 +22,12 @@ import secrets
 import threading
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import jwt
 
 from src.config import get_settings
-from src.models.api import DemoPersona, ErrorCode, ProfileUpdateRequest, ResidentProfile, TokenResponse, UserProfile
-from src.models.charging import BookingStatus
+from src.models.api import ErrorCode, ProfileUpdateRequest, ResidentProfile, TokenResponse, UserProfile
 from src.models.control import Role
 from src.models.identity import UserRecord
 from src.services import catalog, repository
@@ -85,7 +84,7 @@ def _secret() -> str:
     return get_settings().jwt_secret or _ephemeral_secret()
 
 
-def _issue_token(user: UserRecord) -> str:
+def _issue_token(user: UserRecord, *, local_operator: bool = False) -> str:
     now = datetime.now(UTC)
     claims = {
         "sub": user.user_id,
@@ -93,48 +92,52 @@ def _issue_token(user: UserRecord) -> str:
         "name": user.display_name,
         "iat": now,
         "jti": uuid4().hex,
-        "exp": now + timedelta(minutes=get_settings().jwt_ttl_minutes),
+        "exp": now
+        + timedelta(
+            minutes=min(60, get_settings().jwt_ttl_minutes) if local_operator else get_settings().jwt_ttl_minutes
+        ),
+        "local_operator": local_operator,
     }
     return jwt.encode(claims, _secret(), algorithm=_ALGORITHM)
 
 
-def ensure_demo_personas() -> None:
-    now = datetime.now(UTC)
-    repository.seed_demo_personas(
-        [
-            UserRecord(
-                user_id=f"demo-{persona.persona_id}",
-                email=f"{persona.persona_id}@persona.invalid",
-                role=persona.role,
-                display_name=persona.display_name,
-                vehicle_model=persona.vehicle_model,
-                default_soc_target=persona.default_soc_target,
-                created_at=now,
-            )
-            for persona in catalog.load_demo_personas()
-        ]
+LOCAL_OPERATOR_ID = "demo-operator-an"
+
+
+def ensure_local_operator() -> None:
+    repository.create_seed_account(
+        UserRecord(
+            user_id=LOCAL_OPERATOR_ID,
+            email="local-operator@persona.invalid",
+            role=Role.OPERATOR,
+            display_name="Vận hành",
+            account_kind="local_operator",
+            created_at=datetime.now(UTC),
+        )
     )
 
 
-def start_demo_session(persona: DemoPersona) -> TokenResponse:
-    user = repository.get_user(f"demo-{persona.persona_id}")
+def start_local_operator_session() -> TokenResponse:
+    user = repository.get_user(LOCAL_OPERATOR_ID)
     if (
         user is None
         or user.deleted_at is not None
-        or user.role != persona.role
-        or user.email != f"{persona.persona_id}@persona.invalid"
-        or user.password_hash is not None
+        or user.account_kind != "local_operator"
+        or user.role != Role.OPERATOR
     ):
-        raise DomainError(ErrorCode.NOT_FOUND, "Nhân vật demo không khả dụng")
+        raise DomainError(ErrorCode.NOT_FOUND, "Operator cục bộ không khả dụng")
     return TokenResponse(
-        access_token=_issue_token(user), role=user.role, user_id=user.user_id, display_name=user.display_name
+        access_token=_issue_token(user, local_operator=True),
+        role=user.role,
+        user_id=user.user_id,
+        display_name=user.display_name,
     )
 
 
 def authenticate(email: str, password: str) -> TokenResponse:
     global _DUMMY_HASH
     user = repository.get_user_by_email(email)
-    if user is None or user.deleted_at is not None or not user.password_hash:
+    if user is None or user.deleted_at is not None or user.account_kind != "account" or not user.password_hash:
         _DUMMY_HASH = _DUMMY_HASH or hash_password(secrets.token_urlsafe(8))
         verify_password(password, _DUMMY_HASH)
         raise DomainError(ErrorCode.UNAUTHENTICATED, _BAD_CREDENTIALS)
@@ -145,7 +148,7 @@ def authenticate(email: str, password: str) -> TokenResponse:
     )
 
 
-def decode_token(token: str) -> UserProfile:
+def decode_token(token: str, *, local_operator_allowed: bool = False) -> UserProfile:
     """Giải mã + kiểm chữ ký/hạn token. Token sai phải raise lỗi 401, không trả user rỗng.
 
     Đọc lại user từ DB: tài khoản đã xoá thì token cũ hết hiệu lực ngay; vehicle_model luôn mới nhất.
@@ -157,55 +160,77 @@ def decode_token(token: str) -> UserProfile:
     user = repository.get_user(str(claims["sub"]))
     if user is None or user.deleted_at is not None or user.role.value != claims["role"]:
         raise DomainError(ErrorCode.UNAUTHENTICATED, "Phiên đăng nhập không hợp lệ hoặc đã hết hạn")
+    local_token = claims.get("local_operator") is True
+    if local_token:
+        if not local_operator_allowed or user.account_kind != "local_operator" or user.user_id != LOCAL_OPERATOR_ID:
+            raise DomainError(ErrorCode.UNAUTHENTICATED, "Phiên đăng nhập cục bộ không hợp lệ")
+    elif user.account_kind != "account":
+        raise DomainError(ErrorCode.UNAUTHENTICATED, "Phiên đăng nhập không hợp lệ")
+    model, default_vehicle_id = _default_vehicle(user)
     return UserProfile(
-        user_id=user.user_id, role=user.role, display_name=user.display_name, vehicle_model=user.vehicle_model
+        user_id=user.user_id,
+        role=user.role,
+        display_name=user.display_name,
+        vehicle_model=model,
+        default_vehicle_id=default_vehicle_id,
     )
 
 
-def ensure_seed_users() -> int:
-    """Tạo/cập nhật tài khoản demo từ SEED_USERS_JSON (upsert theo email); trả số tài khoản đã xử lý.
-
-    Gọi trong lifespan (Render free không có shell để seed tay).
-    Thiếu biến môi trường hoặc JSON hỏng → không seed, ghi log cảnh báo, không raise.
-    """
+def ensure_seed_users(*, strict: bool = False, require_catalog: bool = False) -> int:
+    """Explicit create-only provisioning; existing credentials/preferences are never overwritten."""
     raw = get_settings().seed_users_json.strip()
     if not raw:
-        logger.warning("SEED_USERS_JSON trống — không seed tài khoản demo")
+        if strict:
+            raise ValueError("SEED_USERS_JSON is empty")
         return 0
     try:
         items = json.loads(raw)
         if not isinstance(items, list):
-            raise ValueError("SEED_USERS_JSON phải là một mảng JSON")
-    except ValueError as exc:
-        logger.warning("SEED_USERS_JSON không hợp lệ — bỏ qua seed: %s", exc)
-        return 0
-    count = 0
-    for item in items:
-        try:
+            raise ValueError("SEED_USERS_JSON requires an array")
+        records = []
+        for item in items:
             email = str(item["email"]).strip().lower()
-            existing = repository.get_user_by_email(email)
+            password = item["password"]
+            if "@" not in email or not isinstance(password, str) or not 1 <= len(password) <= 256:
+                raise ValueError("Invalid seed account")
+            if strict and len(password) < 12:
+                raise ValueError("Seed password must contain at least 12 characters")
             role = Role(item.get("role", "resident"))
-            prefix = "res" if role == Role.RESIDENT else "op"
+            # Stable seed identity survives account anonymization; rerunning seed cannot resurrect it.
+            seed_id = item.get("seed_id", email)
+            user_id = f"acct-{uuid5(NAMESPACE_URL, f'chargepilot-seed:{seed_id}').hex[:24]}"
             model = item.get("vehicle_model")
-            repository.upsert_user(
+            if role != Role.RESIDENT and model is not None:
+                raise ValueError("Only resident accounts own cars")
+            records.append(
                 UserRecord(
-                    user_id=existing.user_id if existing else f"{prefix}-{uuid4().hex[:8]}",
+                    user_id=user_id,
                     email=email,
-                    password_hash=hash_password(str(item["password"])),
+                    password_hash=hash_password(password),
                     role=role,
                     display_name=item.get("display_name") or email.split("@")[0],
-                    vehicle_model=catalog.get_vehicle(model).vehicle_model if model is not None else None,
+                    vehicle_model=model,
                     default_soc_target=item.get("default_soc_target"),
-                    consent=existing.consent if existing else {},
-                    created_at=existing.created_at if existing else datetime.now(UTC),
+                    created_at=datetime.now(UTC),
                 )
             )
-            count += 1
-        except (KeyError, ValueError, TypeError) as exc:
-            # Không log nội dung item (có mật khẩu).
-            logger.warning("Bỏ qua một tài khoản seed không hợp lệ: %s", type(exc).__name__)
-    logger.info("Đã seed %d tài khoản demo", count)
-    return count
+        if len({r.email for r in records}) != len(records) or len({r.user_id for r in records}) != len(records):
+            raise ValueError("Duplicate seed identity")
+        repository.create_seed_accounts(records, require_catalog=require_catalog)
+        return len(records)
+    except (KeyError, ValueError, TypeError):
+        if strict:
+            raise ValueError("Seed account provisioning refused; check identities and catalog") from None
+        logger.warning("Invalid seed account configuration; no credentials logged")
+        return 0
+
+
+def _default_vehicle(user: UserRecord) -> tuple[str | None, str | None]:
+    if user.role == Role.RESIDENT and user.account_kind == "account":
+        car = next((car for car in repository.list_owned_vehicles(user.user_id) if car.is_default), None)
+        if car:
+            return car.vehicle_model, car.vehicle_id
+    return user.vehicle_model, None
 
 
 def _resident(user_id: str) -> UserRecord:
@@ -216,10 +241,12 @@ def _resident(user_id: str) -> UserRecord:
 
 
 def _to_profile(user: UserRecord) -> ResidentProfile:
+    model, default_vehicle_id = _default_vehicle(user)
     return ResidentProfile(
         user_id=user.user_id,
         display_name=user.display_name,
-        vehicle_model=user.vehicle_model,
+        vehicle_model=model,
+        default_vehicle_id=default_vehicle_id,
         default_soc_target=user.default_soc_target,
         consent=user.consent,
     )
@@ -231,21 +258,21 @@ def get_profile(user_id: str) -> ResidentProfile:
 
 def update_profile(user_id: str, patch: ProfileUpdateRequest) -> ResidentProfile:
     """NFR riêng tư: cho phép sửa thông tin. vehicle_model phải có trong danh mục."""
-    user = _resident(user_id)
+    _resident(user_id)
     changes = patch.model_dump(exclude_none=True)
     if "vehicle_model" in changes:
+        if catalog.current_vehicle_catalog().versioned:
+            raise DomainError(ErrorCode.BOOKING_CONFLICT, "Chọn xe mặc định trong danh sách xe thuộc sở hữu")
         try:
             changes["vehicle_model"] = catalog.get_vehicle(changes["vehicle_model"]).vehicle_model
         except catalog.UnknownVehicleError:
             raise DomainError(
                 ErrorCode.NOT_FOUND, f"Không có mẫu xe {changes['vehicle_model']!r} trong danh mục"
             ) from None
-    updated = UserRecord.model_validate({**user.model_dump(), **changes})
-    repository.upsert_user(updated)
-    return _to_profile(updated)
+    return _to_profile(repository.update_profile_fields(user_id, changes))
 
 
-def delete_account(user_id: str) -> None:
+async def delete_account(user_id: str) -> None:
     """NFR riêng tư: cho phép xoá. Ẩn danh hoá (repository.anonymize_user) + huỷ booking đang hiệu lực.
 
     Booking cũ và nhật ký quyết định giữ lại dưới user_id giả danh để FR14 còn nguyên vẹn. Lịch được
@@ -254,5 +281,7 @@ def delete_account(user_id: str) -> None:
     _resident(user_id)
     active = repository.active_booking(user_id)
     if active is not None:
-        repository.save_booking(active.model_copy(update={"status": BookingStatus.CANCELLED}))
+        from src.services import charging_service
+
+        await charging_service.cancel(active.booking_id, user_id)
     repository.anonymize_user(user_id, datetime.now(UTC))

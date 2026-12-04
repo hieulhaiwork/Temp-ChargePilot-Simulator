@@ -4,7 +4,7 @@ import threading
 import time
 from collections import defaultdict, deque
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 
 from src.api.deps import CurrentUser
 from src.models.api import LoginRequest, TokenResponse, UserProfile
@@ -41,7 +41,7 @@ def _check_rate_limit(bucket: dict[str, deque[float]], key: str, limit: int, now
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(body: LoginRequest, request: Request) -> TokenResponse:
+def login(body: LoginRequest, request: Request, response: Response) -> TokenResponse:
     """Đăng nhập → JWT + vai trò (frontend điều hướng resident → S2, operator → S5)."""
     now = time.monotonic()
     client_ip = request.client.host if request.client else "unknown"
@@ -49,6 +49,7 @@ def login(body: LoginRequest, request: Request) -> TokenResponse:
     with _login_lock:
         _check_rate_limit(_ip_attempts, client_ip, _MAX_LOGIN_ATTEMPTS_PER_IP, now)
         _check_rate_limit(_email_attempts, email_key, _MAX_LOGIN_ATTEMPTS_PER_EMAIL, now)
+    response.headers["Cache-Control"] = "no-store"
     return auth_service.authenticate(body.email, body.password)
 
 

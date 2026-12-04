@@ -39,6 +39,21 @@ async def test_e2e_dual_role_booking_battle_and_ai4_why(client, product_vehicle_
     monkeypatch.setenv("APP_HOST", "127.0.0.1")
     monkeypatch.setenv("CHARGEPILOT_DEMO_ENABLED", "1")
     monkeypatch.setenv("LLM_PROVIDER", "local")
+    monkeypatch.setenv(
+        "SEED_USERS_JSON",
+        json.dumps(
+            [
+                {
+                    "email": "resident@example.invalid",
+                    "password": "resident-test-secret",
+                    "role": "resident",
+                    "display_name": "Resident test",
+                    "vehicle_model": "VF8_NEW_2026",
+                },
+                {"email": "operator@example.invalid", "password": "operator-test-secret", "role": "operator"},
+            ]
+        ),
+    )
     get_settings.cache_clear()
 
     clock = SimpleNamespace(at=T0)
@@ -49,16 +64,20 @@ async def test_e2e_dual_role_booking_battle_and_ai4_why(client, product_vehicle_
         async with app.router.lifespan_context(app):
             cap = await client.get("/api/v1/demo/capability")
             assert cap.status_code == 200, cap.text
-            assert cap.json() == {"protocol": "chargepilot-demo-v1", "live_profile": "hybrid_9port"}
+            assert cap.json() == {
+                "protocol": "chargepilot-demo-v1",
+                "live_profile": "hybrid_9port",
+                "local_operator_bootstrap": False,
+            }
             assert cap.headers.get("cache-control") == "no-store"
 
             transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
             async with AsyncClient(transport=transport, base_url="http://localhost:8000") as local:
                 res_login = await local.post(
-                    "/api/v1/demo/session", json={"persona_id": "resident-minh", "role": "resident"}
+                    "/api/v1/auth/login", json={"email": "resident@example.invalid", "password": "resident-test-secret"}
                 )
                 op_login = await local.post(
-                    "/api/v1/demo/session", json={"persona_id": "operator-an", "role": "operator"}
+                    "/api/v1/auth/login", json={"email": "operator@example.invalid", "password": "operator-test-secret"}
                 )
             assert res_login.status_code == 200, res_login.text
             assert op_login.status_code == 200, op_login.text
@@ -270,22 +289,39 @@ def test_e2e_operator_live_ws_and_incident_broadcast(clean_db, monkeypatch):
     monkeypatch.setenv("APP_HOST", "127.0.0.1")
     monkeypatch.setenv("CHARGEPILOT_DEMO_ENABLED", "1")
     monkeypatch.setenv("LLM_PROVIDER", "local")
+    monkeypatch.setenv(
+        "SEED_USERS_JSON",
+        json.dumps(
+            [
+                {
+                    "email": "resident@example.invalid",
+                    "password": "resident-test-secret",
+                    "role": "resident",
+                    "display_name": "Resident test",
+                    "vehicle_model": "VF8_NEW_2026",
+                },
+                {"email": "operator@example.invalid", "password": "operator-test-secret", "role": "operator"},
+            ]
+        ),
+    )
+    monkeypatch.setenv("LOCAL_OPERATOR_BOOTSTRAP", "true")
     get_settings.cache_clear()
 
     try:
         with TestClient(app, base_url="http://localhost:8000", client=("127.0.0.1", 50000)) as tc:
             res_token = (
                 tc.post(
-                    "/api/v1/demo/session",
-                    json={"persona_id": "resident-minh", "role": "resident"},
+                    "/api/v1/auth/login",
+                    json={"email": "resident@example.invalid", "password": "resident-test-secret"},
                 )
                 .raise_for_status()
                 .json()["access_token"]
             )
             op_token = (
                 tc.post(
-                    "/api/v1/demo/session",
-                    json={"persona_id": "operator-an", "role": "operator"},
+                    "/api/v1/demo/operator/session",
+                    json={},
+                    headers={"Origin": "http://localhost:3000"},
                 )
                 .raise_for_status()
                 .json()["access_token"]
@@ -293,12 +329,16 @@ def test_e2e_operator_live_ws_and_incident_broadcast(clean_db, monkeypatch):
 
             # Resident token rejected with 4403 on Operator WS
             with pytest.raises(WebSocketDisconnect) as closed:
-                with tc.websocket_connect("/api/v1/ws/operator") as ws:
+                with tc.websocket_connect(
+                    "ws://localhost:8000/api/v1/ws/operator", headers={"Origin": "http://localhost:3000"}
+                ) as ws:
                     ws.send_text(json.dumps({"type": "auth", "token": res_token}))
                     ws.receive_text()
             assert closed.value.code == 4403
 
-            with tc.websocket_connect("/api/v1/ws/operator") as ws:
+            with tc.websocket_connect(
+                "ws://localhost:8000/api/v1/ws/operator", headers={"Origin": "http://localhost:3000"}
+            ) as ws:
                 ws.send_text(json.dumps({"type": "auth", "token": op_token}))
                 snapshot_msg = json.loads(ws.receive_text())
                 assert snapshot_msg["type"] == "station_snapshot"

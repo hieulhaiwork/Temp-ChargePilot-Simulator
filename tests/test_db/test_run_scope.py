@@ -55,7 +55,9 @@ def test_two_runs_share_accounts_but_not_operations(scope_url):
     # Persist using the real pinned model, not synthetic legacy data.
     catalog.attach_run_catalog(first.snapshot)
     try:
+        car = repository.add_owned_vehicle(owner, first.snapshot.pin("VF3").model_id, "Persistent car", True)
         a = booking_for(owner, "scope-booking-a", "VINFAST_VF3_P001", first.snapshot)
+        a = a.model_copy(update={"request": a.request.model_copy(update={"owned_vehicle_id": car.vehicle_id})})
         repository.save_booking(a, idempotency_key="same", request_hash="hash")
         repository.save_plan(_plan(1))
         repository.append_load_point(LoadPoint(timestamp=NOW, total_power_kw=1, power_limit_kw=10))
@@ -86,6 +88,7 @@ def test_two_runs_share_accounts_but_not_operations(scope_url):
     catalog.attach_run_catalog(second.snapshot)
     try:
         assert repository.get_user(owner).user_id == owner
+        assert repository.list_owned_vehicles(owner) == [car]
         assert repository.get_booking(a.booking_id) is None
         assert repository.booking_id_exists(a.booking_id)
         assert repository.find_idempotent("same", owner, "hash") is None
@@ -101,6 +104,7 @@ def test_two_runs_share_accounts_but_not_operations(scope_url):
         assert repository.list_full_decision_traces(NOW, NOW + timedelta(hours=1), booking_id=a.booking_id) == []
         assert repository.list_load_points(NOW) == []
         b = booking_for(owner, "scope-booking-b", "VINFAST_VF3_P001", second.snapshot)
+        b = b.model_copy(update={"request": b.request.model_copy(update={"owned_vehicle_id": car.vehicle_id})})
         repository.save_booking(b, idempotency_key="same", request_hash="hash")
         repository.save_plan(_plan(1))
         repository.append_load_point(LoadPoint(timestamp=NOW, total_power_kw=2, power_limit_kw=10))
@@ -117,6 +121,8 @@ def test_two_runs_share_accounts_but_not_operations(scope_url):
                 for table in ("bookings", "schedule_plans", "load_points", "idempotency_keys"):
                     assert conn.scalar(text(f"SELECT count(*) FROM {table}")) == 2
                 assert conn.scalar(text("SELECT count(*) FROM users")) == 1
+                assert conn.scalar(text("SELECT count(*) FROM owned_vehicles")) == 1
+                assert conn.scalar(text("SELECT count(DISTINCT owned_vehicle_id) FROM bookings")) == 1
             with pytest.raises(IntegrityError), engine.begin() as conn:
                 conn.execute(text("UPDATE bookings SET run_id='scope-second' WHERE booking_id='scope-booking-a'"))
             with pytest.raises(IntegrityError), engine.begin() as conn:

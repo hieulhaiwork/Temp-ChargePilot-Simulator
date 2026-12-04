@@ -48,14 +48,8 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
   const clockRef = stationClock?.stationNowIso ?? null;
 
   const vehicles = useQuery({
-    queryKey: ["catalog", "vehicles"],
-    queryFn: () => unwrap(api.GET("/api/v1/vehicles")),
-    staleTime: 5 * 60_000,
-  });
-
-  const me = useQuery({
-    queryKey: ["auth", "me"],
-    queryFn: () => unwrap(api.GET("/api/v1/auth/me")),
+    queryKey: ["resident", "owned-vehicles"],
+    queryFn: () => unwrap(api.GET("/api/v1/resident/vehicles")),
   });
 
   const [vehicle, setVehicle] = useState("");
@@ -69,7 +63,10 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
   const [proposal, setProposal] = useState<{ request: ChargeRequest; proposal: ScheduleProposal; key: string } | null>(null);
   const [confirmed, setConfirmed] = useState<Booking | null>(null);
 
-  const model = vehicle || me.data?.vehicle_model || vehicles.data?.[0]?.vehicle_model || "";
+  const selectedCar = vehicle
+    ? vehicles.data?.find((car) => car.vehicle_id === vehicle)
+    : vehicles.data?.find((car) => car.is_default) ?? (vehicles.data?.length === 1 ? vehicles.data[0] : undefined);
+  const model = selectedCar?.vehicle_model ?? "";
   const minTarget = Math.min(100, socNow + 5);
   const arrivalTariffAt = clockRef ? slotToIso(arrivalSlot, clockRef) : null;
   const deadlineTariffAt = clockRef ? slotToIso(deadlineSlot, clockRef) : null;
@@ -114,6 +111,7 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
 
   const request: ChargeRequest = {
     vehicle_model: model,
+    owned_vehicle_id: selectedCar?.vehicle_id,
     soc_now: socNow,
     soc_target: socTarget,
     mode,
@@ -206,7 +204,7 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
   const handleApplyAlternative = (alt: Alternative) => {
     if (busy) return;
     if (alt.request) {
-      if (alt.request.vehicle_model) setVehicle(alt.request.vehicle_model);
+      if (alt.request.owned_vehicle_id) setVehicle(alt.request.owned_vehicle_id);
       setSocNow(alt.request.soc_now);
       setSocTarget(alt.request.soc_target);
       setZone(alt.request.zone);
@@ -399,16 +397,19 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
             <select
               aria-label="Mẫu xe"
               disabled={busy}
-              value={model}
+              value={selectedCar?.vehicle_id ?? ""}
               onChange={(e) => setVehicle(e.target.value)}
               className="rounded-lg border border-white/15 bg-[#16212b] px-2.5 py-2 text-xs text-white disabled:opacity-50"
             >
+              <option value="">Chọn xe của bạn</option>
               {vehicles.data?.map((v) => (
-                <option key={v.vehicle_model} value={v.vehicle_model}>
-                  {v.display_name} ({v.usable_capacity_kwh} kWh)
+                <option key={v.vehicle_id} value={v.vehicle_id}>
+                  {v.nickname} · {v.display_name}
                 </option>
               ))}
             </select>
+            {vehicles.data?.length === 0 && <p className="text-amber-200">Bạn chưa có xe. Hãy thêm xe trong Hồ sơ.</p>}
+            {vehicles.isError && <ErrorPanel error={vehicles.error} onRetry={() => void vehicles.refetch()} />}
           </label>
 
           <div className="grid grid-cols-2 gap-2">
@@ -526,7 +527,7 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
 
           <button
             type="submit"
-            disabled={!model || busy || socTarget <= socNow || timeValidationError !== null}
+            disabled={!selectedCar || busy || socTarget <= socNow || timeValidationError !== null}
             className="rounded-lg bg-emerald-500 px-3 py-2 font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-45"
           >
             {quote.isPending ? "Đang tính phương án…" : "Xem phương án sạc"}
