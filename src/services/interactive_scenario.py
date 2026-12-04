@@ -163,7 +163,13 @@ def resolve_interactive_inputs(
             "INTERACTIVE_SCENARIO cần môi trường demo ngoài production, CONTROL_LOOP_ENABLED=true "
             "và AGENT_DEMO_SERVICES=false"
         )
-    if not _RUN_ID.fullmatch(settings.interactive_run_id):
+    if settings.app_env != "test":
+        from uuid import uuid4
+
+        run_id = uuid4().hex
+    else:
+        run_id = settings.interactive_run_id
+    if not _RUN_ID.fullmatch(run_id):
         raise ValueError("INTERACTIVE_SCENARIO cần INTERACTIVE_RUN_ID hợp lệ")
     profile = catalog.station_profile_id(settings.station_profile)
     config = catalog.load_station_config(profile)
@@ -173,7 +179,7 @@ def resolve_interactive_inputs(
     zone = ZoneInfo(config.timezone)
     day = start_date or datetime.now(UTC).astimezone(zone).date()
     start = datetime.combine(day, scenario.start_time, tzinfo=zone)
-    return InteractiveScenarioInputs(settings.interactive_run_id, profile, scenario, config, start)
+    return InteractiveScenarioInputs(run_id, profile, scenario, config, start)
 
 
 def resolve_interactive_scenario(settings: Settings, *, start_date: date | None = None) -> InteractiveScenario | None:

@@ -7,6 +7,7 @@ Swagger UI có nút "Authorize" nhờ HTTPBearer.
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from src.api.local_operator import trusted_local_operator
@@ -29,7 +30,11 @@ async def get_authenticated_user(credentials: _BearerCredentials, request: Reque
     """Require JWT (no demo bypass)."""
     if credentials is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Thiếu Bearer token", headers={"WWW-Authenticate": "Bearer"})
-    return auth_service.decode_token(credentials.credentials, local_operator_allowed=trusted_local_operator(request))
+    user = await run_in_threadpool(
+        auth_service.decode_token, credentials.credentials, local_operator_allowed=trusted_local_operator(request)
+    )
+    request.state.authenticated_user = user
+    return user
 
 
 CurrentUser = Annotated[UserProfile, Depends(get_current_user)]

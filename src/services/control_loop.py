@@ -65,6 +65,12 @@ def _ws(kind: WsMessageType, payload, rt: StationRuntime) -> WsMessage:
 
 
 async def on_event(event: StationEvent, rt: StationRuntime, *, batch: tuple[StationEvent, ...] = ()) -> SchedulePlan:
+    with rt.bind_run():
+        rt.check_authority()
+        return await _on_event(event, rt, batch=batch)
+
+
+async def _on_event(event: StationEvent, rt: StationRuntime, *, batch: tuple[StationEvent, ...] = ()) -> SchedulePlan:
     """Tính lại lịch cho một sự kiện, tuần tự dưới rt.lock. Mục tiêu p95 ≤ 2 s (MT5).
 
     `batch`: các sự kiện khác của CÙNG thời điểm (đã xảy ra, ghi nhận + đồng bộ trạng thái booking) — gộp vào một lần
@@ -119,6 +125,7 @@ async def _on_event_locked(event: StationEvent, rt: StationRuntime, batch: tuple
 
     ctx = build_planning_context(rt)
     plan = await solver.run_async(rt.scheduler.plan, ctx)
+    rt.check_authority()
     version = max(rt.plan.version if rt.plan else 0, ctx.state.schedule_version) + 1
     plan = plan.model_copy(update={"version": version})
     terminal_setpoints = getattr(rt.scheduler, "last_terminal_setpoints", None)
@@ -144,6 +151,7 @@ async def _on_event_locked(event: StationEvent, rt: StationRuntime, batch: tuple
     commands = _filter_held(rt, wanted, exclusions) if not rt.has_pending_safety() else []
     entries = []
     if commands:
+        rt.check_authority()
         entries = await dispatcher.submit(
             commands,
             build_guard_context(rt, None),
@@ -224,6 +232,13 @@ async def settle_rollout_safety(rt: StationRuntime) -> None:
 
 
 async def run_forever(stop: asyncio.Event, rt: StationRuntime) -> None:
+    if stop.is_set():
+        return
+    with rt.bind_run():
+        await _run_forever(stop, rt)
+
+
+async def _run_forever(stop: asyncio.Event, rt: StationRuntime) -> None:
     """Vòng nền: simulator.step, phát TICK ở mốc quyết định kế tiếp của kernel (boundary: TOU, xe đến / rời, rút DC;
     trần planning_step_minutes), approval.expire_overdue — tới khi `stop` được set."""
     from src.config import get_settings
@@ -234,7 +249,14 @@ async def run_forever(stop: asyncio.Event, rt: StationRuntime) -> None:
     sleep_s = min(max(60 / get_settings().sim_time_scale, 1.0), 30.0)
     while not stop.is_set():
         try:
+            rt.check_authority()
             plan = await advance_live(rt)
+            if rt.horizon_reached() and not rt.has_pending_safety() and not rt.outbox:
+                assert rt.interactive is not None and rt.authority is not None
+                if not rt.interactive.failed and not rt.interactive.due(rt.simulator.now):
+                    await _complete_run(rt)
+                    stop.set()
+                    return
             if not rt.is_interaction_frozen() and not (rt.interactive and rt.interactive.due(rt.simulator.now)):
                 now = rt.clock()
                 if plan is not None:
@@ -250,11 +272,43 @@ async def run_forever(stop: asyncio.Event, rt: StationRuntime) -> None:
             if not rt.negotiation_recovery_blocked and not rt.unresolved_negotiation_applies:
                 negotiation_lifecycle.expire_overdue_proposals(rt)
         except Exception:
+            if rt.authority is not None and rt.authority.status not in ("created", "active"):
+                stop.set()
+                return
             logger.exception("control_loop.run_forever: lỗi một vòng, tiếp tục")
         try:
             await asyncio.wait_for(stop.wait(), timeout=sleep_s)
         except TimeoutError:
             pass
+
+
+async def _complete_run(rt: StationRuntime) -> None:
+    from src.services import decision_trace, station_service
+
+    assert rt.authority is not None
+    async with rt.booking_lock, rt.lock:
+        rt.check_authority()
+        decision_trace.close_open_safely(rt)
+        # Preserve a final station snapshot before terminalizing the durable
+        # records. No further data or command writes are legal afterwards.
+        from src.models.run import DemoFinalStation
+        from src.services import repository
+
+        rt.authority.final_snapshot = DemoFinalStation(
+            station=station_service.build_overview(rt),
+            bookings=repository.list_bookings(),
+            events=repository.list_events(limit=20),
+            config=rt.config,
+            policy_id=rt.scheduler.policy_id,
+        )
+        rt.authority.final_site_map = station_service.site_map_for(rt, None)
+        rt.authority.set_status("stopping")
+        try:
+            rt.authority.claim.complete()
+        except Exception:
+            rt.authority.set_status("failed")
+            raise
+        rt.authority.set_status("completed")
 
 
 async def advance_live(rt: StationRuntime) -> SchedulePlan | None:
@@ -338,6 +392,7 @@ async def resolve_approval(
     if decided.status == ApprovalStatus.APPROVED:
         async with rt.decision_lock():
             rt.advance_clock()  # sự kiện ở lại outbox → on_event(REPLAN_REQUESTED) ngay dưới đây nhận
+            rt.check_authority()
             entry = await dispatcher.execute_approved(
                 decided,
                 build_guard_context(rt, None),
@@ -467,12 +522,19 @@ async def _emergency(
         return []
     commands = [c.model_copy(update={"correlation_id": correlation_id}) for c in commands]
     ctx = dataclasses.replace(build_guard_context(rt, None), now=now)
+    rt.check_authority()
     entries = await dispatcher.submit(commands, ctx, rt.simulator, rt.sinks)
     await _notify_curtailed(rt, entries)
     return entries
 
 
 async def deliver_pending(rt: StationRuntime) -> SchedulePlan | None:
+    with rt.bind_run():
+        rt.check_authority()
+        return await _deliver_pending(rt)
+
+
+async def _deliver_pending(rt: StationRuntime) -> SchedulePlan | None:
     """Final Acceptance §1.2: giao sự kiện còn trong `rt.outbox` (do consumer bất kỳ gọi `sync_clock`) cho control_loop —
     MỘT lần tính lại như `on_minute` (fail-safe chạy trước khi tiến đồng hồ). Outbox rỗng (đã có người nhận) ⇒ không làm gì.
     """
@@ -647,6 +709,7 @@ async def _failsafe(
         return []
     commands = [c.model_copy(update={"correlation_id": correlation_id}) for c in commands]
     ctx = dataclasses.replace(build_guard_context(rt, None), now=now)
+    rt.check_authority()
     entries = await dispatcher.submit(commands, ctx, rt.simulator, rt.sinks)
     await _notify_curtailed(rt, entries, "Đã giảm công suất sạc để trạm về trong giới hạn an toàn")
     return entries

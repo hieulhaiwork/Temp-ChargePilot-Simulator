@@ -18,6 +18,8 @@ export type SocketStatus =
   | "closed" // đã stop() chủ động
   | "unauthorized" // 4401 — token sai / hết hạn → đăng xuất
   | "forbidden" // 4403 — sai vai trò
+  | "stale_run"
+  | "completed"
   | "not_implemented"; // 1011 — backend chưa cài realtime [T3.6] → chuyển sang hỏi lại REST
 
 export const BACKOFF_MS = [1000, 2000, 4000, 8000, 16_000, 30_000] as const;
@@ -44,6 +46,7 @@ export type SocketLike = {
 export type ReconnectingSocketOptions = {
   url: string;
   getToken: () => string | null;
+  expectedRunId?: string | null;
   onMessage: (message: WsMessage) => void;
   onStatus: (status: SocketStatus, detail?: string) => void;
   onReconnect?: () => void;
@@ -54,6 +57,7 @@ export type ReconnectingSocketOptions = {
 const TERMINAL_CLOSE: Record<number, SocketStatus> = {
   [WS_CLOSE.UNAUTHENTICATED]: "unauthorized",
   [WS_CLOSE.FORBIDDEN]: "forbidden",
+  [WS_CLOSE.STALE_RUN]: "stale_run",
   [WS_CLOSE.NOT_IMPLEMENTED]: "not_implemented",
 };
 
@@ -96,7 +100,8 @@ export class ReconnectingSocket {
     this.socket = socket;
 
     socket.onopen = () => {
-      this.send({ type: "auth", token });
+      if (this.socket !== socket || this.stopped) return;
+      this.send({ type: "auth", token, ...(this.options.expectedRunId ? { expected_run_id: this.options.expectedRunId } : {}) });
       const wasReconnect = this.everOpened;
       this.everOpened = true;
       this.attempt = 0;
@@ -104,11 +109,11 @@ export class ReconnectingSocket {
       this.startHeartbeat();
       if (wasReconnect) this.options.onReconnect?.();
     };
-    socket.onmessage = (event) => this.handleMessage(event.data);
+    socket.onmessage = (event) => { if (this.socket === socket && !this.stopped) this.handleMessage(event.data); };
     socket.onerror = () => {
       // Trình duyệt luôn bắn `close` sau `error` — xử lý nối lại ở onclose.
     };
-    socket.onclose = (event) => this.handleClose(event.code, event.reason);
+    socket.onclose = (event) => { if (this.socket === socket) this.handleClose(event.code, event.reason); };
   }
 
   private handleMessage(data: unknown): void {
@@ -118,6 +123,10 @@ export class ReconnectingSocket {
       message = JSON.parse(data) as WsMessage;
     } catch {
       return; // bản tin không phải JSON — bỏ qua, không làm rơi kết nối
+    }
+    if (this.options.expectedRunId && message.run_id !== this.options.expectedRunId) {
+      this.socket?.close(WS_CLOSE.STALE_RUN, "Run mismatch");
+      return;
     }
     if (message.type === "pong") {
       if (this.pongTimer) clearTimeout(this.pongTimer);

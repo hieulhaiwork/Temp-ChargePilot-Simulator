@@ -71,6 +71,7 @@ class WsMessageType(StrEnum):
     COMMAND_BLOCKED = "command_blocked"  # S7 tab "Bị Guard chặn"
     NOTIFICATION = "notification"  # chuông 🔔 của cư dân
     SITE_OCCUPANCY = "site_occupancy"  # G24: sơ đồ bãi đổi — gửi mọi cư dân, chỉ chứa trạng thái công khai
+    ACCOUNT_CHANGED = "account_changed"
     PONG = "pong"  # trả lời {"type": "ping"} của client — giữ kết nối
 
 
@@ -80,6 +81,7 @@ class WsMessage(BaseModel):
     type: WsMessageType
     payload: dict
     sent_at: AwareDatetime
+    run_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 # type → model của `payload` (payload = model_dump(mode="json")). Mọi model ở đây đều đã có
@@ -94,5 +96,6 @@ WS_PAYLOAD_MODELS: dict[WsMessageType, tuple[type[BaseModel], ...]] = {
     WsMessageType.COMMAND_BLOCKED: (DecisionLogEntry,),
     WsMessageType.NOTIFICATION: (Notification,),
     WsMessageType.SITE_OCCUPANCY: (ResidentSiteMap,),
+    WsMessageType.ACCOUNT_CHANGED: (),
     WsMessageType.PONG: (),
 }

@@ -31,15 +31,16 @@ class _Connection:
     send: Send
     role: Role
     user_id: str
+    run_id: str | None
 
 
 _connections: dict[str, _Connection] = {}
 
 
-def register(send: Send, role: Role, user_id: str) -> str:
+def register(send: Send, role: Role, user_id: str, *, run_id: str | None = None) -> str:
     """Đăng ký một kết nối đã xác thực; trả connection_id để unregister khi đóng."""
     connection_id = uuid4().hex
-    _connections[connection_id] = _Connection(send=send, role=role, user_id=user_id)
+    _connections[connection_id] = _Connection(send=send, role=role, user_id=user_id, run_id=run_id)
     return connection_id
 
 
@@ -52,7 +53,12 @@ def connection_count() -> int:
 
 
 async def broadcast(
-    message: WsMessage, *, role: Role | None = None, user_id: str | None = None, to_residents: bool = False
+    message: WsMessage,
+    *,
+    role: Role | None = None,
+    user_id: str | None = None,
+    to_residents: bool = False,
+    run_id: str | None = None,
 ) -> None:
     """Gửi tới các kết nối khớp bộ lọc. Kết nối lỗi thì gỡ khỏi sổ, không làm rơi bản tin của người khác.
 
@@ -60,6 +66,8 @@ async def broadcast(
     nếu role=None). Ghi log độ trễ `now − message.sent_at` để đo NFR "WebSocket trễ ≤ 1 s".
     """
     for connection_id, conn in list(_connections.items()):
+        if conn.run_id != run_id:
+            continue
         if role is not None and conn.role != role:
             continue
         if conn.role == Role.RESIDENT and not to_residents and conn.user_id != user_id:

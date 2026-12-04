@@ -137,7 +137,7 @@ def test_selection_uses_interactive_catalog_and_rejects_invalid_profiles(
     assert resolve_interactive_scenario(scenario_settings) is None
 
 
-async def test_typical_day_boots_through_lifespan_and_refuses_reuse(
+async def test_typical_day_boots_through_lifespan_and_allows_fresh_run(
     monkeypatch, fresh_pg_url, scenario_settings, scenario_time
 ):
     url = fresh_pg_url
@@ -168,9 +168,10 @@ async def test_typical_day_boots_through_lifespan_and_refuses_reuse(
                 url, "different-run", reference_at=datetime(2026, 11, 23, tzinfo=UTC), test_schema=True
             )
     assert runtime._live is None
-    with pytest.raises(ValueError, match="đã được dùng"):
-        async with lifespan(app):
-            pytest.fail("A claimed run must never restart")
+    monkeypatch.setattr(scenario_settings, "interactive_run_id", "test-run-2")
+    async with lifespan(app):
+        assert runtime.get_runtime().interactive.run_id == "test-run-2"
+        assert repository.list_bookings() == []
     with pytest.raises(ValueError, match="đã được dùng"):
         repository.claim_interactive_run(
             url, "different-run", reference_at=datetime(2026, 11, 23, tzinfo=UTC), test_schema=True

@@ -38,7 +38,7 @@
 
 ---
 
-## 2. Phạm vi gate hiện tại — G7.4B1 (Persistent identity; G7.4 chưa hoàn tất)
+## 2. Phạm vi gate hiện tại — G7.4B2 (Shared local run, lifecycle and fencing)
 
 - **Human-approved direction:** G7 Data Foundation: PostgreSQL-only + shared logical run scope, versioned vehicle/tariff catalogs, resident credential auth; preserve Interactive Showcase, Primary Live Runtime, Battle/sandbox isolation, Guard/AI/physics invariants. Chi tiết [G7 Design](PRODUCT_FINALIZATION_G7_DESIGN.md) và [ADR-023 Proposed](../adr/ADR-023-postgresql-data-foundation.md); không tự nâng ADR Accepted.
 - **G7.0 review:** `ACCEPTED_FOR_G7.1_ISOLATED_IMPLEMENTATION`; Human áp dụng patch G7.0 (doc-check PASS) và cho phép G7.1. Chỉ triển khai fresh isolated PG checkpoint, không migration dữ liệu lịch sử.
@@ -46,14 +46,17 @@
 - **G7.2 v3 hoàn thiện:** Human đã chốt 3 mã canonical và profile DC; PG migration 0007 + seed bất biến + pin, explicit product provider, terminal residual đã qua Guard, isolated Battle/AI, benchmark lịch sử/canonical tách biệt. Xem [G7.2 Report](PRODUCT_FINALIZATION_G7_2_REPORT.md). Human đã gửi local verification PASS và cho phép G7.3; mirror chưa có commit G7.2 hoàn thiện.
 - **G7.3:** migration 0008, immutable weekly tariff seed/pin theo ngày mô phỏng, aware lookup, AC projection, phí điện lưới, chat/tool và API/FE, benchmark legacy parity. [G7.3 Report](PRODUCT_FINALIZATION_G7_3_REPORT.md). Human local verification PASS và đã phê duyệt triển khai G7.4; mirror `06bf22b`.
 - **G7.4A:** migration 0009 và server-owned DB scope, kiểm thử hai run trên schema test. [Báo cáo G7.4A](PRODUCT_FINALIZATION_G7_4A_REPORT.md). G7.4A accepted sau local verification và mirror exact.
-- **G7.4B1:** migration 0010, persistent accounts/owned cars, credential auth, trusted local operator, owner-bound booking and role UI. [Báo cáo G7.4B1](PRODUCT_FINALIZATION_G7_4B1_REPORT.md). Full lifecycle/heartbeat, REST/WS/SSE/AI/FE run fencing còn G7.4B2; product vẫn one-run-ever.
-- **Ranh giới còn giữ:** một run duy nhất trên DB checkpoint local, không tái dùng, không public; persona/auth như trước; catalog xe và tariff PG canonical đã triển khai, YAML lịch sử chỉ fixture; G7.5 cleanup docs/scripts/CI; G6-C.4 deferred vào G7.6. Không commit/push/merge/deploy, không xoá/import DB.
+- **G7.4B1:** migration 0010, persistent accounts/owned cars, credential auth, trusted local operator, owner-bound booking and role UI. [Báo cáo G7.4B1](PRODUCT_FINALIZATION_G7_4B1_REPORT.md). Human local verification PASS; mirror `910e1fa` byte-exact 856 files; accepted cho G7.4B2.
+- **G7.4B2:** D7-02 Human approved; migration 0011, shared sequential runs on same local DB, server-generated UUID, lifecycle/heartbeat, explicit bound store, REST/WS/SSE/jobs/FE fencing, account sync and final read-only horizon. [Report](PRODUCT_FINALIZATION_G7_4B2_REPORT.md).
+- **Ranh giới còn giữ:** độc quyền một active runtime, local loopback, không public; YAML lịch sử chỉ fixture; G7.5 cleanup docs/scripts/CI; G6-C.4 deferred vào G7.6. Không commit/push/merge/deploy, không xoá/import DB.
 
 ---
 
 ## 3. Trạng thái kiểm chứng gần nhất
 
-- **G7.4B1: `G7_4B1_READY_FOR_REVIEW` · `HANDOFF_READY` (G7.4 INCOMPLETE).** Backend 1188 PASS, focused 87 PASS, eval 37, minimal simulator 183, FE 109, build 18/18, F1 4 × 55, 16 benchmark parity, zero test schemas, static checks PASS. Real local PG16.2/Uvicorn credential + explicit seed + origin + reuse refusal PASS. 220 protected files identical; user local verification and independent review pending. [Report](PRODUCT_FINALIZATION_G7_4B1_REPORT.md).
+- **G7.4B2 hotfix `HANDOFF_READY`, chờ review độc lập và Human duyệt.** Verifier đầy đủ PASS. Backend 1200, lifecycle/fence 145, eval 37, simulator 183, frontend 111, build 18/18 và 16 benchmark PASS. Ca gốc PASS 10/10 trên schema riêng. Xem §9 cho nguyên nhân, rollback và log. [Báo cáo G7.4B2 trước hotfix](PRODUCT_FINALIZATION_G7_4B2_REPORT.md).
+
+- **G7.4B1: HUMAN LOCAL ACCEPTED (mirror `910e1fa` exact)** · `G7_4B1_READY_FOR_REVIEW` · `HANDOFF_READY` (G7.4 INCOMPLETE).** Backend 1188 PASS, focused 87 PASS, eval 37, minimal simulator 183, FE 109, build 18/18, F1 4 × 55, 16 benchmark parity, zero test schemas, static checks PASS. Real local PG16.2/Uvicorn credential + explicit seed + origin + reuse refusal PASS. 220 protected files identical; Human local verification PASS. [Report](PRODUCT_FINALIZATION_G7_4B1_REPORT.md).
 
 - **G7.4A: `G7_4A_READY_FOR_REVIEW` · `HANDOFF_READY` (G7.4 INCOMPLETE).** Backend 1186 PASS, eval 37, focused PostgreSQL 40 and Copilot 56 PASS, simulator 183, frontend 109, build 18/18; F1 4 × 55, 16 benchmark parity, zero test schemas, lint/format/docs/OpenAPI PASS. Actual PG16.2/Uvicorn upgrade unused 0008→0009 + idempotent seeds + scoped plan + reuse refused. 320 protected files identical; no product DB/import/deploy. [Report](PRODUCT_FINALIZATION_G7_4A_REPORT.md). Human local PASS, mirror `58301c5` exact; G7.4A đã accepted cho G7.4B.
 
@@ -91,13 +94,17 @@
 
 ## 5. Trạng thái Git hiện tại
 
-- **Remote implementation:** detached exact mirror `58301c5f81d18e9b8abbb6f663e5e15012ee2cc4`, G7.4B1 incremental patch; tracked/untracked work only, no commit/push/merge.
-- **Human local:** áp patch G7.4B1 trên G7.4A đúng baseline; chỉ apply nếu `git apply --check` thành công. Verify DB test riêng, không migrate DB đã dùng.
-- **Protected:** revisions 0001–0009, seed catalog/tariff, curve/physics/Guard/optimizer, frozen evidence, CI/logging hooks giữ nguyên. Frontend chỉ auth/owned vehicles và contracts/tests liên quan.
+- **Remote implementation trước takeover:** detached exact mirror `910e1fa056d06397a76cda7405394368f9e443c7` cộng patch G7.4B2.
+- **Workspace hotfix:** `feature/demo-showcase` tại `81c1ce5577909556f405c9414b6e04b0ca31ade3`. `RECOVERABLE` vì checkpoint ghi mirror trong khi local đã có patch đang làm. Trạng thái cuối gồm 102 tệp tracked đã sửa, 22 tệp untracked và index trống, cùng tập đường dẫn như lúc takeover. Hotfix chỉnh trên các tệp đã có trong patch. `git diff --check` PASS và toàn bộ `git status --short` lưu tại `/tmp/chargepilot-g74b2-hotfix.P019/isolated/final-git-status.txt`.
+- **Protected:** revisions 0001–0010, seed catalog/tariff, curve/physics/Guard/optimizer, frozen evidence, CI/logging hooks giữ nguyên. Frontend chỉ lifecycle/run scope, account invalidation, final snapshot và contracts/tests liên quan.
 
 ---
 
 ## 6. Agent & Khoá chỉnh sửa
+
+- **Codex ĐÃ NHẢ KHOÁ hotfix G7.4B2 (04/12/2026)** — Human duyệt sửa race mất quyền sở hữu run và kiểm chứng trên DB test cô lập. `RECOVERABLE` tại takeover, patch đang làm được giữ lại. `HANDOFF_READY` sau khi verifier đầy đủ PASS. G7.4B2 chờ review độc lập và Human duyệt. G7.5 chờ nghiệm thu G7.4B2.
+
+- **ChatGPT ĐÃ NHẢ KHOÁ G7.4B2 (04/12/2026)** — Human local G7.4B1 PASS, mirror `910e1fa056d06397a76cda7405394368f9e443c7` byte exact (856 files), RECOVERABLE. D7-02 approved: new run on restart, preserve accounts/history, one shared station, multi-session account sync. No commit/push/deploy/import/CI change.
 
 - **ChatGPT ĐÃ NHẢ KHOÁ G7.4B1 (04/12/2026)** — Human local G7.4A PASS, mirror `58301c5f81d18e9b8abbb6f663e5e15012ee2cc4` exact 851 files; RECOVERABLE handoff. G7.4B1 READY_FOR_REVIEW; identity checkpoint, lifecycle/fencing pending. No commit/push/deploy/import historical data/CI changes.
 
@@ -120,13 +127,17 @@
 
 ## 7. Việc tiếp theo
 
-1. **Human / Independent Reviewer:** apply patch G7.4B1 trên baseline G7.4A, chạy verification script trên test DB riêng, gửi log/mirror cập nhật. G7.4B2 còn lifecycle + fencing + shared DB acceptance theo report; không chuyển G7.5 trước nghiệm thu. CI provisioning và Docker image smoke ngoài gate.
+1. **Human / Independent Reviewer:** review độc lập hotfix G7.4B2 và bằng chứng §9 trên workspace hiện tại. G7.5 chờ nghiệm thu G7.4B2. CI provisioning và Docker image smoke dành cho các gate sau.
 2. **Human Supervisor:** hoàn tất kiểm kê dữ liệu lịch sử ngoài workspace, backup có checksum và diễn tập restore trước khi duyệt migration/import.
 3. **G7.4B–6:** hoàn thiện scope/auth và nghiệm thu G7.4, G7.5 cleanup, cuối cùng G7.6 real Docker smoke & regression xuyên tầng (postponed G6-C.4). Public deployment, replay HTML, raw evidence và deliverable còn thiếu vẫn quyết định riêng (§4).
 
 ---
 
 ## 8. Nhật ký checkpoint gần nhất
+
+- **04/12/2026, Codex, local `81c1ce5` + patch** — tái hiện và sửa race khi advisory lock mất trước khi commit giao dịch. Xác minh rollback, dừng workers, REST/SSE/WS và snapshot cuối. Backend 1200, test gốc 10/10, verifier đầy đủ PASS. `HANDOFF_READY`, nhả khóa, chờ Human.
+
+- **04/12/2026, ChatGPT, mirror `910e1fa` + patch** — G7.4B1 local accepted; G7.4B2 migration 0011, run UUID/ownership/heartbeat, REST/WS/SSE/AI/FE fences, account sync/horizon. Backend 1192, focused 70, FE 111; real PG/Uvicorn restart/concurrent/crash PASS. READY_FOR_REVIEW, nhả khóa; no push/deploy/import/CI change. [Report](PRODUCT_FINALIZATION_G7_4B2_REPORT.md).
 
 - **04/12/2026, ChatGPT, mirror `58301c5` + patch** — G7.4A accepted, G7.4B1 partial identity checkpoint; migration 0010, credential auth/owned cars, isolated PG verification PASS. 1188 backend, 87 focused, 37 eval, 183 simulator, 109 FE. G7.4B2 pending; one-run-ever and non-public retained. [Report](PRODUCT_FINALIZATION_G7_4B1_REPORT.md). Nhả khóa; no push.
 
@@ -143,3 +154,59 @@
 - **03/12 22:25 +0700, Gemini, `bc1bae1`** — `G6_C3_READY_FOR_REVIEW` · `HANDOFF_READY`. Hoàn tất G6-C.3 (C.3.1–C.3.5): hợp nhất `AGENTS.md` + adapter `CLAUDE.md`/`GEMINI.md` + `PROJECT_CONTEXT.md` + `HANDOFF_HISTORY_2026-12-03.md`; viết lại toàn bộ tài liệu sản phẩm hiện hành (`README.md`, `ARCHITECTURE.md`, `docs/architecture_diagram.md`, `PRD.md`, `FEATURE_REGISTRY.md`, `business-overview.md`, `config/frontend/eval/simulator` READMEs); thêm `ADR-021`/`ADR-022`, phân loại toàn bộ ADR, tạo `docs/README.md`, `eval/evidence/README.md`, `docs/DELIVERABLES.md`; chuyển `README_boilerplate.md` sang `docs/guide/templates/`, xoá `docs/mockups/` (60 tệp) và 4 prompt cũ (đều khôi phục được từ `bc1bae1`); mở rộng `scripts/check_docs.py` (25 docs + `DOCUMENTED_GENERATED_PATHS`, `5/5` tests), đạt **0 lỗi** trên cả cây cục bộ và clean projected tree, kích hoạt `python scripts/check_docs.py --all` trong CI. Lưu [`PRODUCT_FINALIZATION_G6C3_REPORT.md`](PRODUCT_FINALIZATION_G6C3_REPORT.md) và nhả khoá.
 - **03/12 21:55 +0700, Gemini, `bc1bae1`** — `G6_C2_V2_READY_FOR_REVIEW` · `HANDOFF_READY` (đã nghiệm thu độc lập tại mirror `3a3b3ab`).
 - **Lịch sử đầy đủ trước 03/12 22:11:** xem [`HANDOFF_HISTORY_2026-12-03.md`](HANDOFF_HISTORY_2026-12-03.md).
+
+---
+
+## 9. Hotfix G7.4B2 — Mất quyền sở hữu run giữa hai lần kiểm tra
+
+Human verifier ban đầu **FAIL** tại `test_lost_owner_never_serves_and_next_owner_marks_failure` với `1 failed, 136 passed, 1 warning in 48.55s`. Log ở `/tmp/chargepilot-g74b2-verify.fc0uurEL/terminal.log`. Ca GET có hook PostgreSQL tái hiện cùng `RuntimeError` tại lần kiểm tra cuối của `session_scope()` sau khi preflight, xác thực JWT và truy vấn tài khoản đã vào giao dịch. Log trước sửa ở `/tmp/chargepilot-g74b2-hotfix.P019/reproduction-before.log`.
+
+PostgreSQL nhả advisory lock của kết nối claim sau khi kết nối bị terminate. Truy vấn fence trước commit vẫn kiểm tra PID giữ lock, run ID, owner fence và trạng thái dưới row lock. Kết quả trống từng sinh `RuntimeError` ngoài nhánh xử lý của middleware. Khi lỗi xác minh phát sinh trong lúc gửi SSE hoặc snapshot cuối, Starlette còn có thể báo lỗi vì response đã được đánh dấu bắt đầu ở tầng router. Ca tái hiện hai đường gửi này được ghi tại `/tmp/chargepilot-g74b2-hotfix.P019/focused-first-attempt.log`.
+
+| Tệp | Thay đổi |
+|---|---|
+| `src/models/run.py` | Khai báo lỗi riêng cho mất quyền đã xác nhận, scope cũ và probe không khả dụng. Các kiểu vẫn kế thừa `RuntimeError`. |
+| `src/db/session.py` | Dùng lỗi có kiểu cho kiểm tra ownership, giữ cả hai lần xác minh, SQL fence và rollback. Sau rollback, báo cho authority được capture cùng scope. |
+| `src/services/repository.py` | Chuyển callback theo scope. Giữ đường claim chuyên dụng và phân biệt lỗi kết nối/pool của probe với mất quyền đã xác nhận. |
+| `src/services/run_authority.py` | Chuyển trạng thái process-local sang failed dưới lock, đánh thức lifecycle qua event, giữ trạng thái terminal khi probe trả muộn và xác minh riêng snapshot hoàn tất. |
+| `src/api/run_fence.py` | Trả structured 409/503 trước header với `X-Run-ID` và `Cache-Control: no-store`. Kiểm tra trước khi gửi response hoặc chunk, kết thúc stream đã mở và thu hồi task. Lỗi lập trình tiếp tục qua đường internal error. |
+| `src/api/ws.py` | Ràng buộc scope cho xác thực JWT và revalidation. Đóng 4409 khi mất authority trong quá trình xác thực hoặc giao snapshot, giữ mã đóng của các lỗi xác thực/phân quyền. |
+| `src/api/routes.py` | Chuyển lỗi ownership của chat SSE tới run fence, kèm cleanup sẵn có. |
+| `tests/test_api/test_run_fence.py` | Thêm ca xác định cho GET/PUT, lỗi lập trình, SSE và ba điểm WebSocket. Bổ sung mất quyền trước khi gửi snapshot cuối vào ca horizon. Hàm test được Human báo lỗi giữ nguyên. |
+| `docs/handoff/HANDOFF.md` | Ghi takeover, kết quả kiểm chứng, trạng thái Git và bàn giao. |
+
+Ca PUT terminate claim sau khi `flush()` và trước xác minh cuối. Kết quả được đối chiếu bằng `SELECT` độc lập ngay sau phản hồi và đọc lại bằng API ở run B. Ca GET/PUT xác minh authority failed, Copilot shutdown, readiness 503, capability failed và simulator đứng yên dù đồng hồ giả đã tiến. Run B có scope mới và ghi run A failed với `interrupted_owner`. Request và context cũ bị từ chối trong khi run B vẫn active.
+
+`src/main.py`, `src/services/runtime.py` và `src/services/control_loop.py` tiếp tục dùng chu trình shutdown, kiểm trạng thái trước bước simulator, ràng buộc giao dịch và kiểm quyền trước các bước chạy nền sẵn có. `AdminShutdown` trên kết nối claim đã chết vẫn được ghi log. Run kế tiếp giữ trách nhiệm đánh dấu run bị ngắt.
+
+### Kiểm chứng
+
+Các lượt chẩn đoán đầu để Pydantic đọc fallback `.env`. Pytest trong các lượt đó vẫn đặt `DATABASE_URL` thành URL của schema test trước khi import app. Kết quả bàn giao lấy từ lần chạy lại với `.env` được che bằng `/dev/null` trong mount namespace riêng. Docker Compose chỉ khởi động `postgres-test` qua `--env-file /dev/null`. Verifier xác nhận PostgreSQL 16.16, DB và role `chargepilot_test`, role không có quyền quản trị.
+
+| Hạng mục | Kết quả | Log |
+|---|---|---|
+| Backend dependencies và PostgreSQL test | **PASS** | `/tmp/chargepilot-g74b2-hotfix.P019/isolated/dependencies.log`, `/tmp/chargepilot-g74b2-hotfix.P019/isolated/postgres-start.log` |
+| Bộ tập trung, gồm tái hiện xác định và rollback | **PASS** · 78 pass, 1 warning, 38.41 s | `/tmp/chargepilot-g74b2-hotfix.P019/isolated/focused.log` |
+| Ca gốc lặp độc lập | **PASS** · 10/10, mỗi lượt một tiến trình pytest và schema tạo mới | `/tmp/chargepilot-g74b2-hotfix.P019/isolated/repetitions.log`, `/tmp/chargepilot-g74b2-hotfix.P019/isolated/repeat-01.log` đến `repeat-10.log` cùng thư mục |
+| Ruff lint, format, tài liệu và OpenAPI | **PASS** | `/tmp/chargepilot-g74b2-hotfix.P019/isolated/lint.log`, `format.log`, `docs.log`, `openapi.log` cùng thư mục |
+| Verifier đầy đủ, bộ lifecycle/fence đầu tiên | **PASS** · 145 pass, 1 warning, 54.96 s | `/tmp/chargepilot-g74b2-verify.3JqAG0u3/run-scope.log` |
+| Verifier đầy đủ | **PASS** · exit 0, backend 1200 pass, eval 37 pass, simulator 183 pass, F1 legacy/canonical offline + mock 55 ca mỗi lượt đạt ngưỡng, 16 benchmark PASS, frontend 111 pass trên 24 tệp, gen:api/lint/typecheck/build PASS, 18/18 trang, 0 schema test còn lại và checksum PASS | `/tmp/chargepilot-g74b2-verify.3JqAG0u3/terminal.log` |
+| Trạng thái Git cuối và whitespace | **PASS** · index trống, `git diff --check` exit 0 | `/tmp/chargepilot-g74b2-hotfix.P019/isolated/final-git-status.txt`, `/tmp/chargepilot-g74b2-hotfix.P019/isolated/final-git-diff-check.log` |
+| Independent review, Human acceptance, live LLM, public deploy và CI | **NOT_RUN** trong hotfix | Review và phê duyệt thuộc Human/Independent Reviewer. Eval dùng offline/mock. |
+
+| Lượt | Kết quả | Thời gian |
+|---|---|---:|
+| 01 | PASS · 1 pass, 1 warning | 1.68 s |
+| 02 | PASS · 1 pass, 1 warning | 1.70 s |
+| 03 | PASS · 1 pass, 1 warning | 1.71 s |
+| 04 | PASS · 1 pass, 1 warning | 1.66 s |
+| 05 | PASS · 1 pass, 1 warning | 1.66 s |
+| 06 | PASS · 1 pass, 1 warning | 1.65 s |
+| 07 | PASS · 1 pass, 1 warning | 1.70 s |
+| 08 | PASS · 1 pass, 1 warning | 1.67 s |
+| 09 | PASS · 1 pass, 1 warning | 1.64 s |
+| 10 | PASS · 1 pass, 1 warning | 1.63 s |
+
+Verifier được chạy nguyên trạng. Dòng mô tả cũ ở cuối log về “identity checkpoint” thuộc script gốc. Kết quả dựa trên exit 0, marker PASS và các ca kiểm tra lifecycle chi tiết. Lần thử kiểm chứng cô lập đầu gặp lỗi nạp Docker Compose do mount `/dev` và lần sau gặp Ruff N818. Log lần thử ở `/tmp/chargepilot-g74b2-hotfix.P019/isolated-console-first-attempt.log` và `/tmp/chargepilot-g74b2-hotfix.P019/isolated-before-lint-rename/lint.log`. Bản cuối chạy lại đầy đủ sau khi khắc phục.
+
+Giới hạn bằng chứng là PostgreSQL test cục bộ, giao thức qua ASGI test client và dữ liệu eval offline/mock. G7.4B2 chờ nghiệm thu độc lập.

@@ -3,16 +3,18 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 
+import { ReconnectingSocket } from "@/lib/ws/client";
 import { ApiClientContext } from "@/lib/api/apiScope";
 import type { Role } from "@/lib/auth/session";
 import { SessionScopeContext, type SessionScopeValue } from "@/lib/auth/sessionScope";
-import { demoFetch } from "@/lib/interactive/connection";
+import { demoFetch, verifyDemoBackend } from "@/lib/interactive/connection";
 import {
   clearDemoRoleIfCurrent,
   createDemoRoleApiClient,
   getDemoRoleSession,
   isDemoRoleSessionCurrent,
   useDemoRoleSession,
+  updateDemoDisplayName,
 } from "@/lib/interactive/sessionStore";
 
 interface RoleSessionProviderProps {
@@ -42,6 +44,48 @@ function RoleScope({ role, session, children, canWrite }: RoleSessionProviderPro
     void queryClient.cancelQueries();
     queryClient.clear();
   }, [queryClient]);
+
+  // Resident feeds are independent of the operator feed. Only the current
+  // account receives account_changed; shared occupancy contains no PII.
+  useEffect(() => {
+    if (role !== "resident" || !session) return;
+    const controller = new AbortController();
+    let socket: ReconnectingSocket | undefined;
+    const stillCurrent = () => !controller.signal.aborted && isDemoRoleSessionCurrent(role, session.generation);
+    const refresh = () => { if (stillCurrent()) void queryClient.invalidateQueries({ queryKey: ["resident"] }); };
+    void verifyDemoBackend(controller.signal).then((connection) => {
+      if (!stillCurrent() || !connection.runId || connection.runStatus !== "active") return;
+      socket = new ReconnectingSocket({
+        url: `${connection.ws}/api/v1/ws/resident`,
+        expectedRunId: connection.runId,
+        getToken: () => stillCurrent() ? session.token : null,
+        onReconnect: refresh,
+        onMessage: (message) => {
+          if (!stillCurrent()) return;
+          if (message.type === "site_occupancy") {
+            // Occupancy changes can also mean our own booking progressed.
+            refresh();
+          } else if (message.type !== "pong") {
+            refresh();
+            if (message.type === "account_changed") {
+              void queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
+              const accountClient = createDemoRoleApiClient(role, demoFetch, session);
+              void accountClient.GET("/api/v1/auth/me", { signal: controller.signal }).then(({ data }) => {
+                if (data && stillCurrent()) updateDemoDisplayName(role, session.generation, data.display_name);
+              }).catch(() => {});
+            }
+          }
+        },
+        onStatus: (status) => {
+          if (!stillCurrent()) return;
+          if (status === "unauthorized" || status === "forbidden") clearDemoRoleIfCurrent(role, session.generation);
+          if (status === "stale_run") void verifyDemoBackend(controller.signal).catch(() => {});
+        },
+      });
+      socket.start();
+    }).catch(() => {});
+    return () => { controller.abort(); socket?.stop(); };
+  }, [queryClient, role, session]);
 
   const [permission] = useState(() => {
     let active: SessionScopeValue["canWrite"];

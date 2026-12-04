@@ -428,11 +428,17 @@ async def book(
                 "Phương án không còn kịp hạn — " + "; ".join(a.description for a in proposal.alternatives),
             )
         async with rt.booking_lock:
+            rt.check_authority()
             if idempotency_key:
                 existing = repository.find_idempotent(idempotency_key, resident_id, request_hash)
                 if existing is not None:
                     return existing
             _ensure_no_active_booking(resident_id)
+            # IDs are globally unique, including terminal runs. Concurrent
+            # admissions must never merge into an existing booking.
+            if repository.booking_id_exists(booking_id):
+                booking_id = _new_booking_id()
+                continue
             if rt.admission_fingerprint() != seen:
                 continue  # booking khác / nguồn / cổng đổi trong lúc tính: admission của mình dựa trên trạng thái cũ
             if accepted_quote is not None:
@@ -451,6 +457,7 @@ async def book(
             repository.save_booking(booking, idempotency_key=idempotency_key, request_hash=request_hash)
             rt.booking_version += 1
             async with rt.lock:
+                rt.check_authority()
                 event = StationEvent(
                     type=EventType.BOOKING_CREATED, occurred_at=rt.simulator.now, booking_id=booking_id
                 )

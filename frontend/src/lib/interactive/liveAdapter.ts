@@ -225,11 +225,17 @@ export class DemoLiveAdapter {
     const connection = await verifyDemoBackend(this.abort.signal);
     if (!this.isCurrent()) return;
     this.liveProfile = connection.liveProfile;
+    if (connection.runStatus === "completed") {
+      await this.showFinalSnapshot();
+      return;
+    }
+    if (connection.runId && connection.runStatus !== "active") throw new Error("Run chưa sẵn sàng.");
     await this.refreshRest(true);
     if (!this.isCurrent()) return;
 
     this.socket = new ReconnectingSocket({
       url: `${connection.ws}/api/v1/ws/operator`,
+      expectedRunId: connection.runId,
       getToken: () => this.isCurrent() ? opSession.token : null,
       createSocket: this.createSocket,
       onStatus: (status, detail) => {
@@ -242,6 +248,11 @@ export class DemoLiveAdapter {
           this.callbacks.onError("Phiên Operator đã hết hạn hoặc không hợp lệ — đã ngắt trạng thái LIVE.");
         }
         this.callbacks.onStatus(status, detail);
+        if (status === "stale_run") void verifyDemoBackend(this.abort.signal).then((current) => {
+          if (this.isCurrent() && current.runId === connection.runId && current.runStatus === "completed") {
+            return this.showFinalSnapshot();
+          }
+        }).catch(() => {});
         if (this.isCurrent() && this.overview) this.emitCurrent();
       },
       onReconnect: () => {
@@ -281,6 +292,19 @@ export class DemoLiveAdapter {
       },
     });
     this.socket.start();
+  }
+
+  private async showFinalSnapshot() {
+    const final = await unwrap(getDemoApiClient("operator").GET("/api/v1/demo/final-station", {
+      signal: this.abort.signal,
+    }));
+    if (!this.isCurrent()) return;
+    this.config = final.config;
+    this.primaryPolicyId = final.policy_id;
+    this.setActionReady(false);
+    this.callbacks.onStatus("completed");
+    const result = this.validateAndEmit(final.station, final.bookings, final.events, "completed");
+    if (!result.ok) this.callbacks.onError(result.error);
   }
 
   private handleInvalidWsSnapshot(message: string): void {

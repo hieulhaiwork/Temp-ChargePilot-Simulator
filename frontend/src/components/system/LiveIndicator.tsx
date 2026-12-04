@@ -9,6 +9,8 @@ const LABELS: Record<StreamState["status"], string> = {
   closed: "Ngoại tuyến",
   unauthorized: "Hết phiên đăng nhập",
   forbidden: "Không có quyền nhận dữ liệu trực tiếp",
+  stale_run: "Run đã thay đổi",
+  completed: "Run đã kết thúc · chỉ xem",
   not_implemented: "Realtime chưa cài [T3.6] · làm mới định kỳ",
 };
 
@@ -21,6 +23,8 @@ const TONE: Record<StreamState["status"], "" | "gold" | "off"> = {
   closed: "off",
   unauthorized: "off",
   forbidden: "off",
+  stale_run: "off",
+  completed: "off",
   not_implemented: "gold",
 };
 

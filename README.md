@@ -2,7 +2,7 @@
 
 **ChargePilot** là hệ thống mô phỏng tương tác và AI Agent điều phối lịch sạc EV cho **một bãi sạc hỗn hợp AC + DC** (mặc định 9 cổng sạc: 3 cổng AC 11 kW + 6 cổng DC 60 kW trên 3 tủ đôi 120 kW, trần nguồn lưới 260 kW — `config/stations/hybrid_9port.yaml`), kết hợp tối ưu hoá xác định, chốt chặn an toàn vật lý Guard và trợ lý AI giải thích / thương lượng SLA.
 
-> **Phạm vi sản phẩm hiện hành:** Nhánh `feature/demo-showcase` là phiên bản **Interactive Showcase** (simulation-only, không điều khiển EVSE thật, không OCPP, không thanh toán). Trải nghiệm sản phẩm thống nhất tại route `/` trên Next.js 16 + backend FastAPI 1 worker. **Checkpoint G7.4B1** dùng PostgreSQL và ghim revision danh mục xe cùng biểu giá tuần theo run, chỉ cho một run mới duy nhất trên DB cô lập, local loopback; chưa hỗ trợ shared multi-run hoặc deploy. Normal Operation, Forecast, product Replay Mode, Experiment Mode vẫn đã rút khỏi nhánh này.
+> **Phạm vi sản phẩm hiện hành:** Nhánh `feature/demo-showcase` là phiên bản **Interactive Showcase** (simulation-only, không điều khiển EVSE thật, không OCPP, không thanh toán). Trải nghiệm sản phẩm thống nhất tại route `/` trên Next.js 16 + backend FastAPI 1 worker. **Checkpoint G7.4B2** dùng PostgreSQL và ghim revision danh mục xe cùng biểu giá tuần theo run; một Primary Runtime chung, mỗi lần backend khởi động tạo run mới trên cùng DB local, giữ tài khoản và lịch sử; chưa public/deploy. Normal Operation, Forecast, product Replay Mode, Experiment Mode vẫn đã rút khỏi nhánh này.
 
 ---
 
@@ -36,7 +36,7 @@ Trong bãi sạc chung cư / văn phòng có cả trụ AC qua đêm và trụ D
 | **Backend API & Runtime** | Python 3.12, FastAPI, Uvicorn (`--workers 1 --no-proxy-headers`), Pydantic v2 | Single Primary Live Runtime, REST `/api/v1`, WebSocket |
 | **Simulator & Optimizer** | `StationKernel` (EV2Gym `2.0.0` AC + DC taper), SciPy HiGHS LP | Lõi mô phỏng & tối ưu dùng chung (backend + CLI độc lập) |
 | **AI & Copilot** | LangGraph 1.x, LangChain 1.x (OpenAI-compatible / `local` / `mock`) | Chat cư dân, AI-1 Negotiation, AI-4 WHY/WHAT-IF/HOW-TO |
-| **Persistence** | SQLAlchemy 2, Alembic (`migrations/`), **PostgreSQL** (G7.4B1 isolated checkpoint) | Bền vững booking, user, approval, decision trace, negotiation |
+| **Persistence** | SQLAlchemy 2, Alembic (`migrations/`), **PostgreSQL** (G7.4B2 local shared-run checkpoint) | Bền vững booking, user, approval, decision trace, negotiation |
 | **Frontend Web** | Next.js 16 (App Router + Turbopack), TypeScript, React, Three.js | Interactive Showcase duy nhất tại `/`, type sinh từ `frontend/openapi.json` |
 | **Dependency Management** | `requirements.txt` + `scripts/dependencies.py` (`backend`/`runtime`/`simulator`), `frontend/package-lock.json` | Một manifest Python thống nhất, biên tối thiểu cho simulator |
 
@@ -46,7 +46,7 @@ Chi tiết kiến trúc và sơ đồ luồng: [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ## 4. Khởi chạy nhanh (Quick Start)
 
-> **Đây là hướng dẫn khởi chạy chuẩn duy nhất cho Interactive Showcase cục bộ.** Các tài liệu khác dẫn về mục này. G7.4B1 dùng PostgreSQL checkpoint mới (migration 0010 chỉ áp dụng DB chưa có run/user/dữ liệu nghiệp vụ), không public, không restart cùng DB sau khi nhận run. Nếu đang giữ DB SQLite cũ, bảo quản nguyên vẹn; không import/xoá tự động. Shared multi-run chỉ bật sau khi G7.4B hoàn thành và được nghiệm thu, public deployment từ G7.6 sau nghiệm thu.
+> **Đây là hướng dẫn khởi chạy chuẩn duy nhất cho Interactive Showcase cục bộ.** G7.4B2 (Alembic head 0011) dùng một DB PostgreSQL local, nhiều run tuần tự trên cùng DB; mỗi thời điểm chỉ một backend sở hữu station. Chỉ migrate DB chưa có run từ checkpoint 0010 hoặc provision installation mới (không import dữ liệu lịch sử từ 0010/SQLite; giữ nguyên backup). Không public; Docker image/deploy phải đợi G7.6 và phê duyệt riêng.
 
 ### Yêu cầu môi trường
 - Python **3.12** (`.python-version`)
@@ -93,7 +93,8 @@ ALTER DATABASE chargepilot_g71 OWNER TO chargepilot_app;
 
 ```bash
 unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGOPTIONS
-export INTERACTIVE_RUN_ID="run-$(date +%s)" G7_ISOLATED_CHECKPOINT=true
+export G7_ISOLATED_CHECKPOINT=true
+# INTERACTIVE_RUN_ID không cần thiết cho sản phẩm: backend tự tạo UUID mỗi lần startup.
 export APP_ENV=development CHARGEPILOT_DEMO_ENABLED=1 APP_HOST=127.0.0.1 LOCAL_OPERATOR_BOOTSTRAP=true
 export CORS_ORIGINS=http://localhost:3000
 export STATION_PROFILE=hybrid_9port INTERACTIVE_SCENARIO=typical_day LIVE_STRATEGY=M3a
@@ -113,7 +114,9 @@ python -m uvicorn src.main:app --host 127.0.0.1 --port 8000 --workers 1 --no-pro
 
 Seed account là create-only và atomic cả manifest; chạy lại trước claim không đổi mật khẩu, hồ sơ hoặc xe. Chỉ dùng account do bạn provision; không có credential mặc định. Operator có thể dùng nút vận hành cục bộ khi bật flag hoặc provision account role operator bằng cùng CLI. Nếu không có xe, thêm trong Hồ sơ trước khi đặt lịch.
 
-Kể cả sau khi shutdown hoặc lỗi giữa startup, run marker tồn tại vĩnh viễn trong DB checkpoint. Một lần thử mới cần **DB trống khác do Human chủ động provision**, không chỉ đổi run ID; không xoá marker, không tự downgrade/upgrade để reset marker và không dùng `docker compose down -v`.
+**Từ lần chạy thứ hai:** giữ nguyên `DATABASE_URL`, không chạy lại seed catalog/accounts. Chạy lại lệnh Uvicorn (cùng environment phía trên). Backend nhận advisory lock độc quyền, đánh dấu run cũ bị gián đoạn là `failed` nếu cần, tạo UUID mới và mô phỏng station từ đầu. Tài khoản, xe của cư dân và bản ghi run cũ giữ nguyên; booking, phê duyệt, thông báo, AI jobs/chat, hold đồng hồ và lịch sạc đang hoạt động không được replay sang run mới. `alembic upgrade head` trên DB đã ở 0011 và đang dừng là no-op; không migrate DB lịch sử ở phiên bản cũ.
+
+Cư dân có thể đăng nhập cùng tài khoản ở nhiều thiết bị: profile, xe, booking và thông báo của **đúng tài khoản** đồng bộ; bản nháp/chat/hold của mỗi phiên độc lập. Các tài khoản chia sẻ cùng tình trạng bãi sạc, không thấy dữ liệu riêng của nhau. JWT còn hạn với cùng secret có thể dùng lại; nếu secret thay đổi, đăng nhập lại. Frontend tự xác minh run (REST `X-Expected-Run-ID`, WebSocket auth `expected_run_id`); dữ liệu/lệnh cũ bị từ chối. Đến horizon, run chuyển `completed` và chỉ xem snapshot cuối cho đến lần khởi động mới. Không xóa marker, dữ liệu hoặc volume để reset station.
 
 **Test backend/eval (tách biệt khỏi DB Showcase):**
 

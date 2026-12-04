@@ -2287,6 +2287,28 @@
             "default": "chargepilot-demo-v1",
             "title": "Protocol",
             "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "run_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Status"
           }
         },
         "required": [
@@ -2634,6 +2656,44 @@
           "totalFeasibleCount"
         ],
         "title": "DemoFinalKpisResponse",
+        "type": "object"
+      },
+      "DemoFinalStation": {
+        "description": "Frozen operator view of this process's completed run, never a history selector.",
+        "properties": {
+          "bookings": {
+            "items": {
+              "$ref": "#/components/schemas/Booking"
+            },
+            "title": "Bookings",
+            "type": "array"
+          },
+          "config": {
+            "$ref": "#/components/schemas/StationConfig"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/StationEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "policy_id": {
+            "title": "Policy Id",
+            "type": "string"
+          },
+          "station": {
+            "$ref": "#/components/schemas/StationOverview"
+          }
+        },
+        "required": [
+          "station",
+          "bookings",
+          "events",
+          "config",
+          "policy_id"
+        ],
+        "title": "DemoFinalStation",
         "type": "object"
       },
       "DemoFrameResponse": {
@@ -3339,6 +3399,8 @@
           "copilot_invalid_patch",
           "copilot_capacity",
           "copilot_not_ready",
+          "stale_run",
+          "run_not_ready",
           "database_unavailable",
           "internal_error",
           "http_error"
@@ -12077,6 +12139,178 @@
           }
         ],
         "summary": "Demo Clock Renew Hold",
+        "tags": [
+          "demo"
+        ]
+      }
+    },
+    "/api/v1/demo/final-site-map": {
+      "get": {
+        "operationId": "final_site_map_api_v1_demo_final_site_map_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResidentSiteMap"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Final Site Map",
+        "tags": [
+          "demo"
+        ]
+      }
+    },
+    "/api/v1/demo/final-station": {
+      "get": {
+        "operationId": "final_station_api_v1_demo_final_station_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoFinalStation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Final Station",
         "tags": [
           "demo"
         ]

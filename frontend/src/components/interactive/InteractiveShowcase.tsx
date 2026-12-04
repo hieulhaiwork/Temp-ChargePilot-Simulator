@@ -28,6 +28,7 @@ import {
 import { LiveStationAdapter } from "@/lib/interactive/liveAdapter";
 import { clearDemoRoleIfCurrent, isDemoRoleSessionCurrent, useDemoRoleSession } from "@/lib/interactive/sessionStore";
 import { useLiveClockStatus } from "@/lib/interactive/useLiveClockStatus";
+import { getDemoRunId, useDemoRunEpoch, verifyDemoBackend } from "@/lib/interactive/connection";
 import type { SocketStatus } from "@/lib/ws/client";
 
 type WorkspaceRole = "resident" | "operator";
@@ -76,6 +77,20 @@ const TOUR_STEPS: readonly TourStep[] = [
 ];
 
 export function InteractiveShowcase() {
+  const epoch = useDemoRunEpoch();
+  // A closed/reconnecting WS cannot discover a different server generation
+  // on its own. Capability is public and carries no account data.
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setInterval(() => {
+      if (getDemoRunId()) void verifyDemoBackend(controller.signal).catch(() => {});
+    }, 2500);
+    return () => { clearInterval(timer); controller.abort(); };
+  }, []);
+  return <RunWorkspace key={epoch} />;
+}
+
+function RunWorkspace() {
   const operatorSession = useDemoRoleSession("operator");
   const operatorGeneration = operatorSession?.generation;
 
@@ -138,10 +153,10 @@ export function InteractiveShowcase() {
     operatorGeneration === undefined ||
     currentLive?.socketStatus === "unauthorized" ||
     currentLive?.socketStatus === "forbidden";
-  const liveDisconnected = currentLive?.socketStatus === "closed" || currentLive?.socketStatus === "not_implemented";
-  const isStaleDisplay = displayLiveSnapshot !== null && !liveActionReady;
+  const liveDisconnected = currentLive?.socketStatus === "closed" || currentLive?.socketStatus === "not_implemented" || currentLive?.socketStatus === "stale_run";
+  const isStaleDisplay = displayLiveSnapshot !== null && !liveActionReady && currentLive?.socketStatus !== "completed";
 
-  const liveStatusLabel = liveActionReady
+  const liveStatusLabel = currentLive?.socketStatus === "completed" ? "LIVE · Run đã kết thúc (chỉ xem)" : liveActionReady
     ? "LIVE · Đã xác minh"
     : liveNeedsAuth
       ? "LIVE · Cần đăng nhập Operator"
@@ -168,16 +183,17 @@ export function InteractiveShowcase() {
       activeVerification.current = verification;
       const publishedVerification = verification;
       const status = socketStatus;
+      const displayed = verified ?? (status === "completed" ? latest : null);
       setLiveState((prev) => {
         const sameAttempt = prev?.attemptId === attempt && prev.generation === generation;
         const previousLayout = sameAttempt ? prev.layout : EMPTY_LAYOUT;
         return {
           attemptId: attempt,
           generation,
-          snapshot: verified?.snapshot ?? (sameAttempt ? prev.snapshot : null),
+          snapshot: displayed?.snapshot ?? (sameAttempt ? prev.snapshot : null),
           layout:
-            verified && layoutSignature(previousLayout) !== layoutSignature(verified.layout)
-              ? verified.layout
+            displayed && layoutSignature(previousLayout) !== layoutSignature(displayed.layout)
+              ? displayed.layout
               : previousLayout,
           socketStatus: status,
           verification: publishedVerification,
@@ -189,6 +205,7 @@ export function InteractiveShowcase() {
       onSnapshot: (snap, nextLayout) => {
         if (!active) return;
         latest = { snapshot: snap, layout: nextLayout };
+        if (socketStatus === "completed") publish();
         if (ready) {
           publish();
           setLiveError(null);

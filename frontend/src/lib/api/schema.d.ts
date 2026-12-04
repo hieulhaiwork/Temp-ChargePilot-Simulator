@@ -334,6 +334,40 @@ export interface paths {
         patch: operations["demo_clock_renew_hold_api_v1_demo_clock_holds__hold_id__patch"];
         trace?: never;
     };
+    "/api/v1/demo/final-site-map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Final Site Map */
+        get: operations["final_site_map_api_v1_demo_final_site_map_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/demo/final-station": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Final Station */
+        get: operations["final_station_api_v1_demo_final_station_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/demo/operator/session": {
         parameters: {
             query?: never;
@@ -2196,6 +2230,10 @@ export interface components {
              * @constant
              */
             protocol: "chargepilot-demo-v1";
+            /** Run Id */
+            run_id?: string | null;
+            /** Run Status */
+            run_status?: string | null;
         };
         /** DemoClockHoldRequest */
         DemoClockHoldRequest: {
@@ -2320,6 +2358,20 @@ export interface components {
             waitMeanMinutes: number;
             /** Waitp90Minutes */
             waitP90Minutes: number;
+        };
+        /**
+         * DemoFinalStation
+         * @description Frozen operator view of this process's completed run, never a history selector.
+         */
+        DemoFinalStation: {
+            /** Bookings */
+            bookings: components["schemas"]["Booking"][];
+            config: components["schemas"]["StationConfig"];
+            /** Events */
+            events: components["schemas"]["StationEvent"][];
+            /** Policy Id */
+            policy_id: string;
+            station: components["schemas"]["StationOverview"];
         };
         /** DemoFrameResponse */
         DemoFrameResponse: {
@@ -2581,7 +2633,7 @@ export interface components {
          * @description Mã lỗi ổn định cho frontend switch (ADR-008) — không dò chuỗi `detail`.
          * @enum {string}
          */
-        ErrorCode: "unauthenticated" | "forbidden" | "not_found" | "booking_conflict" | "idempotency_mismatch" | "approval_already_decided" | "proposal_expired" | "no_pending_confirmation" | "not_implemented" | "llm_unavailable" | "copilot_invalid_patch" | "copilot_capacity" | "copilot_not_ready" | "database_unavailable" | "internal_error" | "http_error";
+        ErrorCode: "unauthenticated" | "forbidden" | "not_found" | "booking_conflict" | "idempotency_mismatch" | "approval_already_decided" | "proposal_expired" | "no_pending_confirmation" | "not_implemented" | "llm_unavailable" | "copilot_invalid_patch" | "copilot_capacity" | "copilot_not_ready" | "stale_run" | "run_not_ready" | "database_unavailable" | "internal_error" | "http_error";
         /**
          * ErrorResponse
          * @description Envelope lỗi chung (ADR-008). 422 giữ nguyên dạng mặc định của FastAPI.
@@ -6922,6 +6974,154 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    final_site_map_api_v1_demo_final_site_map_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResidentSiteMap"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    final_station_api_v1_demo_final_station_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemoFinalStation"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Not Implemented */

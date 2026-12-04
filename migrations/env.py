@@ -124,8 +124,12 @@ def _guard_online_target(url: str, connection, test_schema: str | None) -> None:
         operational = CHECKPOINT_0008_TABLES - CATALOG_TABLES
     elif revisions == {"0009"} and existing == CHECKPOINT_0008_TABLES | {"alembic_version"}:
         operational = CHECKPOINT_0008_TABLES - CATALOG_TABLES
-    elif revisions == {context.get_head_revision()} and existing == {*target_metadata.tables, "alembic_version"}:
+    elif revisions == {"0010"} and existing == {*target_metadata.tables, "alembic_version"}:
         operational = target_metadata.tables.keys() - CATALOG_TABLES - {"users", "owned_vehicles"}
+    elif revisions == {context.get_head_revision()} and existing == {*target_metadata.tables, "alembic_version"}:
+        # Already at head: no schema or data migration. The advisory lock still
+        # excludes an active runtime. Never import a historical older revision.
+        return
     else:
         raise ValueError(refusal)
     if any(connection.scalar(text(f'SELECT EXISTS (SELECT 1 FROM "{table}")')) for table in sorted(operational)):

@@ -29,7 +29,8 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import delete, inspect, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from src.config import get_settings
 from src.db import mappers
@@ -71,7 +72,7 @@ from src.models.negotiation import (
     ProposalStatus,
     VehicleRevisionRecord,
 )
-from src.models.run import RunScope
+from src.models.run import RunOwnershipLostError, RunOwnershipUnavailableError, RunScope
 from src.models.station import LoadPoint, WeeklyTariff
 from src.services.errors import DomainError
 from src.services.vehicle_catalog import ALIASES, CatalogSnapshot, VehicleDefinition
@@ -422,6 +423,14 @@ def _select_tariff(connection: Connection, day: date, timezone: str) -> WeeklyTa
     return _read_tariff_version(connection, rows[0]).pin(day, postgres=True)
 
 
+@contextmanager
+def _ownership_probe():
+    try:
+        yield
+    except (OperationalError, PoolTimeoutError) as exc:
+        raise RunOwnershipUnavailableError("PostgreSQL ownership probe failed") from exc
+
+
 class RunClaim:
     """Holds a dedicated session lock; the committed singleton is never deleted by the app."""
 
@@ -434,30 +443,57 @@ class RunClaim:
         self.tariff = tariff
         self.run_id = snapshot.run_id
         self._fence = fence
+        self._terminal = False
         self.scope = RunScope(self.run_id, fence, connection.scalar(text("SELECT pg_backend_pid()")))
         connection.commit()
 
-    def _set_status(self, status: str, *, finished: bool = False) -> None:
+    def _set_status(self, status: str, *, finished: bool = False, reason: str | None = None) -> None:
         # Never reconnect transparently: a lost session cannot retain ownership.
         if self._connection.invalidated or self._connection.closed:
-            raise RuntimeError("Lost G7 run claim connection")
+            raise RunOwnershipLostError("Lost G7 run claim connection")
         result = self._connection.execute(
             update(RunRow)
             .where(RunRow.run_id == self.run_id, RunRow.owner_fence == self._fence)
             .where(RunRow.status.in_(("created", "active")) if finished else RunRow.status == "created")
-            .values(status=status, finished_at=datetime.now(UTC) if finished else None)
+            .values(
+                status=status,
+                **(
+                    {"finished_at": datetime.now(UTC), "finish_reason": reason}
+                    if finished
+                    else {"started_at": datetime.now(UTC), "heartbeat_at": datetime.now(UTC)}
+                ),
+            )
         )
         if result.rowcount != 1:
             self._connection.rollback()
-            raise RuntimeError("Lost G7 run ownership")
+            raise RunOwnershipLostError("Lost G7 run ownership")
         self._connection.commit()
+        self._terminal = finished
+
+    def heartbeat(self) -> None:
+        # A separate short transaction observes the original dedicated lock.
+        # Never use a reconnected claim connection as evidence of ownership.
+        with _ownership_probe(), db_session.bind_run(self.scope), db_session.run_session_scope() as session:
+            session.execute(
+                update(RunRow)
+                .where(RunRow.run_id == self.run_id, RunRow.owner_fence == self._fence)
+                .values(heartbeat_at=datetime.now(UTC))
+            )
+
+    def complete(self) -> None:
+        self._set_status("completed", finished=True, reason="horizon_complete")
 
     def activate(self) -> None:
         self._set_status("active")
 
     def close(self, *, failed: bool) -> None:
         try:
-            self._set_status("failed" if failed else "stopped", finished=True)
+            if not self._terminal:
+                self._set_status(
+                    "failed" if failed else "stopped",
+                    finished=True,
+                    reason="runtime_failure" if failed else "graceful_shutdown",
+                )
         finally:
             # NullPool physically closes the connection and releases the session lock.
             try:
@@ -475,15 +511,10 @@ def claim_interactive_run(
     station_efficiency: float | None = None,
     test_schema: bool = False,
     allow_reuse: bool = False,
+    run_inputs: dict | None = None,
 ) -> RunClaim:
-    """Reserve an empty migrated PG checkpoint before any seed/startup writes.
-
-    Product remains one run EVER until REST/WS/auth fencing is implemented.
-    Explicit isolated test schemas can exercise sequential fresh run claims.
-    """
+    """Claim one fresh run; a prior run is never resumed or deleted."""
     schema = _test_schema_name(url) if test_schema else None
-    if allow_reuse and schema is None:
-        raise ValueError("Shared run lifecycle is not enabled until G7.4 REST/WS/auth fencing is complete")
     if schema is None:
         db_session.checkpoint_url(url)
     if reference_at.utcoffset() is None:
@@ -515,7 +546,7 @@ def claim_interactive_run(
             connection.execute(
                 update(RunRow)
                 .where(RunRow.status.in_(("created", "active")))
-                .values(status="failed", finished_at=datetime.now(UTC))
+                .values(status="failed", finished_at=datetime.now(UTC), finish_reason="interrupted_owner")
             )
         else:
             _ensure_unused_checkpoint(connection)
@@ -532,6 +563,7 @@ def claim_interactive_run(
                 owner_fence=fence,
                 status="created",
                 created_at=now,
+                run_inputs=run_inputs,
                 catalog_digest=snapshot.digest,
                 vehicle_catalog_manifest=snapshot.manifest(),
                 tariff_version_id=tariff.version_id,
@@ -615,6 +647,28 @@ def upsert_user(record: UserRecord) -> None:
             "deleted_at",
         ):
             setattr(row, col, getattr(new, col))
+
+
+def require_explicit_run_scope() -> None:
+    db_session.require_explicit_run_scope()
+
+
+def current_run_scope() -> RunScope:
+    return db_session.current_scope()
+
+
+def bind_run(scope: RunScope, validator=None, *, on_ownership_lost=None):
+    return db_session.bind_run(scope, validator, on_ownership_lost=on_ownership_lost)
+
+
+def assert_run_owner(scope: RunScope) -> None:
+    with _ownership_probe():
+        db_session.assert_owner(scope)
+
+
+def assert_completed_owner(scope: RunScope) -> None:
+    with _ownership_probe():
+        db_session.assert_completed_owner(scope)
 
 
 def current_run_id() -> str:

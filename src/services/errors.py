@@ -25,6 +25,8 @@ HTTP_STATUS: dict[ErrorCode, int] = {
     ErrorCode.COPILOT_INVALID_PATCH: 422,
     ErrorCode.COPILOT_CAPACITY: 429,
     ErrorCode.COPILOT_NOT_READY: 503,
+    ErrorCode.STALE_RUN: 409,
+    ErrorCode.RUN_NOT_READY: 503,
     ErrorCode.DATABASE_UNAVAILABLE: 503,
     ErrorCode.INTERNAL_ERROR: 500,
     ErrorCode.HTTP_ERROR: 400,

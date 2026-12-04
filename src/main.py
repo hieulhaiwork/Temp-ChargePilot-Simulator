@@ -8,7 +8,8 @@ chi tiết chỉ nằm trong log kèm request_id.
 import asyncio
 import logging
 import re
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
+from subprocess import SubprocessError
 from uuid import uuid4
 
 from fastapi import FastAPI, Request, Response
@@ -20,6 +21,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from src.api import auth, catalog, copilot, demo, operations, resident, simulation, ws
 from src.api.paths import API_PREFIX
 from src.api.routes import router
+from src.api.run_fence import RUN_HEADER, RunFenceMiddleware
 from src.config import DEMO_LOOPBACK_HOSTS, get_settings, local_demo_personas_enabled
 from src.models.api import ErrorCode, ErrorResponse, ReadinessReport
 from src.models.events import EventType, StationEvent
@@ -28,8 +30,10 @@ from src.services import catalog as catalog_service
 from src.services import control_loop, repository, runtime
 from src.services.copilot.integration import CopilotIntegration
 from src.services.copilot.negotiation_lifecycle import NegotiationCoordinator, reconcile_pending_negotiations
+from src.services.demo_trace_service import trace_revision
 from src.services.errors import DomainError
 from src.services.interactive_scenario import resolve_interactive_inputs
+from src.services.run_authority import RunAuthority
 
 REQUEST_ID_HEADER = "X-Request-ID"
 
@@ -71,6 +75,8 @@ async def lifespan(app: FastAPI):
     inputs = resolve_interactive_inputs(settings)
     scenario = None
     claim = None
+    authority = None
+    app.state.run_authority = None
     catalog_attached = False
     tariff_attached = False
     failed = True
@@ -80,6 +86,10 @@ async def lifespan(app: FastAPI):
                 raise ValueError("G7.1 requires G7_ISOLATED_CHECKPOINT=true and local loopback demo.")
             runtime.require_fresh_primary_runtime()
             runtime.validate_product_dc_composition(inputs.config)
+            try:
+                revision = trace_revision()
+            except (OSError, SubprocessError):
+                revision = None
             claim = repository.claim_interactive_run(
                 settings.database_url,
                 inputs.run_id,
@@ -87,55 +97,99 @@ async def lifespan(app: FastAPI):
                 reference_at=inputs.start,
                 station_timezone=inputs.config.timezone,
                 test_schema=settings.app_env == "test",
+                allow_reuse=True,
+                run_inputs={
+                    "profile": inputs.profile,
+                    "scenario": inputs.scenario.model_dump(mode="json"),
+                    "config": inputs.config.model_dump(mode="json"),
+                    "simulation_start": inputs.start.isoformat(),
+                    "clock_scale": settings.sim_time_scale,
+                    "policy_id": runtime.live_policy(inputs.config)[0],
+                    "source_revision": revision.base_commit if revision else None,
+                    "source_fingerprint": revision.working_tree_fingerprint if revision else None,
+                },
             )
             catalog_service.attach_run_catalog(claim.snapshot)
             catalog_attached = True
             catalog_service.attach_run_tariff(claim.tariff)
             tariff_attached = True
             scenario = inputs.build()
+            authority = RunAuthority(claim)
+            app.state.run_authority = authority
         elif settings.app_env == "test":
             repository.validate_test_startup(settings.database_url)
         else:
             raise ValueError("G7.1 requires an isolated Interactive Scenario; no public/non-interactive startup.")
         repository.init(settings.database_url, scope=claim.scope if claim is not None else None)
-        if settings.app_env == "test":
-            auth_service.ensure_seed_users()
-        if local_demo_personas_enabled(settings) and settings.local_operator_bootstrap:
-            auth_service.ensure_local_operator()
-        async with _running_lifespan(app, settings, scenario):
-            if claim is not None:
-                claim.activate()
-                app.state.g7_checkpoint_local = settings.app_env != "test"
-            yield
-        failed = False
+        if authority is not None:
+            repository.require_explicit_run_scope()
+        with authority.bind() if authority is not None else nullcontext():
+            if settings.app_env == "test":
+                auth_service.ensure_seed_users()
+            if local_demo_personas_enabled(settings) and settings.local_operator_bootstrap:
+                auth_service.ensure_local_operator()
+            async with _running_lifespan(app, settings, scenario, authority):
+                if claim is not None:
+                    app.state.g7_checkpoint_local = settings.app_env != "test"
+                yield
+        failed = authority is not None and authority.status == "failed"
     finally:
         app.state.g7_checkpoint_local = False
         try:
             if claim is not None:
-                claim.close(failed=failed)
+                try:
+                    claim.close(failed=failed)
+                except Exception:
+                    # If the connection has died, the next successful owner
+                    # will terminalize the abandoned row. Never reconnect.
+                    logger.exception("Could not terminalize run on lost claim connection")
         finally:
             if tariff_attached:
                 catalog_service.detach_run_tariff(claim.tariff)
             if catalog_attached:
                 catalog_service.detach_run_catalog(claim.snapshot)
             repository.dispose()
+            app.state.run_authority = None
 
 
 @asynccontextmanager
-async def _running_lifespan(app, settings, scenario):
+async def _running_lifespan(app, settings, scenario, authority=None):
     # T2.6: vòng nền (bước simulator, TICK, hết hạn phê duyệt) — chỉ khi CONTROL_LOOP_ENABLED. Tắt thì sự kiện vẫn
     # được xử lý ngay trong request (ADR-007), nhưng xe đến / rời theo giờ chỉ được thấy ở request kế tiếp.
     runtime.register_app_loop(asyncio.get_running_loop())  # sự kiện của đường đọc tới control_loop cả khi vòng nền tắt
     stop = asyncio.Event()
     background: asyncio.Task | None = None
+    monitor: asyncio.Task | None = None
+    halt: asyncio.Task | None = None
     live_rt: runtime.StationRuntime | None = None
     negotiation = NegotiationCoordinator()
     app.state.negotiation = negotiation
-    integration = CopilotIntegration()
+
+    def integration_runtime():
+        if authority is not None:
+            authority.require_local()
+            if live_rt is None:
+                raise DomainError(ErrorCode.RUN_NOT_READY, "Runtime chưa sẵn sàng")
+            return live_rt
+        return runtime.get_runtime()
+
+    integration = CopilotIntegration(get_runtime=integration_runtime) if authority is not None else CopilotIntegration()
+
+    async def halt_workers():
+        await stop.wait()
+        try:
+            await integration.close()
+        finally:
+            await negotiation.close()
+
     app.state.copilot = integration
     try:
         if settings.control_loop_enabled:
-            live_rt = runtime.get_runtime(interactive=scenario) if scenario is not None else runtime.get_runtime()
+            live_rt = (
+                runtime.get_runtime(interactive=scenario, authority=authority)
+                if scenario is not None
+                else runtime.get_runtime()
+            )
             await _initialize_negotiation_startup(live_rt, negotiation)
             if scenario is not None:
                 await scenario.settle_due(live_rt)
@@ -144,33 +198,53 @@ async def _running_lifespan(app, settings, scenario):
                 if live_rt.plan is None:
                     await control_loop.on_event(StationEvent(type=EventType.TICK, occurred_at=scenario.start), live_rt)
                 live_rt.start_interactive_clock()
+            if authority is not None:
+                authority.claim.activate()
+                authority.set_status("active")
+                monitor = asyncio.create_task(authority.monitor(stop))
+                halt = asyncio.create_task(halt_workers())
             background = asyncio.create_task(control_loop.run_forever(stop, live_rt))
         yield
     finally:
         stop.set()
+        if authority is not None:
+            authority.set_status("stopped")
         try:
-            await integration.close()
+            if monitor is not None:
+                await monitor
+            if halt is not None:
+                await halt
+            else:
+                try:
+                    await integration.close()
+                finally:
+                    await negotiation.close()
+            if background is not None:
+                await background
         finally:
             del app.state.copilot
-            try:
-                await negotiation.close()
-            finally:
-                del app.state.negotiation
-                try:
-                    if background is not None:
-                        await background
-                finally:
-                    runtime.register_app_loop(None)
-                    if scenario is not None:
-                        if live_rt is not None:
-                            live_rt.deliver = None
-                            await asyncio.gather(
-                                *(asyncio.wrap_future(delivery) for delivery in tuple(live_rt.deliveries)),
-                                return_exceptions=True,
-                            )
-                        runtime.reset_runtime()
-                    repository.dispose()
-                    logger.info("Shutting down")
+            del app.state.negotiation
+            runtime.register_app_loop(None)
+            if scenario is not None:
+                if live_rt is not None:
+                    live_rt.deliver = None
+                    for delivery in tuple(live_rt.deliveries):
+                        delivery.cancel()
+                    await asyncio.gather(
+                        *(asyncio.wrap_future(delivery) for delivery in tuple(live_rt.deliveries)),
+                        return_exceptions=True,
+                    )
+                runtime.reset_runtime()
+            if authority is not None and authority.chat_threads:
+                from src.api import routes
+
+                checkpointer = getattr(routes.agent, "checkpointer", None)
+                if checkpointer is not None:
+                    for thread_id in tuple(authority.chat_threads):
+                        await checkpointer.adelete_thread(thread_id)
+                authority.chat_threads.clear()
+            repository.dispose()
+            logger.info("Shutting down")
 
 
 _ERROR = {"model": ErrorResponse}
@@ -187,6 +261,7 @@ app = FastAPI(
 )
 
 settings = get_settings()
+app.add_middleware(RunFenceMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins.split(","),
@@ -194,7 +269,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=[REQUEST_ID_HEADER, "Location", "Retry-After"],
+    expose_headers=[REQUEST_ID_HEADER, RUN_HEADER, "Location", "Retry-After"],
 )
 
 
@@ -351,10 +426,18 @@ def _load_config(*, require_vehicles: bool = False) -> None:
 @app.get("/ready", response_model=ReadinessReport, tags=["system"], responses={503: {"model": ReadinessReport}})
 async def ready(response: Response) -> ReadinessReport:
     """Readiness — config nạp được và DB trả lời. Phần còn stub báo `not_implemented [Txx]`, không tính là lỗi."""
-    checks = {
-        "config": _check(lambda: _load_config(require_vehicles=True)),
-        "database": await run_in_threadpool(_check, repository.ping),
-    }
+    authority = getattr(app.state, "run_authority", None)
+    checks = {"config": _check(lambda: _load_config(require_vehicles=True))}
+    if authority is None:
+        checks["database"] = await run_in_threadpool(_check, repository.ping)
+    if authority is not None:
+        try:
+            await authority.verify()
+            checks["database"] = "ok"
+            checks["run"] = "ok" if authority.status == "active" else "error"
+        except DomainError:
+            checks["database"] = "error"
+            checks["run"] = "error"
     degraded = "error" in checks.values()
     if degraded:
         response.status_code = 503

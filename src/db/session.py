@@ -4,8 +4,9 @@ Truy cập ĐỒNG BỘ (ADR-005). Mỗi hàm của services/repository.py mở 
 session_scope(); không giữ session qua nhiều request.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from os import getenv
 
 from sqlalchemy import Engine, create_engine, event, inspect, text
@@ -14,12 +15,16 @@ from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import Session, sessionmaker, with_loader_criteria
 from sqlalchemy.pool import NullPool
 
-from src.models.run import RunScope
+from src.models.run import RunOwnershipLostError, RunScope, StaleRunScopeError
 
 _engine: Engine | None = None
 _factory: sessionmaker[Session] | None = None
 _scope: RunScope | None = None
 _url: URL | None = None
+_require_bound = False
+_bound_scope: ContextVar[RunScope | None] = ContextVar("run_scope", default=None)
+_bound_validator: ContextVar[Callable[[], None] | None] = ContextVar("run_validator", default=None)
+_bound_on_ownership_lost: ContextVar[Callable[[], None] | None] = ContextVar("on_ownership_lost", default=None)
 
 
 def postgresql_url(url: str) -> URL:
@@ -91,13 +96,21 @@ def get_engine() -> Engine:
 
 
 def dispose() -> None:
-    global _engine, _factory, _scope, _url
+    global _engine, _factory, _scope, _url, _require_bound
     if _engine is not None:
         _engine.dispose()
     _engine = None
     _factory = None
     _scope = None
     _url = None
+    _require_bound = False
+
+
+def require_explicit_run_scope() -> None:
+    global _require_bound
+    if _scope is None:
+        raise RuntimeError("No claimed runtime")
+    _require_bound = True
 
 
 @contextmanager
@@ -105,19 +118,59 @@ def session_scope() -> Iterator[Session]:
     """Một giao dịch: commit khi xong, rollback khi lỗi, luôn đóng session."""
     if _factory is None:
         raise RuntimeError("DB chưa được cấu hình — gọi services.repository.init() trước")
+    # Account data is global, but a mutation admitted by a live run must
+    # not commit after that run loses authority.
+    bound = _bound_scope.get()
+    if bound is not None:
+        current_scope()
     session = _factory()
     try:
+        if bound:
+            _assert_owner(session, bound)
         yield session
+        if bound:
+            session.flush()
+            _assert_owner(session, bound)
         session.commit()
-    except Exception:
-        session.rollback()
+    except BaseException as exc:
+        _rollback(session, exc)
         raise
     finally:
         session.close()
 
 
+@contextmanager
+def bind_run(
+    scope: RunScope,
+    validator: Callable[[], None] | None = None,
+    *,
+    on_ownership_lost: Callable[[], None] | None = None,
+) -> Iterator[None]:
+    """Capture an immutable authority at an entry point, including across awaits/threads."""
+    previous = _bound_scope.get()
+    if previous is not None and previous != scope:
+        raise StaleRunScopeError("Cannot switch a bound run")
+    if scope != _scope:
+        raise StaleRunScopeError("Stale run scope")
+    token = _bound_scope.set(scope)
+    validation = _bound_validator.set(validator or _bound_validator.get())
+    ownership_lost = _bound_on_ownership_lost.set(on_ownership_lost or _bound_on_ownership_lost.get())
+    try:
+        yield
+    finally:
+        _bound_on_ownership_lost.reset(ownership_lost)
+        _bound_validator.reset(validation)
+        _bound_scope.reset(token)
+
+
 def current_scope() -> RunScope:
-    if _scope is None:
+    bound = _bound_scope.get()
+    validator = _bound_validator.get()
+    if validator is not None:
+        validator()
+    if bound is not None and bound != _scope:
+        raise StaleRunScopeError("Stale run scope")
+    if _scope is None or (_require_bound and bound is None):
         raise RuntimeError("Operational repository requires an explicit run scope")
     return _scope
 
@@ -174,10 +227,12 @@ def _assign_and_validate_scope(session, _context, _instances):
                 raise ValueError("Operational row scope is immutable")
 
 
-def _assert_owner(session: ScopedSession) -> None:
+def _assert_owner(session: Session, scope: RunScope | None = None) -> None:
     # The row-level lock orders every transaction against terminalization.
     # Check the exact dedicated advisory-lock holder, not pool liveness.
-    scope = session.scope
+    scope = scope if scope is not None else session.scope
+    if scope != current_scope():
+        raise StaleRunScopeError("Stale run scope")
     row = (
         session.connection()
         .execute(
@@ -196,7 +251,39 @@ def _assert_owner(session: ScopedSession) -> None:
         .first()
     )
     if row is None:
-        raise RuntimeError("Run ownership lost; operational transaction refused")
+        raise RunOwnershipLostError("Run ownership lost; operational transaction refused")
+
+
+def assert_completed_owner(scope: RunScope) -> None:
+    if scope != _scope:
+        raise StaleRunScopeError("Stale run scope")
+    with get_engine().connect() as conn:
+        found = conn.scalar(
+            text("""
+            SELECT 1 FROM runs r WHERE run_id=:run_id AND owner_fence=:fence AND status='completed'
+            AND EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid=:pid AND l.locktype='advisory'
+              AND l.granted AND l.objsubid=1
+              AND l.classid::bigint = ((hashtextextended(current_schema()::text,701019) >> 32) & 4294967295)
+              AND l.objid::bigint = (hashtextextended(current_schema()::text,701019) & 4294967295))
+        """),
+            {"run_id": scope.run_id, "fence": scope.owner_fence, "pid": scope.lock_pid},
+        )
+        if not found:
+            raise RunOwnershipLostError("Final run ownership lost")
+
+
+def _rollback(session: Session, error: BaseException) -> None:
+    try:
+        session.rollback()
+    finally:
+        on_ownership_lost = _bound_on_ownership_lost.get()
+        if on_ownership_lost is not None and isinstance(error, RunOwnershipLostError):
+            on_ownership_lost()
+
+
+def assert_owner(scope: RunScope) -> None:
+    with bind_run(scope), run_session_scope():
+        pass
 
 
 @contextmanager
@@ -210,8 +297,8 @@ def run_session_scope() -> Iterator[ScopedSession]:
         session.flush()
         _assert_owner(session)
         session.commit()
-    except BaseException:
-        session.rollback()
+    except BaseException as exc:
+        _rollback(session, exc)
         raise
     finally:
         session.close()

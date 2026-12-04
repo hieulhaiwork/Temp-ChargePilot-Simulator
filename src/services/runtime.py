@@ -19,7 +19,7 @@ import asyncio
 import logging
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -42,6 +42,7 @@ from src.services.simulation_clock import ClockHold, ClockStatus, SimulationCloc
 
 if TYPE_CHECKING:
     from src.services.interactive_scenario import InteractiveScenario
+    from src.services.run_authority import RunAuthority
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +137,21 @@ class StationRuntime:
     simulation_clock: SimulationClock | None = field(default=None, repr=False)
     interactive: "InteractiveScenario | None" = field(default=None, repr=False)
     _interactive_decision_time: datetime | None = field(default=None, repr=False)
+    authority: "RunAuthority | None" = field(default=None, repr=False)
+
+    def bind_run(self):
+        return self.authority.bind() if self.authority is not None else nullcontext()
+
+    def check_authority(self):
+        if self.authority is not None:
+            self.authority.check()
+
+    def horizon_reached(self) -> bool:
+        return bool(
+            self.authority is not None
+            and self.interactive is not None
+            and self.simulator.now >= self.interactive.start + timedelta(minutes=self.interactive.duration_minutes)
+        )
 
     def admission_fingerprint(self) -> tuple:
         """Final Acceptance §2.3 — dấu vân tay của những gì admission dựa vào ngoài diễn biến vật lý bình thường: tập
@@ -172,10 +188,10 @@ class StationRuntime:
         # The existing decision boundary includes a known reservation's arrival.
         decision_at = getattr(self.simulator, "next_decision_at", None)
         input_at = self.interactive.next_at
-        if decision_at is None:
-            return input_at
-        decision_at = max(decision_at, self.simulator.now)
-        return min(decision_at, input_at) if input_at is not None else decision_at
+        candidates = [at for at in (input_at, decision_at) if at is not None]
+        if self.authority is not None:
+            candidates.append(self.interactive.start + timedelta(minutes=self.interactive.duration_minutes))
+        return max(self.simulator.now, min(candidates)) if candidates else None
 
     def _interactive_now(self) -> datetime:
         assert self.interactive is not None
@@ -340,6 +356,8 @@ class StationRuntime:
     def advance_clock(self, *, minutes: int | None = None) -> list[StationEvent]:
         """Tiến simulator tới đồng hồ runtime; sự kiện vào `outbox` (và được trả). Chỉ control_loop gọi trực tiếp."""
         with self._clock_lock:
+            if self.authority is not None and self.authority.status not in ("created", "active"):
+                return []
             if self._pending_safety:
                 return []
             if self.is_interaction_frozen():
@@ -446,7 +464,7 @@ class StationRuntime:
 
     def request_delivery(self) -> None:
         """Lên lịch `deliver(rt)` trên vòng sự kiện của runtime — không chặn người gọi (an toàn từ threadpool)."""
-        if self.deliver is None:
+        if self.deliver is None or (self.authority is not None and self.authority.status not in ("created", "active")):
             return
         try:
             running = asyncio.get_running_loop()
@@ -662,7 +680,9 @@ def primary_policy_id() -> str:
     return live_policy(primary_station_config())[0]
 
 
-def get_runtime(*, interactive: "InteractiveScenario | None" = None) -> StationRuntime:
+def get_runtime(
+    *, interactive: "InteractiveScenario | None" = None, authority: "RunAuthority | None" = None
+) -> StationRuntime:
     """Runtime của chế độ chạy thật — dựng LƯỜI ở lần gọi đầu, giữ lại cho các lần sau.
 
     Dựng lười (không dựng trong lifespan) để app vẫn khởi động khi DB chậm. Khi dựng: nạp
@@ -673,6 +693,12 @@ def get_runtime(*, interactive: "InteractiveScenario | None" = None) -> StationR
     if interactive is not None:
         require_fresh_primary_runtime()
     if _live is not None:
+        if _live.authority is not None:
+            from src.services import repository
+
+            if repository.current_run_scope() != _live.authority.scope:
+                raise DomainError(ErrorCode.STALE_RUN, "Runtime thuộc run khác")
+            _live.authority.require_local()
         return _live
     from src.services import catalog, control_loop, decision_trace, event_bus, realtime, repository
 
@@ -697,17 +723,47 @@ def get_runtime(*, interactive: "InteractiveScenario | None" = None) -> StationR
         station = make_station(config, clock_fn())
     rt_ref: list[StationRuntime] = []
 
+    def bound(fn):
+        def call(*args, **kwargs):
+            with authority.bind() if authority is not None else nullcontext():
+                return fn(*args, **kwargs)
+
+        return call
+
     def log_decision(entry: DecisionLogEntry) -> None:
-        repository.append_decision(entry)
+        bound(repository.append_decision)(entry)
         _remember_executed(rt_ref, entry)
 
     async def notify(message: WsMessage, resident_id: str | None) -> None:
+        if authority is not None:
+            await authority.verify()
+            with authority.bind():
+                await _notify(message, resident_id)
+        else:
+            await _notify(message, resident_id)
+
+    async def _notify(message: WsMessage, resident_id: str | None) -> None:
+        run_id = authority.run_id if authority else None
         if message.type == WsMessageType.SITE_OCCUPANCY:
             # G24: trạng thái công khai của bãi — mọi cư dân đang kết nối đều nhận, không kèm dữ liệu riêng tư.
-            await realtime.broadcast(message, role=Role.RESIDENT, to_residents=True)
+            await realtime.broadcast(message, role=Role.RESIDENT, to_residents=True, run_id=run_id)
             return
         if resident_id is None:
-            await realtime.broadcast(message, role=Role.OPERATOR)
+            await realtime.broadcast(message, role=Role.OPERATOR, run_id=run_id)
+            if authority is not None and message.type == WsMessageType.STATION_SNAPSHOT:
+                from src.services import station_service
+
+                public = station_service.site_map_for(rt_ref[0], None)
+                await realtime.broadcast(
+                    WsMessage(
+                        type=WsMessageType.SITE_OCCUPANCY,
+                        payload=public.model_dump(mode="json"),
+                        sent_at=message.sent_at,
+                    ),
+                    role=Role.RESIDENT,
+                    to_residents=True,
+                    run_id=run_id,
+                )
             return
         if message.type == WsMessageType.APPROVAL_REQUEST:
             approval = Approval.model_validate(message.payload)
@@ -725,19 +781,20 @@ def get_runtime(*, interactive: "InteractiveScenario | None" = None) -> StationR
                     type=WsMessageType.NOTIFICATION, payload=note.model_dump(mode="json"), sent_at=message.sent_at
                 ),
                 user_id=resident_id,
+                run_id=run_id,
             )
-        await realtime.broadcast(message, user_id=resident_id)
+        await realtime.broadcast(message, user_id=resident_id, run_id=run_id)
 
     store = RuntimeStore(
-        active_bookings=lambda: repository.list_bookings(statuses=ACTIVE),
-        get_booking=repository.get_booking,
-        save_booking=lambda b: repository.save_booking(b),
-        save_plan=repository.save_plan,
-        record_event=repository.append_event,
-        record_load=repository.append_load_point,
-        pending_approvals=lambda: repository.list_approvals(status=ApprovalStatus.PENDING),
-        add_notification=repository.add_notification,
-        save_trace=decision_trace.persist,
+        active_bookings=bound(lambda: repository.list_bookings(statuses=ACTIVE)),
+        get_booking=bound(repository.get_booking),
+        save_booking=bound(repository.save_booking),
+        save_plan=bound(repository.save_plan),
+        record_event=bound(repository.append_event),
+        record_load=bound(repository.append_load_point),
+        pending_approvals=bound(lambda: repository.list_approvals(status=ApprovalStatus.PENDING)),
+        add_notification=bound(repository.add_notification),
+        save_trace=bound(decision_trace.persist),
     )
     rt = StationRuntime(
         config=config,
@@ -745,13 +802,14 @@ def get_runtime(*, interactive: "InteractiveScenario | None" = None) -> StationR
         simulator=station,
         scheduler=live_scheduler(config, station),
         clock=clock_fn,
-        sinks=DispatchSinks(log_decision=log_decision, save_approval=repository.save_approval, notify=notify),
+        sinks=DispatchSinks(log_decision=log_decision, save_approval=bound(repository.save_approval), notify=notify),
         store=store,
         plan=repository.latest_plan(),
         station_profile_id=profile,
         catalog_provenance=_catalog_provenance(config),
         simulation_clock=sim_clock,
         interactive=interactive,
+        authority=authority,
     )
     rt_ref.append(rt)
     rt.deliver = control_loop.deliver_pending  # Final Acceptance §1.2: sự kiện của sync_clock → control_loop

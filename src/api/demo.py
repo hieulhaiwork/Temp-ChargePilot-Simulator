@@ -1,6 +1,7 @@
 """Interactive Showcase capability, local operator, simulation clock and isolated Battle."""
 
 from datetime import datetime
+from hashlib import sha256
 from subprocess import SubprocessError
 from threading import Lock
 from typing import Literal
@@ -13,7 +14,9 @@ from src.api.deps import CurrentUser, OperatorUser
 from src.api.local_operator import local_operator_available, trusted_local_operator
 from src.config import demo_backend_enabled, get_settings
 from src.models.api import ErrorResponse, TokenResponse
+from src.models.run import DemoFinalStation
 from src.models.simulation import ScheduledIncident
+from src.models.station import ResidentSiteMap
 from src.services import auth, catalog
 from src.services.battle_service import BattleRequest, BattleValidationError, run_battle
 from src.services.demo_trace_service import trace_revision
@@ -193,6 +196,8 @@ class DemoCapability(BaseModel):
     protocol: Literal["chargepilot-demo-v1"] = "chargepilot-demo-v1"
     live_profile: str
     local_operator_bootstrap: bool = False
+    run_id: str | None = None
+    run_status: str | None = None
 
 
 class DemoClockStatusResponse(BaseModel):
@@ -247,13 +252,40 @@ def _clock_status_response(status: ClockStatus) -> DemoClockStatusResponse:
     )
 
 
-@router.get("/capability", response_model=DemoCapability)
-def capability(response: Response) -> DemoCapability:
+@router.get("/capability", response_model=DemoCapability, response_model_exclude_none=True)
+def capability(response: Response, request: Request) -> DemoCapability:
     require_demo_backend()
     response.headers["Cache-Control"] = "no-store"
+    authority = getattr(request.app.state, "run_authority", None)
     return DemoCapability(
-        live_profile=primary_station_profile_id(), local_operator_bootstrap=local_operator_available()
+        live_profile=primary_station_profile_id(),
+        local_operator_bootstrap=local_operator_available(),
+        run_id=authority.run_id if authority else None,
+        run_status=authority.status if authority else None,
     )
+
+
+@router.get("/final-station", response_model=DemoFinalStation)
+def final_station(user: OperatorUser, request: Request, response: Response) -> DemoFinalStation:
+    authority = getattr(request.app.state, "run_authority", None)
+    if authority is None or authority.status != "completed" or authority.final_snapshot is None:
+        raise HTTPException(409, "Run chưa hoàn tất")
+    response.headers["Cache-Control"] = "no-store"
+    return authority.final_snapshot
+
+
+@router.get("/final-site-map", response_model=ResidentSiteMap)
+def final_site_map(user: CurrentUser, request: Request, response: Response) -> ResidentSiteMap:
+    authority = getattr(request.app.state, "run_authority", None)
+    if authority is None or authority.status != "completed" or authority.final_site_map is None:
+        raise HTTPException(409, "Run chưa hoàn tất")
+    response.headers["Cache-Control"] = "no-store"
+    return authority.final_site_map
+
+
+def _hold_owner(user, request: Request) -> str:
+    credential = request.headers.get("Authorization", "").partition(" ")[2]
+    return f"{user.user_id}:{sha256(credential.encode()).hexdigest()}" if credential else user.user_id
 
 
 @router.get("/clock", response_model=DemoClockStatusResponse)
@@ -268,11 +300,12 @@ def demo_clock_acquire_hold(
     body: DemoClockHoldRequest,
     user: CurrentUser,
     response: Response,
+    request: Request,
 ) -> DemoClockHoldResponse:
     require_demo_backend()
     response.headers["Cache-Control"] = "no-store"
     hold, status = get_runtime().acquire_clock_hold(
-        owner_user_id=user.user_id,
+        owner_user_id=_hold_owner(user, request),
         owner_role=user.role.value,
         reason=body.reason,
         hold_id=body.hold_id,
@@ -290,13 +323,14 @@ def demo_clock_renew_hold(
     hold_id: str,
     user: CurrentUser,
     response: Response,
+    request: Request,
     body: DemoClockRenewRequest | None = None,
 ) -> DemoClockHoldResponse:
     require_demo_backend()
     response.headers["Cache-Control"] = "no-store"
     hold, status = get_runtime().renew_clock_hold(
         hold_id,
-        owner_user_id=user.user_id,
+        owner_user_id=_hold_owner(user, request),
         owner_role=user.role.value,
         ttl_seconds=body.ttl_seconds if body is not None else None,
     )
@@ -312,12 +346,13 @@ def demo_clock_release_hold(
     hold_id: str,
     user: CurrentUser,
     response: Response,
+    request: Request,
 ) -> DemoClockReleaseResponse:
     require_demo_backend()
     response.headers["Cache-Control"] = "no-store"
     released, status = get_runtime().release_clock_hold(
         hold_id,
-        owner_user_id=user.user_id,
+        owner_user_id=_hold_owner(user, request),
         owner_role=user.role.value,
     )
     return DemoClockReleaseResponse(

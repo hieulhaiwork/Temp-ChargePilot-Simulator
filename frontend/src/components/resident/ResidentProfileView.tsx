@@ -23,7 +23,8 @@ function ProfileEditor({
   const api = useApiClient();
   const canWrite = useCanWrite();
   const queryClient = useQueryClient();
-  const [draft, setDraft] = useState<Profile>(profile);
+  const [localDraft, setDraft] = useState<Profile | null>(null);
+  const draft = localDraft ?? profile;
   const consent = draft.consent ?? {
     max_start_delay_minutes: 30,
     allow_power_reduction: true,
@@ -44,7 +45,7 @@ function ProfileEditor({
       ),
     onSuccess: (saved) => {
       queryClient.setQueryData(["resident", "profile"], saved);
-      setDraft(saved);
+      setDraft(null);
     },
   });
   useLayoutEffect(() => {

@@ -472,6 +472,10 @@ class RunRow(Base):
     status: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
     finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    started_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    finish_reason: Mapped[str | None] = mapped_column(String(64))
+    run_inputs: Mapped[dict | None] = mapped_column(JsonDoc)
     catalog_digest: Mapped[str | None] = mapped_column(String(64))
     vehicle_catalog_manifest: Mapped[list | None] = mapped_column(JsonDoc)
     tariff_version_id: Mapped[str | None] = mapped_column(

@@ -17,21 +17,23 @@ export type WsPayloads = {
   notification: Schemas["Notification"];
   /** G24: sơ đồ bãi đổi — cư dân làm mới /resident/site-map (chỉ chứa trạng thái công khai). */
   site_occupancy: Schemas["ResidentSiteMap"];
+  account_changed: Record<string, never>;
   pong: Record<string, never>;
 };
 
 export type WsMessageType = keyof WsPayloads;
 
 export type WsMessage = {
-  [Type in WsMessageType]: { type: Type; payload: WsPayloads[Type]; sent_at: string };
+  [Type in WsMessageType]: { type: Type; payload: WsPayloads[Type]; sent_at: string; run_id?: string };
 }[WsMessageType];
 
 /** Bản tin client gửi lên. Token đi trong bản tin đầu, KHÔNG nằm trên URL (ADR-006). */
-export type WsClientMessage = { type: "auth"; token: string } | { type: "ping" };
+export type WsClientMessage = { type: "auth"; token: string; expected_run_id?: string } | { type: "ping" };
 
 /** Mã đóng do backend quy ước (src/api/ws.py). */
 export const WS_CLOSE = {
   UNAUTHENTICATED: 4401,
   FORBIDDEN: 4403,
+  STALE_RUN: 4409,
   NOT_IMPLEMENTED: 1011,
 } as const;

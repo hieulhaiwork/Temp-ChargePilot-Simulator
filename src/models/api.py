@@ -32,6 +32,8 @@ class ErrorCode(StrEnum):
     COPILOT_INVALID_PATCH = "copilot_invalid_patch"
     COPILOT_CAPACITY = "copilot_capacity"
     COPILOT_NOT_READY = "copilot_not_ready"
+    STALE_RUN = "stale_run"
+    RUN_NOT_READY = "run_not_ready"
     DATABASE_UNAVAILABLE = "database_unavailable"  # 503
     INTERNAL_ERROR = "internal_error"  # 500
     HTTP_ERROR = "http_error"  # mã HTTP khác do framework sinh (405, 413…) — không có nghĩa nghiệp vụ riêng

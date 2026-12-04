@@ -14,7 +14,7 @@ import type { ApiClient } from "@/lib/api/apiScope";
 import { toApiError } from "@/lib/api/errors";
 import type { components, paths } from "@/lib/api/schema";
 import type { Role, Session } from "@/lib/auth/session";
-import { demoFetch } from "@/lib/interactive/connection";
+import { demoFetch, getDemoRunEpoch, getDemoRunId, subscribeDemoRunChange } from "@/lib/interactive/connection";
 import { API_URL } from "@/lib/env";
 
 export type DemoScopedSession = Session & { generation: number; expiresAt?: number };
@@ -36,6 +36,18 @@ function emit(role: Role): void {
     listener();
   }
 }
+
+// Keep valid account credentials, retire all run-bound client generations.
+subscribeDemoRunChange(() => {
+  for (const role of ["resident", "operator"] as const) {
+    loginEpoch[role]++;
+    const session = sessions[role];
+    if (session) {
+      sessions[role] = { ...session, generation: ++nextGeneration };
+      emit(role);
+    }
+  }
+});
 
 export function getDemoRoleSession(role: Role): DemoScopedSession | null {
   return sessions[role];
@@ -63,6 +75,14 @@ export function setDemoRoleSession(session: Session): DemoScopedSession {
   sessions[session.role] = active;
   emit(session.role);
   return active;
+}
+
+export function updateDemoDisplayName(role: Role, generation: number, displayName: string) {
+  const current = sessions[role];
+  if (current?.generation === generation && current.displayName !== displayName) {
+    sessions[role] = { ...current, displayName };
+    emit(role);
+  }
 }
 
 export function clearDemoRoleSession(role: Role): void {
@@ -99,6 +119,8 @@ export function createDemoRoleApiClient(
   fetcher: typeof fetch = demoFetch,
   owner?: DemoScopedSession | null,
 ): ApiClient {
+  const ownerEpoch = getDemoRunEpoch();
+  const ownerRun = getDemoRunId();
   const client = createClient<paths>({
     baseUrl: API_URL,
     fetch: fetcher,
@@ -106,6 +128,8 @@ export function createDemoRoleApiClient(
   const reqGenerations = new WeakMap<Request, number>();
   const middleware: Middleware = {
     onRequest({ request }) {
+      if (owner !== undefined && ownerEpoch !== getDemoRunEpoch()) throw new Error("Client thuộc run cũ.");
+      if (owner !== undefined && ownerRun) request.headers.set("X-Expected-Run-ID", ownerRun);
       const active = owner === undefined ? sessions[role] : owner;
       if (active) {
         request.headers.set("Authorization", `Bearer ${active.token}`);

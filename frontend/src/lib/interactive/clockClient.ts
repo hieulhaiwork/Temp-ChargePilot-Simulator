@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 
 import type { components } from "@/lib/api/schema";
 import type { Role } from "@/lib/auth/session";
-import { demoFetch } from "@/lib/interactive/connection";
+import { demoFetch, getDemoRunId } from "@/lib/interactive/connection";
 import { formatStationClock } from "@/lib/interactive/formatters";
 import { getDemoRoleSession, isDemoRoleSessionCurrent } from "@/lib/interactive/sessionStore";
 import { API_URL } from "@/lib/env";
@@ -57,11 +57,13 @@ export async function clockRequest<T>(
   token: string,
   body: unknown,
   signal: AbortSignal,
+  runId: string | null = getDemoRunId(),
 ): Promise<T> {
   const response = await demoFetch(new URL(path, API_URL).toString(), {
     method,
     headers: {
       Authorization: `Bearer ${token}`,
+      ...(runId ? { "X-Expected-Run-ID": runId } : {}),
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -82,10 +84,10 @@ function withTimeout(ms: number): { signal: AbortSignal; done: () => void } {
   return { signal: controller.signal, done: () => clearTimeout(timer) };
 }
 
-async function releaseWithToken(token: string, holdId: string): Promise<void> {
+async function releaseWithToken(token: string, holdId: string, runId: string | null): Promise<void> {
   const t = withTimeout(RELEASE_TIMEOUT_MS);
   try {
-    await clockRequest("DELETE", `/api/v1/demo/clock/holds/${encodeURIComponent(holdId)}`, token, undefined, t.signal);
+    await clockRequest("DELETE", `/api/v1/demo/clock/holds/${encodeURIComponent(holdId)}`, token, undefined, t.signal, runId);
   } catch {
     // Best-effort: TTL của backend là cơ chế cuối cùng để dọn lease.
   } finally {
@@ -156,6 +158,7 @@ export function useDemoClockFreeze({
     if (!session || !ownsSession()) return;
 
     const token = session.token;
+    const runId = getDemoRunId();
     const holdId = generateHoldId(role);
     const key = requestKey;
     let cancelled = false;
@@ -208,6 +211,7 @@ export function useDemoClockFreeze({
         token,
         {},
         t.signal,
+        runId,
       )
         .then((res) => {
           if (cancelled || releasePromise || expired || !ownsSession()) return;
@@ -251,7 +255,7 @@ export function useDemoClockFreeze({
 
     const releaseAndRefresh = () => {
       const refreshClock = callbacks.current.onClockRefresh;
-      return releaseWithToken(token, holdId).finally(() => {
+      return releaseWithToken(token, holdId, runId).finally(() => {
         if (ownsSession()) refreshClock?.();
       });
     };
@@ -273,6 +277,7 @@ export function useDemoClockFreeze({
       token,
       { hold_id: holdId, reason },
       acquireTimeout.signal,
+      runId,
     )
       .then((res) => {
         if (cancelled || releasePromise || acquireTimeout.signal.aborted || !ownsSession()) {

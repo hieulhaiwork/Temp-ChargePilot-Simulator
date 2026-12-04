@@ -43,6 +43,7 @@ from src.models.api import ErrorCode, UserProfile
 from src.models.charging import ChargeRequest, ScheduleProposal
 from src.models.control import Role
 from src.models.copilot_integration import JobReply
+from src.models.run import RunOwnershipLostError, StaleRunScopeError
 from src.models.schemas import ChatRequest, ChatResponse, PendingChatAction, TranscribeRequest, TranscribeResponse
 from src.services import catalog, charging_service, repository, speech
 from src.services.errors import DomainError
@@ -63,7 +64,12 @@ _active_threads: set[str] = set()
 
 def _context(request: Request, user: UserProfile, session_id: str) -> ChatContext:
     credential = request.headers.get("Authorization", "").partition(" ")[2].strip()
-    scope = sha256(json.dumps([user.user_id, user.role, credential, session_id]).encode()).hexdigest()
+    authority = getattr(request.app.state, "run_authority", None)
+    scope = sha256(
+        json.dumps([user.user_id, user.role, credential, session_id, authority.run_id if authority else None]).encode()
+    ).hexdigest()
+    if authority is not None:
+        authority.chat_threads.add(scope)
     return ChatContext(user=user, session=scope, copilot=getattr(request.app.state, "copilot", None))
 
 
@@ -377,6 +383,8 @@ async def chat_stream(request: ChatRequest, user: CurrentUser, http_request: Req
 
                 stream_completed = True
                 yield _sse("done", {"data": chat_resp.model_dump(mode="json")})
+        except (RunOwnershipLostError, StaleRunScopeError):
+            raise
         except _EXPECTED_CHAT_ERRORS + (DomainError,) as exc:
             error = exc if isinstance(exc, DomainError) else _chat_failure(exc)
             yield _sse("error", {"code": error.code, "detail": error.detail, "status": error.http_status})
