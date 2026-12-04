@@ -82,6 +82,59 @@ def _dispose_test_database():
             repository.dispose()
 
 
+@pytest.fixture(scope="session")
+def legacy_run_scope(_dispose_test_database):
+    """An explicitly scoped, synthetic-only regression run; no product catalog or credentials."""
+    import os
+
+    from sqlalchemy import text
+
+    from src.db.session import make_engine
+    from src.models.run import RunScope
+
+    url = os.environ["DATABASE_URL"]
+    engine = make_engine(url, dedicated=True)
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT pg_try_advisory_lock(hashtextextended(current_schema()::text, 701019))"))
+        scope = RunScope("legacy-test", "fixture-owner", connection.scalar(text("SELECT pg_backend_pid()")))
+        connection.commit()
+        yield url, scope
+    engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _bind_legacy_run_scope(legacy_run_scope, monkeypatch):
+    """Legacy suites can lazily reinitialize their fixture repository, never a product DB."""
+    from sqlalchemy import text
+
+    from src.config import get_settings
+    from src.db.session import make_engine, postgresql_url
+    from src.services import repository
+
+    url, fixture_scope = legacy_run_scope
+    original = repository.init
+
+    def setup(database_url=None, *, scope=None):
+        target = database_url if database_url is not None else get_settings().database_url
+        if scope is None and postgresql_url(target) == postgresql_url(url):
+            engine = make_engine(url, dedicated=True)
+            try:
+                with engine.begin() as conn:
+                    conn.execute(
+                        text(
+                            "INSERT INTO runs (run_id,single_use_slot,owner_fence,status,created_at) "
+                            "VALUES (:id,1,:fence,'active',now()) ON CONFLICT (run_id) DO NOTHING"
+                        ),
+                        {"id": fixture_scope.run_id, "fence": fixture_scope.owner_fence},
+                    )
+            finally:
+                engine.dispose()
+            scope = fixture_scope
+        original(target, scope=scope)
+
+    monkeypatch.setattr(repository, "init", setup)
+
+
 @pytest.fixture
 def fresh_pg_url():
     """A new disposable schema for migration/owner-claim tests."""
@@ -115,7 +168,7 @@ def product_vehicle_catalog(fresh_pg_url, monkeypatch, request):
     catalog.attach_run_catalog(claim.snapshot)
     catalog.attach_run_tariff(claim.tariff)
     try:
-        repository.init(fresh_pg_url)
+        repository.init(fresh_pg_url, scope=claim.scope)
         yield claim, fresh_pg_url
     finally:
         repository.dispose()
@@ -178,6 +231,7 @@ def clean_db():
     with db_session.session_scope() as s:
         for table in reversed(Base.metadata.sorted_tables):
             s.execute(table.delete())
+    repository.init()
     yield
 
 

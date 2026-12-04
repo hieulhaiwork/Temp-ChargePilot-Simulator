@@ -4,7 +4,7 @@ import asyncio
 import logging
 from collections import deque
 from dataclasses import dataclass
-from math import ceil, isfinite
+from math import ceil, inf, isfinite, nextafter
 from typing import Literal
 from uuid import uuid4
 
@@ -130,9 +130,14 @@ class WhatIfJobs:
             self._cooldowns.get((actor, False), now) if not chat else now,
         )
         if cooldown > now:
-            raise WhatIfCapacityError("Actor cooldown in progress", retry_after=cooldown - now)
+            # A float deadline can round up one ULP; avoid advertising 6 seconds for
+            # a 5-second cooldown. Only the integer Retry-After hint is adjusted;
+            # the actual admission deadline above is unchanged.
+            raise WhatIfCapacityError("Actor cooldown in progress", retry_after=nextafter(cooldown, -inf) - now)
         if (actor, chat) not in self._cooldowns and len(self._cooldowns) >= self._max_cooldowns:
-            raise WhatIfCapacityError("Simulation cooldown capacity exhausted", min(self._cooldowns.values()) - now)
+            raise WhatIfCapacityError(
+                "Simulation cooldown capacity exhausted", nextafter(min(self._cooldowns.values()), -inf) - now
+            )
         active = [job for job in self._jobs.values() if job.actor == actor and job.expires_at is None]
         if any(chat or job.session is None for job in active) or (
             self._max_active_per_actor is not None and len(active) >= self._max_active_per_actor

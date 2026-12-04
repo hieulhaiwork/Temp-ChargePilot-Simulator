@@ -32,6 +32,14 @@ def migrated_engine(fresh_pg_url):
     url = fresh_pg_url
     command.upgrade(_alembic_config(url), "head")
     engine = make_engine(url)
+    from sqlalchemy import text
+
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO runs (run_id,single_use_slot,owner_fence,status,created_at) VALUES ('test-run',1,'fixture','active',now())"
+            )
+        )
     yield engine
     engine.dispose()
 
@@ -74,6 +82,7 @@ def _user(user_id: str) -> tables.UserRow:
 
 def _booking(booking_id: str, resident_id: str, status: str) -> tables.BookingRow:
     return tables.BookingRow(
+        run_id="test-run",
         booking_id=booking_id,
         resident_id=resident_id,
         status=status,
@@ -170,13 +179,16 @@ def test_revision_0003_drops_plans_of_removed_lp_strategies(fresh_pg_url):
     command.upgrade(cfg, "0001")
     engine = make_engine(url)
     try:
-        with Session(engine) as session:
+        from sqlalchemy import MetaData, Table, text
+
+        with engine.begin() as conn:
+            table = Table("schedule_plans", MetaData(), autoload_with=conn)
             for version, strategy in enumerate(["A_fcfs", "A_edf", "B", "C", "D", "B0", "M3a"], start=1):
-                session.add(_plan_row(version, strategy))
-            session.commit()
-        command.upgrade(cfg, "head")
-        with Session(engine) as session:
-            kept = sorted(session.scalars(select(tables.SchedulePlanRow.strategy)).all())
+                row = _plan_row(version, strategy)
+                conn.execute(table.insert().values({column.name: getattr(row, column.name) for column in table.c}))
+        command.upgrade(cfg, "0008")
+        with engine.connect() as conn:
+            kept = sorted(conn.execute(text("SELECT strategy FROM schedule_plans")).scalars())
         assert kept == ["B0", "M3a"]
     finally:
         engine.dispose()
@@ -199,7 +211,7 @@ def test_revision_0004_preserves_legacy_trace_summary_on_upgrade_and_downgrade(f
                 ),
                 {"summary": '{"correlation_id":"legacy","closed":true}'},
             )
-        command.upgrade(cfg, "head")
+        command.upgrade(cfg, "0008")
         with engine.connect() as connection:
             summary, full = connection.execute(
                 text("SELECT payload, full_payload FROM decision_traces WHERE correlation_id='legacy'")
@@ -216,6 +228,7 @@ def test_revision_0004_preserves_legacy_trace_summary_on_upgrade_and_downgrade(f
 
 def _proposal_row(proposal_id: str, booking_id: str, owner_id: str, status: str) -> tables.NegotiationProposalRow:
     return tables.NegotiationProposalRow(
+        run_id="test-run",
         proposal_id=proposal_id,
         station_id="mvp1",
         booking_id=booking_id,
@@ -284,6 +297,7 @@ def test_negotiation_consent_idempotency_unique_per_resident(migrated_engine):
         session.flush()
         session.add(
             tables.NegotiationConsentRow(
+                run_id="test-run",
                 consent_id="c1",
                 proposal_id="neg-1",
                 proposal_version=1,
@@ -300,6 +314,7 @@ def test_negotiation_consent_idempotency_unique_per_resident(migrated_engine):
         # Different resident may reuse the same key string; NULL keys may repeat.
         session.add(
             tables.NegotiationConsentRow(
+                run_id="test-run",
                 consent_id="c2",
                 proposal_id="neg-2",
                 proposal_version=1,
@@ -315,6 +330,7 @@ def test_negotiation_consent_idempotency_unique_per_resident(migrated_engine):
         )
         session.add(
             tables.NegotiationConsentRow(
+                run_id="test-run",
                 consent_id="c3",
                 proposal_id="neg-1",
                 proposal_version=1,
@@ -333,6 +349,7 @@ def test_negotiation_consent_idempotency_unique_per_resident(migrated_engine):
         # Duplicate (resident_id, idempotency_key) fails at DB level.
         session.add(
             tables.NegotiationConsentRow(
+                run_id="test-run",
                 consent_id="c4",
                 proposal_id="neg-1",
                 proposal_version=1,
@@ -371,7 +388,7 @@ def test_revision_0005_preserves_legacy_bookings_on_upgrade_and_downgrade(fresh_
                     "VALUES ('n-legacy', 'res-legacy', 'info', 'Hi', 'Body', '2026-11-24 10:00:00')"
                 )
             )
-        command.upgrade(cfg, "head")
+        command.upgrade(cfg, "0008")
         with engine.connect() as conn:
             assert {"negotiation_proposals", "negotiation_consents", "vehicle_revisions"} <= set(
                 inspect(conn).get_table_names()

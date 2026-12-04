@@ -40,6 +40,12 @@ _ACTIVE_PROPOSAL_SQL = text("status IN ('proposed', 'approved')")
 _HAS_IDEMPOTENCY_KEY_SQL = text("idempotency_key IS NOT NULL")
 
 
+class RunOwned:
+    """Operational rows belong to exactly one run (never a global query)."""
+
+    run_id: Mapped[str] = mapped_column(String(64), ForeignKey("runs.run_id"), nullable=False)
+
+
 class UserRow(Base):
     """FR1, F8 — tài khoản. Bảng DUY NHẤT chứa email; nơi khác chỉ dùng user_id giả danh."""
 
@@ -57,13 +63,16 @@ class UserRow(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
 
-class BookingRow(Base):
+class BookingRow(RunOwned, Base):
     """FR2, FR8, US2 — payload = Booking."""
 
     __tablename__ = "bookings"
     __table_args__ = (
-        Index("ix_bookings_resident_status", "resident_id", "status"),
-        Index("ix_bookings_status_deadline", "status", "deadline"),
+        UniqueConstraint("run_id", "booking_id", name="uq_bookings_run_booking"),
+        UniqueConstraint("run_id", "booking_id", "resident_id", name="uq_bookings_run_booking_owner"),
+        CheckConstraint("vehicle_run_id IS NULL OR vehicle_run_id = run_id", name="vehicle_run_scope"),
+        Index("ix_bookings_resident_status", "run_id", "resident_id", "status"),
+        Index("ix_bookings_status_deadline", "run_id", "status", "deadline"),
         ForeignKeyConstraint(
             ["vehicle_run_id", "vehicle_model_id", "model_revision_id"],
             [
@@ -78,6 +87,7 @@ class BookingRow(Base):
         # request đồng thời không lọt. Index duy nhất một phần: PostgreSQL.
         Index(
             "uq_bookings_one_active_per_resident",
+            "run_id",
             "resident_id",
             unique=True,
             postgresql_where=_ACTIVE_BOOKING_SQL,
@@ -103,22 +113,33 @@ class BookingRow(Base):
     payload: Mapped[dict] = mapped_column(JsonDoc)
 
 
-class IdempotencyKeyRow(Base):
+class IdempotencyKeyRow(RunOwned, Base):
     """ADR-008 — chống tạo hai booking khi bấm "Xác nhận" hai lần. Giữ khoá của yêu cầu đã xử lý."""
 
     __tablename__ = "idempotency_keys"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["run_id", "booking_id", "resident_id"],
+            ["bookings.run_id", "bookings.booking_id", "bookings.resident_id"],
+            name="fk_idempotency_booking_scope",
+        ),
+    )
 
+    run_id: Mapped[str] = mapped_column(String(64), ForeignKey("runs.run_id"), primary_key=True)
+
+    resident_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     key: Mapped[str] = mapped_column(String(80), primary_key=True)
-    resident_id: Mapped[str] = mapped_column(String(32))
     request_hash: Mapped[str] = mapped_column(String(64))
-    booking_id: Mapped[str] = mapped_column(String(32), ForeignKey("bookings.booking_id"))
+    booking_id: Mapped[str] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
 
 
-class SchedulePlanRow(Base):
+class SchedulePlanRow(RunOwned, Base):
     """NFR "giữ lịch gần nhất" — payload = SchedulePlan. Giữ 200 phiên bản gần nhất."""
 
     __tablename__ = "schedule_plans"
+
+    run_id: Mapped[str] = mapped_column(String(64), ForeignKey("runs.run_id"), primary_key=True)
 
     version: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     strategy: Mapped[str] = mapped_column(String(8))
@@ -129,13 +150,13 @@ class SchedulePlanRow(Base):
     payload: Mapped[dict] = mapped_column(JsonDoc)
 
 
-class ApprovalRow(Base):
+class ApprovalRow(RunOwned, Base):
     """FR13, AC4 — payload = Approval. Trạng thái phê duyệt phải được LƯU, không chỉ gửi thông báo."""
 
     __tablename__ = "approvals"
     __table_args__ = (
-        Index("ix_approvals_status_expires", "status", "expires_at"),
-        Index("ix_approvals_requested_status", "requested_from", "status"),
+        Index("ix_approvals_status_expires", "run_id", "status", "expires_at"),
+        Index("ix_approvals_requested_status", "run_id", "requested_from", "status"),
     )
 
     approval_id: Mapped[str] = mapped_column(String(32), primary_key=True)
@@ -151,13 +172,13 @@ class ApprovalRow(Base):
     payload: Mapped[dict] = mapped_column(JsonDoc)
 
 
-class DecisionLogRow(Base):
+class DecisionLogRow(RunOwned, Base):
     """FR14 — CHỈ THÊM. payload = DecisionLogEntry. `seq` là thứ tự ghi và con trỏ phân trang."""
 
     __tablename__ = "decision_log"
     __table_args__ = (
-        Index("ix_decision_log_guard_seq", "guard_passed", "seq"),
-        Index("ix_decision_log_booking_seq", "booking_id", "seq"),
+        Index("ix_decision_log_guard_seq", "run_id", "guard_passed", "seq"),
+        Index("ix_decision_log_booking_seq", "run_id", "booking_id", "seq"),
     )
 
     seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -174,11 +195,11 @@ class DecisionLogRow(Base):
     payload: Mapped[dict] = mapped_column(JsonDoc)
 
 
-class NotificationRow(Base):
+class NotificationRow(RunOwned, Base):
     """FR15 — chuông của cư dân."""
 
     __tablename__ = "notifications"
-    __table_args__ = (Index("ix_notifications_resident_created", "resident_id", "created_at"),)
+    __table_args__ = (Index("ix_notifications_resident_created", "run_id", "resident_id", "created_at"),)
 
     notification_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     resident_id: Mapped[str] = mapped_column(String(32), ForeignKey("users.user_id"))
@@ -191,14 +212,17 @@ class NotificationRow(Base):
     read_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
 
-class StationEventRow(Base):
+class StationEventRow(RunOwned, Base):
     """S5 "Sự kiện gần nhất" — payload = StationEvent. Giữ 7 ngày."""
 
     __tablename__ = "station_events"
-    __table_args__ = (Index("ix_station_events_occurred", "occurred_at"),)
+    __table_args__ = (
+        UniqueConstraint("run_id", "event_id", name="uq_station_events_run_event"),
+        Index("ix_station_events_occurred", "run_id", "occurred_at"),
+    )
 
     seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    event_id: Mapped[str] = mapped_column(String(32), unique=True)
+    event_id: Mapped[str] = mapped_column(String(32))
     type: Mapped[str] = mapped_column(String(32))
     occurred_at: Mapped[datetime] = mapped_column(UtcDateTime)
     connector_id: Mapped[str | None] = mapped_column(String(8))
@@ -206,21 +230,26 @@ class StationEventRow(Base):
     payload: Mapped[dict] = mapped_column(JsonDoc)
 
 
-class LoadPointRow(Base):
+class LoadPointRow(RunOwned, Base):
     """S5 biểu đồ tải (FR16) — một điểm mỗi bước. Giữ 7 ngày (API cho xem tối đa 168 giờ)."""
 
     __tablename__ = "load_points"
+
+    run_id: Mapped[str] = mapped_column(String(64), ForeignKey("runs.run_id"), primary_key=True)
 
     ts: Mapped[datetime] = mapped_column(UtcDateTime, primary_key=True)
     total_power_kw: Mapped[float] = mapped_column(Float)
     power_limit_kw: Mapped[float] = mapped_column(Float)
 
 
-class DecisionTraceRow(Base):
+class DecisionTraceRow(RunOwned, Base):
     """Backend trace summary and optional versioned evidence; legacy summary rows have no full payload."""
 
     __tablename__ = "decision_traces"
-    __table_args__ = (Index("ix_decision_traces_decided", "decided_at"),)
+    __table_args__ = (
+        UniqueConstraint("run_id", "correlation_id", name="uq_traces_run_correlation"),
+        Index("ix_decision_traces_decided", "run_id", "decided_at"),
+    )
 
     correlation_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     decided_at: Mapped[datetime] = mapped_column(UtcDateTime)
@@ -233,29 +262,42 @@ class DecisionTraceRow(Base):
     full_payload: Mapped[dict | None] = mapped_column(JsonDoc, nullable=True)
 
 
-class DecisionTraceBookingRow(Base):
+class DecisionTraceBookingRow(RunOwned, Base):
     """Lookup by booking ID and time without indexing the full JSON document."""
 
     __tablename__ = "decision_trace_bookings"
-    __table_args__ = (Index("ix_decision_trace_bookings_window", "booking_id", "decided_at"),)
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["run_id", "correlation_id"],
+            ["decision_traces.run_id", "decision_traces.correlation_id"],
+            name="fk_trace_link_scope",
+            ondelete="CASCADE",
+        ),
+        Index("ix_decision_trace_bookings_window", "run_id", "booking_id", "decided_at"),
+    )
 
     booking_id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    correlation_id: Mapped[str] = mapped_column(
-        String(32), ForeignKey("decision_traces.correlation_id", ondelete="CASCADE"), primary_key=True
-    )
+    correlation_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     decided_at: Mapped[datetime] = mapped_column(UtcDateTime)
 
 
-class NegotiationProposalRow(Base):
+class NegotiationProposalRow(RunOwned, Base):
     """AI-1 Gate G2 — durable negotiation proposal lifecycle & C10 active uniqueness."""
 
     __tablename__ = "negotiation_proposals"
     __table_args__ = (
-        Index("ix_negotiation_proposals_owner_status", "owner_id", "status"),
-        Index("ix_negotiation_proposals_booking_created", "booking_id", "created_at"),
-        Index("ix_negotiation_proposals_status_expires", "status", "expires_at"),
+        UniqueConstraint("run_id", "proposal_id", "booking_id", "owner_id", name="uq_proposals_run_subject"),
+        ForeignKeyConstraint(
+            ["run_id", "booking_id", "owner_id"],
+            ["bookings.run_id", "bookings.booking_id", "bookings.resident_id"],
+            name="fk_proposal_booking_scope",
+        ),
+        Index("ix_negotiation_proposals_owner_status", "run_id", "owner_id", "status"),
+        Index("ix_negotiation_proposals_booking_created", "run_id", "booking_id", "created_at"),
+        Index("ix_negotiation_proposals_status_expires", "run_id", "status", "expires_at"),
         Index(
             "uq_negotiation_proposals_one_active_per_booking",
+            "run_id",
             "booking_id",
             unique=True,
             postgresql_where=_ACTIVE_PROPOSAL_SQL,
@@ -264,7 +306,7 @@ class NegotiationProposalRow(Base):
 
     proposal_id: Mapped[str] = mapped_column(String(48), primary_key=True)
     station_id: Mapped[str] = mapped_column(String(64))
-    booking_id: Mapped[str] = mapped_column(String(32), ForeignKey("bookings.booking_id"))
+    booking_id: Mapped[str] = mapped_column(String(32))
     owner_id: Mapped[str] = mapped_column(String(32), ForeignKey("users.user_id"))
     version: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(24))
@@ -286,15 +328,34 @@ class NegotiationProposalRow(Base):
     payload: Mapped[dict] = mapped_column(JsonDoc)
 
 
-class NegotiationConsentRow(Base):
+class NegotiationConsentRow(RunOwned, Base):
     """AI-1 Gate G2 — explicit resident consent decision & idempotency enforcement."""
 
     __tablename__ = "negotiation_consents"
     __table_args__ = (
-        Index("ix_negotiation_consents_proposal", "proposal_id", "recorded_at"),
-        Index("ix_negotiation_consents_booking", "booking_id", "recorded_at"),
+        UniqueConstraint(
+            "run_id", "consent_id", "proposal_id", "booking_id", "resident_id", name="uq_consents_run_subject"
+        ),
+        ForeignKeyConstraint(
+            ["run_id", "proposal_id", "booking_id", "resident_id"],
+            [
+                "negotiation_proposals.run_id",
+                "negotiation_proposals.proposal_id",
+                "negotiation_proposals.booking_id",
+                "negotiation_proposals.owner_id",
+            ],
+            name="fk_consent_proposal_scope",
+        ),
+        ForeignKeyConstraint(
+            ["run_id", "booking_id", "resident_id"],
+            ["bookings.run_id", "bookings.booking_id", "bookings.resident_id"],
+            name="fk_consent_booking_scope",
+        ),
+        Index("ix_negotiation_consents_proposal", "run_id", "proposal_id", "recorded_at"),
+        Index("ix_negotiation_consents_booking", "run_id", "booking_id", "recorded_at"),
         Index(
             "uq_negotiation_consents_resident_idempotency",
+            "run_id",
             "resident_id",
             "idempotency_key",
             unique=True,
@@ -303,12 +364,12 @@ class NegotiationConsentRow(Base):
     )
 
     consent_id: Mapped[str] = mapped_column(String(48), primary_key=True)
-    proposal_id: Mapped[str] = mapped_column(String(48), ForeignKey("negotiation_proposals.proposal_id"))
+    proposal_id: Mapped[str] = mapped_column(String(48))
     proposal_version: Mapped[int] = mapped_column(Integer)
     option_id: Mapped[str | None] = mapped_column(String(48), nullable=True)
     patch_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     station_id: Mapped[str] = mapped_column(String(64))
-    booking_id: Mapped[str] = mapped_column(String(32), ForeignKey("bookings.booking_id"))
+    booking_id: Mapped[str] = mapped_column(String(32))
     resident_id: Mapped[str] = mapped_column(String(32), ForeignKey("users.user_id"))
     decision: Mapped[str] = mapped_column(String(16))
     idempotency_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
@@ -317,20 +378,31 @@ class NegotiationConsentRow(Base):
     payload: Mapped[dict] = mapped_column(JsonDoc)
 
 
-class VehicleRevisionRow(Base):
+class VehicleRevisionRow(RunOwned, Base):
     """AI-1 Gate G2 — durable audit log of commitment revisions applied to bookings."""
 
     __tablename__ = "vehicle_revisions"
     __table_args__ = (
-        Index("ix_vehicle_revisions_booking_applied", "booking_id", "applied_at"),
-        Index("ix_vehicle_revisions_proposal", "proposal_id"),
+        ForeignKeyConstraint(
+            ["run_id", "consent_id", "proposal_id", "booking_id", "resident_id"],
+            [
+                "negotiation_consents.run_id",
+                "negotiation_consents.consent_id",
+                "negotiation_consents.proposal_id",
+                "negotiation_consents.booking_id",
+                "negotiation_consents.resident_id",
+            ],
+            name="fk_revision_consent_scope",
+        ),
+        Index("ix_vehicle_revisions_booking_applied", "run_id", "booking_id", "applied_at"),
+        Index("ix_vehicle_revisions_proposal", "run_id", "proposal_id"),
     )
 
     revision_id: Mapped[str] = mapped_column(String(48), primary_key=True)
-    proposal_id: Mapped[str] = mapped_column(String(48), ForeignKey("negotiation_proposals.proposal_id"))
-    consent_id: Mapped[str] = mapped_column(String(48), ForeignKey("negotiation_consents.consent_id"))
+    proposal_id: Mapped[str] = mapped_column(String(48))
+    consent_id: Mapped[str] = mapped_column(String(48))
     station_id: Mapped[str] = mapped_column(String(64))
-    booking_id: Mapped[str] = mapped_column(String(32), ForeignKey("bookings.booking_id"))
+    booking_id: Mapped[str] = mapped_column(String(32))
     resident_id: Mapped[str] = mapped_column(String(32), ForeignKey("users.user_id"))
     option_id: Mapped[str] = mapped_column(String(48))
     patch_sha256: Mapped[str] = mapped_column(String(64))
@@ -340,13 +412,22 @@ class VehicleRevisionRow(Base):
 
 
 class RunRow(Base):
-    """Temporary singleton checkpoint; no operational run scoping until G7.4."""
+    """Durable run identity and owner fence."""
 
     __tablename__ = "runs"
-    __table_args__ = (CheckConstraint("single_use_slot = 1", name="single_use_slot"),)
+    __table_args__ = (
+        CheckConstraint("status IN ('created','active','completed','stopped','failed')", name="status"),
+        CheckConstraint("single_use_slot = 1", name="single_use_slot"),
+        Index(
+            "uq_runs_current_owner",
+            "single_use_slot",
+            unique=True,
+            postgresql_where=text("status IN ('created','active')"),
+        ),
+    )
 
     run_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    single_use_slot: Mapped[int] = mapped_column(Integer, unique=True)
+    single_use_slot: Mapped[int] = mapped_column(Integer)
     owner_fence: Mapped[str] = mapped_column(String(32))
     status: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)

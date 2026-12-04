@@ -75,15 +75,20 @@ def test_is_unique_violation_uses_real_postgresql_constraint_names(fresh_pg_url)
         engine.dispose()
 
 
-def test_reused_global_receipt_is_409_without_cross_resident_data_leak(clean_db):
+def test_receipts_are_resident_scoped_without_cross_resident_data_leak(clean_db):
     _make_resident("res-a")
     _make_resident("res-b")
     a = make_booking("bk-a").model_copy(update={"resident_id": "res-a"})
     b = make_booking("bk-b").model_copy(update={"resident_id": "res-b"})
     repository.save_booking(a, idempotency_key="shared-key", request_hash="same")
     assert repository.find_idempotent("shared-key", "res-b", "same") is None
+    repository.save_booking(b, idempotency_key="shared-key", request_hash="same")
+    assert repository.find_idempotent("shared-key", "res-b", "same") == b
+    assert repository.find_idempotent("shared-key", "res-a", "same") == a
     with pytest.raises(DomainError) as exc:
-        repository.save_booking(b, idempotency_key="shared-key", request_hash="same")
+        repository.find_idempotent("shared-key", "res-a", "different")
     assert exc.value.code == ErrorCode.IDEMPOTENCY_MISMATCH
-    assert repository.get_booking("bk-b") is None
+    with pytest.raises(DomainError) as exc:
+        repository.save_booking(a, idempotency_key="shared-key", request_hash="different")
+    assert exc.value.code == ErrorCode.IDEMPOTENCY_MISMATCH
     assert repository.find_idempotent("shared-key", "res-a", "same") == a

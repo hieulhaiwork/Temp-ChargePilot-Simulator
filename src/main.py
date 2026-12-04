@@ -97,7 +97,7 @@ async def lifespan(app: FastAPI):
             repository.validate_test_startup(settings.database_url)
         else:
             raise ValueError("G7.1 requires an isolated Interactive Scenario; no public/non-interactive startup.")
-        repository.init(settings.database_url)
+        repository.init(settings.database_url, scope=claim.scope if claim is not None else None)
         auth_service.ensure_seed_users()
         if local_demo_personas_enabled(settings):
             auth_service.ensure_demo_personas()

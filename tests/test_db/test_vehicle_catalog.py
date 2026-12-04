@@ -192,8 +192,14 @@ async def test_booking_alias_idempotency_and_live_physics_use_pinned_revision(
             from src.services.experiment import resolve_experiment
 
             fork = runtime.fork_runtime(rt, [same])
-            # Boundary read of pending approvals is expected; no catalog SQL is allowed.
-            assert all("approvals" in sql.lower() and sql.lstrip().upper().startswith("SELECT") for sql in statements)
+            # Boundary read of pending approvals and two owner-fence validations are expected.
+            # No catalog query, write, or per-candidate SQL.
+            assert len([sql for sql in statements if "approvals" in sql.lower()]) == 1
+            assert len([sql for sql in statements if "pg_locks" in sql.lower()]) == 2
+            assert all(
+                ("approvals" in sql.lower() or "pg_locks" in sql.lower()) and sql.lstrip().upper().startswith("SELECT")
+                for sql in statements
+            )
             statements.clear()
             before = rt.simulator.snapshot_physics_state()
             assert fork.simulator.adapter.dc_model is not rt.simulator.adapter.dc_model

@@ -2,7 +2,7 @@
 
 **ChargePilot** là hệ thống mô phỏng tương tác và AI Agent điều phối lịch sạc EV cho **một bãi sạc hỗn hợp AC + DC** (mặc định 9 cổng sạc: 3 cổng AC 11 kW + 6 cổng DC 60 kW trên 3 tủ đôi 120 kW, trần nguồn lưới 260 kW — `config/stations/hybrid_9port.yaml`), kết hợp tối ưu hoá xác định, chốt chặn an toàn vật lý Guard và trợ lý AI giải thích / thương lượng SLA.
 
-> **Phạm vi sản phẩm hiện hành:** Nhánh `feature/demo-showcase` là phiên bản **Interactive Showcase** (simulation-only, không điều khiển EVSE thật, không OCPP, không thanh toán). Trải nghiệm sản phẩm thống nhất tại route `/` trên Next.js 16 + backend FastAPI 1 worker. **Checkpoint G7.3** dùng PostgreSQL và ghim revision danh mục xe cùng biểu giá tuần theo run, chỉ cho một run mới duy nhất trên DB cô lập, local loopback; chưa hỗ trợ shared multi-run hoặc deploy. Normal Operation, Forecast, product Replay Mode, Experiment Mode vẫn đã rút khỏi nhánh này.
+> **Phạm vi sản phẩm hiện hành:** Nhánh `feature/demo-showcase` là phiên bản **Interactive Showcase** (simulation-only, không điều khiển EVSE thật, không OCPP, không thanh toán). Trải nghiệm sản phẩm thống nhất tại route `/` trên Next.js 16 + backend FastAPI 1 worker. **Checkpoint G7.4A** dùng PostgreSQL và ghim revision danh mục xe cùng biểu giá tuần theo run, chỉ cho một run mới duy nhất trên DB cô lập, local loopback; chưa hỗ trợ shared multi-run hoặc deploy. Normal Operation, Forecast, product Replay Mode, Experiment Mode vẫn đã rút khỏi nhánh này.
 
 ---
 
@@ -36,7 +36,7 @@ Trong bãi sạc chung cư / văn phòng có cả trụ AC qua đêm và trụ D
 | **Backend API & Runtime** | Python 3.12, FastAPI, Uvicorn (`--workers 1 --no-proxy-headers`), Pydantic v2 | Single Primary Live Runtime, REST `/api/v1`, WebSocket |
 | **Simulator & Optimizer** | `StationKernel` (EV2Gym `2.0.0` AC + DC taper), SciPy HiGHS LP | Lõi mô phỏng & tối ưu dùng chung (backend + CLI độc lập) |
 | **AI & Copilot** | LangGraph 1.x, LangChain 1.x (OpenAI-compatible / `local` / `mock`) | Chat cư dân, AI-1 Negotiation, AI-4 WHY/WHAT-IF/HOW-TO |
-| **Persistence** | SQLAlchemy 2, Alembic (`migrations/`), **PostgreSQL** (G7.3 isolated checkpoint) | Bền vững booking, user, approval, decision trace, negotiation |
+| **Persistence** | SQLAlchemy 2, Alembic (`migrations/`), **PostgreSQL** (G7.4A isolated checkpoint) | Bền vững booking, user, approval, decision trace, negotiation |
 | **Frontend Web** | Next.js 16 (App Router + Turbopack), TypeScript, React, Three.js | Interactive Showcase duy nhất tại `/`, type sinh từ `frontend/openapi.json` |
 | **Dependency Management** | `requirements.txt` + `scripts/dependencies.py` (`backend`/`runtime`/`simulator`), `frontend/package-lock.json` | Một manifest Python thống nhất, biên tối thiểu cho simulator |
 
@@ -46,7 +46,7 @@ Chi tiết kiến trúc và sơ đồ luồng: [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ## 4. Khởi chạy nhanh (Quick Start)
 
-> **Đây là hướng dẫn khởi chạy chuẩn duy nhất cho Interactive Showcase cục bộ.** Các tài liệu khác dẫn về mục này. G7.3 dùng PostgreSQL checkpoint mới, không public, không restart cùng DB sau khi nhận run. Nếu đang giữ DB SQLite cũ, bảo quản nguyên vẹn; không import/xoá tự động. Shared multi-run từ G7.4, public deployment từ G7.6 sau nghiệm thu.
+> **Đây là hướng dẫn khởi chạy chuẩn duy nhất cho Interactive Showcase cục bộ.** Các tài liệu khác dẫn về mục này. G7.4A dùng PostgreSQL checkpoint mới (migration 0009 chỉ áp dụng DB chưa có run/user/dữ liệu nghiệp vụ), không public, không restart cùng DB sau khi nhận run. Nếu đang giữ DB SQLite cũ, bảo quản nguyên vẹn; không import/xoá tự động. Shared multi-run chỉ bật sau khi G7.4B hoàn thành và được nghiệm thu, public deployment từ G7.6 sau nghiệm thu.
 
 ### Yêu cầu môi trường
 - Python **3.12** (`.python-version`)

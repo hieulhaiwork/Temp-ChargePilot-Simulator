@@ -8,14 +8,18 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from os import getenv
 
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, sessionmaker, with_loader_criteria
 from sqlalchemy.pool import NullPool
+
+from src.models.run import RunScope
 
 _engine: Engine | None = None
 _factory: sessionmaker[Session] | None = None
+_scope: RunScope | None = None
+_url: URL | None = None
 
 
 def postgresql_url(url: str) -> URL:
@@ -63,11 +67,16 @@ def make_engine(url: str, *, dedicated: bool = False) -> Engine:
     )
 
 
-def configure(url: str) -> None:
+def configure(url: str, scope: RunScope | None = None) -> None:
     """Đặt engine dùng chung. Gọi lại với URL khác thì đóng engine cũ trước."""
-    global _engine, _factory
+    global _engine, _factory, _scope, _url
+    parsed = postgresql_url(url)
+    if _engine is not None and _url == parsed and (scope is None or scope == _scope):
+        return
     dispose()
     _engine = make_engine(url)
+    _url = parsed
+    _scope = scope
     _factory = sessionmaker(bind=_engine, expire_on_commit=False)
 
 
@@ -82,11 +91,13 @@ def get_engine() -> Engine:
 
 
 def dispose() -> None:
-    global _engine, _factory
+    global _engine, _factory, _scope, _url
     if _engine is not None:
         _engine.dispose()
     _engine = None
     _factory = None
+    _scope = None
+    _url = None
 
 
 @contextmanager
@@ -99,6 +110,107 @@ def session_scope() -> Iterator[Session]:
         yield session
         session.commit()
     except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def current_scope() -> RunScope:
+    if _scope is None:
+        raise RuntimeError("Operational repository requires an explicit run scope")
+    return _scope
+
+
+class ScopedSession(Session):
+    """One short transaction bound to one immutable server-owned scope."""
+
+    def __init__(self, *, scope: RunScope, **kwargs):
+        super().__init__(**kwargs)
+        self.scope = scope
+
+    def _assign(self, row):
+        from src.db.tables import RunOwned
+
+        if isinstance(row, RunOwned):
+            if row.run_id is not None and row.run_id != self.scope.run_id:
+                raise ValueError("Operational row belongs to another run")
+            row.run_id = self.scope.run_id
+
+    def merge(self, instance, **kwargs):
+        self._assign(instance)
+        return super().merge(instance, **kwargs)
+
+    def get(self, entity, ident, **kwargs):
+        from src.db.tables import RunOwned
+
+        if isinstance(entity, type) and issubclass(entity, RunOwned):
+            # Composite keys must be provided by the repository explicitly.
+            row = super().get(entity, ident, **kwargs)
+            return row if row is not None and row.run_id == self.scope.run_id else None
+        return super().get(entity, ident, **kwargs)
+
+
+@event.listens_for(ScopedSession, "do_orm_execute")
+def _filter_operational_rows(state):
+    from src.db.tables import RunOwned
+
+    if state.is_orm_statement and (state.is_select or state.is_update or state.is_delete):
+        run_id = state.session.scope.run_id
+        state.statement = state.statement.options(
+            with_loader_criteria(RunOwned, lambda row: row.run_id == run_id, include_aliases=True)
+        )
+
+
+@event.listens_for(ScopedSession, "before_flush")
+def _assign_and_validate_scope(session, _context, _instances):
+    from src.db.tables import RunOwned
+
+    for row in session.new:
+        session._assign(row)
+    for row in session.dirty | session.deleted:
+        if isinstance(row, RunOwned):
+            if row.run_id != session.scope.run_id or inspect(row).attrs.run_id.history.has_changes():
+                raise ValueError("Operational row scope is immutable")
+
+
+def _assert_owner(session: ScopedSession) -> None:
+    # The row-level lock orders every transaction against terminalization.
+    # Check the exact dedicated advisory-lock holder, not pool liveness.
+    scope = session.scope
+    row = (
+        session.connection()
+        .execute(
+            text("""
+        SELECT r.run_id FROM runs r
+        WHERE r.run_id=:run_id AND r.owner_fence=:fence AND r.status IN ('created','active')
+        AND EXISTS (
+            SELECT 1 FROM pg_locks l
+            WHERE l.pid=:pid AND l.locktype='advisory' AND l.granted AND l.objsubid=1
+            AND l.classid::bigint = ((hashtextextended(current_schema()::text, 701019) >> 32) & 4294967295)
+            AND l.objid::bigint = (hashtextextended(current_schema()::text, 701019) & 4294967295)
+        ) FOR SHARE OF r
+        """),
+            {"run_id": scope.run_id, "fence": scope.owner_fence, "pid": scope.lock_pid},
+        )
+        .first()
+    )
+    if row is None:
+        raise RuntimeError("Run ownership lost; operational transaction refused")
+
+
+@contextmanager
+def run_session_scope() -> Iterator[ScopedSession]:
+    """The sole operational repository entry point; no implicit global run fallback."""
+    scope = current_scope()
+    session = ScopedSession(bind=get_engine(), scope=scope, expire_on_commit=False)
+    try:
+        _assert_owner(session)
+        yield session
+        session.flush()
+        _assert_owner(session)
+        session.commit()
+    except BaseException:
         session.rollback()
         raise
     finally:

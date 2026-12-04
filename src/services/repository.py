@@ -69,6 +69,7 @@ from src.models.negotiation import (
     ProposalStatus,
     VehicleRevisionRecord,
 )
+from src.models.run import RunScope
 from src.models.station import LoadPoint, WeeklyTariff
 from src.services.errors import DomainError
 from src.services.vehicle_catalog import ALIASES, CatalogSnapshot, VehicleDefinition
@@ -79,12 +80,12 @@ ACTIVE_STATUSES = (BookingStatus.CONFIRMED, BookingStatus.QUEUED, BookingStatus.
 # ---- Vòng đời ---------------------------------------------------------------------------
 
 
-def init(database_url: str | None = None) -> None:
+def init(database_url: str | None = None, *, scope: RunScope | None = None) -> None:
     """Tạo engine (lười, an toàn khi gọi lại). database_url=None → settings.database_url.
 
     KHÔNG tạo bảng: schema do Alembic quản lý (`alembic upgrade head`).
     """
-    db_session.configure(get_settings().database_url if database_url is None else database_url)
+    db_session.configure(get_settings().database_url if database_url is None else database_url, scope)
 
 
 def dispose() -> None:
@@ -428,6 +429,8 @@ class RunClaim:
         self.tariff = tariff
         self.run_id = snapshot.run_id
         self._fence = fence
+        self.scope = RunScope(self.run_id, fence, connection.scalar(text("SELECT pg_backend_pid()")))
+        connection.commit()
 
     def _set_status(self, status: str, *, finished: bool = False) -> None:
         # Never reconnect transparently: a lost session cannot retain ownership.
@@ -436,6 +439,7 @@ class RunClaim:
         result = self._connection.execute(
             update(RunRow)
             .where(RunRow.run_id == self.run_id, RunRow.owner_fence == self._fence)
+            .where(RunRow.status.in_(("created", "active")) if finished else RunRow.status == "created")
             .values(status=status, finished_at=datetime.now(UTC) if finished else None)
         )
         if result.rowcount != 1:
@@ -465,13 +469,16 @@ def claim_interactive_run(
     station_timezone: str | None = None,
     station_efficiency: float | None = None,
     test_schema: bool = False,
+    allow_reuse: bool = False,
 ) -> RunClaim:
     """Reserve an empty migrated PG checkpoint before any seed/startup writes.
 
-    One run EVER per product database; test schemas isolate disposable fixture claims.
-    A crashed app leaves its marker behind, so a different run_id cannot resume it.
+    Product remains one run EVER until REST/WS/auth fencing is implemented.
+    Explicit isolated test schemas can exercise sequential fresh run claims.
     """
     schema = _test_schema_name(url) if test_schema else None
+    if allow_reuse and schema is None:
+        raise ValueError("Shared run lifecycle is not enabled until G7.4 REST/WS/auth fencing is complete")
     if schema is None:
         db_session.checkpoint_url(url)
     if reference_at.utcoffset() is None:
@@ -496,7 +503,17 @@ def claim_interactive_run(
         ).scalar_one()
         if not acquired:
             raise ValueError("G7.1 checkpoint đã có tiến trình sở hữu.")
-        _ensure_unused_checkpoint(connection)
+        if allow_reuse:
+            _require_migrated(connection)
+            # The prior process no longer owns the advisory lock. Retain all operational
+            # records rather than attempting to resume its unavailable physical state.
+            connection.execute(
+                update(RunRow)
+                .where(RunRow.status.in_(("created", "active")))
+                .values(status="failed", finished_at=datetime.now(UTC))
+            )
+        else:
+            _ensure_unused_checkpoint(connection)
         connection.execute(text("LOCK TABLE vehicle_models, vehicle_model_revisions IN SHARE MODE"))
         entries = _published_vehicles(connection)
         snapshot = CatalogSnapshot(entries, run_id=run_id, station_efficiency=station_efficiency)
@@ -543,7 +560,7 @@ def claim_interactive_run(
 def ping() -> bool:
     """Kiểm DB trả lời được (GET /ready). Tự init nếu chưa. Lỗi kết nối → raise, không nuốt."""
     _ensure()
-    with db_session.session_scope() as session:
+    with db_session.run_session_scope() as session:
         session.execute(text("SELECT 1"))
     return True
 
@@ -636,7 +653,7 @@ def save_booking(booking: Booking, *, idempotency_key: str | None = None, reques
     """
     _ensure()
     try:
-        with db_session.session_scope() as s:
+        with db_session.run_session_scope() as s:
             s.merge(mappers.booking_to_row(booking))
             s.flush()
             if idempotency_key:
@@ -654,7 +671,7 @@ def save_booking(booking: Booking, *, idempotency_key: str | None = None, reques
         if is_unique_violation(exc, "uq_bookings_one_active_per_resident"):
             raise DomainError(ErrorCode.BOOKING_CONFLICT, "Bạn đang có một lịch sạc hiệu lực khác") from exc
         if is_unique_violation(exc, "pk_idempotency_keys"):
-            # Global receipt key remains until G7.4; never disclose another resident's receipt.
+            # Composite receipt collision is local to this run and resident.
             raise DomainError(ErrorCode.IDEMPOTENCY_MISMATCH, "Idempotency-Key đã dùng cho một yêu cầu khác") from exc
         raise
 
@@ -666,9 +683,16 @@ def is_unique_violation(exc: IntegrityError, *constraints: str) -> bool:
     )
 
 
-def get_booking(booking_id: str) -> Booking | None:
+def booking_id_exists(booking_id: str) -> bool:
+    """Collision check only; never reveal payload or ownership of historical records."""
     _ensure()
     with db_session.session_scope() as s:
+        return s.scalar(select(BookingRow.booking_id).where(BookingRow.booking_id == booking_id)) is not None
+
+
+def get_booking(booking_id: str) -> Booking | None:
+    _ensure()
+    with db_session.run_session_scope() as s:
         row = s.get(BookingRow, booking_id)
         return mappers.row_to_booking(row) if row else None
 
@@ -682,7 +706,7 @@ def list_bookings(resident_id: str | None = None, statuses: tuple[BookingStatus,
     if statuses:
         q = q.where(BookingRow.status.in_([st.value for st in statuses]))
     q = q.order_by(BookingRow.deadline, BookingRow.created_at)
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         return [mappers.row_to_booking(r) for r in s.scalars(q)]
 
 
@@ -695,8 +719,8 @@ def active_booking(resident_id: str) -> Booking | None:
 def find_idempotent(key: str, resident_id: str, request_hash: str) -> Booking | None:
     """Tra biên nhận đã ghi cho khoá này. Khoá đã sử dụng được giữ sau khi huỷ lịch."""
     _ensure()
-    with db_session.session_scope() as s:
-        row = s.get(IdempotencyKeyRow, key)
+    with db_session.run_session_scope() as s:
+        row = s.get(IdempotencyKeyRow, (s.scope.run_id, resident_id, key))
         if row is None or row.resident_id != resident_id:
             return None
         if row.request_hash != request_hash:
@@ -715,26 +739,29 @@ def find_idempotent(key: str, resident_id: str, request_hash: str) -> Booking | 
 def save_plan(plan: SchedulePlan) -> None:
     """Giữ lịch gần nhất để khôi phục (NFR); cắt còn PLAN_HISTORY_LIMIT bản bằng một câu DELETE duy nhất."""
     _ensure()
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         s.merge(mappers.plan_to_row(plan))
         s.flush()
         keep_versions = (
-            select(SchedulePlanRow.version).order_by(SchedulePlanRow.version.desc()).limit(PLAN_HISTORY_LIMIT)
+            select(SchedulePlanRow.version)
+            .where(SchedulePlanRow.run_id == s.scope.run_id)
+            .order_by(SchedulePlanRow.version.desc())
+            .limit(PLAN_HISTORY_LIMIT)
         )
         s.execute(delete(SchedulePlanRow).where(SchedulePlanRow.version.not_in(keep_versions)))
 
 
 def latest_plan() -> SchedulePlan | None:
     _ensure()
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         row = s.scalars(select(SchedulePlanRow).order_by(SchedulePlanRow.version.desc()).limit(1)).first()
         return mappers.row_to_plan(row) if row else None
 
 
 def get_plan(version: int) -> SchedulePlan | None:
     _ensure()
-    with db_session.session_scope() as s:
-        row = s.get(SchedulePlanRow, version)
+    with db_session.run_session_scope() as s:
+        row = s.get(SchedulePlanRow, (s.scope.run_id, version))
         return mappers.row_to_plan(row) if row else None
 
 
@@ -743,13 +770,13 @@ def get_plan(version: int) -> SchedulePlan | None:
 
 def save_approval(approval: Approval) -> None:
     _ensure()
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         s.merge(mappers.approval_to_row(approval))
 
 
 def get_approval(approval_id: str) -> Approval | None:
     _ensure()
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         row = s.get(ApprovalRow, approval_id)
         return mappers.row_to_approval(row) if row else None
 
@@ -763,7 +790,7 @@ def list_approvals(status: ApprovalStatus | None = None, requested_from: str | N
     if requested_from is not None:
         q = q.where(ApprovalRow.requested_from == requested_from)
     q = q.order_by(ApprovalRow.created_at.desc())
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         return [mappers.row_to_approval(r) for r in s.scalars(q)]
 
 
@@ -777,7 +804,7 @@ def overdue_approvals(now: datetime) -> list[Approval]:
         .where(ApprovalRow.expires_at <= now)
         .order_by(ApprovalRow.expires_at)
     )
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         return [mappers.row_to_approval(r) for r in s.scalars(q)]
 
 
@@ -787,7 +814,7 @@ def overdue_approvals(now: datetime) -> list[Approval]:
 def append_decision(entry: DecisionLogEntry) -> None:
     """FR14 — append-only, không sửa/xoá bản ghi cũ."""
     _ensure()
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         s.add(mappers.decision_to_row(entry))
 
 
@@ -804,7 +831,7 @@ def list_decisions(
     if booking_id is not None:
         q = q.where(DecisionLogRow.booking_id == booking_id)
     q = q.order_by(DecisionLogRow.seq.desc()).limit(limit)
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         return [mappers.row_to_decision(r) for r in s.scalars(q)]
 
 
@@ -820,13 +847,14 @@ def save_decision_trace(summary: DecisionTraceSummary, full_payload: dict | None
         condition &= DecisionTraceRow.full_payload.is_(None)
     else:
         values["full_payload"] = full_payload
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
+        values["run_id"] = s.scope.run_id
         stmt = pg_insert(DecisionTraceRow.__table__).values(**values)
         written = s.execute(
             stmt.on_conflict_do_update(
                 index_elements=[DecisionTraceRow.correlation_id],
-                set_={key: stmt.excluded[key] for key in values if key != "correlation_id"},
-                where=condition,
+                set_={key: stmt.excluded[key] for key in values if key not in {"correlation_id", "run_id"}},
+                where=condition & (DecisionTraceRow.run_id == s.scope.run_id),
             ).returning(DecisionTraceRow.correlation_id)
         ).scalar_one_or_none()
         booking_ids = full_payload.get("booking_ids", []) if full_payload else []
@@ -835,7 +863,12 @@ def save_decision_trace(summary: DecisionTraceSummary, full_payload: dict | None
                 pg_insert(DecisionTraceBookingRow.__table__)
                 .values(
                     [
-                        {"booking_id": booking_id, "correlation_id": written, "decided_at": summary.decided_at}
+                        {
+                            "run_id": s.scope.run_id,
+                            "booking_id": booking_id,
+                            "correlation_id": written,
+                            "decided_at": summary.decided_at,
+                        }
                         for booking_id in booking_ids
                     ]
                 )
@@ -845,7 +878,7 @@ def save_decision_trace(summary: DecisionTraceSummary, full_payload: dict | None
 
 def get_decision_trace(correlation_id: str) -> DecisionTraceSummary | None:
     _ensure()
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         row = s.get(DecisionTraceRow, correlation_id)
         return mappers.row_to_trace(row) if row else None
 
@@ -853,7 +886,7 @@ def get_decision_trace(correlation_id: str) -> DecisionTraceSummary | None:
 def get_full_decision_trace(correlation_id: str) -> dict | None:
     """Return versioned evidence, or None for missing and historical summary-only records."""
     _ensure()
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         return s.scalar(select(DecisionTraceRow.full_payload).where(DecisionTraceRow.correlation_id == correlation_id))
 
 
@@ -875,7 +908,7 @@ def list_full_decision_traces(
     if closed is not None:
         q = q.where(DecisionTraceRow.closed.is_(closed))
     q = q.where(time_column >= start, time_column < end)
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         return list(s.scalars(q.order_by(time_column.desc(), DecisionTraceRow.correlation_id.desc()).limit(limit)))
 
 
@@ -883,7 +916,7 @@ def list_decision_traces(limit: int = 100) -> list[DecisionTraceSummary]:
     """Mới nhất trước."""
     _ensure()
     q = select(DecisionTraceRow).order_by(DecisionTraceRow.decided_at.desc()).limit(limit)
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         return [mappers.row_to_trace(r) for r in s.scalars(q)]
 
 
@@ -942,7 +975,7 @@ def list_decision_traces_for_temporal_lookup(
             DecisionTraceRow.decided_at,
         )
 
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         # 1. In-window query ordered ASC (with optional keyset cursor) so prior traces never consume `limit`
         q, time_col = _base_query()
         upper = time_col <= end if inclusive_end else time_col < end
@@ -1098,20 +1131,20 @@ def list_notifications(resident_id: str) -> list[Notification]:
         .where(NotificationRow.resident_id == resident_id)
         .order_by(NotificationRow.created_at.desc())
     )
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         return [mappers.row_to_notification(r) for r in s.scalars(q)]
 
 
 def add_notification(resident_id: str, notification: Notification) -> None:
     _ensure()
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         s.merge(mappers.notification_to_row(resident_id, notification))
 
 
 def mark_notification_read(notification_id: str, resident_id: str) -> Notification | None:
     """Đánh dấu đã đọc; None nếu không có hoặc không thuộc cư dân này (không lộ thông báo người khác)."""
     _ensure()
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         row = s.get(NotificationRow, notification_id)
         if row is None or row.resident_id != resident_id:
             return None
@@ -1124,7 +1157,7 @@ def mark_all_notifications_read(resident_id: str) -> int:
     """G18 — đánh dấu tất cả thông báo chưa đọc của cư dân là đã đọc; trả số lượng đã cập nhật."""
     _ensure()
     now = datetime.now(UTC)
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         rows = s.scalars(
             select(NotificationRow)
             .where(NotificationRow.resident_id == resident_id)
@@ -1140,7 +1173,7 @@ def mark_all_notifications_read(resident_id: str) -> int:
 
 def append_event(event: StationEvent) -> None:
     _ensure()
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         row = mappers.event_to_row(event)
         if event.type != EventType.HARD_LIMIT_VIOLATED:
             s.add(row)
@@ -1149,7 +1182,9 @@ def append_event(event: StationEvent) -> None:
             column.key: getattr(row, column.key) for column in StationEventRow.__table__.columns if column.key != "seq"
         }
         s.execute(
-            pg_insert(StationEventRow.__table__).values(**values).on_conflict_do_nothing(index_elements=["event_id"])
+            pg_insert(StationEventRow.__table__)
+            .values(**{**values, "run_id": s.scope.run_id})
+            .on_conflict_do_nothing(index_elements=["run_id", "event_id"])
         )
 
 
@@ -1160,13 +1195,13 @@ def list_events(limit: int = 50, before: int | None = None) -> list[StationEvent
     if before is not None:
         q = q.where(StationEventRow.seq < before)
     q = q.order_by(StationEventRow.seq.desc()).limit(limit)
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         return [mappers.row_to_event(r) for r in s.scalars(q)]
 
 
 def append_load_point(point: LoadPoint) -> None:
     _ensure()
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         s.merge(mappers.load_point_to_row(point))
 
 
@@ -1174,7 +1209,7 @@ def list_load_points(since: datetime) -> list[LoadPoint]:
     """Tăng dần theo thời gian."""
     _ensure()
     q = select(LoadPointRow).where(LoadPointRow.ts >= since).order_by(LoadPointRow.ts)
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         return [mappers.row_to_load_point(r) for r in s.scalars(q)]
 
 
@@ -1230,7 +1265,7 @@ def _expire_overdue_in_session(s, now: datetime, *, booking_id: str | None = Non
 def expire_overdue_negotiation_proposals(now: datetime, *, booking_id: str | None = None) -> list[ProposalRecord]:
     """Atomically expire PROPOSED negotiation proposals whose TTL has elapsed at `now`."""
     _ensure()
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         return _expire_overdue_in_session(s, now, booking_id=booking_id)
 
 
@@ -1239,7 +1274,7 @@ def invalidate_open_negotiation_proposals(
 ) -> list[ProposalRecord]:
     """Supersede open PROPOSED negotiation proposals for a booking after FR8 change/cancel."""
     _ensure()
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         q = (
             select(NegotiationProposalRow)
             .where(NegotiationProposalRow.booking_id == booking_id)
@@ -1281,7 +1316,7 @@ def persist_negotiation_proposal(
     booking_id = proposal.conflict.booking_id
     new_shortfall = proposal.conflict.effective.shortfall_kwh or 0.0
     try:
-        with db_session.session_scope() as s:
+        with db_session.run_session_scope() as s:
             _expire_overdue_in_session(s, now, booking_id=booking_id)
             active_row = s.scalars(
                 select(NegotiationProposalRow)
@@ -1366,14 +1401,14 @@ def persist_negotiation_proposal(
 
 def get_negotiation_proposal(proposal_id: str) -> ProposalRecord | None:
     _ensure()
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         row = s.get(NegotiationProposalRow, proposal_id)
         return mappers.row_to_negotiation_proposal(row) if row else None
 
 
 def get_active_negotiation_proposal(booking_id: str) -> ProposalRecord | None:
     _ensure()
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         row = s.scalars(
             select(NegotiationProposalRow)
             .where(NegotiationProposalRow.booking_id == booking_id)
@@ -1403,7 +1438,7 @@ def list_negotiation_proposals(
     if status is not None:
         q = q.where(NegotiationProposalRow.status == status.value)
     q = q.order_by(NegotiationProposalRow.created_at.desc(), NegotiationProposalRow.version.desc()).limit(limit)
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         return [mappers.row_to_negotiation_proposal(r) for r in s.scalars(q)]
 
 
@@ -1422,13 +1457,13 @@ def list_recovery_required_proposals(
     if station_id is not None:
         q = q.where(NegotiationProposalRow.station_id == station_id)
     q = q.order_by(NegotiationProposalRow.created_at.asc())
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         return [mappers.row_to_negotiation_proposal(r) for r in s.scalars(q)]
 
 
 def get_vehicle_revision(revision_id: str) -> VehicleRevisionRecord | None:
     _ensure()
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         row = s.get(VehicleRevisionRow, revision_id)
         return mappers.row_to_vehicle_revision(row) if row else None
 
@@ -1441,7 +1476,7 @@ def find_negotiation_consent_by_idempotency(resident_id: str, idempotency_key: s
         .where(NegotiationConsentRow.idempotency_key == idempotency_key)
         .limit(1)
     )
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         row = s.scalars(q).first()
         return mappers.row_to_negotiation_consent(row) if row else None
 
@@ -1456,7 +1491,7 @@ def list_negotiation_consents(
     if booking_id is not None:
         q = q.where(NegotiationConsentRow.booking_id == booking_id)
     q = q.order_by(NegotiationConsentRow.recorded_at.desc())
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         return [mappers.row_to_negotiation_consent(r) for r in s.scalars(q)]
 
 
@@ -1470,7 +1505,7 @@ def list_vehicle_revisions(
     if proposal_id is not None:
         q = q.where(VehicleRevisionRow.proposal_id == proposal_id)
     q = q.order_by(VehicleRevisionRow.applied_at.desc())
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         return [mappers.row_to_vehicle_revision(r) for r in s.scalars(q)]
 
 
@@ -1485,7 +1520,7 @@ def update_negotiation_proposal_options(
     _ensure()
     cols = mappers.negotiation_proposal_columns(proposal)
     update_values = {k: v for k, v in cols.items() if k != "proposal_id"}
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         result = s.execute(
             update(NegotiationProposalRow)
             .where(NegotiationProposalRow.proposal_id == proposal.proposal_id)
@@ -1511,7 +1546,7 @@ def reject_negotiation_proposal(
     cols = mappers.negotiation_proposal_columns(proposal)
     update_values = {k: v for k, v in cols.items() if k != "proposal_id"}
     try:
-        with db_session.session_scope() as s:
+        with db_session.run_session_scope() as s:
             result = s.execute(
                 update(NegotiationProposalRow)
                 .where(NegotiationProposalRow.proposal_id == proposal.proposal_id)
@@ -1545,7 +1580,7 @@ def begin_negotiation_apply(
     cols = mappers.negotiation_proposal_columns(proposal)
     update_values = {k: v for k, v in cols.items() if k != "proposal_id"}
     try:
-        with db_session.session_scope() as s:
+        with db_session.run_session_scope() as s:
             result = s.execute(
                 update(NegotiationProposalRow)
                 .where(NegotiationProposalRow.proposal_id == proposal.proposal_id)
@@ -1579,7 +1614,7 @@ def complete_negotiation_apply(
     cols = mappers.negotiation_proposal_columns(proposal)
     update_values = {k: v for k, v in cols.items() if k != "proposal_id"}
     rev_values = {k: v for k, v in mappers.vehicle_revision_columns(revision).items() if k != "revision_id"}
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         prop_res = s.execute(
             update(NegotiationProposalRow)
             .where(NegotiationProposalRow.proposal_id == proposal.proposal_id)
@@ -1616,7 +1651,7 @@ def fail_negotiation_apply(
     _ensure()
     cols = mappers.negotiation_proposal_columns(proposal)
     update_values = {k: v for k, v in cols.items() if k != "proposal_id"}
-    with db_session.session_scope() as s:
+    with db_session.run_session_scope() as s:
         stmt = (
             update(NegotiationProposalRow)
             .where(NegotiationProposalRow.proposal_id == proposal.proposal_id)

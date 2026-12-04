@@ -428,7 +428,7 @@ def _file_sha256(path: Path) -> str:
 @contextmanager
 def _temp_db_context(db_path: Path):
     """Fresh PostgreSQL schema; keep caller's original environment/engine untouched."""
-    from scripts.pg_test_schema import isolated_schema
+    from scripts.pg_test_schema import isolated_schema, research_run_scope
 
     overrides = {
         "APP_ENV": "test",
@@ -441,20 +441,26 @@ def _temp_db_context(db_path: Path):
     prev_env = {k: os.environ.get(k) for k in (*overrides, "DATABASE_URL", "G7_TEST_SCHEMA")}
     prev_engine = db_session._engine
     prev_factory = db_session._factory
-    with isolated_schema(migrate=True) as url:
+    prev_scope = db_session._scope
+    prev_url = db_session._url
+    with isolated_schema(migrate=True) as url, research_run_scope(url) as scope:
         os.environ.update(overrides)
         os.environ["DATABASE_URL"] = url
         os.environ["G7_TEST_SCHEMA"] = db_session.postgresql_url(url).query["options"].split("=")[1]
         get_settings.cache_clear()
         db_session._engine = None
         db_session._factory = None
+        db_session._scope = None
+        db_session._url = None
         try:
-            db_session.configure(url)
+            db_session.configure(url, scope)
             yield db_path
         finally:
             db_session.dispose()
             db_session._engine = prev_engine
             db_session._factory = prev_factory
+            db_session._scope = prev_scope
+            db_session._url = prev_url
             for key, val in prev_env.items():
                 if val is None:
                     os.environ.pop(key, None)

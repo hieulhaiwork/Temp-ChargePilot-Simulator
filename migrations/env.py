@@ -42,6 +42,7 @@ CHECKPOINT_0006_TABLES = {
 VEHICLE_CATALOG_TABLES = {"vehicle_models", "vehicle_model_revisions"}
 CHECKPOINT_0007_TABLES = CHECKPOINT_0006_TABLES | VEHICLE_CATALOG_TABLES | {"run_vehicle_revisions"}
 CATALOG_TABLES = VEHICLE_CATALOG_TABLES | {"tariff_versions", "tariff_periods"}
+CHECKPOINT_0008_TABLES = CHECKPOINT_0007_TABLES | {"tariff_versions", "tariff_periods"}
 
 
 def _database_url() -> str:
@@ -119,6 +120,8 @@ def _guard_online_target(url: str, connection, test_schema: str | None) -> None:
         operational = CHECKPOINT_0006_TABLES
     elif revisions == {"0007"} and existing == CHECKPOINT_0007_TABLES | {"alembic_version"}:
         operational = CHECKPOINT_0007_TABLES - VEHICLE_CATALOG_TABLES
+    elif revisions == {"0008"} and existing == CHECKPOINT_0008_TABLES | {"alembic_version"}:
+        operational = CHECKPOINT_0008_TABLES - CATALOG_TABLES
     elif revisions == {context.get_head_revision()} and existing == {*target_metadata.tables, "alembic_version"}:
         operational = target_metadata.tables.keys() - CATALOG_TABLES
     else:

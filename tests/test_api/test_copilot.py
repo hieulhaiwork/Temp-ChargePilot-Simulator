@@ -383,7 +383,8 @@ async def test_job_cancellation_expiry_eviction_and_shutdown_ownership(demo_api,
     client, rt, own, _, resident, other, operator = demo_api
     jobs = WhatIfJobs(ttl_s=0.20, max_queued=2, max_retained=3, max_active_per_actor=1)
     app.state.copilot._jobs = jobs
-    now = jobs._clock()
+    jobs._clock()  # Bind the event loop before fixing the test clock.
+    now = 3.018  # (now + 5) - now is 5.000000000000001 before ULP correction.
     monkeypatch.setattr(jobs, "_clock", lambda: now)
 
     # 1. Per-actor quota, cooldown, validation & cancelled job eviction

@@ -54,7 +54,7 @@ def _new_booking_id() -> str:
     """Sinh mã đặt lịch ngắn gọn dạng CP-XXXXXX (bỏ 0/O/1/I tránh nhầm), kiểm tra tránh trùng DB."""
     for _ in range(10):
         code = _BOOKING_ID_PREFIX + "".join(secrets.choice(_BOOKING_ID_ALPHABET) for _ in range(_BOOKING_ID_LEN))
-        if repository.get_booking(code) is None:
+        if not repository.booking_id_exists(code):
             return code
     return _BOOKING_ID_PREFIX + "".join(secrets.choice(_BOOKING_ID_ALPHABET) for _ in range(8))
 

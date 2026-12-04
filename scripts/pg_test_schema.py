@@ -71,3 +71,39 @@ def isolated_schema(schema: str | None = None, *, migrate: bool = False):
                     conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
         finally:
             engine.dispose()
+
+
+@contextmanager
+def research_run_scope(url: str):
+    """Explicit historical fixture scope for evaluation. Never a product startup path."""
+    from src.models.run import RunScope
+
+    parsed = postgresql_url(url)
+    match = re.fullmatch(r"-csearch_path=(cp_test_[0-9a-f]{32})", str(parsed.query.get("options", "")))
+    if match is None or parsed != postgresql_url(schema_url(match[1])):
+        raise ValueError("Research run requires the designated isolated test schema")
+    engine = make_engine(url, dedicated=True)
+    try:
+        with engine.connect() as conn:
+            identity = conn.execute(
+                text(
+                    "SELECT current_database(), current_user, current_schema(), "
+                    "(SELECT rolsuper OR rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname=current_user)"
+                )
+            ).one()
+            if tuple(identity) != ("chargepilot_test", "chargepilot_test", match[1], False):
+                raise ValueError("Refusing non-test research scope")
+            if not conn.scalar(text("SELECT pg_try_advisory_lock(hashtextextended(current_schema()::text, 701019))")):
+                raise ValueError("Research schema already owned")
+            scope = RunScope(f"research-{uuid4().hex}", uuid4().hex, conn.scalar(text("SELECT pg_backend_pid()")))
+            conn.execute(
+                text(
+                    "INSERT INTO runs (run_id,single_use_slot,owner_fence,status,created_at) "
+                    "VALUES (:run_id,1,:fence,'active',now())"
+                ),
+                {"run_id": scope.run_id, "fence": scope.owner_fence},
+            )
+            conn.commit()
+            yield scope
+    finally:
+        engine.dispose()
