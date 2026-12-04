@@ -72,6 +72,7 @@ async def lifespan(app: FastAPI):
     scenario = None
     claim = None
     catalog_attached = False
+    tariff_attached = False
     failed = True
     try:
         if inputs is not None:
@@ -83,10 +84,14 @@ async def lifespan(app: FastAPI):
                 settings.database_url,
                 inputs.run_id,
                 station_efficiency=inputs.config.default_charging_efficiency,
+                reference_at=inputs.start,
+                station_timezone=inputs.config.timezone,
                 test_schema=settings.app_env == "test",
             )
             catalog_service.attach_run_catalog(claim.snapshot)
             catalog_attached = True
+            catalog_service.attach_run_tariff(claim.tariff)
+            tariff_attached = True
             scenario = inputs.build()
         elif settings.app_env == "test":
             repository.validate_test_startup(settings.database_url)
@@ -108,6 +113,8 @@ async def lifespan(app: FastAPI):
             if claim is not None:
                 claim.close(failed=failed)
         finally:
+            if tariff_attached:
+                catalog_service.detach_run_tariff(claim.tariff)
             if catalog_attached:
                 catalog_service.detach_run_catalog(claim.snapshot)
             repository.dispose()
@@ -335,9 +342,9 @@ def _check(probe) -> str:
 
 def _load_config(*, require_vehicles: bool = False) -> None:
     runtime.live_policy(runtime.primary_station_config())
-    catalog_service.load_tariff()
     if require_vehicles:
         catalog_service.current_vehicle_catalog()
+        catalog_service.load_tariff()
 
 
 @app.get("/ready", response_model=ReadinessReport, tags=["system"], responses={503: {"model": ReadinessReport}})

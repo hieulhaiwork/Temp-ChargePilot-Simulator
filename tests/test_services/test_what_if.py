@@ -263,7 +263,7 @@ async def test_site_limit_units_known_events_and_copy_on_write():
     assert res.patched.metrics.peak_grid_input_kw == pytest.approx(8 * 0.22, abs=0.015)
     assert res.patched.metrics.peak_charger_output_kw == pytest.approx(8 * 0.22 * 0.95, abs=0.015)
     assert res.baseline.metrics.horizon_grid_input_kwh == pytest.approx((11 / 0.95 + 5 * 0.22) * 4 / 60, abs=0.002)
-    expected_cost = res.patched.metrics.horizon_grid_input_kwh * rt.tariff.price_at(rt.clock().time())
+    expected_cost = res.patched.metrics.horizon_grid_input_kwh * rt.tariff.price_at(rt.clock())
     assert res.patched.metrics.horizon_energy_cost_vnd == pytest.approx(expected_cost, abs=0.03)
     assert res.baseline.config_sha256 != res.patched.config_sha256
     assert rt.simulator.snapshot_physics_state() == local_state

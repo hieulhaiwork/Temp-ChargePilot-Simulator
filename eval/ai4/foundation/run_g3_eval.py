@@ -398,10 +398,10 @@ async def _run_cases(out_dir: Path) -> dict:
 
 def main() -> int:
     out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("eval/results/ai4/g3-eval")
-    from eval.vehicle_catalog_fixtures import historical_catalog
-    from src.services.catalog import vehicle_catalog_fixture
+    from eval.vehicle_catalog_fixtures import historical_catalog, historical_tariff
+    from src.services.catalog import tariff_fixture, vehicle_catalog_fixture
 
-    with vehicle_catalog_fixture(historical_catalog()):
+    with vehicle_catalog_fixture(historical_catalog()), tariff_fixture(historical_tariff()):
         summary = asyncio.run(_run_cases(out_dir))
     print(
         f"G3 counterfactual eval: {summary['passed_cases']}/{summary['total_cases']} cases passed; "

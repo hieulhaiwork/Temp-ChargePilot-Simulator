@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 
 from src.models.charging import Booking
 from src.models.events import EventType, StationEvent
+from src.models.station import WeeklyTariff
 from src.services import control_loop
 from src.services.runtime import StationRuntime, fork_runtime, visit_of
 
@@ -101,7 +102,12 @@ async def evaluate(rt: StationRuntime, candidate: Booking, *, exclude: str | Non
         if delivered > EPS_KWH:
             start = start or at
             end = sim.now
-            cost += delivered * rt.tariff.price_at(at.astimezone(tz).time())
+            # G7.3 procurement tariff prices grid input, not charger output.
+            # Historical oracle remains output-based for frozen fixture parity.
+            priced_kwh = (
+                delivered / rt.config.power_conversion_efficiency if isinstance(rt.tariff, WeeklyTariff) else delivered
+            )
+            cost += priced_kwh * rt.tariff.price_at(at.astimezone(tz))
         if session.completed_at is not None:
             break
     await control_loop.settle_rollout_safety(frt)

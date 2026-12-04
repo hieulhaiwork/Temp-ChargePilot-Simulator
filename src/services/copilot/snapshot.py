@@ -38,7 +38,7 @@ from src.models.copilot import (
 from src.models.events import EventType, StationEvent
 from src.models.physical_constraints import TOL
 from src.models.simulation import ResolvedExperiment
-from src.models.station import StationConfig, Tariff
+from src.models.station import StationConfig, TariffSnapshot
 from src.services import hybrid_planner
 from src.services.experiment import resolve_experiment
 from src.services.runtime import OUTBOX_MAX, StationRuntime, _memory_runtime, make_scheduler
@@ -97,7 +97,7 @@ class CapturedSnapshot:
     event_manifest: EventManifest
     experiment: ResolvedExperiment
     station_config: StationConfig
-    tariff: Tariff
+    tariff: TariffSnapshot
     plan: SchedulePlan | None
     known_bookings: tuple[Booking, ...]
     pending_approvals: tuple[Approval, ...]

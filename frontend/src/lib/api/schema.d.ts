@@ -1178,6 +1178,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tariff/at": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tariff At
+         * @description Resolve the server-pinned tariff for an aware instant, including Sunday.
+         */
+        get: operations["tariff_at_api_v1_tariff_at_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/vehicles": {
         parameters: {
             query?: never;
@@ -2358,10 +2378,24 @@ export interface components {
         };
         /** DemoTariffInfo */
         DemoTariffInfo: {
+            /**
+             * Purpose
+             * @default grid_procurement
+             */
+            purpose: string;
             /** Source */
             source: string;
+            /**
+             * Vatincluded
+             * @default false
+             */
+            vatIncluded: boolean;
             /** Verified */
             verified: boolean;
+            /** Version */
+            version?: {
+                [key: string]: string;
+            } | null;
         };
         /** DemoTraceProvenance */
         DemoTraceProvenance: {
@@ -3670,6 +3704,10 @@ export interface components {
              * @description sha256 của biểu giá đã nạp
              */
             tariff_sha256?: string | null;
+            /** Tariff Version */
+            tariff_version?: {
+                [key: string]: string;
+            } | null;
             /**
              * Time Config
              * @description TimeConfig của trạm (P1)
@@ -4354,6 +4392,34 @@ export interface components {
              */
             start: string;
         };
+        /** TariffQuote */
+        TariffQuote: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Period */
+            period: string;
+            /** Price Vnd Per Kwh */
+            price_vnd_per_kwh: number;
+            /**
+             * Purpose
+             * @default grid_procurement
+             */
+            purpose: string;
+            /**
+             * Vat Included
+             * @default false
+             */
+            vat_included: boolean;
+            /** Version Id */
+            version_id?: string | null;
+            /** Weekday */
+            weekday: number;
+            /** Window */
+            window: string;
+        };
         /**
          * TemporalBasis
          * @enum {string}
@@ -4653,6 +4719,83 @@ export interface components {
          * @enum {string}
          */
         ViolationKind: "aggregate_power" | "charging_model" | "acceptance";
+        /**
+         * WeeklyTariff
+         * @description Deeply immutable published procurement tariff; one version for a whole run.
+         */
+        WeeklyTariff: {
+            /**
+             * Catalog Source
+             * @default canonical-seed
+             */
+            catalog_source: string;
+            /** Content Hash */
+            readonly content_hash: string;
+            /** Currency */
+            currency: string;
+            /**
+             * Effective From
+             * Format: date
+             */
+            effective_from: string;
+            /** Effective To */
+            effective_to?: string | null;
+            /** Periods */
+            periods: components["schemas"]["WeeklyTariffPeriod"][];
+            /** Purpose */
+            purpose: string;
+            /** Reference Date */
+            reference_date?: string | null;
+            /** Source */
+            source: string;
+            /**
+             * Source Date
+             * Format: date
+             */
+            source_date: string;
+            /** Source Document */
+            source_document: string;
+            /** Source Url */
+            source_url: string;
+            /** Source Verification */
+            source_verification: string;
+            /** Tariff Key */
+            tariff_key: string;
+            /** Timezone */
+            timezone: string;
+            /**
+             * Vat Included
+             * @default false
+             */
+            vat_included: boolean;
+            /**
+             * Verified
+             * @default false
+             */
+            verified: boolean;
+            /** Version */
+            version: string;
+            /** Version Id */
+            readonly version_id: string;
+            /** Voltage Category */
+            voltage_category: string;
+        };
+        /** WeeklyTariffPeriod */
+        WeeklyTariffPeriod: {
+            /** End Minute */
+            end_minute: number;
+            /** Name */
+            name: string;
+            /** Price Per Kwh */
+            price_per_kwh: string;
+            /** Start Minute */
+            start_minute: number;
+            /**
+             * Weekday
+             * @description ISO weekday: Monday=1, Sunday=7
+             */
+            weekday: number;
+        };
         /** WhatIfBranch */
         WhatIfBranch: {
             /** Blocked Commands */
@@ -10566,7 +10709,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Tariff"];
+                    "application/json": components["schemas"]["Tariff"] | components["schemas"]["WeeklyTariff"];
                 };
             };
             /** @description Unauthorized */
@@ -10603,6 +10746,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tariff_at_api_v1_tariff_at_get: {
+        parameters: {
+            query: {
+                at: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TariffQuote"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
             /** @description Not Implemented */

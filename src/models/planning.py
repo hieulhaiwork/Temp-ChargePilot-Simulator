@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Protocol
 
 from src.models.charging import Booking, SchedulePlan, StrategyName
-from src.models.station import StationConfig, StationState, Tariff
+from src.models.station import StationConfig, StationState, TariffSnapshot
 
 
 @dataclass(frozen=True)
@@ -24,7 +24,7 @@ class PlanningContext:
     state: StationState
     bookings: tuple[Booking, ...]  # yêu cầu đã chấp nhận, còn hiệu lực
     config: StationConfig
-    tariff: Tariff
+    tariff: TariffSnapshot
     power_limit_forecast_kw: Mapping[datetime, float] = field(default_factory=dict)  # trống = giữ giới hạn hiện hành
     # AC4: cư dân đã TỪ CHỐI một điều chỉnh → phạm vi consent của booking đó thành ràng buộc cứng,
     # nếu không vòng tính lại sau sẽ đề xuất đúng lệnh vừa bị từ chối.

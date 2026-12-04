@@ -30,9 +30,12 @@ class _CamelModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
 
-class DemoTariffInfo(BaseModel):
+class DemoTariffInfo(_CamelModel):
     verified: bool
     source: str
+    version: dict[str, str] | None = None
+    vat_included: bool = False
+    purpose: str = "grid_procurement"
 
 
 class DemoIncidentCounts(BaseModel):

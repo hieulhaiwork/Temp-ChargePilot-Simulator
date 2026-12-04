@@ -1,7 +1,7 @@
 """G3 integration on a real Primary Runtime and the existing booking, clock and Guard paths."""
 
 import asyncio
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from shutil import copyfile, copytree
 from urllib.parse import parse_qs, urlparse
@@ -144,9 +144,10 @@ async def test_typical_day_boots_through_lifespan_and_refuses_reuse(
     schema = parse_qs(urlparse(url).query)["options"][0].split("=")[1]
     monkeypatch.setenv("G7_TEST_SCHEMA", schema)
     _migrate(url)
-    from scripts.seed_catalog import load_manifest
+    from scripts.seed_catalog import load_manifest, load_tariff_manifest
 
     repository.seed_vehicle_catalog(url, load_manifest(), test_schema=True)
+    repository.publish_tariff_version(url, load_tariff_manifest(), test_schema=True)
     monkeypatch.setattr(scenario_settings, "database_url", url)
     monkeypatch.setattr(scenario_settings, "g7_isolated_checkpoint", True)
     monkeypatch.setattr(scenario_settings, "app_host", "127.0.0.1")
@@ -163,13 +164,17 @@ async def test_typical_day_boots_through_lifespan_and_refuses_reuse(
         assert rt.scheduler.policy_id == "M3a"
         assert repository.list_bookings() == []
         with pytest.raises(ValueError, match="tiến trình sở hữu"):
-            repository.claim_interactive_run(url, "different-run", test_schema=True)
+            repository.claim_interactive_run(
+                url, "different-run", reference_at=datetime(2026, 11, 23, tzinfo=UTC), test_schema=True
+            )
     assert runtime._live is None
     with pytest.raises(ValueError, match="đã được dùng"):
         async with lifespan(app):
             pytest.fail("A claimed run must never restart")
     with pytest.raises(ValueError, match="đã được dùng"):
-        repository.claim_interactive_run(url, "different-run", test_schema=True)
+        repository.claim_interactive_run(
+            url, "different-run", reference_at=datetime(2026, 11, 23, tzinfo=UTC), test_schema=True
+        )
 
 
 async def test_generated_reservations_and_walk_ins_reach_real_station_on_time(

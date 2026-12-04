@@ -177,7 +177,7 @@ export function ResidentPlanView({
             <span>Vùng: <b className="text-white">{booking.request.zone}</b></span>
             <span>Khung sạc: <b className="text-white">{formatTime(booking.planned_start)}–{formatTime(booking.planned_end)}</b></span>
             <span>Hạn lấy xe: <b className="text-white">{formatTime(booking.request.deadline)} {formatDate(booking.request.deadline)}</b></span>
-            <span>Chi phí ước tính: <b className="text-white">{formatVnd(booking.estimated_cost_vnd)}</b></span>
+            <span>Chi phí điện đầu vào ước tính (chưa VAT): <b className="text-white">{formatVnd(booking.estimated_cost_vnd)}</b></span>
           </div>
 
           {active && (

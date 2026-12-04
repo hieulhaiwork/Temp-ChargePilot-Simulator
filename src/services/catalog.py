@@ -24,13 +24,15 @@ from src.models.charging import VehicleSpec
 from src.models.control import Role
 from src.models.negotiation import NegotiationConfig
 from src.models.simulation import IncidentType, Scenario, ScenarioPurpose, SessionSource
-from src.models.station import StationConfig, SupplyMode, Tariff
+from src.models.station import StationConfig, SupplyMode, TariffSnapshot, WeeklyTariff
 from src.services.vehicle_catalog import CatalogSnapshot
 
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
 _CONFIG_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}")
 _run_catalog: CatalogSnapshot | None = None
 _fixture_catalog: ContextVar[CatalogSnapshot | None] = ContextVar("fixture_vehicle_catalog", default=None)
+_run_tariff: WeeklyTariff | None = None
+_fixture_tariff: ContextVar[TariffSnapshot | None] = ContextVar("fixture_tariff", default=None)
 
 
 class UnknownVehicleError(KeyError):
@@ -227,9 +229,35 @@ def get_vehicle(vehicle_model: str) -> VehicleSpec:
         raise UnknownVehicleError(vehicle_model) from None
 
 
-@lru_cache(maxsize=1)
-def load_tariff() -> Tariff:
-    return Tariff.model_validate(_read_yaml(CONFIG_DIR / "tariff.yaml"))
+def attach_run_tariff(snapshot: WeeklyTariff) -> None:
+    global _run_tariff
+    if snapshot.catalog_source != "postgresql-pinned" or snapshot.reference_date is None or _run_tariff is not None:
+        raise RuntimeError("Cannot attach an unpinned or second tariff")
+    _run_tariff = snapshot
+
+
+def detach_run_tariff(snapshot: WeeklyTariff) -> None:
+    global _run_tariff
+    if _run_tariff is snapshot:
+        _run_tariff = None
+
+
+@contextmanager
+def tariff_fixture(snapshot: TariffSnapshot) -> Iterator[None]:
+    token = _fixture_tariff.set(snapshot)
+    try:
+        yield
+    finally:
+        _fixture_tariff.reset(token)
+
+
+def load_tariff() -> TariffSnapshot:
+    if _run_tariff is not None:
+        return _run_tariff
+    fixture = _fixture_tariff.get()
+    if fixture is None:
+        raise RuntimeError("Tariff unavailable: migrate, seed and pin the checkpoint")
+    return fixture.model_copy(deep=True)
 
 
 def load_scenario(

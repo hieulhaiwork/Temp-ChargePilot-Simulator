@@ -274,7 +274,7 @@ def _execute_to_deadline(rt, candidate) -> dict:
             if delivered > EPS_KWH:
                 out["start"] = out["start"] or at
                 out["end"] = sim.now
-                out["cost"] += delivered * rt.tariff.price_at(at.astimezone(tz).time())
+                out["cost"] += delivered * rt.tariff.price_at(at.astimezone(tz))
             if session.completed_at is not None:
                 break
         outcome = next(o for o in sim.outcomes() if o.booking_id == cid)

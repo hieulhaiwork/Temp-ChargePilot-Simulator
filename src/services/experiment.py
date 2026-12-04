@@ -14,6 +14,7 @@ import hashlib
 import json
 
 from src.models.simulation import ResolvedComponent, ResolvedExperiment
+from src.models.station import WeeklyTariff
 
 # Khoá thành phần trong `ResolvedExperiment.components` ↔ đường trong metadata của `resolve_algorithms`.
 COMPONENTS = (
@@ -60,8 +61,19 @@ def resolve_experiment(rt) -> ResolvedExperiment:
     station = rt.simulator
     time_config = station.time.as_dict() if getattr(station, "time", None) is not None else {}
     vehicle_catalog = getattr(rt, "catalog_provenance", None)
+    tariff = rt.tariff
+    weekly = isinstance(tariff, WeeklyTariff)
     draft = ResolvedExperiment(
-        schema_version="2" if vehicle_catalog is not None else "1",
+        schema_version="3" if weekly else "2" if vehicle_catalog is not None else "1",
+        tariff_version={
+            "version_id": tariff.version_id,
+            "version": tariff.version,
+            "content_hash": tariff.content_hash,
+            "reference_date": str(tariff.reference_date),
+            "source": tariff.catalog_source,
+        }
+        if weekly
+        else None,
         vehicle_catalog=vehicle_catalog,
         policy_id=str(scheduler.policy_id),
         policy_version=str(scheduler.policy_version),

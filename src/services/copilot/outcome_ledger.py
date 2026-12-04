@@ -27,7 +27,7 @@ from src.models.copilot import (
     ZoneSlaSummary,
 )
 from src.models.events import EventType, StationEvent
-from src.models.station import StationConfig, Tariff
+from src.models.station import StationConfig, TariffSnapshot
 from src.simulator.hybrid_station import HybridStation
 
 ENERGY_EPS_KWH = 1e-9
@@ -103,7 +103,7 @@ class OutcomeTracker:
         self,
         *,
         station_config: StationConfig,
-        tariff: Tariff,
+        tariff: TariffSnapshot,
         as_of: datetime,
         horizon_minutes: int,
         known_bookings: tuple[Booking, ...],
@@ -324,7 +324,7 @@ class OutcomeTracker:
         self._peak_output_kw = max(self._peak_output_kw, step_output_kw)
         self._peak_grid_kw = max(self._peak_grid_kw, step_grid_kw)
 
-        price_vnd = self._tariff.price_at(step_start_dt.astimezone(self._tz).time())
+        price_vnd = self._tariff.price_at(step_start_dt.astimezone(self._tz))
         self._horizon_energy_cost_vnd += step_total_grid_kwh * price_vnd
 
         grid_cap_kw = station.effective_grid_limit_kw(minute=step_start_minute)

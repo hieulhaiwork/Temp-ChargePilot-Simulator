@@ -10,7 +10,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from src.models.simulation import Scenario, SessionOutcome, SimulationRunResult
-from src.models.station import ConnectorStatus, StationConfig, Tariff
+from src.models.station import ConnectorStatus, StationConfig, TariffSnapshot
 from src.services.experiment import canonical_sha256
 from src.services.simulation_service import ON_TIME_TOL_KWH, ScenarioTraceFrame, list_policies
 from src.services.station_service import AT_RISK_KWH, AT_RISK_SLACK_MINUTES
@@ -57,7 +57,7 @@ class DemoTraceCollector:
         scenario: Scenario,
         policy_id: str,
         config: StationConfig,
-        tariff: Tariff,
+        tariff: TariffSnapshot,
         scene_bays: Mapping[str, str],
         *,
         profile_id: str,
@@ -173,7 +173,7 @@ class DemoTraceCollector:
                 }
             )
 
-        tariff_period = next(period for period in self._tariff.periods if period.contains(now.time()))
+        tariff_period = self._tariff.period_at(now)
         source_labels = {
             "replay": "Replay đóng gói",
             "recomputed_replay": "Replay tính lại",
@@ -193,7 +193,7 @@ class DemoTraceCollector:
                 "gridOutputKw": station.total_power_kw,
                 "gridInputLimitKw": station.available_power_kw,
                 "tariffBand": tariff_period.name,
-                "tariffPriceVndPerKwh": tariff_period.price_per_kwh,
+                "tariffPriceVndPerKwh": float(tariff_period.price_per_kwh),
                 "cumulativeCostVnd": round(self._running_cost_vnd),
                 "bays": bays,
                 "queueBookingIds": list(station.queue),
@@ -216,7 +216,10 @@ class DemoTraceCollector:
         )
         if frame.minute < self._horizon_minutes:
             self._running_cost_vnd += (
-                station.total_power_kw / self._config.power_conversion_efficiency / 60 * tariff_period.price_per_kwh
+                station.total_power_kw
+                / self._config.power_conversion_efficiency
+                / 60
+                * float(tariff_period.price_per_kwh)
             )
 
     def _build_key_events(self) -> list[dict[str, object]]:
@@ -300,7 +303,15 @@ class DemoTraceCollector:
             "scenarioName": self._scenario.name,
             "scenarioDescription": self._scenario_description,
             "heroBookingId": self._hero_booking_id,
-            "tariff": {"verified": self._tariff.verified, "source": self._tariff.source},
+            "tariff": {
+                "verified": self._tariff.verified,
+                "source": self._tariff.source,
+                **(
+                    {"version": experiment.tariff_version, "vatIncluded": False, "purpose": "grid_procurement"}
+                    if experiment.tariff_version is not None
+                    else {}
+                ),
+            },
             "provenance": {
                 "runId": result.run_id,
                 "baseCommit": self._revision.base_commit,

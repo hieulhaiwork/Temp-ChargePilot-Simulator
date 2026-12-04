@@ -82,6 +82,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         default="historical",
         help="Historical YAML fixture hoặc canonical seed đã validate (không claim PostgreSQL)",
     )
+    parser.add_argument("--tariff", choices=("historical", "weekly-seed"), default="historical")
+    parser.add_argument("--reference-date", help="ISO date, required for weekly-seed")
     parser.add_argument("--scenarios", default="", help="scenario_id, phân cách bằng dấu phẩy (mặc định: tất cả)")
     parser.add_argument("--strategies", default="", help="Policy ID, phân cách bằng dấu phẩy (mặc định: cả registry)")
     parser.add_argument("--seeds", default="", help="Danh sách seed, vd 1,2,3,4,5 (mặc định: seed của từng kịch bản)")
@@ -113,6 +115,10 @@ def _benchmark_config(config, provider: str):
 
 
 def _output_path(args) -> Path:
+    if args.tariff == "weekly-seed" and (args.out is None or args.reference_date is None):
+        raise ValueError("weekly-seed requires --reference-date and explicit --out")
+    if args.tariff == "historical" and args.reference_date is not None:
+        raise ValueError("--reference-date is only valid with weekly-seed")
     if args.catalog == "canonical-seed":
         if args.dc_provider != "vinfast_profiles_v0_1" or args.out is None:
             raise ValueError("canonical-seed requires --dc-provider vinfast_profiles_v0_1 and explicit --out")
@@ -122,14 +128,17 @@ def _output_path(args) -> Path:
     for protected in (RESULTS_DIR.parent / "evidence", RESULTS_DIR / "archive"):
         if output.is_relative_to(protected.resolve()) or protected.resolve().is_relative_to(output):
             # Historical default remains allowed (writes only 3 known files in eval/results).
-            if output == RESULTS_DIR.resolve() and args.catalog == "historical":
+            if output == RESULTS_DIR.resolve() and args.catalog == "historical" and args.tariff == "historical":
                 continue
             raise ValueError("Cannot write benchmark into frozen evidence/archive or their ancestors")
     return output
 
 
 def main(argv: list[str] | None = None) -> int:
-    from eval.vehicle_catalog_fixtures import historical_catalog
+    from datetime import date
+
+    from eval.vehicle_catalog_fixtures import historical_catalog, historical_tariff
+    from scripts.seed_catalog import load_tariff_manifest
     from src.optimizer import registry
     from src.services.hybrid_planner import as_policy_ref
 
@@ -170,7 +179,12 @@ def main(argv: list[str] | None = None) -> int:
             snapshot = historical_catalog()
         if catalog.active_vehicle_catalog() is not None and catalog.active_vehicle_catalog().run_id is not None:
             raise ValueError("Offline benchmark cannot run inside an active PostgreSQL checkpoint")
-        with catalog.vehicle_catalog_fixture(snapshot):
+        tariff = (
+            load_tariff_manifest().pin(date.fromisoformat(args.reference_date))
+            if args.tariff == "weekly-seed"
+            else historical_tariff()
+        )
+        with catalog.vehicle_catalog_fixture(snapshot), catalog.tariff_fixture(tariff):
             report = simulation_service.run_benchmark(
                 scenarios,
                 strategies,
@@ -200,6 +214,9 @@ def main(argv: list[str] | None = None) -> int:
     (output / "benchmark.md").write_text(render_markdown(report), encoding="utf-8")
     manifest = build_manifest(report, data, argv if argv is not None else sys.argv[1:])
     manifest["catalog_mode"] = args.catalog
+    manifest["tariff_mode"] = args.tariff
+    if args.reference_date:
+        manifest["reference_date"] = args.reference_date
     manifest["source_profile_id"] = profile
     manifest["requested_dc_provider"] = args.dc_provider
     manifest["code_dirty"] = _git_dirty()

@@ -1,6 +1,7 @@
 """Real PostgreSQL claim and startup guards for the G7.1 isolated checkpoint."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from threading import Barrier
 from urllib.parse import parse_qs, urlparse
 
@@ -9,7 +10,7 @@ from alembic import command
 from sqlalchemy import select, text
 
 from scripts.pg_test_schema import alembic_config
-from scripts.seed_catalog import load_manifest
+from scripts.seed_catalog import load_manifest, load_tariff_manifest
 from src.db.session import make_engine
 from src.db.tables import RunRow
 from src.services import repository
@@ -24,14 +25,18 @@ def claim_url(monkeypatch, fresh_pg_url):
 
 def test_unmigrated_and_wrong_head_are_rejected(claim_url):
     with pytest.raises(ValueError, match="migrate"):
-        repository.claim_interactive_run(claim_url, "new", test_schema=True)
+        repository.claim_interactive_run(
+            claim_url, "new", reference_at=datetime(2026, 11, 23, tzinfo=UTC), test_schema=True
+        )
     command.upgrade(alembic_config(claim_url), "head")
     engine = make_engine(claim_url)
     try:
         with engine.begin() as conn:
             conn.execute(text("UPDATE alembic_version SET version_num='0005'"))
         with pytest.raises(ValueError, match="Alembic head"):
-            repository.claim_interactive_run(claim_url, "new", test_schema=True)
+            repository.claim_interactive_run(
+                claim_url, "new", reference_at=datetime(2026, 11, 23, tzinfo=UTC), test_schema=True
+            )
     finally:
         engine.dispose()
 
@@ -48,7 +53,9 @@ def test_nonempty_data_is_not_erased(claim_url):
                 )
             )
         with pytest.raises(ValueError, match="không rỗng"):
-            repository.claim_interactive_run(claim_url, "new", test_schema=True)
+            repository.claim_interactive_run(
+                claim_url, "new", reference_at=datetime(2026, 11, 23, tzinfo=UTC), test_schema=True
+            )
         with engine.connect() as conn:
             assert conn.execute(text("SELECT count(*) FROM users")).scalar_one() == 1
             assert conn.execute(text("SELECT count(*) FROM runs")).scalar_one() == 0
@@ -59,12 +66,15 @@ def test_nonempty_data_is_not_erased(claim_url):
 def test_concurrent_claims_and_crash_cannot_reuse_database(claim_url):
     command.upgrade(alembic_config(claim_url), "head")
     repository.seed_vehicle_catalog(claim_url, load_manifest(), test_schema=True)
+    repository.publish_tariff_version(claim_url, load_tariff_manifest(), test_schema=True)
     barrier = Barrier(2)
 
     def claim(run_id):
         barrier.wait(timeout=5)
         try:
-            return repository.claim_interactive_run(claim_url, run_id, test_schema=True)
+            return repository.claim_interactive_run(
+                claim_url, run_id, reference_at=datetime(2026, 11, 23, tzinfo=UTC), test_schema=True
+            )
         except ValueError as exc:
             assert "tiến trình sở hữu" in str(exc) or "đã được dùng" in str(exc)
             return None
@@ -81,7 +91,9 @@ def test_concurrent_claims_and_crash_cannot_reuse_database(claim_url):
         owner._connection.close()
         owner._engine.dispose()
         with pytest.raises(ValueError, match="đã được dùng"):
-            repository.claim_interactive_run(claim_url, "run-c", test_schema=True)
+            repository.claim_interactive_run(
+                claim_url, "run-c", reference_at=datetime(2026, 11, 23, tzinfo=UTC), test_schema=True
+            )
     finally:
         engine.dispose()
 
@@ -124,6 +136,7 @@ async def test_invalid_product_provider_preflight_prevents_claim(monkeypatch, cl
 
     command.upgrade(alembic_config(claim_url), "head")
     repository.seed_vehicle_catalog(claim_url, load_manifest(), test_schema=True)
+    repository.publish_tariff_version(claim_url, load_tariff_manifest(), test_schema=True)
     settings = get_settings()
     monkeypatch.setattr(settings, "database_url", claim_url)
     monkeypatch.setattr(settings, "g7_isolated_checkpoint", True)
@@ -201,4 +214,4 @@ async def test_live_checkpoint_denies_remote_or_forwarded_http_and_ws(monkeypatc
 )
 def test_checkpoint_rejects_remote_redirected_or_test_db_before_connecting(url):
     with pytest.raises(ValueError, match="single local loopback"):
-        repository.claim_interactive_run(url, "not-allowed")
+        repository.claim_interactive_run(url, "not-allowed", reference_at=datetime(2026, 11, 23, tzinfo=UTC))

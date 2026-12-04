@@ -104,7 +104,7 @@ def estimate_charging_energy(vehicle_model: str, soc_now: float, soc_target: flo
 
 @tool
 def propose_charging_plan(request: ChargeRequest, config: RunnableConfig) -> str:
-    """Hỏi bộ tối ưu phương án sạc (what-if, CHƯA giữ chỗ): đầu nối, khung giờ, kWh, chi phí ước tính, lý do.
+    """Hỏi bộ tối ưu phương án sạc (what-if, CHƯA giữ chỗ): đầu nối, khung giờ, kWh, chi phí điện đầu vào ước tính (chưa VAT), lý do.
 
     Kết quả đã gồm kWh do hệ thống tính — không cần gọi estimate_charging_energy trước.
     Nếu không kịp hạn, kết quả kèm phương án thay thế (giờ khác, mức pin thấp hơn, vào hàng đợi).
@@ -126,7 +126,7 @@ async def confirm_booking(request: ChargeRequest, config: RunnableConfig) -> str
         request: Đúng yêu cầu đã dùng cho propose_charging_plan.
 
     Returns:
-        JSON biên nhận gồm mã và trạng thái đặt lịch, đầu nối, khung giờ, điện năng và chi phí ước tính.
+        JSON biên nhận gồm mã và trạng thái đặt lịch, đầu nối, khung giờ, điện năng và chi phí điện đầu vào ước tính (chưa VAT).
     """
     configurable = config.get("configurable") or {}
     key = _chat_idempotency_key(config)
@@ -174,56 +174,17 @@ def explain_schedule(config: RunnableConfig) -> str:
 
 
 @tool
-def get_tariff_info(time_hhmm: str | None = None) -> str:
-    """Tra biểu giá điện theo khung giờ của trạm sạc (áp dụng chung cho cả trụ AC và DC).
+def get_tariff_info(time_hhmm: str | None = None, date_iso: str | None = None) -> str:
+    """Tra giá điện đầu vào của trạm (chưa VAT, không phải giá dịch vụ cư dân).
 
     Args:
-        time_hhmm: Giờ cụ thể định dạng 24h 'HH:MM' (vd '22:00' cho 10 giờ tối). Bỏ trống để lấy toàn bộ biểu giá các khung giờ.
+        time_hhmm: Giờ HH:MM. Bỏ trống để xem lịch biểu giá tuần.
+        date_iso: Ngày YYYY-MM-DD. Nếu bỏ trống khi tra giờ, dùng ngày mô phỏng hiện tại và trả ngày đã resolve.
     """
-    from datetime import time as dt_time
+    from src.services.tariff_query import tariff_info
 
-    tariff = catalog.load_tariff()
-    from src.services.runtime import primary_station_config
-
-    station = primary_station_config()
-    ac_kw = max((c.max_power_kw for c in station.connectors if c.zone.value == "AC"), default=0.0)
-    dc_kw = max((c.max_power_kw for c in station.connectors if c.zone.value == "DC"), default=0.0)
-    periods_out = [
-        {
-            "period": p.name,
-            "start": p.start.strftime("%H:%M"),
-            "end": p.end.strftime("%H:%M"),
-            "price_vnd_per_kwh": p.price_per_kwh,
-        }
-        for p in tariff.periods
-    ]
-    result: dict = {
-        "applies_to": f"Cả trụ AC ({ac_kw:g} kW) và trụ DC ({dc_kw:g} kW) dùng chung biểu giá theo khung giờ",
-        "verified": tariff.verified,
-        "source_note": tariff.source,
-        "periods": periods_out,
-    }
-    if time_hhmm:
-        raw = time_hhmm.strip()
-        parts = raw.split(":")
-        parsed_time: dt_time | None = None
-        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-            h, m = int(parts[0]), int(parts[1])
-            if 0 <= h <= 23 and 0 <= m <= 59:
-                parsed_time = dt_time(h, m)
-        if parsed_time is None:
-            result["time_error"] = f"Giờ '{time_hhmm}' không đúng định dạng 24h HH:MM (vd '22:00')."
-        else:
-            result["queried_time"] = parsed_time.strftime("%H:%M")
-            result["queried_price_vnd_per_kwh"] = tariff.price_at(parsed_time)
-            for p in tariff.periods:
-                in_period = (p.start <= p.end and p.start <= parsed_time < p.end) or (
-                    p.start > p.end and (parsed_time >= p.start or parsed_time < p.end)
-                )
-                if in_period:
-                    result["queried_period"] = p.name
-                    result["queried_window"] = f"{p.start.strftime('%H:%M')}–{p.end.strftime('%H:%M')}"
-                    break
+    result = tariff_info(time_hhmm, date_iso)
+    result["applies_to"] = "Cả trụ AC và DC dùng chung biểu giá điện đầu vào lưới"
     return json.dumps(result, ensure_ascii=False)
 
 

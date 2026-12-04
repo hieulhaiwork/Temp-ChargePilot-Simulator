@@ -573,11 +573,11 @@ def explain(resident_id: str) -> list[str]:
     session = next((s for s in rt.plan.sessions if s.booking_id == booking.booking_id), None) if rt.plan else None
     if session and session.slots:
         tz = ZoneInfo(rt.config.timezone)
-        prices = {rt.tariff.price_at(s.start.astimezone(tz).time()) for s in session.slots}
+        prices = {rt.tariff.price_at(s.start.astimezone(tz)) for s in session.slots}
         facts.append(
             f"Lịch hiện hành v{rt.plan.version}: sạc {_local(session.slots[0].start, rt)} → "
             f"{_local(session.slots[-1].start + timedelta(minutes=rt.plan.step_minutes), rt)}, "
-            f"giá {min(prices):,.0f}–{max(prices):,.0f} VND/kWh — bộ tối ưu chọn giờ rẻ nếu vẫn kịp hạn."
+            f"giá {min(prices):,.0f}–{max(prices):,.0f} VND/kWh (giá điện đầu vào, chưa VAT) — bộ tối ưu chọn giờ rẻ nếu vẫn kịp hạn."
         )
     for entry in reversed(repository.list_decisions(limit=20, booking_id=booking.booking_id)):
         at = _local(entry.timestamp, rt)

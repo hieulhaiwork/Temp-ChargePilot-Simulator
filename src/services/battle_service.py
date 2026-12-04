@@ -63,7 +63,11 @@ def run_battle(request: BattleRequest, revision: TraceRevision) -> dict:
     _validate_policy_for_station(request.right_policy_id, config, profile_id)
 
     tariff = catalog.load_tariff().model_copy(deep=True)
-    start = datetime.combine(simulation_service.SIM_DATE, scenario.start_time, tzinfo=ZoneInfo(config.timezone))
+    start = datetime.combine(
+        getattr(tariff, "reference_date", None) or simulation_service.SIM_DATE,
+        scenario.start_time,
+        tzinfo=ZoneInfo(config.timezone),
+    )
     workload = tuple(simulation_service.generate_bookings(scenario, config, start))
     scene_bays = {connector.connector_id: connector.bay_id or connector.connector_id for connector in config.connectors}
 

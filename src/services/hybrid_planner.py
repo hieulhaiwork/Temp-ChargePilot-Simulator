@@ -12,15 +12,17 @@ trạm qua `HybridStation.configure` (một policy cho mỗi runtime).
 [GIẢ ĐỊNH] / khác biệt đã biết so với HybridSimulator.run() (docs/refactor/PHASE3_DESIGN.md §2–§3):
   - Interval quyết định = tới mốc boundary kế tiếp (xe đến / rời, rút DC, đổi giá TOU), trần
     `optimizer.planning_step_minutes`; vật lý 1'. Simulator standalone (tương thích) dùng trần `timestep`, vật lý = interval.
-  - Biểu giá TOU của backend (`config/tariff.yaml`) đổi sang `Tariff` của simulator cho 48 giờ tới.
+  - Biểu giá TOU snapshot của backend đổi sang `Tariff` của simulator cho 48 giờ tới.
   - Lệnh vượt consent vẫn bị `guard/approval.py` giữ lại chờ duyệt như mọi chiến lược.
 """
 
 import logging
+import math
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from src.models.charging import PowerSlot, SchedulePlan, SessionPlan, StrategyName
 from src.models.control import COMMAND_QUANTUM_KW, quantize_kw
@@ -31,7 +33,7 @@ from src.models.planning import PlanningContext
 from src.models.scheduling.observations import Candidate
 from src.models.simulation_core import Scenario as SimScenario
 from src.models.simulation_core import Tariff as SimTariff
-from src.models.station import StationConfig, Tariff
+from src.models.station import StationConfig, TariffSnapshot, WeeklyTariff
 from src.optimizer import registry
 from src.optimizer.coordination.fixed_budget import FixedBudgetCoordinator
 from src.optimizer.registry import POLICIES as REGISTRY_POLICIES
@@ -228,7 +230,13 @@ class SimulatorScheduler:
         kernel = station.kernel
         if kernel.algorithms is not self.algorithms(station):
             self.configure(station)
-        scenario = replace(kernel.scenario, tariff=_sim_tariff(ctx.tariff, ctx.now, kernel.now))
+        horizon = max(
+            (int((b.request.deadline - ctx.now).total_seconds() // 60) + 1 for b in ctx.bookings),
+            default=0,
+        )
+        scenario = replace(
+            kernel.scenario, tariff=_sim_tariff(ctx.tariff, ctx.now, kernel.now, horizon_minutes=horizon)
+        )
         proposal = kernel.propose(scenario=scenario)
         forced = _start_minimums(ctx, proposal.observation, proposal.interval_minutes)
         fitted = _fit_with_minimums(
@@ -435,10 +443,34 @@ def _queue_etas(station, ctx: PlanningContext, assignments: dict, setpoints: dic
     return etas
 
 
-def _sim_tariff(tariff: Tariff | None, now: datetime, now_minute: int) -> SimTariff | None:
+def _sim_tariff(
+    tariff: TariffSnapshot | None, now: datetime, now_minute: int, horizon_minutes: int | None = None
+) -> SimTariff | None:
     """Biểu giá backend (khung giờ trong ngày) → `Tariff` simulator (phút của trạm) cho 48 giờ tới."""
     if tariff is None:
         return None
+    if isinstance(tariff, WeeklyTariff):
+        if now.utcoffset() is None:
+            raise ValueError("Weekly projection requires an aware instant")
+        local = now.astimezone(ZoneInfo(tariff.timezone))
+        horizon = max(TARIFF_HORIZON_HOURS * 60, horizon_minutes or 0)
+        end = now.astimezone(UTC) + timedelta(minutes=horizon)
+        starts, prices = [now_minute], [tariff.price_at(now)]
+        day = local.date()
+        last_day = end.astimezone(local.tzinfo).date()
+        while day <= last_day:
+            midnight = datetime.combine(day, datetime.min.time(), tzinfo=local.tzinfo)
+            for period in tariff.periods:
+                if period.weekday != day.isoweekday():
+                    continue
+                at = (midnight + timedelta(minutes=period.start_minute)).astimezone(UTC)
+                offset = math.ceil((at - now.astimezone(UTC)).total_seconds() / 60)
+                if 0 < offset <= horizon and now_minute + offset > starts[-1]:
+                    starts.append(now_minute + offset)
+                    prices.append(float(period.price_per_kwh))
+            day += timedelta(days=1)
+        return SimTariff(tariff.currency, tuple(starts), tuple(prices))
+    # Historical projection retains exact G7.2 semantics.
     local = now.astimezone(now.tzinfo)
     day0 = local.replace(hour=0, minute=0, second=0, microsecond=0)
     boundaries = []

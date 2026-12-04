@@ -17,11 +17,12 @@ Owner: TV3. Task: T1.6.
 """
 
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from os import getenv
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from alembic.script import ScriptDirectory
 from sqlalchemy import delete, inspect, or_, select, text, update
@@ -49,6 +50,8 @@ from src.db.tables import (
     RunVehicleRevisionRow,
     SchedulePlanRow,
     StationEventRow,
+    TariffPeriodRow,
+    TariffVersionRow,
     UserRow,
     VehicleModelRevisionRow,
     VehicleModelRow,
@@ -66,7 +69,7 @@ from src.models.negotiation import (
     ProposalStatus,
     VehicleRevisionRecord,
 )
-from src.models.station import LoadPoint
+from src.models.station import LoadPoint, WeeklyTariff
 from src.services.errors import DomainError
 from src.services.vehicle_catalog import ALIASES, CatalogSnapshot, VehicleDefinition
 
@@ -138,7 +141,7 @@ def validate_test_startup(url: str) -> None:
         engine.dispose()
 
 
-_VEHICLE_BUSINESS_TABLES = {"vehicle_models", "vehicle_model_revisions"}
+_CATALOG_TABLES = {"vehicle_models", "vehicle_model_revisions", "tariff_versions", "tariff_periods"}
 
 
 def _checkpoint_schema(connection: Connection, *, schema: str | None, url: str) -> None:
@@ -161,7 +164,7 @@ def _ensure_unused_checkpoint(connection: Connection) -> None:
     if connection.execute(select(RunRow.run_id).limit(1)).first():
         raise ValueError("G7.2 checkpoint đã được dùng. Không được chạy lại trước G7.4.")
     for table in Base.metadata.sorted_tables:
-        if table.name not in _VEHICLE_BUSINESS_TABLES and connection.execute(select(table).limit(1)).first():
+        if table.name not in _CATALOG_TABLES and connection.execute(select(table).limit(1)).first():
             raise ValueError("G7.2 checkpoint không rỗng; không tự động xoá hoặc migrate dữ liệu cũ.")
 
 
@@ -287,13 +290,142 @@ def seed_vehicle_catalog(url: str, entries: list[VehicleDefinition], *, test_sch
         engine.dispose()
 
 
+def _read_tariff_version(connection: Connection, row) -> WeeklyTariff:
+    periods = TariffPeriodRow.__table__
+    version = WeeklyTariff.model_validate(
+        {
+            **row["definition"],
+            "periods": [
+                dict(p)
+                for p in connection.execute(
+                    select(
+                        periods.c.weekday,
+                        periods.c.start_minute,
+                        periods.c.end_minute,
+                        periods.c.name,
+                        periods.c.price_per_kwh,
+                    )
+                    .where(periods.c.version_id == row["version_id"])
+                    .order_by(periods.c.weekday, periods.c.start_minute)
+                ).mappings()
+            ],
+        }
+    )
+    for key in (
+        "version_id",
+        "tariff_key",
+        "version",
+        "timezone",
+        "voltage_category",
+        "effective_from",
+        "effective_to",
+        "content_hash",
+    ):
+        if getattr(version, key) != row[key]:
+            raise ValueError("Published tariff metadata/content hash mismatch")
+    return version
+
+
+def publish_tariff_version(url: str, tariff: WeeklyTariff, *, test_schema: bool = False) -> tuple[int, str]:
+    """Explicit offline provisioning; serialized per catalog. Used checkpoints remain forbidden outside tests."""
+    tariff = WeeklyTariff.model_validate(tariff.definition())
+    schema = _test_schema_name(url) if test_schema else None
+    if schema is None:
+        db_session.checkpoint_url(url)
+        settings = get_settings()
+        if settings.app_env != "development" or not settings.g7_isolated_checkpoint:
+            raise ValueError("Tariff seed requires isolated development checkpoint")
+    engine = db_session.make_engine(url, dedicated=True)
+    try:
+        with engine.begin() as conn:
+            _checkpoint_schema(conn, schema=schema, url=url)
+            _require_migrated(conn)
+            if schema is None:
+                if not conn.scalar(
+                    text("SELECT pg_try_advisory_xact_lock(hashtextextended(current_schema()::text, 701019))")
+                ):
+                    raise ValueError("Checkpoint is in use")
+                _ensure_unused_checkpoint(conn)
+            conn.execute(text("LOCK TABLE tariff_versions, tariff_periods IN SHARE ROW EXCLUSIVE MODE"))
+            versions, periods = TariffVersionRow.__table__, TariffPeriodRow.__table__
+            existing = (
+                conn.execute(select(versions).where(versions.c.version_id == tariff.version_id))
+                .mappings()
+                .one_or_none()
+            )
+            if existing:
+                if (
+                    existing["status"] != "published"
+                    or _read_tariff_version(conn, existing).content_hash != tariff.content_hash
+                ):
+                    raise ValueError("Tariff version conflicts with published identity")
+                return 0, tariff.content_hash
+            if conn.execute(
+                select(versions.c.version_id).where(
+                    versions.c.tariff_key == tariff.tariff_key,
+                    versions.c.status == "published",
+                    or_(versions.c.effective_to.is_(None), versions.c.effective_to > tariff.effective_from),
+                    *([versions.c.effective_from < tariff.effective_to] if tariff.effective_to is not None else []),
+                )
+            ).first():
+                raise ValueError("Tariff effective intervals overlap")
+            definition = tariff.definition()
+            definition.pop("periods")
+            conn.execute(
+                versions.insert().values(
+                    version_id=tariff.version_id,
+                    tariff_key=tariff.tariff_key,
+                    version=tariff.version,
+                    timezone=tariff.timezone,
+                    voltage_category=tariff.voltage_category,
+                    effective_from=tariff.effective_from,
+                    effective_to=tariff.effective_to,
+                    definition=definition,
+                    content_hash=tariff.content_hash,
+                    status="draft",
+                )
+            )
+            conn.execute(
+                periods.insert(), [{"version_id": tariff.version_id, **p.model_dump()} for p in tariff.periods]
+            )
+            conn.execute(versions.update().where(versions.c.version_id == tariff.version_id).values(status="published"))
+            return 1, tariff.content_hash
+    finally:
+        engine.dispose()
+
+
+def _select_tariff(connection: Connection, day: date, timezone: str) -> WeeklyTariff:
+    versions = TariffVersionRow.__table__
+    connection.execute(text("LOCK TABLE tariff_versions, tariff_periods IN SHARE MODE"))
+    rows = (
+        connection.execute(
+            select(versions).where(
+                versions.c.tariff_key == "EVN_EV_CHARGING_LV",
+                versions.c.timezone == timezone,
+                versions.c.voltage_category == "low_voltage",
+                versions.c.status == "published",
+                versions.c.effective_from <= day,
+                or_(versions.c.effective_to.is_(None), versions.c.effective_to > day),
+            )
+        )
+        .mappings()
+        .all()
+    )
+    if len(rows) != 1:
+        raise ValueError("Exactly one published effective tariff required for simulation reference date")
+    return _read_tariff_version(connection, rows[0]).pin(day, postgres=True)
+
+
 class RunClaim:
     """Holds a dedicated session lock; the committed singleton is never deleted by the app."""
 
-    def __init__(self, engine: Engine, connection: Connection, snapshot: CatalogSnapshot, fence: str) -> None:
+    def __init__(
+        self, engine: Engine, connection: Connection, snapshot: CatalogSnapshot, fence: str, tariff: WeeklyTariff
+    ) -> None:
         self._engine = engine
         self._connection = connection
         self.snapshot = snapshot
+        self.tariff = tariff
         self.run_id = snapshot.run_id
         self._fence = fence
 
@@ -326,7 +458,13 @@ class RunClaim:
 
 
 def claim_interactive_run(
-    url: str, run_id: str, *, station_efficiency: float | None = None, test_schema: bool = False
+    url: str,
+    run_id: str,
+    *,
+    reference_at: datetime,
+    station_timezone: str | None = None,
+    station_efficiency: float | None = None,
+    test_schema: bool = False,
 ) -> RunClaim:
     """Reserve an empty migrated PG checkpoint before any seed/startup writes.
 
@@ -336,10 +474,17 @@ def claim_interactive_run(
     schema = _test_schema_name(url) if test_schema else None
     if schema is None:
         db_session.checkpoint_url(url)
-    if station_efficiency is None:
+    if reference_at.utcoffset() is None:
+        raise ValueError("Run reference must be an aware datetime")
+    if station_efficiency is None or station_timezone is None:
         from src.services.catalog import load_station_config
 
-        station_efficiency = load_station_config().default_charging_efficiency
+        config = load_station_config()
+        if station_efficiency is None:
+            station_efficiency = config.default_charging_efficiency
+        if station_timezone is None:
+            station_timezone = config.timezone
+    reference_date = reference_at.astimezone(ZoneInfo(station_timezone)).date()
     engine = db_session.make_engine(url, dedicated=True)
     connection = None
     try:
@@ -355,6 +500,7 @@ def claim_interactive_run(
         connection.execute(text("LOCK TABLE vehicle_models, vehicle_model_revisions IN SHARE MODE"))
         entries = _published_vehicles(connection)
         snapshot = CatalogSnapshot(entries, run_id=run_id, station_efficiency=station_efficiency)
+        tariff = _select_tariff(connection, reference_date, station_timezone)
         fence = uuid4().hex
         now = datetime.now(UTC)
         connection.execute(
@@ -366,6 +512,9 @@ def claim_interactive_run(
                 created_at=now,
                 catalog_digest=snapshot.digest,
                 vehicle_catalog_manifest=snapshot.manifest(),
+                tariff_version_id=tariff.version_id,
+                tariff_digest=tariff.content_hash,
+                tariff_manifest=tariff.model_dump(mode="json"),
             )
         )
         connection.execute(
@@ -381,7 +530,7 @@ def claim_interactive_run(
             ],
         )
         connection.commit()
-        return RunClaim(engine, connection, snapshot, fence)
+        return RunClaim(engine, connection, snapshot, fence, tariff)
     except BaseException:
         try:
             if connection is not None:

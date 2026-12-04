@@ -73,4 +73,7 @@ async def run(out: Path) -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(run(Path(sys.argv[1])))
+    from eval.vehicle_catalog_fixtures import historical_catalog, historical_tariff
+
+    with catalog.vehicle_catalog_fixture(historical_catalog()), catalog.tariff_fixture(historical_tariff()):
+        asyncio.run(run(Path(sys.argv[1])))

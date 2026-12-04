@@ -50,7 +50,7 @@ from src.models.simulation import (
     SimulationRunResult,
     ViolationCounts,
 )
-from src.models.station import StationConfig, StationState, Tariff
+from src.models.station import StationConfig, StationState, TariffSnapshot, WeeklyTariff
 from src.services import catalog, control_loop, event_bus
 from src.services.admission import run_sync
 from src.services.charging_service import vehicle_power_cap
@@ -64,7 +64,7 @@ from src.services.vehicle_catalog import ALIASES
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # Baseline có version mà S8 hiển thị (Phase 4 quyết định 8). Baseline nghiệm thu cuối = thư mục mới + đổi hằng này.
 BENCHMARK_BASELINE_DIR = REPO_ROOT / "eval" / "evidence" / "2026-11-24-unified-core-frozen-baseline"
-SIM_DATE = date(2026, 11, 23)  # ngày tham chiếu cố định → cùng seed cùng kết quả (giá chỉ phụ thuộc giờ trong ngày)
+SIM_DATE = date(2026, 11, 23)  # fixed reference for historical fixture only
 ON_TIME_TOL_KWH = 0.05
 DEMO_ONLY_VEHICLES = {"DEMO-60"}  # fixture test, không dùng cho mô phỏng
 
@@ -127,7 +127,7 @@ def generate_bookings(scenario: Scenario, config: StationConfig, start: datetime
 def compute_kpis(
     outcomes: list[SessionOutcome],
     minute_load: list[tuple[datetime, float, float]],
-    tariff: Tariff,
+    tariff: TariffSnapshot,
     config: StationConfig,
     replan_s: list[float],
     blocked: int,
@@ -142,7 +142,7 @@ def compute_kpis(
     waits_sorted = sorted(waits)
     p90 = waits_sorted[max(math.ceil(0.9 * len(waits_sorted)) - 1, 0)] if waits_sorted else 0.0
     eta = config.power_conversion_efficiency
-    cost = sum(kw / eta / 60 * tariff.price_at(t.astimezone(tz).time()) for t, kw, _ in minute_load)
+    cost = sum(kw / eta / 60 * tariff.price_at(t.astimezone(tz)) for t, kw, _ in minute_load)
     violations = sum(1 for _, kw, limit in minute_load if kw / eta > limit + 1e-6)
     p95 = None
     if replan_s:
@@ -280,7 +280,7 @@ async def _run(
     workload: tuple[Booking, ...] | None = None,
     station_profile_id: str | None = None,
     scenario_purpose: ScenarioPurpose | None = None,
-    tariff: Tariff | None = None,
+    tariff: TariffSnapshot | None = None,
 ) -> SimulationRunResult:
     started_at = datetime.now(UTC)
     config, station_profile_id = _resolve_run_station(station_config, station_profile_id)
@@ -294,7 +294,11 @@ async def _run(
             raise ValueError("Sự cố nguồn có mục tiêu hoặc giới hạn nguồn không hợp lệ")
     tariff = tariff if tariff is not None else catalog.load_tariff()
     tz = ZoneInfo(config.timezone)
-    start = datetime.combine(SIM_DATE, scenario.start_time, tzinfo=tz)
+    if isinstance(tariff, WeeklyTariff) and (tariff.reference_date is None or tariff.timezone != config.timezone):
+        raise ValueError("Weekly simulation requires explicit reference date and matching station timezone")
+    start = datetime.combine(
+        tariff.reference_date if isinstance(tariff, WeeklyTariff) else SIM_DATE, scenario.start_time, tzinfo=tz
+    )
     if strict_incidents:
         # Fail-fast TRƯỚC khi dựng trạm: kịch bản nghiên cứu mà sự cố không diễn ra thì kết quả sai nghĩa.
         known = {c.connector_id for c in config.connectors}
@@ -431,7 +435,7 @@ def run_scenario(
     workload: tuple[Booking, ...] | None = None,
     station_profile_id: str | None = None,
     scenario_purpose: ScenarioPurpose | None = None,
-    tariff: Tariff | None = None,
+    tariff: TariffSnapshot | None = None,
 ) -> SimulationRunResult:
     """Chạy trọn một kịch bản với một policy (StrategyName hoặc id registry), trả KPI (compute_kpis).
 
@@ -498,12 +502,20 @@ def run_benchmark(
     station_config, station_profile_id = _resolve_run_station(station_config, station_profile_id)
     scenario_purpose = ScenarioPurpose(scenario_purpose) if scenario_purpose is not None else None
     tariff = catalog.load_tariff()
+    if isinstance(tariff, WeeklyTariff) and (
+        tariff.reference_date is None or tariff.timezone != station_config.timezone
+    ):
+        raise ValueError("Weekly tariff requires a pinned reference date and matching station timezone")
     timezone = ZoneInfo(station_config.timezone)
     runs: list[SimulationRunResult] = []
     for scenario in scenarios:
         for seed in seeds or [scenario.seed]:
             seeded = scenario.model_copy(update={"seed": seed})
-            start = datetime.combine(SIM_DATE, seeded.start_time, tzinfo=timezone)
+            start = datetime.combine(
+                tariff.reference_date if isinstance(tariff, WeeklyTariff) else SIM_DATE,
+                seeded.start_time,
+                tzinfo=timezone,
+            )
             workload = tuple(generate_bookings(seeded, station_config, start))
             for strategy in strategies:
                 runs.append(

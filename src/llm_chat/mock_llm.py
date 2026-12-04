@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from src.llm_chat.schemas import AgentDecision, FinalAnswer
@@ -215,7 +215,7 @@ def _missing_fields(draft: dict) -> list[str]:
 
 
 def try_deterministic_tariff_decision(query: str) -> AgentDecision | None:
-    """0-RPM fast-path cho câu hỏi biểu giá điện — đọc trực tiếp từ config/tariff.yaml, không tốn LLM."""
+    """0-RPM fast-path grounded in the active tariff snapshot."""
     low = query.lower()
     if not any(
         k in low for k in ("giá điện", "biểu giá", "bao nhiêu tiền", "giờ rẻ", "thấp điểm", "cao điểm", "đơn giá")
@@ -256,44 +256,63 @@ def try_deterministic_tariff_decision(query: str) -> AgentDecision | None:
                 elif h == 12 and meridiem in ("đêm", "am"):
                     h = 0
                 times.append((h, 0))
-    note = f" (Lưu ý: {tariff.source}.)" if not tariff.verified else ""
-    if len(times) == 1:
-        h, m = times[0]
-        from datetime import time as dt_time
+    from src.services.tariff_query import reference_day, tariff_info
 
-        price = tariff.price_at(dt_time(h, m))
-        matched = next(
-            (
-                p
-                for p in tariff.periods
-                if (
-                    (p.start <= p.end and p.start <= dt_time(h, m) < p.end)
-                    or (p.start > p.end and (dt_time(h, m) >= p.start or dt_time(h, m) < p.end))
-                )
-            ),
-            None,
-        )
-        if matched:
-            label = period_labels.get(matched.name, matched.name)
-            answer = (
-                f"Lúc {h:02d}:{m:02d} thuộc khung giờ {label} ({matched.start.strftime('%H:%M')}–{matched.end.strftime('%H:%M')}), "
-                f"đơn giá là {_fmt_price(price)}. Biểu giá áp dụng theo khung giờ chung của trạm cho cả trụ AC và DC.{note}"
-            )
+    day = reference_day(tariff)
+    explicit_date = re.search(r"\b\d{4}-\d{2}-\d{2}\b", query)
+    if explicit_date:
+        try:
+            day = date.fromisoformat(explicit_date.group())
+        except ValueError:
+            day = None
+    elif day is not None:
+        if "ngày mai" in low or "tomorrow" in low:
+            day += timedelta(days=1)
+        elif "chủ nhật" in low or "sunday" in low:
+            day += timedelta(days=(7 - day.isoweekday()) % 7)
         else:
-            answer = f"Đơn giá lúc {h:02d}:{m:02d} là {_fmt_price(price)} (áp dụng chung cho cả AC và DC).{note}"
+            weekday = re.search(r"thứ\s*([2-7])", low)
+            if weekday:
+                day += timedelta(days=(int(weekday.group(1)) - 1 - day.isoweekday()) % 7)
+    note = f" Giá điện đầu vào lưới, chưa VAT, không phải giá dịch vụ cư dân. Nguồn: {tariff.source}."
+    if len(times) == 1 and not (explicit_date and day is None):
+        h, m = times[0]
+        info = tariff_info(f"{h:02d}:{m:02d}", day.isoformat() if day else None)
+        if "time_error" in info:
+            answer = info["time_error"]
+        else:
+            label = period_labels.get(info["queried_period"], info["queried_period"])
+            resolved = f" ngày {info['queried_date']} ({info['timezone']})" if "queried_date" in info else ""
+            answer = (
+                f"Lúc {h:02d}:{m:02d}{resolved} thuộc khung giờ {label} ({info['queried_window']}), "
+                f"đơn giá là {_fmt_price(info['queried_price_vnd_per_kwh'])}.{note}"
+            )
+    elif explicit_date and day is None:
+        answer = "Ngày tra cứu chưa hợp lệ; vui lòng cho biết ngày YYYY-MM-DD."
     else:
-        lines = [
-            f"• {period_labels.get(p.name, p.name).capitalize()} ({p.start.strftime('%H:%M')}–{p.end.strftime('%H:%M')}): {_fmt_price(p.price_per_kwh)}"
-            for p in tariff.periods
-        ]
-        answer = (
-            "Biểu giá điện tại trạm áp dụng theo khung giờ (chung cho cả trụ AC và DC):\n"
-            + "\n".join(lines)
-            + f"\nKhung rẻ nhất là 22:00–04:00 (1.200 VND/kWh).{note}"
-        )
+        info = tariff_info()
+        groups: dict[tuple, list[int]] = {}
+        for p in info["periods"]:
+            key = (p["period"], p["start"], p["end"], p["price_vnd_per_kwh"])
+            groups.setdefault(key, []).extend([p["weekday"]] if "weekday" in p else [])
+        lines = []
+        for (band, start, end, price), weekdays in groups.items():
+            prefix = (
+                "Thứ Hai–Thứ Bảy: "
+                if weekdays == list(range(1, 7))
+                else "Chủ nhật: "
+                if weekdays == [7]
+                else "Cả tuần: "
+                if weekdays == list(range(1, 8))
+                else ", ".join("CN" if d == 7 else f"T{d + 1}" for d in weekdays) + ": "
+                if weekdays
+                else ""
+            )
+            lines.append(f"• {prefix}{period_labels.get(band, band)} ({start}–{end}): {_fmt_price(price)}")
+        answer = "Biểu giá điện tại trạm (chung cho AC và DC):\n" + "\n".join(lines) + note
 
     return AgentDecision(
-        thought="Câu hỏi biểu giá điện → trả lời trực tiếp từ config/tariff.yaml (0 RPM).",
+        thought="Câu hỏi biểu giá điện → trả lời từ tariff snapshot (0 RPM).",
         action="final",
         enough_data=True,
         final_answer=answer,
@@ -315,7 +334,7 @@ async def mock_reason(state: AgentState) -> AgentDecision:
     query = state.get("query", "")
     low = query.lower()
 
-    # 0. Biểu giá điện (0 RPM, đọc từ config/tariff.yaml)
+    # 0. Biểu giá điện (0 RPM, active tariff snapshot)
     tariff_decision = try_deterministic_tariff_decision(query)
     if tariff_decision is not None:
         return tariff_decision
@@ -623,7 +642,7 @@ async def mock_generate(state: AgentState, partial: bool = False) -> FinalAnswer
                     f"Phương án đề xuất (ước tính): sạc tại đầu nối {data.get('connector_id')}, "
                     f"từ {_fmt_dt(data.get('planned_start'))} đến {_fmt_dt(data.get('planned_end'))}, "
                     f"nạp {bat_kwh} kWh vào pin ({grid_kwh} kWh từ lưới), "
-                    f"chi phí ước tính {_fmt_vnd(data.get('estimated_cost_vnd'))} "
+                    f"chi phí điện đầu vào ước tính (chưa VAT) {_fmt_vnd(data.get('estimated_cost_vnd'))} "
                     f"(dư {_fmt_num(data.get('slack_minutes'))} phút trước hạn).{conditional} "
                     "Bạn nhắn 'chốt' để xác nhận đặt lịch nhé."
                 ),
@@ -647,7 +666,7 @@ async def mock_generate(state: AgentState, partial: bool = False) -> FinalAnswer
                 f"Đã chốt lịch sạc {data.get('booking_id')} ({data.get('status')}) tại đầu nối {data.get('connector_id')}, "
                 f"khung giờ {_fmt_dt(data.get('planned_start'))} – {_fmt_dt(data.get('planned_end'))}, "
                 f"điện năng {bat_kwh} kWh (lưới {grid_kwh} kWh), "
-                f"chi phí ước tính {_fmt_vnd(data.get('estimated_cost_vnd'))}."
+                f"chi phí điện đầu vào ước tính (chưa VAT) {_fmt_vnd(data.get('estimated_cost_vnd'))}."
             ),
             confidence=0.98,
             used_tools=used_tools,

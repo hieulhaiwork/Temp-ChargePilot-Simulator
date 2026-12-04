@@ -7,16 +7,19 @@ Quy ước:
   - Đổi file này → viết revision trong migrations/versions/ (test_migrations.py kiểm).
 """
 
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     Float,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -350,6 +353,11 @@ class RunRow(Base):
     finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     catalog_digest: Mapped[str | None] = mapped_column(String(64))
     vehicle_catalog_manifest: Mapped[list | None] = mapped_column(JsonDoc)
+    tariff_version_id: Mapped[str | None] = mapped_column(
+        ForeignKey("tariff_versions.version_id", name="fk_runs_tariff_version")
+    )
+    tariff_digest: Mapped[str | None] = mapped_column(String(64))
+    tariff_manifest: Mapped[dict | None] = mapped_column(JsonDoc)
 
 
 class VehicleModelRow(Base):
@@ -438,3 +446,41 @@ class RunVehicleRevisionRow(Base):
     model_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     model_revision_id: Mapped[str] = mapped_column(String(32))
     selected_at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+
+class TariffVersionRow(Base):
+    __tablename__ = "tariff_versions"
+    __table_args__ = (
+        UniqueConstraint("tariff_key", "version", name="uq_tariff_version"),
+        CheckConstraint("effective_to IS NULL OR effective_to > effective_from", name="effective_interval"),
+        CheckConstraint("status IN ('draft','published')", name="lifecycle"),
+        CheckConstraint("content_hash ~ '^[0-9a-f]{64}$'", name="content_hash"),
+        Index("ix_tariff_versions_selection", "tariff_key", "timezone", "voltage_category", "effective_from"),
+    )
+    version_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    tariff_key: Mapped[str] = mapped_column(String(64))
+    version: Mapped[str] = mapped_column(String(64))
+    timezone: Mapped[str] = mapped_column(String(64))
+    voltage_category: Mapped[str] = mapped_column(String(32))
+    effective_from: Mapped[date] = mapped_column(Date)
+    effective_to: Mapped[date | None] = mapped_column(Date)
+    definition: Mapped[dict] = mapped_column(JsonDoc)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16))
+
+
+class TariffPeriodRow(Base):
+    __tablename__ = "tariff_periods"
+    __table_args__ = (
+        CheckConstraint("weekday BETWEEN 1 AND 7", name="weekday"),
+        CheckConstraint("start_minute >= 0 AND end_minute <= 1440 AND start_minute < end_minute", name="minutes"),
+        CheckConstraint("name IN ('off_peak','normal','peak')", name="band"),
+        CheckConstraint("price_per_kwh > 0 AND price_per_kwh < 'Infinity'::numeric", name="price"),
+        Index("ix_tariff_periods_end", "version_id", "weekday", "end_minute"),
+    )
+    version_id: Mapped[str] = mapped_column(ForeignKey("tariff_versions.version_id"), primary_key=True)
+    weekday: Mapped[int] = mapped_column(Integer, primary_key=True)
+    start_minute: Mapped[int] = mapped_column(Integer, primary_key=True)
+    end_minute: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(16))
+    price_per_kwh: Mapped[Decimal] = mapped_column(Numeric)

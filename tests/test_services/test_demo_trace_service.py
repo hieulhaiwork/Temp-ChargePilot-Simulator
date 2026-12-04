@@ -54,7 +54,7 @@ def test_collector_preserves_runner_cost_events_and_workload(scenario_id):
         cost = 0.0
         for frame in bundle["frames"][:-1]:
             time = datetime.fromisoformat(frame["stationNowIso"])
-            price = tariff.price_at(time.time())
+            price = tariff.price_at(time)
             assert frame["tariffPriceVndPerKwh"] == price
             assert frame["gridOutputKw"] == sum(bay["powerKw"] for bay in frame["bays"])
             assert frame["gridInputKw"] == frame["gridOutputKw"] / config.power_conversion_efficiency

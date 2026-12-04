@@ -172,6 +172,7 @@ class ResolvedExperiment(BaseModel):
     station_config_sha256: str = Field(description="sha256 của StationConfig đã nạp (topology, giới hạn, optimizer)")
     tariff_sha256: str | None = Field(default=None, description="sha256 của biểu giá đã nạp")
     vehicle_catalog: CatalogProvenance | None = Field(default=None, exclude_if=lambda value: value is None)
+    tariff_version: dict[str, str] | None = Field(default=None, exclude_if=lambda value: value is None)
     fingerprint: str = Field(description="sha256 ổn định của toàn bộ cấu hình đã resolve ở trên")
 
 

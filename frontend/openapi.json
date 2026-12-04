@@ -2854,13 +2854,37 @@
       },
       "DemoTariffInfo": {
         "properties": {
+          "purpose": {
+            "default": "grid_procurement",
+            "title": "Purpose",
+            "type": "string"
+          },
           "source": {
             "title": "Source",
             "type": "string"
           },
+          "vatIncluded": {
+            "default": false,
+            "title": "Vatincluded",
+            "type": "boolean"
+          },
           "verified": {
             "title": "Verified",
             "type": "boolean"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -6145,6 +6169,20 @@
             "description": "sha256 của biểu giá đã nạp",
             "title": "Tariff Sha256"
           },
+          "tariff_version": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tariff Version"
+          },
           "time_config": {
             "additionalProperties": {
               "anyOf": [
@@ -7735,6 +7773,61 @@
         "title": "TariffPeriod",
         "type": "object"
       },
+      "TariffQuote": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "price_vnd_per_kwh": {
+            "title": "Price Vnd Per Kwh",
+            "type": "number"
+          },
+          "purpose": {
+            "default": "grid_procurement",
+            "title": "Purpose",
+            "type": "string"
+          },
+          "vat_included": {
+            "default": false,
+            "title": "Vat Included",
+            "type": "boolean"
+          },
+          "version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
+          },
+          "weekday": {
+            "title": "Weekday",
+            "type": "integer"
+          },
+          "window": {
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "weekday",
+          "period",
+          "window",
+          "price_vnd_per_kwh"
+        ],
+        "title": "TariffQuote",
+        "type": "object"
+      },
       "TemporalBasis": {
         "enum": [
           "decision_snapshot",
@@ -8394,6 +8487,192 @@
         ],
         "title": "ViolationKind",
         "type": "string"
+      },
+      "WeeklyTariff": {
+        "additionalProperties": false,
+        "description": "Deeply immutable published procurement tariff; one version for a whole run.",
+        "properties": {
+          "catalog_source": {
+            "default": "canonical-seed",
+            "pattern": "^(canonical-seed|postgresql-pinned)$",
+            "title": "Catalog Source",
+            "type": "string"
+          },
+          "content_hash": {
+            "readOnly": true,
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "currency": {
+            "pattern": "^VND$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "effective_from": {
+            "format": "date",
+            "title": "Effective From",
+            "type": "string"
+          },
+          "effective_to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective To"
+          },
+          "periods": {
+            "items": {
+              "$ref": "#/components/schemas/WeeklyTariffPeriod"
+            },
+            "minItems": 7,
+            "title": "Periods",
+            "type": "array"
+          },
+          "purpose": {
+            "pattern": "^grid_procurement$",
+            "title": "Purpose",
+            "type": "string"
+          },
+          "reference_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Date"
+          },
+          "source": {
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          },
+          "source_date": {
+            "format": "date",
+            "title": "Source Date",
+            "type": "string"
+          },
+          "source_document": {
+            "minLength": 1,
+            "title": "Source Document",
+            "type": "string"
+          },
+          "source_url": {
+            "pattern": "^https://",
+            "title": "Source Url",
+            "type": "string"
+          },
+          "source_verification": {
+            "pattern": "^human_supplied$",
+            "title": "Source Verification",
+            "type": "string"
+          },
+          "tariff_key": {
+            "pattern": "^[A-Z][A-Z0-9_]{0,63}$",
+            "title": "Tariff Key",
+            "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "vat_included": {
+            "default": false,
+            "title": "Vat Included",
+            "type": "boolean"
+          },
+          "verified": {
+            "default": false,
+            "title": "Verified",
+            "type": "boolean"
+          },
+          "version": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Version",
+            "type": "string"
+          },
+          "version_id": {
+            "readOnly": true,
+            "title": "Version Id",
+            "type": "string"
+          },
+          "voltage_category": {
+            "pattern": "^low_voltage$",
+            "title": "Voltage Category",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tariff_key",
+          "version",
+          "currency",
+          "timezone",
+          "voltage_category",
+          "effective_from",
+          "source",
+          "source_url",
+          "source_document",
+          "source_date",
+          "source_verification",
+          "purpose",
+          "periods",
+          "version_id",
+          "content_hash"
+        ],
+        "title": "WeeklyTariff",
+        "type": "object"
+      },
+      "WeeklyTariffPeriod": {
+        "additionalProperties": false,
+        "properties": {
+          "end_minute": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1440.0,
+            "title": "End Minute",
+            "type": "integer"
+          },
+          "name": {
+            "pattern": "^(off_peak|normal|peak)$",
+            "title": "Name",
+            "type": "string"
+          },
+          "price_per_kwh": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Price Per Kwh",
+            "type": "string"
+          },
+          "start_minute": {
+            "exclusiveMaximum": 1440.0,
+            "minimum": 0.0,
+            "title": "Start Minute",
+            "type": "integer"
+          },
+          "weekday": {
+            "description": "ISO weekday: Monday=1, Sunday=7",
+            "maximum": 7.0,
+            "minimum": 1.0,
+            "title": "Weekday",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "weekday",
+          "start_minute",
+          "end_minute",
+          "name",
+          "price_per_kwh"
+        ],
+        "title": "WeeklyTariffPeriod",
+        "type": "object"
       },
       "WhatIfBranch": {
         "additionalProperties": false,
@@ -16640,7 +16919,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Tariff"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Tariff"
+                    },
+                    {
+                      "$ref": "#/components/schemas/WeeklyTariff"
+                    }
+                  ],
+                  "title": "Response Tariff Api V1 Tariff Get"
                 }
               }
             },
@@ -16708,6 +16995,110 @@
           }
         },
         "summary": "Tariff",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/tariff/at": {
+      "get": {
+        "description": "Resolve the server-pinned tariff for an aware instant, including Sunday.",
+        "operationId": "tariff_at_api_v1_tariff_at_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "at",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "title": "At",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TariffQuote"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Tariff At",
         "tags": [
           "catalog"
         ]

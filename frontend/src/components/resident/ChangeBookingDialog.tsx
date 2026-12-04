@@ -252,7 +252,7 @@ export function ChangeBookingDialog({
                 ["Bắt đầu", formatTime(previewProposal.planned_start)],
                 [`Đạt ${socTarget}%`, formatTime(previewProposal.planned_end)],
                 ["Điện vào pin", formatKwh(previewProposal.energy.battery_energy_kwh)],
-                ["Chi phí ước tính", formatVnd(previewProposal.estimated_cost_vnd)],
+                ["Chi phí điện đầu vào ước tính (chưa VAT)", formatVnd(previewProposal.estimated_cost_vnd)],
               ]}
             />
 

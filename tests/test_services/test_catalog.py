@@ -121,7 +121,7 @@ def test_tariff_covers_day_and_wraps_midnight(synthetic_tariff):
     assert synthetic_tariff.price_at(time(4)) == 2000
 
 
-def test_product_tariff_covers_day_at_configured_boundaries():
+def test_historical_tariff_covers_day_at_configured_boundaries():
     tariff = catalog.load_tariff()
     assert [(p.name, p.start, p.end, p.price_per_kwh) for p in tariff.periods] == [
         ("off_peak", time(0), time(6), 1620),

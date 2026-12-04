@@ -52,11 +52,7 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
     queryFn: () => unwrap(api.GET("/api/v1/vehicles")),
     staleTime: 5 * 60_000,
   });
-  const tariff = useQuery({
-    queryKey: ["catalog", "tariff"],
-    queryFn: () => unwrap(api.GET("/api/v1/tariff")),
-    staleTime: 5 * 60_000,
-  });
+
   const me = useQuery({
     queryKey: ["auth", "me"],
     queryFn: () => unwrap(api.GET("/api/v1/auth/me")),
@@ -75,6 +71,21 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
 
   const model = vehicle || me.data?.vehicle_model || vehicles.data?.[0]?.vehicle_model || "";
   const minTarget = Math.min(100, socNow + 5);
+  const arrivalTariffAt = clockRef ? slotToIso(arrivalSlot, clockRef) : null;
+  const deadlineTariffAt = clockRef ? slotToIso(deadlineSlot, clockRef) : null;
+  const arrivalTariff = useQuery({
+    queryKey: ["catalog", "tariff-at", arrivalTariffAt],
+    queryFn: () => unwrap(api.GET("/api/v1/tariff/at", { params: { query: { at: arrivalTariffAt! } } })),
+    enabled: !!arrivalTariffAt && mode === "reservation",
+    staleTime: 60_000,
+  });
+  const deadlineTariff = useQuery({
+    queryKey: ["catalog", "tariff-at", deadlineTariffAt],
+    queryFn: () => unwrap(api.GET("/api/v1/tariff/at", { params: { query: { at: deadlineTariffAt! } } })),
+    enabled: !!deadlineTariffAt,
+    staleTime: 60_000,
+  });
+
   const nowTotal = nowRoundedMinutes(clockRef);
   const minArrivalTotal = nowTotal + 5;
   const startTotal = mode === "reservation" ? Math.max(minArrivalTotal, slotToTotal(arrivalSlot)) : nowTotal;
@@ -237,7 +248,7 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
         <div role="status" className="rounded-lg border border-emerald-400/40 bg-emerald-500/15 p-3 text-[11.5px] text-emerald-100">
           <div className="font-bold">Đã xác nhận lịch sạc #{confirmed.booking_id}</div>
           <div className="mt-1 text-slate-200">
-            Cổng: <b>{confirmed.connector_id ?? "Đang xếp hàng"}</b> · Dự kiến xong: <b>{formatTime(confirmed.planned_end)}</b> · Chi phí ước tính: <b>{formatVnd(confirmed.estimated_cost_vnd)}</b>
+            Cổng: <b>{confirmed.connector_id ?? "Đang xếp hàng"}</b> · Dự kiến xong: <b>{formatTime(confirmed.planned_end)}</b> · Chi phí điện đầu vào ước tính (chưa VAT): <b>{formatVnd(confirmed.estimated_cost_vnd)}</b>
           </div>
         </div>
       )}
@@ -263,7 +274,7 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
                   (activeProposal.queue_position != null ? `Hàng chờ #${activeProposal.queue_position}` : "Hàng chờ")}
               </b>
             </span>
-            <span>Chi phí ước tính: <b className="text-white">{formatVnd(activeProposal.estimated_cost_vnd)}</b></span>
+            <span>Chi phí điện đầu vào ước tính (chưa VAT): <b className="text-white">{formatVnd(activeProposal.estimated_cost_vnd)}</b></span>
             <span>Bắt đầu dự kiến: <b className="text-white">{formatTime(activeProposal.planned_start)}</b></span>
             <span>Đạt {proposal.request.soc_target}% dự kiến: <b className="text-white">{formatTime(activeProposal.planned_end)}</b></span>
             <span>Điện vào pin: <b className="text-white">{formatKwh(activeProposal.energy.battery_energy_kwh)}</b></span>
@@ -479,7 +490,7 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
                   label="Giờ dự kiến đến bãi"
                   value={arrivalSlot}
                   minAllowedTotal={minArrivalTotal}
-                  tariffPeriods={tariff.data?.periods}
+                  tariffQuote={arrivalTariff.data}
                   onChange={handleArrivalChange}
                 />
               </div>
@@ -488,10 +499,12 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
               label="Giờ cần lấy xe (hạn)"
               value={deadlineSlot}
               minAllowedTotal={minDeadlineTotal}
-              tariffPeriods={tariff.data?.periods}
+              tariffQuote={deadlineTariff.data}
               onChange={handleDeadlineChange}
             />
           </div>
+
+          <p className="text-[11px] text-slate-200">Biểu giá điện đầu vào lưới, chưa VAT; không phải giá dịch vụ sạc.</p>
 
           {timeAdjustNotice && (
             <div role="status" className="rounded-lg border border-sky-400/35 bg-sky-500/15 px-2.5 py-1.5 text-[11px] text-sky-100">

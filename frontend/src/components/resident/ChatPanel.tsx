@@ -1086,7 +1086,7 @@ function ProposalSummary({
         </dd>
         <dt>Điện lấy từ lưới</dt>
         <dd>{formatKwh(proposal.energy.grid_energy_kwh)}</dd>
-        <dt>Chi phí ước tính</dt>
+        <dt>Chi phí điện đầu vào ước tính (chưa VAT)</dt>
         <dd>{formatVnd(proposal.estimated_cost_vnd)}</dd>
         <dt>Kịp giờ lấy xe</dt>
         <dd>{proposal.feasible ? "Kịp (ước tính, không phải cam kết)" : "Chưa kịp"}</dd>

@@ -31,7 +31,7 @@ def empty_catalog_db(fresh_pg_url, monkeypatch):
 def test_unseeded_run_refuses_atomically(empty_catalog_db):
     url = empty_catalog_db
     with pytest.raises(ValueError, match="Empty catalog"):
-        repository.claim_interactive_run(url, "unseeded", test_schema=True)
+        repository.claim_interactive_run(url, "unseeded", reference_at=NOW, test_schema=True)
     engine = make_engine(url)
     try:
         with engine.connect() as conn:

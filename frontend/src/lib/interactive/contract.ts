@@ -103,6 +103,9 @@ export interface DemoWorldSnapshot {
 export type StationWorldSnapshot = DemoWorldSnapshot;
 
 export interface DemoTariffMeta {
+  readonly version?: Record<string, string> | null;
+  readonly vatIncluded?: boolean;
+  readonly purpose?: string;
   readonly verified: boolean;
   readonly source: string;
 }

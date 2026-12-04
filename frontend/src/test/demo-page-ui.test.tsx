@@ -213,6 +213,9 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
         if (url.endsWith("/api/v1/vehicles")) {
           return Response.json([{ vehicle_model: "VF8_NEW_2026", display_name: "VinFast VF8", battery_kwh: 87.7, ac_max_kw: 11, dc_max_kw: 150 }]);
         }
+        if (url.includes("/api/v1/tariff/at?")) {
+          return Response.json({at: "2026-11-23T20:00:00+07:00", weekday: 1, period: "peak", window: "17:30–22:30", price_vnd_per_kwh: 4212, vat_included: false, purpose: "grid_procurement"});
+        }
         if (url.endsWith("/api/v1/tariff")) {
           return Response.json({ currency: "VND", verified: false, source: "Synthetic", periods: [] });
         }
@@ -401,6 +404,9 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
       if (path === "/api/v1/vehicles") {
         return { data: [{ vehicle_model: "VF8_NEW_2026", display_name: "VinFast VF8", usable_capacity_kwh: 87.7 }], response: new Response() } as never;
       }
+      if (path === "/api/v1/tariff/at") {
+        return { data: { at: "2026-11-23T20:00:00+07:00", weekday: 1, period: "peak", window: "17:30–22:30", price_vnd_per_kwh: 4212, vat_included: false, purpose: "grid_procurement" }, response: new Response() } as never;
+      }
       if (path === "/api/v1/tariff") {
         return { data: { currency: "VND", verified: false, source: "Synthetic", periods: [] }, response: new Response() } as never;
       }
@@ -482,6 +488,9 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
     vi.spyOn(api, "GET").mockImplementation(async (path: string) => {
       if (path === "/api/v1/vehicles") {
         return { data: [{ vehicle_model: "VF8_NEW_2026", display_name: "VinFast VF8", usable_capacity_kwh: 87.7 }], response: new Response() } as never;
+      }
+      if (path === "/api/v1/tariff/at") {
+        return { data: { at: "2026-11-23T20:00:00+07:00", weekday: 1, period: "peak", window: "17:30–22:30", price_vnd_per_kwh: 4212, vat_included: false, purpose: "grid_procurement" }, response: new Response() } as never;
       }
       if (path === "/api/v1/tariff") {
         return { data: { currency: "VND", verified: false, source: "Synthetic", periods: [] }, response: new Response() } as never;

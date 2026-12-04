@@ -1,0 +1,43 @@
+# Human-supplied G7.0 design; procurement grid cost, not resident retail price.
+tariff_key: EVN_EV_CHARGING_LV
+version: 2026-11-01-v1
+currency: VND
+timezone: Asia/Ho_Chi_Minh
+voltage_category: low_voltage
+effective_from: 2026-11-01
+effective_to: null
+source: EVN - Quyết định 2892/QĐ-BCT (Human-supplied specification)
+source_url: https://www.evn.com.vn/d/vi-VN/news/Ap-dung-bieu-gia-ban-le-dien-rieng-cho-sac-xe-dien-60-134-510231
+source_document: 2892/QĐ-BCT
+source_date: 2026-10-31
+source_verification: human_supplied
+verified: false
+vat_included: false
+purpose: grid_procurement
+periods:
+  - {weekday: 1, start_minute: 0, end_minute: 360, name: off_peak, price_per_kwh: 1620}
+  - {weekday: 1, start_minute: 360, end_minute: 1050, name: normal, price_per_kwh: 2700}
+  - {weekday: 1, start_minute: 1050, end_minute: 1350, name: peak, price_per_kwh: 4212}
+  - {weekday: 1, start_minute: 1350, end_minute: 1440, name: normal, price_per_kwh: 2700}
+  - {weekday: 2, start_minute: 0, end_minute: 360, name: off_peak, price_per_kwh: 1620}
+  - {weekday: 2, start_minute: 360, end_minute: 1050, name: normal, price_per_kwh: 2700}
+  - {weekday: 2, start_minute: 1050, end_minute: 1350, name: peak, price_per_kwh: 4212}
+  - {weekday: 2, start_minute: 1350, end_minute: 1440, name: normal, price_per_kwh: 2700}
+  - {weekday: 3, start_minute: 0, end_minute: 360, name: off_peak, price_per_kwh: 1620}
+  - {weekday: 3, start_minute: 360, end_minute: 1050, name: normal, price_per_kwh: 2700}
+  - {weekday: 3, start_minute: 1050, end_minute: 1350, name: peak, price_per_kwh: 4212}
+  - {weekday: 3, start_minute: 1350, end_minute: 1440, name: normal, price_per_kwh: 2700}
+  - {weekday: 4, start_minute: 0, end_minute: 360, name: off_peak, price_per_kwh: 1620}
+  - {weekday: 4, start_minute: 360, end_minute: 1050, name: normal, price_per_kwh: 2700}
+  - {weekday: 4, start_minute: 1050, end_minute: 1350, name: peak, price_per_kwh: 4212}
+  - {weekday: 4, start_minute: 1350, end_minute: 1440, name: normal, price_per_kwh: 2700}
+  - {weekday: 5, start_minute: 0, end_minute: 360, name: off_peak, price_per_kwh: 1620}
+  - {weekday: 5, start_minute: 360, end_minute: 1050, name: normal, price_per_kwh: 2700}
+  - {weekday: 5, start_minute: 1050, end_minute: 1350, name: peak, price_per_kwh: 4212}
+  - {weekday: 5, start_minute: 1350, end_minute: 1440, name: normal, price_per_kwh: 2700}
+  - {weekday: 6, start_minute: 0, end_minute: 360, name: off_peak, price_per_kwh: 1620}
+  - {weekday: 6, start_minute: 360, end_minute: 1050, name: normal, price_per_kwh: 2700}
+  - {weekday: 6, start_minute: 1050, end_minute: 1350, name: peak, price_per_kwh: 4212}
+  - {weekday: 6, start_minute: 1350, end_minute: 1440, name: normal, price_per_kwh: 2700}
+  - {weekday: 7, start_minute: 0, end_minute: 360, name: off_peak, price_per_kwh: 1620}
+  - {weekday: 7, start_minute: 360, end_minute: 1440, name: normal, price_per_kwh: 2700}

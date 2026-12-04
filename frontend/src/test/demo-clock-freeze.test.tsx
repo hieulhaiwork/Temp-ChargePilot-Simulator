@@ -201,6 +201,7 @@ describe("G2 Demo clock freeze & station time helpers", () => {
       if (url.includes("/api/v1/resident/negotiations")) return makeJsonResponse([]);
       if (url.includes("/api/v1/resident/approvals")) return makeJsonResponse([]);
       if (url.includes("/api/v1/vehicles")) return makeJsonResponse([]);
+      if (url.includes("/api/v1/tariff/at")) return makeJsonResponse({ at: "2026-11-29T17:30:00+07:00", weekday: 7, period: "normal", window: "06:00–24:00", price_vnd_per_kwh: 2700, vat_included: false, purpose: "grid_procurement" });
       if (url.includes("/api/v1/tariff")) return makeJsonResponse({ currency: "VND", verified: false, source: "Synthetic", periods: [] });
       if (url.includes("/api/v1/auth/me")) return makeJsonResponse({ user_id: "res-1", role: "resident", display_name: "Resident" });
       if (url.includes("/api/v1/operator/")) return makeJsonResponse([]);

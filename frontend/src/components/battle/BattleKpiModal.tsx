@@ -67,7 +67,7 @@ export function BattleKpiModal({ bundle, onClose }: BattleKpiModalProps) {
     },
     {
       code: "MT3",
-      label: "Tổng chi phí điện năng",
+      label: "Tổng chi phí điện lưới (chưa VAT)",
       leftVal: fmtVnd(L.energyCostVnd),
       rightVal: `${fmtVnd(R.energyCostVnd)}${costSavePct !== null ? ` (${costDiff > 0 ? "-" : "+"}${Math.abs(costSavePct).toFixed(2)}%)` : ""}`,
       highlight: costDiff > 0 ? "right" : costDiff < 0 ? "left" : "neutral",

@@ -35,7 +35,7 @@ from src.models.control import Approval, ApprovalStatus, Command, DecisionLogEnt
 from src.models.events import EventType, StationEvent, WsMessage, WsMessageType
 from src.models.planning import Scheduler
 from src.models.simulation import CatalogProvenance, Scenario
-from src.models.station import ConnectorStatus, LoadPoint, StationConfig, Tariff
+from src.models.station import ConnectorStatus, LoadPoint, StationConfig, TariffSnapshot
 from src.models.station_protocols import StationSimulator, VehicleVisit
 from src.services.errors import DomainError
 from src.services.simulation_clock import ClockHold, ClockStatus, SimulationClock
@@ -90,7 +90,7 @@ class StationRuntime:
     """Mọi thứ control_loop.on_event cần — truyền vào, không đọc biến toàn cục."""
 
     config: StationConfig
-    tariff: Tariff
+    tariff: TariffSnapshot
     simulator: StationSimulator  # HybridStation; đọc qua .state()/.step(); KHÔNG gọi phần ghi ở ngoài dispatcher
     scheduler: Scheduler  # SimulatorScheduler (Planning Core của kernel) — make_scheduler(strategy)
     clock: Callable[[], datetime]  # trả thời điểm hiện tại CÓ múi giờ
@@ -651,6 +651,11 @@ def primary_station_config() -> StationConfig:
     return catalog.load_station_config()
 
 
+def primary_station_now() -> datetime | None:
+    """Read the current station clock without constructing a new live runtime."""
+    return _live.clock() if _live is not None else None
+
+
 def primary_policy_id() -> str:
     if _live is not None and hasattr(_live.scheduler, "policy_id"):
         return _live.scheduler.policy_id
@@ -784,7 +789,7 @@ def build_sim_runtime(
     scenario: Scenario,
     strategy: StrategyName | str,
     config: StationConfig,
-    tariff: Tariff,
+    tariff: TariffSnapshot,
     start: datetime,
     engine: str | None = None,
     *,
@@ -862,7 +867,7 @@ def _memory_runtime(
     simulator,
     scheduler: Scheduler,
     config: StationConfig,
-    tariff: Tariff,
+    tariff: TariffSnapshot,
     *,
     bookings: list[Booking] = (),
     approvals: list[Approval] = (),

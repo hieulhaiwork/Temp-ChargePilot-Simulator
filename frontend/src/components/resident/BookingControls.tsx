@@ -7,6 +7,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 
+import type { components } from "@/lib/api/schema";
 import { formatVnd } from "@/lib/format";
 import { getStationLocalParts } from "@/lib/stationClock";
 
@@ -53,45 +54,16 @@ export function slotToIso(slot: ClockSlot, stationNowIso?: string | null): strin
   return `${ymd}T${hh}:${mm}:00${offset}`;
 }
 
-function parseHm(hm: string): number {
-  const [h, m] = hm.split(":").map(Number);
-  return (h || 0) * 60 + (m || 0);
-}
+type TariffQuote = components["schemas"]["TariffQuote"];
 
-type TariffInfo = {
-  label: string;
-  price: number;
-  tone: "good" | "bad" | "neutral";
-};
-
-function lookupTariffAt(
-  hour: number,
-  minute: number,
-  periods?: Array<{ name: string; start: string; end: string; price_per_kwh: number }>,
-): TariffInfo {
-  const t = hour * 60 + minute;
-  const list =
-    periods && periods.length > 0
-      ? periods
-      : [
-          { name: "off_peak", start: "22:00", end: "04:00", price_per_kwh: 1200 },
-          { name: "normal", start: "04:00", end: "09:30", price_per_kwh: 2000 },
-          { name: "peak", start: "09:30", end: "11:30", price_per_kwh: 3500 },
-          { name: "normal", start: "11:30", end: "17:00", price_per_kwh: 2000 },
-          { name: "peak", start: "17:00", end: "20:00", price_per_kwh: 3500 },
-          { name: "normal", start: "20:00", end: "22:00", price_per_kwh: 2000 },
-        ];
-
-  const found = list.find((p) => {
-    const s = parseHm(p.start);
-    const e = parseHm(p.end);
-    return s <= e ? t >= s && t < e : t >= s || t < e;
-  });
-
-  if (!found) return { label: "Bình thường", price: 2000, tone: "neutral" };
-  if (found.name === "off_peak") return { label: "Thấp điểm (rẻ nhất)", price: found.price_per_kwh, tone: "good" };
-  if (found.name === "peak") return { label: "Cao điểm", price: found.price_per_kwh, tone: "bad" };
-  return { label: "Bình thường", price: found.price_per_kwh, tone: "neutral" };
+function tariffBadge(quote?: TariffQuote): { label: string; tone: "good" | "bad" | "neutral" } {
+  if (!quote) return { label: "Chưa có biểu giá", tone: "neutral" };
+  const band = quote.period === "off_peak" ? "Thấp điểm" : quote.period === "peak" ? "Cao điểm" : "Bình thường";
+  const day = quote.weekday === 7 ? "CN" : `T${quote.weekday + 1}`;
+  return {
+    label: `${day} · ${band} · ${formatVnd(quote.price_vnd_per_kwh)}/kWh (chưa VAT)`,
+    tone: quote.period === "off_peak" ? "good" : quote.period === "peak" ? "bad" : "neutral",
+  };
 }
 
 /** Thanh kéo pin dạng khối vuông mô phỏng thanh pin EV (thang cố định 0–100%). */
@@ -414,7 +386,7 @@ export function AndroidTimePicker({
   minAllowedTotal,
   onChange,
   onQuickAdd,
-  tariffPeriods,
+  tariffQuote,
   showQuickAdd = false,
 }: {
   label: string;
@@ -422,10 +394,10 @@ export function AndroidTimePicker({
   minAllowedTotal: number;
   onChange: (next: ClockSlot) => void;
   onQuickAdd?: (deltaMinutes: number) => void;
-  tariffPeriods?: Array<{ name: string; start: string; end: string; price_per_kwh: number }>;
+  tariffQuote?: TariffQuote;
   showQuickAdd?: boolean;
 }) {
-  const tariff = lookupTariffAt(value.hour, value.minute, tariffPeriods);
+  const tariff = tariffBadge(tariffQuote);
   const badgeColor =
     tariff.tone === "good" ? "#15803d" : tariff.tone === "bad" ? "#b91c1c" : "var(--ink-2, #4b5563)";
   const badgeBg =
@@ -469,7 +441,7 @@ export function AndroidTimePicker({
             background: badgeBg,
           }}
         >
-          {tariff.label} · {formatVnd(tariff.price)}/kWh
+          {tariff.label}
         </span>
       </div>
 

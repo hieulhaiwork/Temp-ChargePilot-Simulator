@@ -15,7 +15,7 @@ import yaml
 from httpx import ASGITransport, AsyncClient
 from langgraph.checkpoint.memory import MemorySaver
 
-from eval.vehicle_catalog_fixtures import historical_catalog
+from eval.vehicle_catalog_fixtures import historical_catalog, historical_tariff
 from src.llm_chat.graph import build_graph
 from src.llm_chat.schemas import AgentDecision, FinalAnswer
 from src.models.station import Tariff
@@ -92,13 +92,14 @@ def fresh_pg_url():
 
 
 @pytest.fixture
-def product_vehicle_catalog(fresh_pg_url, monkeypatch):
+def product_vehicle_catalog(fresh_pg_url, monkeypatch, request):
     from alembic import command
 
     from scripts.pg_test_schema import alembic_config
-    from scripts.seed_catalog import load_manifest
+    from scripts.seed_catalog import load_manifest, load_tariff_manifest
     from src.config import get_settings
     from src.services import repository
+    from tests.factories import NOW
 
     options = parse_qs(urlparse(fresh_pg_url).query)["options"][0]
     monkeypatch.setenv("G7_TEST_SCHEMA", options.removeprefix("-csearch_path="))
@@ -106,14 +107,19 @@ def product_vehicle_catalog(fresh_pg_url, monkeypatch):
     get_settings.cache_clear()
     command.upgrade(alembic_config(fresh_pg_url), "head")
     repository.seed_vehicle_catalog(fresh_pg_url, load_manifest(), test_schema=True)
-    claim = repository.claim_interactive_run(fresh_pg_url, "catalog-test", test_schema=True)
+    repository.publish_tariff_version(fresh_pg_url, load_tariff_manifest(), test_schema=True)
+    claim = repository.claim_interactive_run(
+        fresh_pg_url, "catalog-test", reference_at=getattr(request, "param", NOW), test_schema=True
+    )
     claim.activate()
     catalog.attach_run_catalog(claim.snapshot)
+    catalog.attach_run_tariff(claim.tariff)
     try:
         repository.init(fresh_pg_url)
         yield claim, fresh_pg_url
     finally:
         repository.dispose()
+        catalog.detach_run_tariff(claim.tariff)
         catalog.detach_run_catalog(claim.snapshot)
         claim.close(failed=False)
         get_settings.cache_clear()
@@ -132,7 +138,7 @@ def _legacy_test_catalog(request):
     if "product_vehicle_catalog" in request.fixturenames:
         yield
         return
-    with catalog.vehicle_catalog_fixture(historical_catalog()):
+    with catalog.vehicle_catalog_fixture(historical_catalog()), catalog.tariff_fixture(historical_tariff()):
         yield
 
 

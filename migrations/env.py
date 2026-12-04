@@ -39,7 +39,9 @@ CHECKPOINT_0006_TABLES = {
     "vehicle_revisions",
     "runs",
 }
-CATALOG_TABLES = {"vehicle_models", "vehicle_model_revisions"}
+VEHICLE_CATALOG_TABLES = {"vehicle_models", "vehicle_model_revisions"}
+CHECKPOINT_0007_TABLES = CHECKPOINT_0006_TABLES | VEHICLE_CATALOG_TABLES | {"run_vehicle_revisions"}
+CATALOG_TABLES = VEHICLE_CATALOG_TABLES | {"tariff_versions", "tariff_periods"}
 
 
 def _database_url() -> str:
@@ -109,12 +111,14 @@ def _guard_online_target(url: str, connection, test_schema: str | None) -> None:
     existing = set(inspect(connection).get_table_names())
     if not existing:
         return
-    refusal = "G7.2 refuses to migrate historical PostgreSQL data; provision a fresh checkpoint."
+    refusal = "G7.3 refuses to migrate historical PostgreSQL data; provision a fresh checkpoint."
     if "alembic_version" not in existing:
         raise ValueError(refusal)
     revisions = set(connection.execute(text("SELECT version_num FROM alembic_version")).scalars())
     if revisions == {"0006"} and existing == CHECKPOINT_0006_TABLES | {"alembic_version"}:
         operational = CHECKPOINT_0006_TABLES
+    elif revisions == {"0007"} and existing == CHECKPOINT_0007_TABLES | {"alembic_version"}:
+        operational = CHECKPOINT_0007_TABLES - VEHICLE_CATALOG_TABLES
     elif revisions == {context.get_head_revision()} and existing == {*target_metadata.tables, "alembic_version"}:
         operational = target_metadata.tables.keys() - CATALOG_TABLES
     else:

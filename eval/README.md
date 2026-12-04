@@ -64,3 +64,7 @@ Benchmark canonical-seed không mở DB và không giả run pin; nội dung rev
 Flag `--legacy-fixture` dùng xe giả [DEMO-60 v1](../tests/fixtures/catalog/demo-60.v1.yaml) cho cả validator và graph trong tiến trình eval. Khi chạy graph, flag buộc dùng mock LLM. Lệnh chạy với catalog sản phẩm cần truyền `--dataset` tương thích. Với template smoke, đặt `OPENAI_API_KEY=""` theo ví dụ trên.
 
 Bản canonical v1 giữ ID, nhóm, hành động, thời gian, SOC và ngưỡng của 55 ca. Mọi trường xe đã chọn, nhãn xe và tên `DEMO-60` được nhắc tường minh được chuyển thành `VINFAST_VF8_P001`. Dung lượng fixture lịch sử là 60.0 kWh, profile canonical là 60.13 kWh. Hai chế độ fixture được ghi trong report, chạy offline hoặc mock.
+
+### G7.3 tariff mode
+
+Historical default preserves the G7.2 cost fixture. To compare the weekly tariff on the exact same Monday workload, choose explicit `--tariff weekly-seed --reference-date 2026-11-23` with a new `--out`; Sunday example `--reference-date 2026-11-29`. Combine with `--catalog canonical-seed --dc-provider vinfast_profiles_v0_1` for product-like vehicle inputs. Seed benchmark is not a PostgreSQL claim; provenance includes tariff content, version and reference date.

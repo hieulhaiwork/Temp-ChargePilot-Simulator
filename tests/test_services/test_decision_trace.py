@@ -50,10 +50,10 @@ async def _run(minutes: int = MINUTES):
 
 @pytest.fixture(scope="module")
 def run():
-    from eval.vehicle_catalog_fixtures import historical_catalog
+    from eval.vehicle_catalog_fixtures import historical_catalog, historical_tariff
     from src.services.admission import run_sync
 
-    with catalog.vehicle_catalog_fixture(historical_catalog()):
+    with catalog.vehicle_catalog_fixture(historical_catalog()), catalog.tariff_fixture(historical_tariff()):
         return run_sync(_run())
 
 

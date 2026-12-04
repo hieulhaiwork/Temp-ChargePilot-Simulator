@@ -8,10 +8,16 @@ dict khác nhau. Module thuần dữ liệu — không import package nào khác
 Đơn vị: công suất kW, điện năng kWh, thời gian luôn có múi giờ (AwareDatetime).
 """
 
-from datetime import time
+import json
+from datetime import date, datetime, time
+from decimal import Decimal
 from enum import StrEnum
+from hashlib import sha256
+from math import isfinite
+from uuid import NAMESPACE_URL, uuid5
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import AwareDatetime, BaseModel, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, computed_field, model_validator
 
 
 class ChargerZone(StrEnum):
@@ -396,9 +402,132 @@ class Tariff(BaseModel):
                 raise ValueError(f"Biểu giá phủ {hits} lần lúc {moment:%H:%M} (cần đúng 1)")
         return self
 
-    def price_at(self, local_time: time) -> float:
-        """Giá tại một giờ địa phương của trạm (caller tự đổi sang múi giờ trạm)."""
+    def period_at(self, at: datetime | time) -> TariffPeriod:
+        """Historical daily fixture only; aware callers supply station-local time."""
+        local_time = at.time() if isinstance(at, datetime) else at
         for period in self.periods:
             if period.contains(local_time):
-                return period.price_per_kwh
-        raise ValueError(f"Không có khung giá cho {local_time}")  # validator đã chặn — phòng hờ
+                return period
+        raise ValueError(f"Không có khung giá cho {local_time}")
+
+    def price_at(self, at: datetime | time) -> float:
+        return self.period_at(at).price_per_kwh
+
+
+class WeeklyTariffPeriod(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    weekday: int = Field(strict=True, ge=1, le=7, description="ISO weekday: Monday=1, Sunday=7")
+    start_minute: int = Field(strict=True, ge=0, lt=1440)
+    end_minute: int = Field(strict=True, gt=0, le=1440)
+    name: str = Field(pattern=r"^(off_peak|normal|peak)$")
+    price_per_kwh: Decimal = Field(gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _ordered(self):
+        if not isfinite(float(self.price_per_kwh)) or float(self.price_per_kwh) <= 0:
+            raise ValueError("Tariff price must be representable as a positive finite float")
+        # Stable decimal serialization across YAML/JSON and PostgreSQL Numeric readback.
+        money = format(self.price_per_kwh, "f")
+        object.__setattr__(self, "price_per_kwh", Decimal(money.rstrip("0").rstrip(".") if "." in money else money))
+        if self.start_minute >= self.end_minute:
+            raise ValueError("Tariff period must have positive duration")
+        return self
+
+    @property
+    def label(self) -> str:
+        def hm(minute: int) -> str:
+            return f"{minute // 60:02d}:{minute % 60:02d}"
+
+        return f"{hm(self.start_minute)}–{hm(self.end_minute)}"
+
+
+class WeeklyTariff(BaseModel):
+    """Deeply immutable published procurement tariff; one version for a whole run."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    tariff_key: str = Field(pattern=r"^[A-Z][A-Z0-9_]{0,63}$")
+    version: str = Field(min_length=1, max_length=64)
+    currency: str = Field(pattern=r"^VND$")
+    timezone: str
+    voltage_category: str = Field(pattern=r"^low_voltage$")
+    effective_from: date
+    effective_to: date | None = None
+    source: str = Field(min_length=1)
+    source_url: str = Field(pattern=r"^https://")
+    source_document: str = Field(min_length=1)
+    source_date: date
+    source_verification: str = Field(pattern=r"^human_supplied$")
+    verified: bool = False
+    vat_included: bool = False
+    purpose: str = Field(pattern=r"^grid_procurement$")
+    periods: tuple[WeeklyTariffPeriod, ...] = Field(min_length=7)
+    reference_date: date | None = None
+    catalog_source: str = Field(default="canonical-seed", pattern=r"^(canonical-seed|postgresql-pinned)$")
+
+    @model_validator(mode="after")
+    def _validate_week(self):
+        try:
+            ZoneInfo(self.timezone)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("Unknown tariff timezone") from exc
+        if self.verified or self.vat_included:
+            raise ValueError("G7.3 human-supplied source is unverified and excludes VAT")
+        if self.effective_to is not None and self.effective_to <= self.effective_from:
+            raise ValueError("Tariff effective interval must be nonempty")
+        if self.reference_date is not None and not self.applies(self.reference_date):
+            raise ValueError("Tariff is not effective on reference date")
+        ordered = tuple(sorted(self.periods, key=lambda p: (p.weekday, p.start_minute)))
+        for day in range(1, 8):
+            cursor = 0
+            for period in (p for p in ordered if p.weekday == day):
+                if period.start_minute != cursor:
+                    raise ValueError(f"Tariff weekday {day} gap or overlap at {cursor}")
+                cursor = period.end_minute
+            if cursor != 1440:
+                raise ValueError(f"Tariff weekday {day} is incomplete")
+        object.__setattr__(self, "periods", ordered)
+        return self
+
+    @computed_field
+    @property
+    def version_id(self) -> str:
+        return uuid5(NAMESPACE_URL, f"chargepilot:tariff:{self.tariff_key}:{self.version}").hex
+
+    def definition(self) -> dict:
+        return self.model_dump(mode="json", exclude={"reference_date", "catalog_source"}, exclude_computed_fields=True)
+
+    @computed_field
+    @property
+    def content_hash(self) -> str:
+        return sha256(
+            json.dumps(self.definition(), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+        ).hexdigest()
+
+    def applies(self, day: date) -> bool:
+        return self.effective_from <= day and (self.effective_to is None or day < self.effective_to)
+
+    def pin(self, reference: date, *, postgres: bool = False) -> "WeeklyTariff":
+        return WeeklyTariff.model_validate(
+            {
+                **self.definition(),
+                "reference_date": reference,
+                "catalog_source": "postgresql-pinned" if postgres else "canonical-seed",
+            }
+        )
+
+    def period_at(self, at: datetime) -> WeeklyTariffPeriod:
+        if not isinstance(at, datetime) or at.utcoffset() is None:
+            raise ValueError("Weekly tariff requires an aware datetime")
+        local = at.astimezone(ZoneInfo(self.timezone))
+        minute = local.hour * 60 + local.minute
+        return next(
+            p for p in self.periods if p.weekday == local.isoweekday() and p.start_minute <= minute < p.end_minute
+        )
+
+    def price_at(self, at: datetime) -> float:
+        return float(self.period_at(at).price_per_kwh)
+
+
+TariffSnapshot = Tariff | WeeklyTariff

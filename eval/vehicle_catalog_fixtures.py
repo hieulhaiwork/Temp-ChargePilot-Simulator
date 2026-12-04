@@ -17,3 +17,9 @@ def historical_catalog(*, synthetic: bool = False) -> CatalogSnapshot:
     if synthetic:
         historical.append(yaml.safe_load(DEMO_FIXTURE.read_text(encoding="utf-8")))
     return CatalogSnapshot(VehicleSpec.model_validate(item) for item in historical)
+
+
+def historical_tariff():
+    from src.models.station import Tariff
+
+    return Tariff.model_validate(yaml.safe_load((ROOT / "config" / "tariff.yaml").read_text(encoding="utf-8")))

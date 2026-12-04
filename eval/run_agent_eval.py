@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import yaml  # noqa: E402
 from pydantic import AwareDatetime, BaseModel, Field, ValidationError, model_validator  # noqa: E402
 
-from eval.vehicle_catalog_fixtures import DEMO_FIXTURE, historical_catalog  # noqa: E402
+from eval.vehicle_catalog_fixtures import DEMO_FIXTURE, historical_catalog, historical_tariff  # noqa: E402
 from scripts.seed_catalog import DEFAULT_MANIFEST, load_manifest  # noqa: E402
 from src.config import get_settings  # noqa: E402
 from src.models.charging import ChargeRequest  # noqa: E402
@@ -452,6 +452,15 @@ def main(argv: list[str] | None = None) -> int:
             f"test-only/{DEMO_FIXTURE.name}" if args.legacy_fixture else f"seed-fixture/{DEFAULT_MANIFEST.name}"
         )
         stack.enter_context(catalog.vehicle_catalog_fixture(snapshot))
+        from datetime import date
+
+        from scripts.seed_catalog import load_tariff_manifest
+
+        stack.enter_context(
+            catalog.tariff_fixture(
+                historical_tariff() if args.legacy_fixture else load_tariff_manifest().pin(date(2026, 11, 23))
+            )
+        )
         if args.legacy_fixture or args.canonical_fixture:
             stack.callback(get_settings.cache_clear)
             stack.enter_context(
