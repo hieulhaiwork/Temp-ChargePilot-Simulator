@@ -2,11 +2,10 @@
 index duy nhất Q6 (một booking hiệu lực / cư dân). Lỗi khoá ngoại hay lỗi dữ liệu khác KHÔNG được báo nhầm
 thành "lịch hiệu lực khác"."""
 
-import sqlite3
-from contextlib import closing
 from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from src.models.api import ErrorCode
@@ -47,33 +46,44 @@ def test_second_active_booking_for_same_resident_is_booking_conflict(clean_db):
     assert exc.value.code == ErrorCode.BOOKING_CONFLICT
 
 
-def _sqlite_integrity_error(conn: sqlite3.Connection, sql: str, params: tuple = ()) -> IntegrityError:
-    with pytest.raises(sqlite3.IntegrityError) as exc:
-        conn.execute(sql, params)
-    return IntegrityError(sql, params, exc.value)
+def test_is_unique_violation_uses_real_postgresql_constraint_names(fresh_pg_url):
+    from src.db.session import make_engine
+
+    engine = make_engine(fresh_pg_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("CREATE TABLE parents (id INTEGER PRIMARY KEY)"))
+            conn.execute(
+                text(
+                    "CREATE TABLE items (id INTEGER PRIMARY KEY, code TEXT CONSTRAINT uq_code UNIQUE, "
+                    "parent_id INTEGER REFERENCES parents(id))"
+                )
+            )
+            conn.execute(text("INSERT INTO parents VALUES (1)"))
+            conn.execute(text("INSERT INTO items VALUES (1, 'alpha', 1)"))
+        for statement, expected, name in (
+            ("INSERT INTO items VALUES (2, 'alpha', 1)", True, "uq_code"),
+            ("INSERT INTO items VALUES (1, 'beta', 1)", True, "items_pkey"),
+            ("INSERT INTO items VALUES (3, 'gamma', 999)", False, "items_parent_id_fkey"),
+        ):
+            with pytest.raises(IntegrityError) as exc, engine.begin() as conn:
+                conn.execute(text(statement))
+            assert repository.is_unique_violation(exc.value) is expected
+            assert repository.is_unique_violation(exc.value, name) is expected
+            assert not repository.is_unique_violation(exc.value, "other_constraint")
+    finally:
+        engine.dispose()
 
 
-def test_is_unique_violation_uses_real_sqlite_constraint_error_codes():
-    with closing(sqlite3.connect(":memory:")) as conn:
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("CREATE TABLE parents (id INTEGER PRIMARY KEY)")
-        conn.execute(
-            "CREATE TABLE items ("
-            "id INTEGER PRIMARY KEY, "
-            "code TEXT UNIQUE, "
-            "unique_parent_id INTEGER REFERENCES parents(id))"
-        )
-        conn.execute("INSERT INTO parents (id) VALUES (1)")
-        conn.execute("INSERT INTO items (id, code, unique_parent_id) VALUES (1, 'alpha', 1)")
-
-        unique_err = _sqlite_integrity_error(
-            conn, "INSERT INTO items (id, code, unique_parent_id) VALUES (2, 'alpha', 1)"
-        )
-        pk_err = _sqlite_integrity_error(conn, "INSERT INTO items (id, code, unique_parent_id) VALUES (1, 'beta', 1)")
-        fk_err = _sqlite_integrity_error(
-            conn, "INSERT INTO items (id, code, unique_parent_id) VALUES (3, 'gamma', 999)"
-        )
-
-    assert repository.is_unique_violation(unique_err)
-    assert repository.is_unique_violation(pk_err)
-    assert not repository.is_unique_violation(fk_err)
+def test_reused_global_receipt_is_409_without_cross_resident_data_leak(clean_db):
+    _make_resident("res-a")
+    _make_resident("res-b")
+    a = make_booking("bk-a").model_copy(update={"resident_id": "res-a"})
+    b = make_booking("bk-b").model_copy(update={"resident_id": "res-b"})
+    repository.save_booking(a, idempotency_key="shared-key", request_hash="same")
+    assert repository.find_idempotent("shared-key", "res-b", "same") is None
+    with pytest.raises(DomainError) as exc:
+        repository.save_booking(b, idempotency_key="shared-key", request_hash="same")
+    assert exc.value.code == ErrorCode.IDEMPOTENCY_MISMATCH
+    assert repository.get_booking("bk-b") is None
+    assert repository.find_idempotent("shared-key", "res-a", "same") == a

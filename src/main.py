@@ -20,7 +20,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from src.api import auth, catalog, copilot, demo, operations, resident, simulation, ws
 from src.api.paths import API_PREFIX
 from src.api.routes import router
-from src.config import get_settings, local_demo_personas_enabled
+from src.config import DEMO_LOOPBACK_HOSTS, get_settings, local_demo_personas_enabled
 from src.models.api import ErrorCode, ErrorResponse, ReadinessReport
 from src.models.events import EventType, StationEvent
 from src.services import auth as auth_service
@@ -29,7 +29,7 @@ from src.services import control_loop, repository, runtime
 from src.services.copilot.integration import CopilotIntegration
 from src.services.copilot.negotiation_lifecycle import NegotiationCoordinator, reconcile_pending_negotiations
 from src.services.errors import DomainError
-from src.services.interactive_scenario import RUN_ROOT, resolve_interactive_scenario
+from src.services.interactive_scenario import resolve_interactive_scenario
 
 REQUEST_ID_HEADER = "X-Request-ID"
 
@@ -65,27 +65,45 @@ async def _initialize_negotiation_startup(
 async def lifespan(app: FastAPI):
     settings = get_settings()
     logger.info("Starting %s in %s mode", settings.app_name, settings.app_env)
+    if settings.app_env == "production":
+        raise ValueError("G7.1 là checkpoint cô lập, không cho phép production/public startup.")
     _load_config()
     scenario = resolve_interactive_scenario(settings)
-    if scenario is not None:
-        runtime.require_fresh_primary_runtime()
-        repository.claim_interactive_database(settings.database_url, RUN_ROOT / scenario.run_id / "station.db")
-        repository.init(settings.database_url)
-    # T1.7: seed tài khoản demo từ SEED_USERS_JSON (Render free không có shell). Lỗi DB không chặn app lên —
-    # /ready sẽ báo database lỗi.
+    claim = None
+    failed = True
     try:
-        auth_service.ensure_seed_users()
-    except Exception:
         if scenario is not None:
-            repository.dispose()
-            raise
-        logger.exception("Seed tài khoản demo thất bại")
-    if local_demo_personas_enabled(settings):
-        try:
+            if not settings.g7_isolated_checkpoint or not local_demo_personas_enabled(settings):
+                raise ValueError("G7.1 requires G7_ISOLATED_CHECKPOINT=true and local loopback demo.")
+            runtime.require_fresh_primary_runtime()
+            claim = repository.claim_interactive_run(
+                settings.database_url, scenario.run_id, test_schema=settings.app_env == "test"
+            )
+        elif settings.app_env == "test":
+            repository.validate_test_startup(settings.database_url)
+        else:
+            raise ValueError("G7.1 requires an isolated Interactive Scenario; no public/non-interactive startup.")
+        repository.init(settings.database_url)
+        auth_service.ensure_seed_users()
+        if local_demo_personas_enabled(settings):
             auth_service.ensure_demo_personas()
-        except Exception:
+        async with _running_lifespan(app, settings, scenario):
+            if claim is not None:
+                claim.activate()
+                app.state.g7_checkpoint_local = settings.app_env != "test"
+            yield
+        failed = False
+    finally:
+        app.state.g7_checkpoint_local = False
+        try:
+            if claim is not None:
+                claim.close(failed=failed)
+        finally:
             repository.dispose()
-            raise
+
+
+@asynccontextmanager
+async def _running_lifespan(app, settings, scenario):
     # T2.6: vòng nền (bước simulator, TICK, hết hạn phê duyệt) — chỉ khi CONTROL_LOOP_ENABLED. Tắt thì sự kiện vẫn
     # được xử lý ngay trong request (ADR-007), nhưng xe đến / rời theo giờ chỉ được thấy ở request kế tiếp.
     runtime.register_app_loop(asyncio.get_running_loop())  # sự kiện của đường đọc tới control_loop cả khi vòng nền tắt
@@ -159,6 +177,33 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=[REQUEST_ID_HEADER, "Location", "Retry-After"],
 )
+
+
+class G7LocalCheckpointMiddleware:
+    """No remote HTTP/WS on a running isolated checkpoint, even if CLI bind differs from APP_HOST."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in {"http", "websocket"} and getattr(scope["app"].state, "g7_checkpoint_local", False):
+            client = scope.get("client")
+            forwarded = any(
+                name.startswith(b"x-forwarded-") or name in {b"forwarded", b"via", b"x-real-ip"}
+                for name, _ in scope.get("headers", [])
+            )
+            if not client or client[0] not in DEMO_LOOPBACK_HOSTS or forwarded:
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 1008})
+                else:
+                    await JSONResponse(status_code=403, content={"detail": "G7.1 requires direct loopback."})(
+                        scope, receive, send
+                    )
+                return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(G7LocalCheckpointMiddleware)
 
 
 MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024

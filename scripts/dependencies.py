@@ -89,6 +89,28 @@ def check_venv():
         raise ValueError("The venv must not inherit system site-packages.")
 
 
+def forbidden_packages(profile, groups):
+    forbidden = UPSTREAM_UNUSED.copy()
+    if profile == "simulator":
+        forbidden.update(package_name(spec) for spec in groups["runtime"] + groups["dev"])
+    elif profile == "runtime":
+        forbidden.update({"ruff", "pytest", "pytest-asyncio", "socksio"})
+    return forbidden
+
+
+def check_install_environment(profile, groups, pins):
+    installed = {canonical(dist.metadata["Name"]) for dist in distributions()}
+    extras = installed - pins.keys() - BOOTSTRAP
+    forbidden = installed & forbidden_packages(profile, groups)
+    if extras or forbidden:
+        details = [f"outside manifest: {name}" for name in sorted(extras - forbidden)]
+        details.extend(f"forbidden in {profile}: {name}" for name in sorted(forbidden))
+        raise ValueError(
+            f"Cannot install {profile} in this venv ({', '.join(details)}). "
+            f"Create a new isolated Python 3.12 venv at an unused path and run 'install {profile}' there."
+        )
+
+
 def verify(profile, roots, groups, pins):
     errors = []
     installed = {}
@@ -109,22 +131,11 @@ def verify(profile, roots, groups, pins):
     if profile == "backend":
         required.add("socksio")
 
-    unexpected = set(UPSTREAM_UNUSED)
-
-    if profile == "simulator":
-        unexpected |= {package_name(spec) for spec in groups["runtime"] + groups["dev"]}
-
-    elif profile == "runtime":
-        unexpected |= {
-            "ruff",
-            "pytest",
-            "pytest-asyncio",
-            "socksio",
-        }
-
     errors.extend(f"Missing: {name}" for name in sorted(required - installed.keys()))
 
-    errors.extend(f"Unexpected in {profile}: {name}" for name in sorted(unexpected & installed.keys()))
+    errors.extend(
+        f"Unexpected in {profile}: {name}" for name in sorted(forbidden_packages(profile, groups) & installed.keys())
+    )
 
     result = subprocess.run(
         [sys.executable, "-m", "pip", "check"],
@@ -189,6 +200,7 @@ def main() -> int:
         roots = [spec for group in PROFILE_GROUPS[args.profile] for spec in groups[group]]
 
         if args.action == "install":
+            check_install_environment(args.profile, groups, pins)
             pip = [
                 sys.executable,
                 "-m",

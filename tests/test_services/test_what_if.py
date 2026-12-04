@@ -29,7 +29,7 @@ from src.simulator.hybrid_station import HybridStation
 from tests.factories import NOW, booking, load_4port_fixture, load_scenario_fixture
 
 
-def _rt(*, config=None, start=None):
+def _rt(*, config=None, start=None, tariff=None):
     scenario = load_scenario_fixture("hybrid_evening")
     if start is not None:
         scenario = scenario.model_copy(update={"start_time": start})
@@ -37,7 +37,7 @@ def _rt(*, config=None, start=None):
         scenario,
         StrategyName.SIM_B0,
         config or load_4port_fixture(),
-        catalog.load_tariff(),
+        catalog.load_tariff() if tariff is None else tariff,
         NOW,
     )
 
@@ -909,8 +909,8 @@ def _assert_site_branch(branch, output_profile, *, ac_count, dc_count):
     assert branch.unresolved_safety_count == branch.blocked_commands == branch.pending_approval_commands == 0
 
 
-async def test_site_increase_at_binding_shared_source_changes_mixed_delivery_and_tou():
-    rt = _rt(start=time(19, 56))
+async def test_site_increase_at_binding_shared_source_changes_mixed_delivery_and_tou(synthetic_tariff):
+    rt = _rt(start=time(19, 56), tariff=synthetic_tariff)
     for zone in ("AC", "DC"):
         for i in range(2):
             _add(rt, f"{zone}-{i}", zone=zone, hours=8 / 60)
@@ -930,14 +930,14 @@ async def test_site_increase_at_binding_shared_source_changes_mixed_delivery_and
 @pytest.mark.parametrize(
     ("bottleneck", "expected_dc"), [("connector", 60), ("cabinet", 25), ("zone", 25), ("vehicle", 16)]
 )
-async def test_site_increase_cannot_exceed_equipment_or_vehicle_caps(bottleneck, expected_dc):
+async def test_site_increase_cannot_exceed_equipment_or_vehicle_caps(bottleneck, expected_dc, synthetic_tariff):
     config = load_4port_fixture().model_dump()
     if bottleneck == "cabinet":
         next(cab for cab in config["cabinets"] if cab["zone"] == "DC")["output_limit_kw"] = 25
     if bottleneck == "zone":
         # A valid fixed-share policy cannot budget above the physical zone cap.
         config["physical_zone_cap_kw"]["DC"] = config["zone_budgets_kw"]["DC"] = 25
-    rt = _rt(config=StationConfig.model_validate(config), start=time(19, 56))
+    rt = _rt(config=StationConfig.model_validate(config), start=time(19, 56), tariff=synthetic_tariff)
     _add(rt, "ac", hours=8 / 60)
     _add(rt, "dc", zone="DC", cap=16 if bottleneck == "vehicle" else 100, hours=8 / 60)
     snap = await capture_atomic_snapshot(rt, horizon_minutes=8)
@@ -949,8 +949,8 @@ async def test_site_increase_cannot_exceed_equipment_or_vehicle_caps(bottleneck,
     assert result.delta["horizon_output_kwh"] == result.delta["horizon_grid_input_kwh"] == 0
 
 
-async def test_site_patch_replays_future_source_changes_and_cabinet_only_restriction():
-    rt = _rt(start=time(19, 56))
+async def test_site_patch_replays_future_source_changes_and_cabinet_only_restriction(synthetic_tariff):
+    rt = _rt(start=time(19, 56), tariff=synthetic_tariff)
     for zone in ("AC", "DC"):
         for i in range(2):
             _add(rt, f"{zone}-{i}", zone=zone, hours=8 / 60)
@@ -974,8 +974,10 @@ async def test_site_patch_replays_future_source_changes_and_cabinet_only_restric
 
 
 @pytest.mark.parametrize("runtime_grid", [20, 50], ids=["override-binds", "announced-source-binds"])
-async def test_site_patch_preserves_announced_grid_event_effective_at_snapshot(runtime_grid, monkeypatch):
-    rt = _rt(start=time(19, 56))
+async def test_site_patch_preserves_announced_grid_event_effective_at_snapshot(
+    runtime_grid, monkeypatch, synthetic_tariff
+):
+    rt = _rt(start=time(19, 56), tariff=synthetic_tariff)
     for zone in ("AC", "DC"):
         for i in range(2):
             _add(rt, f"{zone}-{i}", zone=zone, hours=8 / 60)

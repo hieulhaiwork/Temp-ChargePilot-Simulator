@@ -1,0 +1,11 @@
+# Synthetic vehicle for FR3, chat, HITL and the historical Agent F1 dataset.
+vehicle_model: DEMO-60
+display_name: "Xe mẫu 60 kWh (DEMO)"
+usable_capacity_kwh: 60.0
+max_ac_power_kw: 11.0
+charging_efficiency: null
+source: "Synthetic ChargePilot regression fixture v1"
+verified: false
+provenance:
+  usable_capacity_kwh: { source: "ChargePilot regression fixture v1", status: synthetic }
+  max_ac_power_kw: { source: "ChargePilot regression fixture v1", status: synthetic }

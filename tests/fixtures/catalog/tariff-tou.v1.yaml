@@ -1,0 +1,12 @@
+# Synthetic regression prices in station local time (Asia/Ho_Chi_Minh).
+# The off-peak period crosses midnight and the evening peak ends at 20:00.
+currency: VND
+verified: false
+source: "Synthetic ChargePilot TOU regression fixture v1"
+periods:
+  - { name: off_peak, start: "22:00", end: "04:00", price_per_kwh: 1200 }
+  - { name: normal,   start: "04:00", end: "09:30", price_per_kwh: 2000 }
+  - { name: peak,     start: "09:30", end: "11:30", price_per_kwh: 3500 }
+  - { name: normal,   start: "11:30", end: "17:00", price_per_kwh: 2000 }
+  - { name: peak,     start: "17:00", end: "20:00", price_per_kwh: 3500 }
+  - { name: normal,   start: "20:00", end: "22:00", price_per_kwh: 2000 }

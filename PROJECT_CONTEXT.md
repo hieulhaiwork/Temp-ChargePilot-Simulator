@@ -7,7 +7,7 @@
 
 - **ChargePilot (đề tài SC-16, nhóm T019):** Ứng dụng web và AI Agent điều phối lịch sạc và công suất cho **một bãi sạc EV hỗn hợp AC + DC mô phỏng** phục vụ Cư dân (Resident) và Vận hành (Operator).
 - **Simulation-only:** Không điều khiển thiết bị EVSE thật, không OCPP, không thanh toán thật.
-- **Sản phẩm hiện hành:** **Interactive Showcase** thống nhất trên route `/` (Next.js 16 + FastAPI). Các chế độ cũ (Normal Operation, Forecast, product Replay Mode, Experiment Mode, PostgreSQL/Neon) đã được rút khỏi nhánh sản phẩm này.
+- **Sản phẩm hiện hành:** **Interactive Showcase** thống nhất trên route `/` (Next.js 16 + FastAPI). Các chế độ cũ (Normal Operation, Forecast, product Replay Mode, Experiment Mode) đã được rút khỏi nhánh sản phẩm này.
 
 ## 2. Kiến trúc & Ràng buộc hiện tại
 
@@ -15,9 +15,9 @@
 - **Unified Core (ADR-018, ADR-019):** Một kernel dùng chung `StationKernel` (`src/simulator/core/kernel.py`) cho cả backend `HybridStation` (`src/simulator/hybrid_station.py`) và CLI nghiên cứu độc lập `HybridSimulator` (`src/simulator/hybrid.py`).
 - **Catalog & Policy Registry:** Cấu hình sản phẩm mặc định là `hybrid_9port` (`config/stations/hybrid_9port.yaml`, trần lưới 260 kW, bước 1 phút), kịch bản Interactive `typical_day`, kịch bản Battle `hybrid_evening` và `hybrid_power_drop`. Policy tích hợp sẵn (`B0`, `M2b`, `M3a`, `M3b` đóng băng version `"1"`) đăng ký tập trung tại `src/optimizer/registry.py`.
 - **Guard & An toàn vật lý (ADR-002):** Mọi lệnh tới trạm ở backend đi qua chokepoint `src/guard/dispatcher.py` (7 luật chính sách + Physical Guard `src/guard/physical/validator.py` + fail-safe sau khi áp).
-- **Persistence:** SQLAlchemy 2 + Alembic trên **SQLite** (bật `PRAGMA foreign_keys=ON` và WAL cho file DB). Mỗi phiên Interactive Showcase cục bộ khởi tạo một DB riêng trong `data/interactive-runs/<run-id>/station.db`.
+- **Persistence:** SQLAlchemy 2 + Alembic trên **PostgreSQL** tại checkpoint cô lập G7.1 (một run duy nhất, advisory lock + marker bền vững, cấm dùng lại DB). G7.4 mới hoàn thiện run scope, chưa public; DB SQLite lịch sử giữ nguyên.
 - **Identity & Auth:** Xác thực JWT theo vai trò `resident` / `operator` phía server (`src/services/auth.py`). Persona demo cục bộ (`config/demo_personas.yaml`) chỉ bật ngoài production khi `CHARGEPILOT_DEMO_ENABLED=1` và `APP_HOST` là loopback, từ chối proxy header và origin ngoài loopback.
-- **Battle Mode (Operator-only):** `POST /api/v1/demo/battle` (`src/services/battle_service.py`) chạy hai simulator trong RAM tách biệt hoàn toàn với Primary Live Runtime (không chạm SQLite, Live WS, Live clock hay AI).
+- **Battle Mode (Operator-only):** `POST /api/v1/demo/battle` (`src/services/battle_service.py`) chạy hai simulator trong RAM tách biệt hoàn toàn với Primary Live Runtime (không chạm DB, Live WS, Live clock hay AI).
 - **AI-1 & AI-4:** AI-1 (`src/services/copilot/negotiation*.py`) quản lý vòng đời thương lượng SLA có consent và phê duyệt tường minh; AI-4 (`src/services/copilot/{why,what_if,recommendation,integration}.py`) cung cấp WHY (dựa trên `DecisionTrace`), WHAT-IF (sandbox chỉ đọc, `applied=false`) và HOW-TO theo hợp đồng có kiểu.
 - **Nghiên cứu độc lập:** Simulator CLI (`src/simulator/run.py`) xuất `viewer.html` từ template `src/simulator/viewer/chargepilot-replay.html` (không phải chế độ sản phẩm). Baseline đóng băng 4 cổng nằm tại `eval/evidence/2026-11-24-unified-core-frozen-baseline/`.
 

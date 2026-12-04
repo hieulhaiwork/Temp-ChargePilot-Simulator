@@ -1067,7 +1067,7 @@ def test_c01a_option_bounds_and_desired_vs_minimum_role_grounding_unit():
 
 
 async def test_counter_offer_service_fail_closed_and_invalidation_security(clean_db):
-    """Single real-simulator/SQLite fixture verifying every fail-closed service security & grounding rule."""
+    """Single real-simulator/PostgreSQL fixture verifying every fail-closed service security & grounding rule."""
     from src.llm_chat.tools.copilot import COPILOT_TOOLS, ChatContext, invoke_copilot_tool
     from src.models.api import UserProfile
 

@@ -451,7 +451,9 @@ def mock_llm_real_services(monkeypatch):
     get_settings.cache_clear()
 
 
-async def test_chat_booking_kwh_matches_fr3(client, station_clock, resident, mock_llm_real_services):
+async def test_chat_booking_kwh_matches_fr3(
+    synthetic_vehicle_catalog, client, station_clock, resident, mock_llm_real_services
+):
     """AC1 + FR2: hỏi lại chỗ thiếu → proposal (kWh do code) → HITL xác nhận → booking thật trong DB."""
     resident("res-chat")
     sid = "chat-ac1"

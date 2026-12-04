@@ -1,4 +1,4 @@
-"""Isolated Showcase workflows with real SQLite, role JWT, Live, AI grounding and Battle.
+"""Isolated Showcase workflows with real PostgreSQL, role JWT, Live, AI grounding and Battle.
 
 Only the LLM decision seam is mocked for offline execution.
 """

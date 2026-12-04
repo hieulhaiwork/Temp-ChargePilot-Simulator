@@ -140,7 +140,7 @@ async def test_confirm_booking_mismatch_forces_requote_without_interrupt(monkeyp
 
 
 @pytest.mark.asyncio
-async def test_confirm_booking_hitl_uses_server_quote_and_reject_never_writes(monkeypatch):
+async def test_confirm_booking_hitl_uses_server_quote_and_reject_never_writes(synthetic_vehicle_catalog, monkeypatch):
     """H3 Tier 2 (Integration): interrupt carries quote_id/request_hash; reject writes nothing; approve uses server quote."""
     monkeypatch.setenv("AGENT_DEMO_SERVICES", "true")
     from src.config import get_settings

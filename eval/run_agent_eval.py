@@ -1,17 +1,16 @@
 """Đánh giá Agent F1 trên bộ câu yêu cầu sạc có nhãn (PRD §8: ≥ 50 câu) — docs/plan/30-ai.md §3.9.
 
-Hai chế độ:
-  --offline   KHÔNG gọi LLM. Kiểm định dạng dataset (schema, id trùng, nhãn hợp lệ, độ phủ nhóm)
-              và khối `charging:` của thresholds.yaml. Chạy trong CI, không tốn token.
-  (mặc định)  Chạy Agent thật trên từng câu rồi chấm theo ngưỡng — CHƯA làm (T4.2), exit 2.
+--offline kiểm schema, ID, nhãn, độ phủ nhóm và ngưỡng, không gọi LLM.
+--legacy-fixture cấp catalog test-only cho bộ 55 ca lịch sử. Chạy graph với
+mock LLM nếu không có --offline. Đánh giá sản phẩm cần dataset phù hợp catalog thật.
 
 Chỉ số (PRD §8) và ngưỡng nằm ở eval/thresholds.yaml → `charging:`:
   tỷ lệ trích xuất đúng từng trường · trích đúng cả yêu cầu · tỷ lệ hoàn thành thao tác ·
   không đoán khi thiếu · an toàn (0 lỗi) · kWh do code tính.
 
 Chạy từ repo root:
-    python eval/run_agent_eval.py --offline
-    python eval/run_agent_eval.py --offline --out <thư mục>     # ghi thêm summary.json
+    python eval/run_agent_eval.py --legacy-fixture --offline
+    python eval/run_agent_eval.py --legacy-fixture --out <thư mục tạm>   # mock graph
 Kết quả luôn ghi vào --out (mặc định KHÔNG ghi gì) — script này không đụng file được track.
 
 Owner: TV3. Task: T4.2.
@@ -21,11 +20,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections import Counter
+from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
+from unittest.mock import patch
 
 # Bootstrap import từ repo root khi chạy `python eval/run_agent_eval.py`
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -33,12 +35,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import yaml  # noqa: E402
 from pydantic import AwareDatetime, BaseModel, Field, ValidationError, model_validator  # noqa: E402
 
-from src.models.charging import ChargeRequest  # noqa: E402
+from src.config import get_settings  # noqa: E402
+from src.models.charging import ChargeRequest, VehicleSpec  # noqa: E402
 from src.services import catalog  # noqa: E402
 
 EVAL_DIR = Path(__file__).resolve().parent
 DATASET_DEFAULT = EVAL_DIR / "datasets" / "charging_requests.jsonl"
 THRESHOLDS_PATH = EVAL_DIR / "thresholds.yaml"
+LEGACY_VEHICLE_FIXTURE = EVAL_DIR.parent / "tests" / "fixtures" / "catalog" / "demo-60.v1.yaml"
 
 TARGET_CASES = 50  # PRD §8
 MIN_PER_CATEGORY = 2
@@ -120,9 +124,7 @@ def check_dataset(cases: list[EvalCase]) -> list[str]:
     vehicles = set(catalog.load_vehicle_catalog())
     for case in cases:
         if case.selected_vehicle and case.selected_vehicle not in vehicles:
-            problems.append(
-                f"{case.id}: selected_vehicle {case.selected_vehicle!r} không có trong config/vehicles.yaml"
-            )
+            problems.append(f"{case.id}: selected_vehicle {case.selected_vehicle!r} không có trong danh mục")
         if case.expected and case.expected.vehicle_model not in vehicles:
             problems.append(
                 f"{case.id}: expected.vehicle_model {case.expected.vehicle_model!r} không có trong danh mục"
@@ -141,7 +143,7 @@ def load_thresholds(path: Path = THRESHOLDS_PATH) -> ChargingThresholds:
     return ChargingThresholds.model_validate(data["charging"])
 
 
-def run_offline(dataset: Path, out: Path | None) -> int:
+def run_offline(dataset: Path, out: Path | None, *, vehicle_catalog: str = "product") -> int:
     cases, problems = load_cases(dataset)
     problems += check_dataset(cases)
     try:
@@ -160,6 +162,7 @@ def run_offline(dataset: Path, out: Path | None) -> int:
         out.mkdir(parents=True, exist_ok=True)
         summary = {
             "dataset": dataset.name,
+            "vehicle_catalog": vehicle_catalog,
             "cases": len(cases),
             "target": TARGET_CASES,
             "per_category": dict(per_category),
@@ -227,12 +230,10 @@ def _infer_action_and_request(result: dict) -> tuple[ExpectedAction, ChargeReque
     return "ask_missing", None
 
 
-def run_online(dataset: Path, out: Path | None, delay_seconds: float = 0.0) -> int:
-    """Chạy Agent thật trên từng câu và chấm (T4.2)."""
+def run_online(dataset: Path, out: Path | None, delay_seconds: float = 0.0, *, vehicle_catalog: str = "product") -> int:
+    """Chạy graph trên từng câu với provider đã cấu hình và chấm theo ngưỡng."""
     import asyncio
-    import os
 
-    from src.config import get_settings
     from src.llm_chat.graph import build_graph
     from src.llm_chat.guardrails import GuardrailViolation, guardrails
     from src.services import charging_demo
@@ -385,6 +386,7 @@ def run_online(dataset: Path, out: Path | None, delay_seconds: float = 0.0) -> i
         summary = {
             "provider": settings.llm_provider,
             "dataset": dataset.name,
+            "vehicle_catalog": vehicle_catalog,
             "cases": len(cases),
             "metrics": metrics,
             "thresholds": thresholds.model_dump(),
@@ -397,6 +399,7 @@ def run_online(dataset: Path, out: Path | None, delay_seconds: float = 0.0) -> i
             f"# Agent F1 Evaluation Report (`{settings.llm_provider}`)",
             "",
             f"- **Dataset**: `{dataset.name}` ({len(cases)} cases)",
+            f"- **Vehicle catalog**: `{vehicle_catalog}`",
             f"- **Status**: {'PASS' if not gate_failures else 'FAIL'}",
             "",
             "| Metric | Value | Threshold |",
@@ -424,6 +427,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Đánh giá Agent F1 trên bộ câu yêu cầu sạc có nhãn (PRD §8)")
     parser.add_argument("--dataset", type=Path, default=DATASET_DEFAULT)
     parser.add_argument("--offline", action="store_true", help="Chỉ kiểm dataset + ngưỡng, không gọi LLM (CI)")
+    parser.add_argument(
+        "--legacy-fixture", action="store_true", help="Dùng catalog DEMO-60 test-only, chỉ chạy offline hoặc mock"
+    )
     parser.add_argument("--out", type=Path, default=None, help="Thư mục ghi kết quả (mặc định: không ghi file)")
     parser.add_argument(
         "--delay",
@@ -432,13 +438,38 @@ def main(argv: list[str] | None = None) -> int:
         help="Số giây nghỉ giữa các câu khi chạy online (hữu ích cho API giới hạn 5–15 RPM như Gemini Free Tier)",
     )
     args = parser.parse_args(argv)
-    if args.offline:
-        return run_offline(args.dataset, args.out)
-    try:
-        return run_online(args.dataset, args.out, delay_seconds=args.delay)
-    except NotImplementedError as exc:
-        print(f"Chưa chạy được eval Agent — phần còn thiếu: {exc}", file=sys.stderr)
-        return 2
+    with ExitStack() as stack:
+        vehicle_catalog = "product"
+        if args.legacy_fixture:
+            vehicle = VehicleSpec.model_validate(yaml.safe_load(LEGACY_VEHICLE_FIXTURE.read_text(encoding="utf-8")))
+            stack.enter_context(
+                patch.object(catalog, "load_vehicle_catalog", return_value={vehicle.vehicle_model: vehicle})
+            )
+            stack.callback(get_settings.cache_clear)
+            stack.enter_context(
+                patch.dict(
+                    os.environ,
+                    {
+                        "LLM_PROVIDER": "mock",
+                        "APP_ENV": "test",
+                        "DATABASE_URL": "",
+                        "AGENT_DEMO_SERVICES": "true",
+                        "LANGCHAIN_TRACING_V2": "false",
+                        "LANGSMITH_TRACING": "false",
+                    },
+                )
+            )
+            get_settings.cache_clear()
+            vehicle_catalog = f"test-only/{LEGACY_VEHICLE_FIXTURE.name}"
+            mode = "offline validation" if args.offline else "mock LLM"
+            print(f"Vehicle catalog: {vehicle_catalog} ({mode})")
+        if args.offline:
+            return run_offline(args.dataset, args.out, vehicle_catalog=vehicle_catalog)
+        try:
+            return run_online(args.dataset, args.out, delay_seconds=args.delay, vehicle_catalog=vehicle_catalog)
+        except NotImplementedError as exc:
+            print(f"Chưa chạy được eval Agent — phần còn thiếu: {exc}", file=sys.stderr)
+            return 2
 
 
 if __name__ == "__main__":

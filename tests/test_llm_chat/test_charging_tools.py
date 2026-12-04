@@ -20,18 +20,18 @@ REQUEST = {
 }
 
 
-def test_lookup_vehicle_returns_spec():
+def test_lookup_vehicle_returns_spec(synthetic_vehicle_catalog):
     data = json.loads(TOOL_REGISTRY["lookup_vehicle"].invoke({"vehicle_model": "DEMO-60"}))
     assert data["usable_capacity_kwh"] == 60
 
 
-def test_lookup_unknown_vehicle_lists_valid_models_instead_of_guessing():
+def test_lookup_unknown_vehicle_lists_valid_models_instead_of_guessing(synthetic_vehicle_catalog):
     data = json.loads(TOOL_REGISTRY["lookup_vehicle"].invoke({"vehicle_model": "VF-KHONG-CO"}))
     assert data["error"] == "unknown_vehicle_model"
     assert "DEMO-60" in data["valid_models"]
 
 
-def test_energy_tool_is_computed_by_code():
+def test_energy_tool_is_computed_by_code(synthetic_vehicle_catalog):
     out = TOOL_REGISTRY["estimate_charging_energy"].invoke(
         {"vehicle_model": "DEMO-60", "soc_now": 32, "soc_target": 80}
     )
@@ -62,7 +62,7 @@ def test_confirm_booking_is_risky():
     assert "confirm_booking" in RISKY_TOOL_NAMES
 
 
-async def test_confirm_booking_interrupts_for_resident_confirmation(monkeypatch):
+async def test_confirm_booking_interrupts_for_resident_confirmation(synthetic_vehicle_catalog, monkeypatch):
     """AC1/S3: chốt lịch qua chat phải DỪNG graph chờ cư dân bấm "Xác nhận"."""
     monkeypatch.setenv("AGENT_DEMO_SERVICES", "true")
     from src.config import get_settings

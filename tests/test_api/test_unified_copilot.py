@@ -953,7 +953,9 @@ async def test_f01_v3_mixed_why_and_clarification_preserves_pending_task_constra
     assert captures == 1
 
 
-async def test_f01_v3_clarification_lifecycle_cleanup_on_timeout_sse_abort_hitl_and_cap(demo_api, monkeypatch):
+async def test_f01_v3_clarification_lifecycle_cleanup_on_timeout_sse_abort_hitl_and_cap(
+    synthetic_vehicle_catalog, demo_api, monkeypatch
+):
     from starlette.requests import Request as StarletteRequest
 
     from src.services import auth as auth_service

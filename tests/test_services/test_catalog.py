@@ -98,12 +98,38 @@ def test_unknown_vehicle_raises_specific_error():
         catalog.get_vehicle("KHONG-CO-XE-NAY")
 
 
-def test_tariff_covers_day_and_wraps_midnight():
+def test_synthetic_vehicle_has_test_only_provenance(synthetic_vehicle_catalog):
+    vehicle = catalog.get_vehicle("DEMO-60")
+    assert (vehicle.usable_capacity_kwh, vehicle.max_ac_power_kw, vehicle.verified) == (60.0, 11.0, False)
+    assert {field: entry.status for field, entry in vehicle.provenance.items()} == {
+        "usable_capacity_kwh": "synthetic",
+        "max_ac_power_kw": "synthetic",
+    }
+
+
+def test_product_catalog_excludes_synthetic_vehicle():
+    with pytest.raises(catalog.UnknownVehicleError, match="DEMO-60"):
+        catalog.get_vehicle("DEMO-60")
+
+
+def test_tariff_covers_day_and_wraps_midnight(synthetic_tariff):
+    assert synthetic_tariff.price_at(time(21, 59)) == 2000
+    assert synthetic_tariff.price_at(time(22)) == 1200
+    assert synthetic_tariff.price_at(time(0)) == 1200
+    assert synthetic_tariff.price_at(time(3, 59)) == 1200
+    assert synthetic_tariff.price_at(time(4)) == 2000
+
+
+def test_product_tariff_covers_day_at_configured_boundaries():
     tariff = catalog.load_tariff()
-    off_peak = tariff.price_at(time(23, 0))
-    assert tariff.price_at(time(3, 59)) == off_peak  # 22:00 → 04:00 qua nửa đêm
-    assert tariff.price_at(time(4, 0)) != off_peak
-    assert tariff.price_at(time(18, 0)) > tariff.price_at(time(23, 0))  # cao điểm tối đắt hơn đêm
+    assert [(p.name, p.start, p.end, p.price_per_kwh) for p in tariff.periods] == [
+        ("off_peak", time(0), time(6), 1620),
+        ("normal", time(6), time(17, 30), 2700),
+        ("peak", time(17, 30), time(22, 30), 4212),
+        ("normal", time(22, 30), time(0), 2700),
+    ]
+    expected_prices = [1620] * (6 * 60) + [2700] * (11 * 60 + 30) + [4212] * (5 * 60) + [2700] * 90
+    assert [tariff.price_at(time(hour, minute)) for hour in range(24) for minute in range(60)] == expected_prices
 
 
 def test_tariff_with_gap_is_rejected():

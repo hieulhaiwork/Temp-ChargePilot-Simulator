@@ -20,7 +20,6 @@ import argparse
 import asyncio
 import hashlib
 import json
-import logging
 import math
 import os
 import platform
@@ -42,8 +41,6 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from alembic import command as alembic_command  # noqa: E402
-from alembic.config import Config as AlembicConfig  # noqa: E402
 
 from src.config import get_settings  # noqa: E402
 from src.db import session as db_session  # noqa: E402
@@ -430,37 +427,40 @@ def _file_sha256(path: Path) -> str:
 
 @contextmanager
 def _temp_db_context(db_path: Path):
-    """Create an isolated SQLite DB migrated cleanly to Alembic head (0005), restoring env & engine on exit."""
-    prev_env = {k: os.environ.get(k) for k in ("DATABASE_URL", "LLM_PROVIDER", "OPENAI_API_KEY")}
+    """Fresh PostgreSQL schema; keep caller's original environment/engine untouched."""
+    from scripts.pg_test_schema import isolated_schema
+
+    overrides = {
+        "APP_ENV": "test",
+        "LLM_PROVIDER": "openai",
+        "OPENAI_API_KEY": "",
+        "SEED_USERS_JSON": "",
+        "INTERACTIVE_SCENARIO": "",
+        "G7_ISOLATED_CHECKPOINT": "false",
+    }
+    prev_env = {k: os.environ.get(k) for k in (*overrides, "DATABASE_URL", "G7_TEST_SCHEMA")}
     prev_engine = db_session._engine
     prev_factory = db_session._factory
-    url = f"sqlite:///{db_path}"
-    os.environ["DATABASE_URL"] = url
-    os.environ["LLM_PROVIDER"] = "openai"
-    os.environ["OPENAI_API_KEY"] = ""
-    get_settings.cache_clear()
-    # Detach caller's engine without disposing it so pytest session engines survive cleanly.
-    db_session._engine = None
-    db_session._factory = None
-    try:
-        cfg = AlembicConfig(str(ROOT / "alembic.ini"))
-        cfg.attributes["configure_logger"] = False
-        cfg.set_main_option("script_location", str(ROOT / "migrations"))
-        cfg.set_main_option("sqlalchemy.url", url)
-        logging.getLogger("alembic").setLevel(logging.WARNING)
-        alembic_command.upgrade(cfg, "head")
-        db_session.configure(url)
-        yield db_path
-    finally:
-        db_session.dispose()
-        db_session._engine = prev_engine
-        db_session._factory = prev_factory
-        for key, val in prev_env.items():
-            if val is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = val
+    with isolated_schema(migrate=True) as url:
+        os.environ.update(overrides)
+        os.environ["DATABASE_URL"] = url
+        os.environ["G7_TEST_SCHEMA"] = db_session.postgresql_url(url).query["options"].split("=")[1]
         get_settings.cache_clear()
+        db_session._engine = None
+        db_session._factory = None
+        try:
+            db_session.configure(url)
+            yield db_path
+        finally:
+            db_session.dispose()
+            db_session._engine = prev_engine
+            db_session._factory = prev_factory
+            for key, val in prev_env.items():
+                if val is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = val
+            get_settings.cache_clear()
 
 
 def _load_historical_4port_station_config() -> StationConfig:
@@ -1785,7 +1785,7 @@ def _collect_provenance() -> dict:
         "station_fixture": "tests/fixtures/stations/hybrid_4port.yaml",
         "station_config_sha256": experiment_sha256(_load_historical_4port_station_config().model_dump(mode="json")),
         "topology": "hybrid_4port_historical_fixture",
-        "database_backend": "sqlite_ephemeral_migrated_alembic_0005",
+        "database_backend": "postgresql_ephemeral_schema_migrated_alembic_0006",
     }
 
 

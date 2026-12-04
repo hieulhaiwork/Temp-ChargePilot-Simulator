@@ -27,23 +27,26 @@
 | **G6-B v1** | `ACCEPTED` | `a38ed171571729c60dff7b643baa90331ab6b8da` (tối ưu trace readback, 12/12 JSON checksums, 18/18 Turbopack) | [`PRODUCT_FINALIZATION_G6B_REPORT.md`](PRODUCT_FINALIZATION_G6B_REPORT.md) |
 | **G6-C.1** | `ACCEPTED` | `5e28d0a946c351d7f53053369fc7cc61edb539f6` (Cleanup Manifest & Inventory) | [`G6C_CLEANUP_MANIFEST.md`](G6C_CLEANUP_MANIFEST.md) |
 | **G6-C.2 v2** | `ACCEPTED` | `3a3b3ab22b6c04116fc87b45c0cb461eb9a50ddf` (Docker F04, R08/R09/R11, F06 docs checker, R1–R2 eval `--smoke`) | [`PRODUCT_FINALIZATION_G6C2_REPORT.md`](PRODUCT_FINALIZATION_G6C2_REPORT.md) |
+| **G6-C.3 v2** | `ACCEPTED` (independent acceptance được Human xác nhận trong prompt G7.0) | `86d10abad09206983dad6dcd90b9d49ef797a175` | [`PRODUCT_FINALIZATION_G6C3_REPORT.md`](PRODUCT_FINALIZATION_G6C3_REPORT.md) §12 |
+| **G6-C.4** | `DEFERRED` vào G7.6 (Human-approved) | Không thực hiện riêng | Real Docker & final integration verification |
 
 ---
 
-## 2. Phạm vi gate hiện tại — G6-C.3 (Documentation Cleanup & Repository Rationalization)
+## 2. Phạm vi gate hiện tại — G7.1 (PostgreSQL-only infrastructure)
 
-- **Mục tiêu:** Hợp nhất, viết lại, tổ chức lại và dọn tài liệu lỗi thời để kho mã phản ánh chính xác sản phẩm cuối **Interactive Showcase**; kích hoạt `python scripts/check_docs.py --all` trong CI sau khi clean-tree projection đạt 0 lỗi.
-- **Trong phạm vi:**
-  - C.3.1: `AGENTS.md` hợp nhất, adapter `CLAUDE.md`/`GEMINI.md`, `PROJECT_CONTEXT.md`, `frontend/AGENTS.md`, `src/simulator/AGENTS.md`, lưu trữ `HANDOFF_HISTORY_2026-12-03.md` và rút gọn `HANDOFF.md`, ghi nhận nghiệm thu G6-C.2 v2.
-  - C.3.2: Viết lại toàn bộ tài liệu sản phẩm hiện hành (`README.md`, `ARCHITECTURE.md`, `docs/architecture_diagram.md`, `docs/PRD.md`, `docs/FEATURE_REGISTRY.md`, `docs/business-overview.md`, `config/README.md`, `frontend/README.md`, `eval/README.md`, `src/simulator/README.md`, `src/simulator/docs/SIMULATOR_INTEGRATION_CONTRACT.md`).
-  - C.3.3: Phân loại ADR (`docs/adr/README.md`, thêm `ADR-021`, `ADR-022`), dọn `docs/mockups/` và 4 prompt lỗi thời sau xác minh Git recovery, chuyển `README_boilerplate.md` sang `docs/guide/templates/README_boilerplate.md`, tạo chỉ mục `docs/README.md`.
-  - C.3.4: Tạo `eval/evidence/README.md` và `docs/DELIVERABLES.md`, rà soát trung thực `JOURNAL.md`, `WORKLOG.md`, `presentation/README.md`.
-  - C.3.5: Xử lý toàn bộ lỗi kiểm tài liệu trên clean projected tree, mở rộng allowlist `scripts/check_docs.py`, kích hoạt `python scripts/check_docs.py --all` trong `.github/workflows/ci.yml`, viết `docs/handoff/PRODUCT_FINALIZATION_G6C3_REPORT.md`.
-- **Cấm trong G6-C.3:** Không đổi thuật toán optimizer, vật lý simulator, Guard, AI-1/AI-4, business logic backend, schema DB/migrations, auth, hành vi frontend, OpenAPI/TS schema, dependency versions, frozen evidence. Không triển khai public Showcase, không sửa Battle Docker provenance, không xoá `frontend/public/chargepilot-replay.html`, không bắt đầu G6-C.4, không commit/push/merge.
+- **Human-approved direction:** G7 Data Foundation: PostgreSQL-only + shared logical run scope, versioned vehicle/tariff catalogs, resident credential auth; preserve Interactive Showcase, Primary Live Runtime, Battle/sandbox isolation, Guard/AI/physics invariants. Chi tiết [G7 Design](PRODUCT_FINALIZATION_G7_DESIGN.md) và [ADR-023 Proposed](../adr/ADR-023-postgresql-data-foundation.md); không tự nâng ADR Accepted.
+- **G7.0 review:** `ACCEPTED_FOR_G7.1_ISOLATED_IMPLEMENTATION`; Human áp dụng patch G7.0 (doc-check PASS) và cho phép G7.1. Chỉ triển khai fresh isolated PG checkpoint, không migration dữ liệu lịch sử.
+- **G7.1:** driver, explicit PG URL + schema/migration 0001→0006, JSONB/TIMESTAMPTZ/SQLSTATE + native upsert, Compose local/test, fixture PG, durable singleton run claim trước seed + advisory session lock, direct loopback only. Báo cáo [G7.1 Report](PRODUCT_FINALIZATION_G7_1_REPORT.md).
+- **Ranh giới còn giữ:** một run duy nhất trên DB checkpoint G7.1–3, không tái dùng, không public; shared run scope/lock-loss fencing đầy đủ G7.4. Catalog YAML, legacy vehicle IDs, persona/auth như trước (G7.2/3/4 mới đổi); G7.5 cleanup docs/scripts/CI; G6-C.4 deferred vào G7.6. Không commit/push/merge/deploy, không xoá/import DB.
 
 ---
 
 ## 3. Trạng thái kiểm chứng gần nhất
+
+- **G7.1 v2 local**: `G7_1_V2_READY_FOR_REVIEW` · `HANDOFF_READY`. Đóng 24 lỗi cũ. R1 dùng DEMO-60 fixture có scope và kiểm catalog sản phẩm riêng. R2 cấp tariff fixture cho các oracle WHAT-IF/KPI, kiểm riêng biểu giá sản phẩm. R3 giữ 55 ca và ngưỡng, chọn fixture explicit cho offline/mock. R4 chặn môi trường bẩn trước pip và kiểm hai venv Python 3.12.3 mới. Docker Compose test Healthy, PostgreSQL 16.16, tập trung R1–R4 **199 PASS**, PostgreSQL **82 PASS**, full backend **1.141 PASS**, eval **31 PASS**, simulator **180 PASS**, frontend unit **107 PASS**. F1 offline/mock **55/55 PASS** mỗi chế độ, Ruff/docs/OpenAPI-gen **PASS**. Real Uvicorn loopback **PASS**, exact head 0006, catalog/tariff sản phẩm, persona, marker `stopped`, từ chối reuse và DB không rỗng. [Báo cáo v2, lệnh và hash](PRODUCT_FINALIZATION_G7_1_REPORT.md#5-remediation-v2-trên-cây-local-human).
+- **G7.1 v1 mirror**: `G7_1_READY_FOR_HUMAN_VALIDATION` trên snapshot mirror. PostgreSQL 16.2, focused 54, full backend 1.134, eval 30, minimal simulator 180 và frontend 107 PASS. Independent source review ban đầu có hai P1, sửa và re-review xong ở v1. Log Human sau patch ghi backend 1.112 PASS / 22 FAIL, eval 28 PASS / 2 FAIL; đó là baseline của remediation v2. [Bằng chứng mirror và local](PRODUCT_FINALIZATION_G7_1_REPORT.md).
+
+- **G7.0 (`G7_0_READY_FOR_REVIEW` · `HANDOFF_READY`):** targeted code audit @ mirror `86d10ab`, proposed design + ADR-023. `git status --short`, `git diff --stat`, `git diff --check`, `python scripts/check_docs.py --all` **PASS** (51 guidebook + 25 product docs, 179 product links, 4 anchors, 619 repo paths). Hai tài liệu mới chưa nằm trong PRODUCT_REQUIRED_DOCS; targeted local links/root paths review **PASS** (56 links trên 4 file, các path hiện hành tồn tại, 20 proposed paths phân biệt rõ). Tự kiểm scope: chỉ 2 file tracked đổi + 2 file mới cho phép, không operational/migration/config/dependency/test/evidence change; no commit/push. Full regression, PostgreSQL/DB/Docker, real LLM: **NOT_RUN** (design-only). Không tự nghiệm thu độc lập G7.0.
 
 - **G6-C.3 v2 (`G6_C3_V2_READY_FOR_REVIEW` · `HANDOFF_READY`):** Đã hoàn tất 4 mục khắc phục mục tiêu **R1–R4** (chi tiết tại [`PRODUCT_FINALIZATION_G6C3_REPORT.md`](PRODUCT_FINALIZATION_G6C3_REPORT.md) §12):
   - **R1 (P0):** `docs/README.md` phân định `RESEARCH-SC-16.pdf` là tài liệu nghiên cứu cục bộ/ngoài kho mã (không theo dõi trong Git); `scripts/check_docs.py --all` đạt **0 lỗi** trên cả cây cục bộ lẫn **strict clean projected tree** (`822` tệp sạch, loại `275` tệp khớp `.gitignore` qua `git check-ignore --no-index` kể cả `docs/research/RESEARCH-SC-16.pdf` và `eval/results/report.md`, loại `86` tệp đã xoá; kiểm `51` guidebook md + `25` product md, `171` links, `4` anchors, `619` declared repo paths).
@@ -51,7 +54,7 @@
   - **R3 (P2):** Chuẩn hoá lệnh venv cô lập `.simulator` và phân định rõ quy định AI log hook (người dùng cục bộ vs cộng tác viên phát triển AI) trong `README.md`.
   - **R4 (P2):** Dọn **comment-only** tham chiếu `docs/mockups/` trong 4 tệp frontend (`globals.css`, `Icon.tsx`, `blocks.tsx`, `status.tsx` — 0 thay đổi hành vi/CSS/JSX; `0` hit còn lại) và làm rõ khung lịch sử mở đầu `PRD.md`, `business-overview.md`, `SIMULATOR_INTEGRATION_CONTRACT.md`.
   - `tests/test_check_docs.py` (`5/5`), `git diff --check`, và SHA-256 `HANDOFF_HISTORY_2026-12-03.md` / frozen baseline / G5 baseline đều **PASS**.
-- **Mốc đã nghiệm thu trước đó (G6-C.2 v2 @ `3a3b3ab` — không chạy lại trong G6-C.3 v2):** Backend `1115/1115`, `eval/tests` `30/30`, minimal simulator `180/180`, frontend `107/107` + Turbopack `18/18` (kiểm chứng xuyên tầng + Docker thật thuộc G6-C.4).
+- **Mốc đã nghiệm thu trước đó (G6-C.2 v2 @ `3a3b3ab` — không chạy lại trong G6-C.3 v2):** Backend `1115/1115`, `eval/tests` `30/30`, minimal simulator `180/180`, frontend `107/107` + Turbopack `18/18` (kiểm chứng xuyên tầng + Docker thật từng thuộc G6-C.4, nay deferred vào G7.6).
 
 ---
 
@@ -59,7 +62,8 @@
 
 | Mục | Trạng thái | Ghi chú |
 |---|---|---|
-| Real `docker build` / `docker-smoke` | Chờ **G6-C.4** | Host WSL2 không chạy Docker daemon (`/var/run/docker.sock` vắng) |
+| Real `docker build` / `docker-smoke` image backend và CI test provisioning | **NOT_RUN / DEFERRED** | Compose test và Uvicorn local đã PASS. CI backend provisioning cần Human authorization. Docker image smoke cũ dùng production, chưa chạy ở v2. G7.6 full smoke |
+| Human backup/checksum/restore và G7.1 acceptance | **CHỜ HUMAN** | Kiểm kê chỉ đọc workspace và Compose project đã ghi trong report v2. Dữ liệu lịch sử bên ngoài phạm vi kiểm kê và review độc lập chờ Human. D7-01…D7-07 còn quyết theo gate |
 | Public Showcase deployment & Battle provenance trong Docker | **DEFERRED** | `trace_revision()` yêu cầu Git; không copy `.git` vào image, không nới loopback/persona |
 | Ngừng URL công khai `frontend/public/chargepilot-replay.html` (R08) | **CHỜ HUMAN** | CLI đã dùng `src/simulator/viewer/chargepilot-replay.html`; chỉ xoá file public khi Human duyệt |
 | Xử lý local-only AI-4 raw bundles (`eval/evidence/2026-11-26-ai4-g{5,6b}/`, E09) | **CHỜ HUMAN** | Chưa xoá bất kỳ raw evidence nào |
@@ -69,14 +73,15 @@
 
 ## 5. Trạng thái Git hiện tại
 
-- **Nhánh / Local HEAD:** `feature/demo-showcase` @ `bc1bae14bd1a80bc818d234ee42d9c1a37872129` (không commit/push/merge).
-- **Trạng thái cuối G6-C.3 v2:** `173` tệp tracked thay đổi/xoá + `20` mục untracked (`+4` tệp tracked so với G6-C.3 v1 do 4 tệp frontend sửa comment-only). Mirror `3a3b3ab` / `2bf614b` không tồn tại cục bộ (`RECOVERABLE`, không checkout mirror).
+- **Cây local Human:** `feature/demo-showcase` @ `b05054f53b039434cfefcf46fb4a89ad882a4430`. Handoff cũ hơn workspace, `RECOVERABLE`. G7.0/G7.1 đã dirty trước takeover, remediation làm tiếp trên cây đó. Cuối lượt có 51 tracked file thay đổi và 9 untracked file khi dùng `git status --short --untracked-files=all`, staged rỗng, `git diff --check` PASS.
+- **Đối chiếu cấu hình:** working tree/index/HEAD khớp blob local. Hai blob mirror `86d10ab` khớp `HEAD^` cho đúng hai YAML, và commit local `b05054f` chứa thay đổi danh mục/biểu giá. SHA-256 trước/sau của mỗi YAML trùng nhau. Tập file remediation và số liệu kiểm chứng ghi tại [report v2](PRODUCT_FINALIZATION_G7_1_REPORT.md#5-remediation-v2-trên-cây-local-human).
 
 ---
 
 ## 6. Agent & Khoá chỉnh sửa
 
-- **KHÔNG CÓ AGENT ĐANG GIỮ KHOÁ** (`G6_C3_V2_READY_FOR_REVIEW` · `HANDOFF_READY`).
+- **Codex ĐÃ NHẢ KHOÁ G7.1 v2 (04/12/2026 +0700)** — `G7_1_V2_READY_FOR_REVIEW` · `HANDOFF_READY`. Human duyệt remediation R1–R4, kiểm thử và smoke cục bộ trên DB dùng một lần riêng. Kết quả local và các điểm chờ review ghi ở §3–§5.
+- **ChatGPT ĐÃ NHẢ KHOÁ G7.1 (04/12/2026 +0700)** — `G7_1_READY_FOR_HUMAN_VALIDATION` · `HANDOFF_READY`. Human đã cho phép G7.1; G7.0 review accepted isolated implementation; G7.1 independent source re-review không còn P1, real PG regression xanh; Docker/CI/Human inventory và final acceptance pending. Không commit/push/deploy hoặc đụng DB thật.
 - **G6-C.3 v2 (R1–R4) — Gemini ĐÃ NHẢ KHOÁ lúc 22:48 +0700 ngày 03/12/2026.**
 - **G6-C.3 v1 — Gemini ĐÃ NHẢ KHOÁ lúc 22:25 +0700 ngày 03/12/2026** (`CHANGES_REQUIRED @ mirror 2bf614b` — đã đóng toàn bộ R1–R4 trong G6-C.3 v2).
 
@@ -84,13 +89,17 @@
 
 ## 7. Việc tiếp theo
 
-1. **Independent Reviewer:** Nghiệm thu độc lập delta G6-C.3 v2 (R1–R4) trên clean checkout (`python scripts/check_docs.py --all`) và [`PRODUCT_FINALIZATION_G6C3_REPORT.md`](PRODUCT_FINALIZATION_G6C3_REPORT.md) §12.
-2. **G6-C.4 (chỉ sau khi G6-C.3 v2 được nghiệm thu):** Thực thi real `docker build` / `docker-smoke` trên máy có Docker daemon và kiểm chứng hồi quy xuyên tầng cuối cùng.
-3. **Human Supervisor:** Quyết các mục trì hoãn ở §4 (URL công khai `frontend/public/chargepilot-replay.html`, public Showcase deployment & Battle provenance trong Docker, lưu trữ local-only AI-4 raw bundles, bổ sung Student IDs và các deliverable còn thiếu trong `docs/DELIVERABLES.md`).
+1. **Independent Reviewer / Human:** review độc lập diff local và [báo cáo G7.1 v2](PRODUCT_FINALIZATION_G7_1_REPORT.md#5-remediation-v2-trên-cây-local-human), rồi quyết nghiệm thu. CI provisioning và Docker image smoke là mục còn thiếu, cần quyền riêng.
+2. **Human Supervisor:** hoàn tất kiểm kê dữ liệu lịch sử ngoài workspace, backup có checksum và diễn tập restore trước khi duyệt migration/import.
+3. **G7.2–6:** catalog xe, tariff, scope/auth, cleanup, cuối cùng G7.6 real Docker smoke & regression xuyên tầng (postponed G6-C.4). Public deployment, replay HTML, raw evidence và deliverable còn thiếu vẫn quyết định riêng (§4).
 
 ---
 
 ## 8. Nhật ký checkpoint gần nhất
+
+- **04/12/2026, Codex, local `b05054f`** — R1–R4 đã kiểm trên PostgreSQL test 16.16 qua Docker Compose, Uvicorn smoke qua PostgreSQL riêng. `G7_1_V2_READY_FOR_REVIEW` · `HANDOFF_READY`. Đóng 24 lỗi local v1, giữ hash cấu hình, labels/thresholds và frozen evidence. Chờ Human review độc lập.
+
+- **04/12/2026, ChatGPT, mirror `86d10ab`** — `G7_0_READY_FOR_REVIEW` · `HANDOFF_READY`. Human xác nhận snapshot và cung cấp prompt G7.0, independent G6-C.3 v2 acceptance, G6-C.4 deferred. Audit 14 bảng ORM, run scope/global constraints, curve identity, weekly tariff/auth/pinning, roadmap G7.1–G7.6; tạo [G7 Design](PRODUCT_FINALIZATION_G7_DESIGN.md) + [ADR-023 Proposed](../adr/ADR-023-postgresql-data-foundation.md), index/HANDOFF. Chỉ design; checker/path/scope self-verification PASS, full regression NOT_RUN, khoá nhả; chờ independent review và Human authorization.
 
 - **03/12 22:48 +0700, Gemini, `bc1bae1`** — `G6_C3_V2_READY_FOR_REVIEW` · `HANDOFF_READY`. Hoàn tất khắc phục mục tiêu **G6-C.3 v2 (R1–R4)** sau review `2bf614b`: R1 sửa `docs/README.md` line 51 (tách `RESEARCH-SC-16.pdf` thành tài liệu cục bộ/ngoài kho mã), R2 đồng bộ `docs/FEATURE_REGISTRY.md` §§0–7 (AI-1 G0–G4, AI-4/DecisionTrace, SQLite-only + 6 bảng đã xác minh, Interactive Showcase, rút Forecast stubs, giữ nguyên nhãn quyết định Human 25/11), R3 sửa lệnh `.simulator` venv & ghi chú AI log hook trong `README.md`, R4 dọn comment-only `docs/mockups/` ở 4 tệp frontend + khung lịch sử mở đầu `PRD.md`/`business-overview.md`/`SIMULATOR_INTEGRATION_CONTRACT.md`. Xác minh `check_docs.py --all` PASS trên cả cây cục bộ và strict clean projected tree (loại `275` tệp gitignored bằng `git check-ignore --no-index`, xác nhận vắng `RESEARCH-SC-16.pdf` & `eval/results/report.md`), `tests/test_check_docs.py` `5/5`, `git diff --check` PASS. Cập nhật [`PRODUCT_FINALIZATION_G6C3_REPORT.md`](PRODUCT_FINALIZATION_G6C3_REPORT.md) §12 và nhả khoá.
 

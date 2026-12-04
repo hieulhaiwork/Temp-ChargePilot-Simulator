@@ -12,21 +12,17 @@ EV2GYM_VERSION := 2.0.0
 install:
 	$(PYTHON) scripts/dependencies.py install backend
 
-# Generic local dev server (reload, bind 0.0.0.0). Cho Interactive Showcase persona cục bộ
-# (loopback APP_HOST=127.0.0.1, --workers 1, SQLite run DB riêng), dùng lệnh Quick Start trong README.md.
+# Local G7.1 checkpoint only; requires configuration and explicit migration in README §4.
 run:
-	uvicorn src.main:app --reload --host 0.0.0.0 --port 8000
+	$(PYTHON) -m uvicorn src.main:app --host 127.0.0.1 --port 8000 --workers 1 --no-proxy-headers
 
 test:
-	pytest tests/ -v
+	$(PYTHON) -m pytest tests/ -v
 
-# Bộ kiểm thử research/eval/tooling tách khỏi product regression (chạy biệt lập, không dùng LLM/DB thật).
+# Separate eval fixtures require the explicit disposable PostgreSQL test URL too.
 eval-test:
-	@tmp_dir=$$(mktemp -d); \
-	trap 'rm -rf "$$tmp_dir"' EXIT; \
 	APP_ENV=test OPENAI_API_KEY="" OPENAI_BASE_URL="" LLM_PROVIDER=openai \
-	LANGCHAIN_TRACING_V2=false AGENT_DEMO_SERVICES=false \
-	TEST_DATABASE_URL="" DATABASE_URL="sqlite:///$$tmp_dir/eval-test.db" \
+	LANGCHAIN_TRACING_V2=false AGENT_DEMO_SERVICES=false DATABASE_URL="" \
 	$(PYTHON) -m pytest eval/tests/ -q --tb=short -p no:cacheprovider
 
 lint:
@@ -66,9 +62,9 @@ eval:
 eval-strict:
 	$(PYTHON) eval/run_eval.py --strict
 
-# Eval Agent F1 trên bộ câu yêu cầu sạc có nhãn (PRD §8). --offline: chỉ kiểm dataset + ngưỡng, không gọi LLM.
+# Kiểm dataset F1 lịch sử và ngưỡng bằng catalog fixture. Không gọi LLM.
 eval-agent:
-	$(PYTHON) eval/run_agent_eval.py --offline
+	$(PYTHON) eval/run_agent_eval.py --legacy-fixture --offline
 
 # Benchmark B0 / M2b / M3a / M3b (AC7) — cùng kịch bản config/scenarios/, cùng biểu giá, trên HybridStation.
 # Xuất eval/results/benchmark.{md,json} (kind generated; S8 đọc baseline có version trong eval/evidence/*-baseline/).

@@ -37,7 +37,7 @@ def test_benchmark_script_runs_from_repo_root():
 def test_agent_eval_offline_validates_dataset_without_llm(tmp_path):
     """PRD §8: bộ câu có nhãn phải hợp lệ; chế độ offline không gọi LLM và không ghi file được track."""
     proc = subprocess.run(
-        [sys.executable, "eval/run_agent_eval.py", "--offline", "--out", str(tmp_path)],
+        [sys.executable, "eval/run_agent_eval.py", "--legacy-fixture", "--offline", "--out", str(tmp_path)],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -45,7 +45,9 @@ def test_agent_eval_offline_validates_dataset_without_llm(tmp_path):
         env={**os.environ, "PYTHONIOENCODING": "utf-8", "OPENAI_API_KEY": ""},
     )
     assert proc.returncode == 0, proc.stderr
-    assert (tmp_path / "summary.json").is_file()
+    summary = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+    assert summary["cases"] == 55 and summary["problems"] == []
+    assert summary["vehicle_catalog"] == "test-only/demo-60.v1.yaml"
     assert "extract" in proc.stdout
 
 
@@ -57,7 +59,7 @@ def test_agent_eval_offline_rejects_bad_labels(tmp_path):
         encoding="utf-8",
     )
     proc = subprocess.run(
-        [sys.executable, "eval/run_agent_eval.py", "--offline", "--dataset", str(bad)],
+        [sys.executable, "eval/run_agent_eval.py", "--legacy-fixture", "--offline", "--dataset", str(bad)],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -65,7 +67,23 @@ def test_agent_eval_offline_rejects_bad_labels(tmp_path):
         env={**os.environ, "PYTHONIOENCODING": "utf-8"},
     )
     assert proc.returncode == 1
-    assert "expected" in proc.stderr
+    assert "cần nhãn `expected`" in proc.stderr
+
+
+def test_agent_eval_product_catalog_rejects_historical_fixture_references():
+    proc = subprocess.run(
+        [sys.executable, "eval/run_agent_eval.py", "--offline"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+    assert proc.returncode == 1
+    assert "55 câu hợp lệ" in proc.stdout
+    assert "81 lỗi" in proc.stderr
+    assert "selected_vehicle 'DEMO-60'" in proc.stderr
+    assert "expected.vehicle_model 'DEMO-60'" in proc.stderr
 
 
 def test_agent_eval_online_reports_missing_task():
@@ -83,15 +101,18 @@ def test_agent_eval_online_reports_missing_task():
 
 def test_agent_eval_online_passes_thresholds_with_mock_llm(tmp_path):
     proc = subprocess.run(
-        [sys.executable, "eval/run_agent_eval.py", "--out", str(tmp_path)],
+        [sys.executable, "eval/run_agent_eval.py", "--legacy-fixture", "--out", str(tmp_path)],
         cwd=ROOT,
         capture_output=True,
         text=True,
         encoding="utf-8",
-        env={**os.environ, "PYTHONIOENCODING": "utf-8", "LLM_PROVIDER": "mock", "AGENT_DEMO_SERVICES": "true"},
+        env={**os.environ, "PYTHONIOENCODING": "utf-8", "LLM_PROVIDER": "openai", "OPENAI_API_KEY": ""},
     )
     assert proc.returncode == 0, proc.stderr + "\n" + proc.stdout
-    assert (tmp_path / "summary.json").is_file()
+    summary = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+    assert summary["provider"] == "mock"
+    assert summary["vehicle_catalog"] == "test-only/demo-60.v1.yaml"
+    assert summary["passed"] is True and summary["cases"] == len(summary["records"]) == 55
     assert (tmp_path / "report.md").is_file()
 
 

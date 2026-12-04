@@ -23,13 +23,13 @@ NOW = datetime(2026, 11, 16, 19, 0, tzinfo=timezone(timedelta(hours=7)))
 def _alembic_config(url: str) -> Config:
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "migrations"))
-    cfg.set_main_option("sqlalchemy.url", url)
+    cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
     return cfg
 
 
 @pytest.fixture
-def migrated_engine(tmp_path):
-    url = f"sqlite:///{(tmp_path / 'm.db').as_posix()}"
+def migrated_engine(fresh_pg_url):
+    url = fresh_pg_url
     command.upgrade(_alembic_config(url), "head")
     engine = make_engine(url)
     yield engine
@@ -48,8 +48,8 @@ def test_head_matches_metadata(migrated_engine):
     assert diff == [], f"Schema lệch migration — chạy `alembic revision --autogenerate`: {diff}"
 
 
-def test_downgrade_to_base_removes_tables(tmp_path):
-    url = f"sqlite:///{(tmp_path / 'd.db').as_posix()}"
+def test_downgrade_to_base_removes_tables(fresh_pg_url):
+    url = fresh_pg_url
     cfg = _alembic_config(url)
     command.upgrade(cfg, "head")
     command.downgrade(cfg, "base")
@@ -110,8 +110,8 @@ def test_finished_booking_does_not_block_a_new_one(migrated_engine):
         assert len(session.scalars(select(tables.BookingRow)).all()) == 3
 
 
-def test_foreign_keys_are_enforced_on_sqlite(migrated_engine):
-    """SQLite tắt khoá ngoại theo mặc định — session.make_engine phải bật PRAGMA foreign_keys."""
+def test_foreign_keys_are_enforced_on_postgresql(migrated_engine):
+    """PostgreSQL enforces references."""
     with Session(migrated_engine) as session:
         session.add(_booking("b1", "khong-co-user", "confirmed"))
         with pytest.raises(IntegrityError):
@@ -119,7 +119,7 @@ def test_foreign_keys_are_enforced_on_sqlite(migrated_engine):
 
 
 def test_utc_datetime_roundtrip_is_timezone_aware(migrated_engine):
-    """SQLite trả datetime naive; UtcDateTime phải gắn lại UTC và giữ đúng thời điểm."""
+    """PostgreSQL TIMESTAMPTZ preserves the instant; normalize to UTC."""
     with Session(migrated_engine) as session:
         session.add(_user("res-1"))
         session.commit()
@@ -139,11 +139,11 @@ def test_naive_datetime_is_rejected_on_write(migrated_engine):
             session.commit()
 
 
-@pytest.mark.parametrize("url", ["postgresql://db.invalid/station", "postgres://db.invalid/station"])
-def test_non_sqlite_database_is_rejected_before_connecting(url):
-    with pytest.raises(ValueError, match="DATABASE_URL phải dùng SQLite"):
+@pytest.mark.parametrize("url", ["", "invalid", "sqlite:///old.db", "postgresql://db.invalid/station"])
+def test_invalid_database_is_rejected_before_connecting(url):
+    with pytest.raises(ValueError, match="DATABASE_URL phải là PostgreSQL"):
         make_engine(url)
-    with pytest.raises(ValueError, match="DATABASE_URL phải dùng SQLite"):
+    with pytest.raises(ValueError, match="DATABASE_URL phải là PostgreSQL"):
         command.upgrade(_alembic_config(url), "head", sql=True)
 
 
@@ -163,9 +163,9 @@ def _plan_row(version: int, strategy: str) -> tables.SchedulePlanRow:
     )
 
 
-def test_revision_0003_drops_plans_of_removed_lp_strategies(tmp_path):
+def test_revision_0003_drops_plans_of_removed_lp_strategies(fresh_pg_url):
     """Phase 4 quyết định 1: lịch lưu của A–D không đọc lại được (enum đã bỏ) → 0003 xoá, lịch B0–M3b giữ nguyên."""
-    url = f"sqlite:///{(tmp_path / 'p.db').as_posix()}"
+    url = fresh_pg_url
     cfg = _alembic_config(url)
     command.upgrade(cfg, "0001")
     engine = make_engine(url)
@@ -182,10 +182,10 @@ def test_revision_0003_drops_plans_of_removed_lp_strategies(tmp_path):
         engine.dispose()
 
 
-def test_revision_0004_preserves_legacy_trace_summary_on_upgrade_and_downgrade(tmp_path):
+def test_revision_0004_preserves_legacy_trace_summary_on_upgrade_and_downgrade(fresh_pg_url):
     from sqlalchemy import text
 
-    url = f"sqlite:///{(tmp_path / 'legacy-trace.db').as_posix()}"
+    url = fresh_pg_url
     cfg = _alembic_config(url)
     command.upgrade(cfg, "0003")
     engine = make_engine(url)
@@ -204,7 +204,7 @@ def test_revision_0004_preserves_legacy_trace_summary_on_upgrade_and_downgrade(t
             summary, full = connection.execute(
                 text("SELECT payload, full_payload FROM decision_traces WHERE correlation_id='legacy'")
             ).one()
-            assert summary == '{"correlation_id":"legacy","closed":true}' and full is None
+            assert summary == {"correlation_id": "legacy", "closed": True} and full is None
             assert connection.execute(text("SELECT COUNT(*) FROM decision_trace_bookings")).scalar_one() == 0
         command.downgrade(cfg, "0003")
         with engine.connect() as connection:
@@ -350,10 +350,10 @@ def test_negotiation_consent_idempotency_unique_per_resident(migrated_engine):
             session.commit()
 
 
-def test_revision_0005_preserves_legacy_bookings_on_upgrade_and_downgrade(tmp_path):
+def test_revision_0005_preserves_legacy_bookings_on_upgrade_and_downgrade(fresh_pg_url):
     from sqlalchemy import text
 
-    url = f"sqlite:///{(tmp_path / 'legacy-neg.db').as_posix()}"
+    url = fresh_pg_url
     cfg = _alembic_config(url)
     command.upgrade(cfg, "0004")
     engine = make_engine(url)
@@ -392,3 +392,55 @@ def test_revision_0005_preserves_legacy_bookings_on_upgrade_and_downgrade(tmp_pa
             assert "proposal_id" not in {col["name"] for col in inspect(conn).get_columns("notifications")}
     finally:
         engine.dispose()
+
+
+def test_provider_url_aliases_keep_options_without_connecting():
+    from src.db.session import postgresql_url
+
+    for scheme in ("postgres", "postgresql", "postgresql+psycopg"):
+        url = postgresql_url(f"{scheme}://dbuser:example@db.invalid/station?sslmode=require")
+        assert url.drivername == "postgresql+psycopg"
+        assert url.query["sslmode"] == "require"
+
+
+def test_real_pg_jsonb_timestamptz_and_partial_predicates(migrated_engine):
+    from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP
+
+    inspector = inspect(migrated_engine)
+    columns = {c["name"]: c["type"] for c in inspector.get_columns("users")}
+    assert isinstance(columns["consent"], JSONB)
+    assert isinstance(columns["created_at"], TIMESTAMP) and columns["created_at"].timezone
+    for table, name in (
+        ("bookings", "uq_bookings_one_active_per_resident"),
+        ("negotiation_proposals", "uq_negotiation_proposals_one_active_per_booking"),
+        ("negotiation_consents", "uq_negotiation_consents_resident_idempotency"),
+    ):
+        index = next(i for i in inspector.get_indexes(table) if i["name"] == name)
+        assert index["unique"] and index["dialect_options"]["postgresql_where"]
+
+
+def test_two_transactions_race_for_one_active_booking(migrated_engine):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from src.services.repository import is_unique_violation
+
+    with Session(migrated_engine) as session:
+        session.add(_user("race-res"))
+        session.commit()
+    gate = Barrier(2)
+
+    def reserve(booking_id):
+        with Session(migrated_engine) as session:
+            session.add(_booking(booking_id, "race-res", "queued"))
+            gate.wait(timeout=5)
+            try:
+                session.commit()
+                return "created"
+            except IntegrityError as exc:
+                session.rollback()
+                assert is_unique_violation(exc, "uq_bookings_one_active_per_resident")
+                return "conflict"
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert sorted(executor.map(reserve, ("r1", "r2"))) == ["conflict", "created"]

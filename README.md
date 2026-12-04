@@ -2,7 +2,7 @@
 
 **ChargePilot** là hệ thống mô phỏng tương tác và AI Agent điều phối lịch sạc EV cho **một bãi sạc hỗn hợp AC + DC** (mặc định 9 cổng sạc: 3 cổng AC 11 kW + 6 cổng DC 60 kW trên 3 tủ đôi 120 kW, trần nguồn lưới 260 kW — `config/stations/hybrid_9port.yaml`), kết hợp tối ưu hoá xác định, chốt chặn an toàn vật lý Guard và trợ lý AI giải thích / thương lượng SLA.
 
-> **Phạm vi sản phẩm hiện hành:** Nhánh `feature/demo-showcase` là phiên bản **Interactive Showcase** (simulation-only, không điều khiển EVSE thật, không OCPP, không thanh toán). Trải nghiệm sản phẩm thống nhất tại route `/` trên Next.js 16 + backend FastAPI 1 worker dùng SQLite. Các chế độ cũ (Normal Operation, Forecast, product Replay Mode, Experiment Mode, PostgreSQL/Neon) đã được rút khỏi nhánh này.
+> **Phạm vi sản phẩm hiện hành:** Nhánh `feature/demo-showcase` là phiên bản **Interactive Showcase** (simulation-only, không điều khiển EVSE thật, không OCPP, không thanh toán). Trải nghiệm sản phẩm thống nhất tại route `/` trên Next.js 16 + backend FastAPI 1 worker. **Checkpoint G7.1** chuyển lớp persistence sang PostgreSQL-only, chỉ cho một run mới duy nhất trên DB cô lập, local loopback; chưa hỗ trợ shared multi-run hoặc deploy. Normal Operation, Forecast, product Replay Mode, Experiment Mode vẫn đã rút khỏi nhánh này.
 
 ---
 
@@ -33,10 +33,10 @@ Trong bãi sạc chung cư / văn phòng có cả trụ AC qua đêm và trụ D
 
 | Tầng | Công nghệ hiện hành | Vai trò |
 |---|---|---|
-| **Backend API & Runtime** | Python 3.12, FastAPI, Uvicorn (`--workers 1`), Pydantic v2 | Single Primary Live Runtime, REST `/api/v1`, WebSocket |
+| **Backend API & Runtime** | Python 3.12, FastAPI, Uvicorn (`--workers 1 --no-proxy-headers`), Pydantic v2 | Single Primary Live Runtime, REST `/api/v1`, WebSocket |
 | **Simulator & Optimizer** | `StationKernel` (EV2Gym `2.0.0` AC + DC taper), SciPy HiGHS LP | Lõi mô phỏng & tối ưu dùng chung (backend + CLI độc lập) |
 | **AI & Copilot** | LangGraph 1.x, LangChain 1.x (OpenAI-compatible / `local` / `mock`) | Chat cư dân, AI-1 Negotiation, AI-4 WHY/WHAT-IF/HOW-TO |
-| **Persistence** | SQLAlchemy 2, Alembic (`migrations/`), **SQLite** (FK + WAL) | Bền vững booking, user, approval, decision trace, negotiation |
+| **Persistence** | SQLAlchemy 2, Alembic (`migrations/`), **PostgreSQL** (G7.1 isolated checkpoint) | Bền vững booking, user, approval, decision trace, negotiation |
 | **Frontend Web** | Next.js 16 (App Router + Turbopack), TypeScript, React, Three.js | Interactive Showcase duy nhất tại `/`, type sinh từ `frontend/openapi.json` |
 | **Dependency Management** | `requirements.txt` + `scripts/dependencies.py` (`backend`/`runtime`/`simulator`), `frontend/package-lock.json` | Một manifest Python thống nhất, biên tối thiểu cho simulator |
 
@@ -46,13 +46,18 @@ Chi tiết kiến trúc và sơ đồ luồng: [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ## 4. Khởi chạy nhanh (Quick Start)
 
-> **Đây là hướng dẫn khởi chạy chuẩn duy nhất cho Interactive Showcase cục bộ.** Các tài liệu khác dẫn về mục này. Không dùng `make run` cho phiên Showcase bật persona vì `make run` bind `0.0.0.0` kèm `--reload` (vi phạm ràng buộc loopback của persona và không tạo run DB cô lập).
+> **Đây là hướng dẫn khởi chạy chuẩn duy nhất cho Interactive Showcase cục bộ.** Các tài liệu khác dẫn về mục này. G7.1 chỉ dùng PostgreSQL trống, không public, không restart cùng DB sau khi nhận run. Nếu đang giữ DB SQLite cũ, bảo quản nguyên vẹn; không import/xoá tự động. Shared multi-run từ G7.4, public deployment từ G7.6 sau nghiệm thu.
 
 ### Yêu cầu môi trường
 - Python **3.12** (`.python-version`)
 - Node.js **22** (`frontend/.nvmrc`) và `npm`
+- PostgreSQL **16** (Docker Compose hoặc PostgreSQL cài local).
 
 ### Bước 1 — Cài đặt môi trường backend & frontend (lần đầu)
+
+Dùng venv Python 3.12 mới ở đường dẫn chưa tồn tại, hoặc venv backend đã qua
+`python scripts/dependencies.py check backend`. Giữ môi trường nghiên cứu như `.simulator` riêng.
+Installer sẽ báo các package ngoài manifest hoặc bị cấm trong profile trước khi chạy pip.
 
 ```bash
 # Tại thư mục gốc repo
@@ -66,12 +71,29 @@ cd frontend && npm ci && cd ..
 
 *(Với người dùng chạy thử cục bộ thông thường, bước cài git hook AI log ở [`scripts/setup_hooks.sh`](scripts/setup_hooks.sh) là tuỳ chọn; với cộng tác viên/agent phát triển có hỗ trợ AI trong dự án, bắt buộc tuân thủ chính sách ghi AI log trong [`AGENTS.md`](AGENTS.md).)*
 
-### Bước 2 — Khởi chạy Backend Interactive Showcase (SQLite cô lập + loopback + 1 worker)
+### Bước 2 — Khởi chạy Backend Interactive Showcase (PostgreSQL cô lập + loopback + 1 worker)
+
+Trước tiên bảo quản DB cũ (kể cả WAL/SHM, nếu có) và kiểm kê trên máy Human; **không chạy migration trên DB lịch sử**. Đặt `POSTGRES_PASSWORD` bằng mật khẩu riêng trong `.env` (không commit). Compose chỉ chạy PostgreSQL; backend chạy trên host.
 
 ```bash
-mkdir -p data/interactive-runs
-run_dir="$(mktemp -d data/interactive-runs/run-XXXXXXXX)"
-export INTERACTIVE_RUN_ID="${run_dir##*/}" DATABASE_URL="sqlite:///$run_dir/station.db"
+docker compose --profile showcase up -d --wait postgres
+docker compose --profile showcase exec postgres psql -U chargepilot_admin -d postgres
+```
+
+Trong psql trên **installation mới**, tạo role ứng dụng không có quyền quản trị server (thay DB name nếu cấu hình khác). Dùng `\password` để nhập mật khẩu mà không ghi vào lịch sử lệnh.
+
+```sql
+CREATE ROLE chargepilot_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+\password chargepilot_app
+ALTER DATABASE chargepilot_g71 OWNER TO chargepilot_app;
+\q
+```
+
+Đặt `DATABASE_URL=postgresql+psycopg://chargepilot_app:<password-url-encoded>@127.0.0.1:5432/chargepilot_g71` trong `.env`, password thật do bạn chọn. Nếu trước đó shell đã export DATABASE_URL kiểu SQLite thì `unset DATABASE_URL` để đọc lại .env. Role sở hữu DB cô lập cho migration & runtime ở checkpoint này; tách role/grant production chưa thực hiện. Dùng kết nối PostgreSQL loopback trực tiếp, không SSH tunnel / proxy hoặc biến môi trường libpq chuyển hướng.
+
+```bash
+unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGOPTIONS
+export INTERACTIVE_RUN_ID="run-$(date +%s)" G7_ISOLATED_CHECKPOINT=true
 export APP_ENV=development CHARGEPILOT_DEMO_ENABLED=1 APP_HOST=127.0.0.1
 export CORS_ORIGINS=http://localhost:3000
 export STATION_PROFILE=hybrid_9port INTERACTIVE_SCENARIO=typical_day LIVE_STRATEGY=M3a
@@ -79,8 +101,22 @@ export SIM_TIME_SCALE=60 CONTROL_LOOP_ENABLED=true AGENT_DEMO_SERVICES=false
 export NEGOTIATION_PROFILE=default LLM_PROVIDER=mock LANGCHAIN_TRACING_V2=false
 
 make migrate
-python -m uvicorn src.main:app --host 127.0.0.1 --port 8000 --workers 1
+python -m uvicorn src.main:app --host 127.0.0.1 --port 8000 --workers 1 --no-proxy-headers
 ```
+
+Kể cả sau khi shutdown hoặc lỗi giữa startup, run marker tồn tại vĩnh viễn trong DB checkpoint. Một lần thử mới cần **DB trống khác do Human chủ động provision**, không chỉ đổi run ID; không xoá marker, không tự downgrade/upgrade để reset marker và không dùng `docker compose down -v`.
+
+**Test backend/eval (tách biệt khỏi DB Showcase):**
+
+```bash
+docker compose --profile test up -d --wait postgres-test
+export TEST_DATABASE_URL='postgresql+psycopg://chargepilot_test:chargepilot_test_only@127.0.0.1:55432/chargepilot_test'
+make test
+make eval-test
+docker compose --profile test stop postgres-test
+```
+
+Credentials trên là cố định cho test service dùng một lần, không dùng cho Showcase hoặc production. Mỗi pytest process có schema ngẫu nhiên được migrate riêng; fixture chỉ dọn schema nó tạo. Không có fallback vào `.env` khi thiếu TEST_DATABASE_URL.
 
 - Khi có API key LLM thật, đổi `LLM_PROVIDER=openai` và đặt `OPENAI_API_KEY` (để trống khi không có key thật; chuỗi placeholder sẽ bị coi là key thật).
 - Swagger API: `http://127.0.0.1:8000/docs` · Health/Ready: `http://127.0.0.1:8000/health`, `http://127.0.0.1:8000/ready`.
@@ -128,7 +164,7 @@ make docs-check-product          # kiểm tra đầy đủ guidebook + product d
 make openapi-check               # xác nhận frontend/openapi.json khớp code
 
 # Eval & tooling (tách khỏi product regression)
-make eval-agent                  # xác thực dataset + ngưỡng F1 offline (55 ca)
+make eval-agent                  # xác thực 55 ca F1 lịch sử bằng catalog fixture, offline
 make eval-test                   # toàn bộ eval/tests/ (AI-1 G4, eval scripts, refactor tools)
 OPENAI_API_KEY="" python eval/run_eval.py --smoke --out /tmp/eval-report.md
 

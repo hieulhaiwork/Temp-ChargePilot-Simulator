@@ -1,4 +1,4 @@
-"""Engine và session SQLite của ChargePilot.
+"""Engine và session PostgreSQL của ChargePilot.
 
 Truy cập ĐỒNG BỘ (ADR-005). Mỗi hàm của services/repository.py mở một session ngắn bằng
 session_scope(); không giữ session qua nhiều request.
@@ -6,46 +6,59 @@ session_scope(); không giữ session qua nhiều request.
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from pathlib import Path
 
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Engine, create_engine
 from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool
 
 _engine: Engine | None = None
 _factory: sessionmaker[Session] | None = None
 
 
-def sqlite_url(url: str) -> URL:
-    """Validate the active DB URL before loading any database driver."""
-    if not url.startswith(("sqlite:", "sqlite+pysqlite:")):
-        raise ValueError("DATABASE_URL phải dùng SQLite (sqlite:///...).")
-    return make_url(url)
+def postgresql_url(url: str) -> URL:
+    """Require an explicit PostgreSQL URL; never include credentials in validation errors."""
+    message = "DATABASE_URL phải là PostgreSQL (postgresql+psycopg://...), có host, database và user."
+    try:
+        parsed = make_url(url)
+        if (
+            parsed.drivername not in {"postgresql", "postgres", "postgresql+psycopg"}
+            or not parsed.host
+            or not parsed.database
+            or not parsed.username
+        ):
+            raise ValueError(message)
+    except (ArgumentError, TypeError, ValueError, AttributeError):
+        raise ValueError(message) from None
+    return parsed.set(drivername="postgresql+psycopg")
 
 
-def make_engine(url: str) -> Engine:
-    parsed = sqlite_url(url)
-    in_memory = parsed.database in (None, "", ":memory:")
-    if not in_memory:
-        Path(parsed.database).parent.mkdir(parents=True, exist_ok=True)
-    engine = create_engine(
-        parsed,
-        connect_args={"check_same_thread": False},
-        **({"poolclass": StaticPool} if in_memory else {}),
+# The generic dialect factory supports TLS options; the G7.1 product checkpoint is local only.
+SAFE_CONNECTION_OPTIONS = frozenset({"sslmode", "sslrootcert", "sslcert", "sslkey", "connect_timeout"})
+
+
+def checkpoint_url(url: str) -> URL:
+    parsed = postgresql_url(url)
+    if (
+        parsed.host not in {"127.0.0.1", "localhost", "::1"}
+        or parsed.database == "chargepilot_test"
+        or set(parsed.query) - SAFE_CONNECTION_OPTIONS
+    ):
+        raise ValueError("G7.1 requires a single local loopback PostgreSQL DB with safe connection options.")
+    return parsed
+
+
+def make_engine(url: str, *, dedicated: bool = False) -> Engine:
+    """Bound the request pool; session advisory locks require a separate physical connection."""
+    pool_options = {"poolclass": NullPool} if dedicated else {"pool_size": 5, "max_overflow": 2, "pool_timeout": 5}
+    return create_engine(
+        postgresql_url(url),
+        pool_pre_ping=True,
+        hide_parameters=True,
+        connect_args={"connect_timeout": 5},
+        **pool_options,
     )
-
-    @event.listens_for(engine, "connect")
-    def _sqlite_pragmas(dbapi_connection, _record) -> None:
-        cursor = dbapi_connection.cursor()
-        try:
-            cursor.execute("PRAGMA foreign_keys=ON")
-            if not in_memory:
-                cursor.execute("PRAGMA journal_mode=WAL")
-        finally:
-            cursor.close()
-
-    return engine
 
 
 def configure(url: str) -> None:

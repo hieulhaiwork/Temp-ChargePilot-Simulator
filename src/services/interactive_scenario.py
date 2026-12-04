@@ -7,7 +7,6 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo
@@ -27,7 +26,6 @@ if TYPE_CHECKING:
     from src.services.runtime import StationRuntime
 
 logger = logging.getLogger(__name__)
-RUN_ROOT = Path("data/interactive-runs")
 _RUN_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}")
 
 

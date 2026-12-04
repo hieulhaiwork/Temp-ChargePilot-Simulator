@@ -384,7 +384,7 @@ def _synthetic_trace(
     return trace
 
 
-# ---- 1. G1-F06 Temporal Resolution Tests (DB-backed SQLite) -------------------------------
+# ---- 1. G1-F06 Temporal Resolution Tests (DB-backed PostgreSQL) -------------------------------
 
 
 def test_temporal_overlap_pre_window_trace_and_exact_subwindow_average(clean_db):

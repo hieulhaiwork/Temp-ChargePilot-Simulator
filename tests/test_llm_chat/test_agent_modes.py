@@ -15,8 +15,8 @@ from src.services import charging_demo
 
 
 @pytest.fixture
-def mock_agent_env(monkeypatch):
-    """Bật chế độ mock LLM + dịch vụ sạc giả lập trong bộ nhớ cho toàn bộ test trong file này."""
+def mock_agent_env(synthetic_vehicle_catalog, monkeypatch):
+    """Bật mock LLM, dịch vụ sạc trong bộ nhớ và catalog giả lập cho ba luồng chat."""
     monkeypatch.setenv("LLM_PROVIDER", "mock")
     monkeypatch.setenv("AGENT_DEMO_SERVICES", "true")
     get_settings.cache_clear()

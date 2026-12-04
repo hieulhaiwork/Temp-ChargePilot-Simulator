@@ -2,10 +2,10 @@ from functools import lru_cache
 from os import getenv
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-DEFAULT_DATABASE_URL = "sqlite:///./data/app.db"
+DEFAULT_DATABASE_URL = ""
 DEMO_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
@@ -71,6 +71,7 @@ class Settings(BaseSettings):
 
     # Database
     database_url: str = DEFAULT_DATABASE_URL
+    g7_isolated_checkpoint: bool = False
 
     # Vector Store
     chroma_persist_dir: str = "./data/chroma"
@@ -105,13 +106,6 @@ class Settings(BaseSettings):
     decision_trace_dir: str = ""
     # ADR-008: chỉ đặt ở backend TEST để nhận URL preview của Vercel; production dùng cors_origins chính xác.
     cors_origin_regex: str = ""
-
-    @field_validator("database_url", mode="before")
-    @classmethod
-    def _empty_database_url_means_default(cls, value: object) -> object:
-        # Hosting hay để biến "chưa điền" thành chuỗi rỗng (Render `sync: false`). Coi như chưa đặt → SQLite mặc định,
-        # để migration và runtime dùng cùng SQLite mặc định.
-        return value or DEFAULT_DATABASE_URL
 
     @model_validator(mode="after")
     def _require_secrets_in_production(self) -> "Settings":

@@ -4,6 +4,7 @@ import asyncio
 from datetime import date, timedelta
 from pathlib import Path
 from shutil import copyfile, copytree
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from alembic import command
@@ -24,7 +25,7 @@ from src.services.copilot.negotiation_lifecycle import NegotiationCoordinator
 from src.services.copilot.snapshot import capture_atomic_snapshot
 from src.services.copilot.what_if import run_what_if
 from src.services.errors import DomainError
-from src.services.interactive_scenario import RUN_ROOT, resolve_interactive_scenario
+from src.services.interactive_scenario import resolve_interactive_scenario
 from src.services.simulation_clock import SimulationClock
 from src.services.simulation_service import generate_bookings
 from tests.test_services.test_simulation_clock import FakeMonotonic
@@ -81,7 +82,7 @@ def scenario_time(monkeypatch):
 def _migrate(url: str) -> None:
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "migrations"))
-    cfg.set_main_option("sqlalchemy.url", url)
+    cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
     command.upgrade(cfg, "head")
 
 
@@ -137,17 +138,15 @@ def test_selection_uses_interactive_catalog_and_rejects_invalid_profiles(
 
 
 async def test_typical_day_boots_through_lifespan_and_refuses_reuse(
-    monkeypatch, tmp_path, scenario_settings, scenario_time
+    monkeypatch, fresh_pg_url, scenario_settings, scenario_time
 ):
-    original_settings = scenario_settings.database_url
-    monkeypatch.chdir(tmp_path)
-    db_path = RUN_ROOT / scenario_settings.interactive_run_id / "station.db"
-    url = f"sqlite:///{db_path}"
+    url = fresh_pg_url
+    schema = parse_qs(urlparse(url).query)["options"][0].split("=")[1]
+    monkeypatch.setenv("G7_TEST_SCHEMA", schema)
     _migrate(url)
-    with pytest.raises(ValueError, match="DATABASE_URL"):
-        repository.claim_interactive_database(original_settings, db_path)
-    assert not db_path.with_suffix(".claimed").exists()
     monkeypatch.setattr(scenario_settings, "database_url", url)
+    monkeypatch.setattr(scenario_settings, "g7_isolated_checkpoint", True)
+    monkeypatch.setattr(scenario_settings, "app_host", "127.0.0.1")
     monkeypatch.setattr(scenario_settings, "live_strategy", "M3a")
 
     async with lifespan(app):
@@ -160,26 +159,14 @@ async def test_typical_day_boots_through_lifespan_and_refuses_reuse(
         assert rt.simulator.state().available_power_kw == run.scenario.power_limit_kw == 260
         assert rt.scheduler.policy_id == "M3a"
         assert repository.list_bookings() == []
-        assert db_path.with_suffix(".claimed").is_file()
+        with pytest.raises(ValueError, match="tiến trình sở hữu"):
+            repository.claim_interactive_run(url, "different-run", test_schema=True)
     assert runtime._live is None
     with pytest.raises(ValueError, match="đã được dùng"):
         async with lifespan(app):
             pytest.fail("A claimed run must never restart")
-
-    # Copying populated data into another run path still fails before the app can seed or write.
-    repository.init(url)
-    repository.upsert_user(
-        UserRecord(
-            user_id="old-res", email="old@example.invalid", display_name="Old", role=Role.RESIDENT, created_at=run.start
-        )
-    )
-    repository.dispose()
-    reused = RUN_ROOT / "other-run" / "station.db"
-    reused.parent.mkdir()
-    copyfile(db_path, reused)
-    with pytest.raises(ValueError, match="không rỗng"):
-        repository.claim_interactive_database(f"sqlite:///{reused}", reused)
-    assert not reused.with_suffix(".claimed").exists()
+    with pytest.raises(ValueError, match="đã được dùng"):
+        repository.claim_interactive_run(url, "different-run", test_schema=True)
 
 
 async def test_generated_reservations_and_walk_ins_reach_real_station_on_time(

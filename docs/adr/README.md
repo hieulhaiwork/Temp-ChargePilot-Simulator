@@ -1,11 +1,11 @@
 # Architecture Decision Records — ChargePilot
 
 Mỗi quyết định kiến trúc lớn có một file `ADR-XXX-<tên>.md` theo cấu trúc **Bối cảnh → Lựa chọn → Quyết định → Hệ quả**.
-**Lưu ý quản trị:** Agent không tự chuyển ADR sang `Accepted`; phân loại dưới đây phản ánh **trạng thái áp dụng thực tế trong nhánh `feature/demo-showcase`** (03/12/2026) song song với trạng thái duyệt chính thức (`Proposed`).
+**Lưu ý quản trị:** Agent không tự chuyển ADR sang `Accepted`; phân loại dưới đây phản ánh **trạng thái áp dụng thực tế trong nhánh `feature/demo-showcase`** (03/12/2026) song song với trạng thái duyệt chính thức (`Proposed`). ADR-023 bổ sung ở G7.0 là thiết kế tương lai, không đổi phân loại hiện trạng đã triển khai.
 
 ---
 
-## 1. Bảng phân loại toàn bộ ADR (ADR-001 … ADR-022)
+## 1. Bảng phân loại toàn bộ ADR (ADR-001 … ADR-023)
 
 | ADR | Quyết định | Phân loại hiện hành | Trạng thái duyệt & Ghi chú |
 |---|---|---|---|
@@ -31,6 +31,7 @@ Mỗi quyết định kiến trúc lớn có một file `ADR-XXX-<tên>.md` theo
 | [ADR-020](ADR-020-chuan-hoa-restful-api.md) | Chuẩn hoá RESTful API trên `/api/v1` | **Current** | Proposed · sửa đổi một phần ADR-008 |
 | [ADR-021](ADR-021-interactive-showcase-runtime.md) | Interactive Showcase thống nhất trên `/`, 1 worker, clock hold leases & Battle Mode cô lập | **Current** | Proposed · ghi nhận quyết định đã triển khai ở G2–G5, G6-B |
 | [ADR-022](ADR-022-sqlite-local-persona.md) | SQLite-only persistence & persona demo cục bộ khoá loopback | **Current** | Proposed · ghi nhận quyết định đã triển khai ở G6-A v2 |
+| [ADR-023](ADR-023-postgresql-data-foundation.md) | PostgreSQL-only, shared DB + run isolation, versioned catalogs và persistent auth | **Proposed — chưa triển khai** | Human duyệt hướng G7.0, chờ independent review; khi triển khai nghiệm thu mới supersede phần tương ứng ADR-022/012/005 |
 
 ---
 

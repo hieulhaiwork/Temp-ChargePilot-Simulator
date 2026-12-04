@@ -240,9 +240,14 @@ def _outcome(bid, requested, delivered, feasible=True, plugged=True) -> SessionO
     )
 
 
-def _kpis(outcomes, load=()):
+def _kpis(outcomes, load=(), *, tariff=None):
     return simulation_service.compute_kpis(
-        outcomes, list(load), catalog.load_tariff(), catalog.load_station_config(), [0.1, 0.2], 3
+        outcomes,
+        list(load),
+        catalog.load_tariff() if tariff is None else tariff,
+        catalog.load_station_config(),
+        [0.1, 0.2],
+        3,
     )
 
 
@@ -264,12 +269,21 @@ def test_power_limit_violations_follow_the_limit_of_each_step():
     assert _kpis([], load).power_limit_violations == 10
 
 
-def test_cost_uses_station_local_time_for_tariff():
-    """MT3. 7 kWh nạp lúc 23:00 giờ trạm (16:00 UTC) → giá off_peak, không phải giá của 16:00."""
+@pytest.mark.parametrize(("utc_hour", "local_price"), [(16, 1200), (12, 3500)], ids=["local-23h", "local-19h"])
+def test_cost_uses_station_local_time_for_tariff(synthetic_tariff, utc_hour, local_price):
+    """MT3. 16:00 and 12:00 UTC are normal price in the fixture, but 23:00 and 19:00 local are not."""
+    eta = catalog.load_station_config().power_conversion_efficiency
+    at = datetime(2026, 11, 23, utc_hour, 0, tzinfo=UTC)
+    load = [(at + timedelta(minutes=m), 7.0 * eta, 106.0) for m in range(60)]
+    assert _kpis([], load, tariff=synthetic_tariff).energy_cost_vnd == pytest.approx(7 * local_price, abs=1)
+
+
+def test_cost_uses_product_tariff():
+    """23:00 station local time is in the product tariff's late normal band."""
     eta = catalog.load_station_config().power_conversion_efficiency
     at = datetime(2026, 11, 23, 16, 0, tzinfo=UTC)
     load = [(at + timedelta(minutes=m), 7.0 * eta, 106.0) for m in range(60)]
-    assert _kpis([], load).energy_cost_vnd == pytest.approx(7 * 1200, abs=1)
+    assert _kpis([], load).energy_cost_vnd == pytest.approx(7 * 2700, abs=1)
 
 
 def test_wait_counts_unplugged_cars_until_departure():

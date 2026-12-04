@@ -1,4 +1,4 @@
-"""10 bảng của ChargePilot — cột khoá + `payload` (docs/plan/40-database.md §3).
+"""Các bảng của ChargePilot — cột khoá + `payload` (docs/plan/40-database.md §3).
 
 Quy ước:
   - Cột khoá phục vụ lọc / sắp xếp / ràng buộc. `payload` = model_dump(mode="json") của model
@@ -9,7 +9,7 @@ Quy ước:
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, Float, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import Boolean, CheckConstraint, Float, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db.base import Base
@@ -50,12 +50,12 @@ class BookingRow(Base):
         Index("ix_bookings_resident_status", "resident_id", "status"),
         Index("ix_bookings_status_deadline", "status", "deadline"),
         # Mặc định Q6: mỗi cư dân tối đa MỘT booking đang hiệu lực — ràng buộc ở tầng DB để hai
-        # request đồng thời không lọt. Index duy nhất một phần: Postgres và SQLite đều hỗ trợ.
+        # request đồng thời không lọt. Index duy nhất một phần: PostgreSQL.
         Index(
             "uq_bookings_one_active_per_resident",
             "resident_id",
             unique=True,
-            sqlite_where=_ACTIVE_BOOKING_SQL,
+            postgresql_where=_ACTIVE_BOOKING_SQL,
         ),
     )
 
@@ -230,7 +230,7 @@ class NegotiationProposalRow(Base):
             "uq_negotiation_proposals_one_active_per_booking",
             "booking_id",
             unique=True,
-            sqlite_where=_ACTIVE_PROPOSAL_SQL,
+            postgresql_where=_ACTIVE_PROPOSAL_SQL,
         ),
     )
 
@@ -270,7 +270,7 @@ class NegotiationConsentRow(Base):
             "resident_id",
             "idempotency_key",
             unique=True,
-            sqlite_where=_HAS_IDEMPOTENCY_KEY_SQL,
+            postgresql_where=_HAS_IDEMPOTENCY_KEY_SQL,
         ),
     )
 
@@ -309,3 +309,17 @@ class VehicleRevisionRow(Base):
     status: Mapped[str] = mapped_column(String(24))
     applied_at: Mapped[datetime] = mapped_column(UtcDateTime)
     payload: Mapped[dict] = mapped_column(JsonDoc)
+
+
+class RunRow(Base):
+    """Temporary singleton checkpoint; no operational run scoping until G7.4."""
+
+    __tablename__ = "runs"
+    __table_args__ = (CheckConstraint("single_use_slot = 1", name="single_use_slot"),)
+
+    run_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    single_use_slot: Mapped[int] = mapped_column(Integer, unique=True)
+    owner_fence: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime)

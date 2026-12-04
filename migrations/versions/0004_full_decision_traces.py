@@ -15,7 +15,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("decision_traces", sa.Column("full_payload", sa.JSON().with_variant(JSONB(), "postgresql")))
+    op.add_column("decision_traces", sa.Column("full_payload", JSONB()))
     op.create_table(
         "decision_trace_bookings",
         sa.Column("booking_id", sa.String(32), nullable=False),
@@ -29,5 +29,4 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table("decision_trace_bookings")
-    with op.batch_alter_table("decision_traces") as batch_op:
-        batch_op.drop_column("full_payload")
+    op.drop_column("decision_traces", "full_payload")

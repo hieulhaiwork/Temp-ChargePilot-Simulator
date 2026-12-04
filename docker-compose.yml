@@ -1,19 +1,39 @@
-# Backend local với SQLite trên volume ./data.
-
+# G7.1: offline PostgreSQL services only. Run backend on host loopback (README §4).
 services:
-  backend:
-    build:
-      context: .
-      dockerfile: Dockerfile
+  postgres:
+    image: postgres:16
+    profiles: [showcase]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-chargepilot_g71}
+      POSTGRES_USER: ${POSTGRES_USER:-chargepilot_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     ports:
-      - "8000:8000"
-    env_file:
-      - .env
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - ./data:/app/data
-    restart: unless-stopped
+      - chargepilot_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\" && PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\" -tAc 'SELECT 1'"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  postgres-test:
+    image: postgres:16
+    profiles: [test]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: chargepilot_test_admin_only
+    ports:
+      - "127.0.0.1:${POSTGRES_TEST_PORT:-55432}:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes:
+      - ./docker/postgres-test-init.sql:/docker-entrypoint-initdb.d/001-test.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=chargepilot_test_only psql -h 127.0.0.1 -U chargepilot_test -d chargepilot_test -tAc 'SELECT 1'"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  chargepilot_pgdata:

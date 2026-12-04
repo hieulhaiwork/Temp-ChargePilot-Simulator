@@ -1,8 +1,6 @@
 """DeclarativeBase chung + quy ước đặt tên ràng buộc.
 
-Vì sao có naming convention: SQLite cần tên ràng buộc tường minh để Alembic chạy được
-batch migration (ALTER bằng cách tạo lại bảng), và tên giống nhau trên SQLite lẫn Postgres
-thì một revision chạy được cả hai.
+Stable constraint names are used for PostgreSQL SQLSTATE conflict handling.
 """
 
 from sqlalchemy import MetaData

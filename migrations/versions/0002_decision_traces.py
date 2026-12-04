@@ -28,16 +28,12 @@ def upgrade() -> None:
         sa.Column("budget_deviation_kw_max", sa.Float(), nullable=False),
         sa.Column("hard_violations", sa.Integer(), nullable=False),
         sa.Column("closed", sa.Boolean(), nullable=False),
-        sa.Column(
-            "payload", sa.JSON().with_variant(postgresql.JSONB(astext_type=sa.Text()), "postgresql"), nullable=False
-        ),
+        sa.Column("payload", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.PrimaryKeyConstraint("correlation_id", name=op.f("pk_decision_traces")),
     )
-    with op.batch_alter_table("decision_traces", schema=None) as batch_op:
-        batch_op.create_index("ix_decision_traces_decided", ["decided_at"], unique=False)
+    op.create_index("ix_decision_traces_decided", "decision_traces", ["decided_at"], unique=False)
 
 
 def downgrade() -> None:
-    with op.batch_alter_table("decision_traces", schema=None) as batch_op:
-        batch_op.drop_index("ix_decision_traces_decided")
+    op.drop_index("ix_decision_traces_decided", table_name="decision_traces")
     op.drop_table("decision_traces")

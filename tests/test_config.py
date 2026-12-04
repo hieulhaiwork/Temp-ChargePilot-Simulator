@@ -43,10 +43,10 @@ def test_development_without_key_is_allowed(monkeypatch):
     assert Settings(_env_file=None).openai_api_key == ""
 
 
-def test_empty_database_url_falls_back_to_sqlite(monkeypatch):
-    """Hosting để biến chưa điền thành chuỗi rỗng → dùng SQLite mặc định, không nổ lúc chạy migration."""
+def test_empty_database_url_has_no_fallback(monkeypatch):
+    """Settings import remains DB-free; actual DB access rejects an empty URL."""
     monkeypatch.setenv("DATABASE_URL", "")
-    assert Settings(_env_file=None).database_url == "sqlite:///./data/app.db"
+    assert Settings(_env_file=None).database_url == ""
 
 
 def test_background_loop_is_off_by_default(monkeypatch):

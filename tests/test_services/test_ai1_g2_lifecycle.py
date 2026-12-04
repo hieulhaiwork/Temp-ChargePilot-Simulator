@@ -67,7 +67,7 @@ def _db_runtime(
     *,
     start=None,
 ) -> StationRuntime:
-    """Real HybridStation backed by the SQLite repository (same wiring as live, deterministic clock)."""
+    """Real HybridStation backed by the PostgreSQL repository (same wiring as live, deterministic clock)."""
     config = load_4port_fixture()
     tariff = catalog.load_tariff()
     sim_start = start or NOW.astimezone(VN)
@@ -1588,7 +1588,12 @@ async def test_b02_unrelated_booking_mutations_do_not_bypass_cooldown_or_duplica
 async def test_b03_interleaved_state_shift_before_persist_discards_stale_proposal(clean_db, monkeypatch, stale_trigger):
     """Advancing booking_version or station clock during persistence boundary must discard stale proposal cleanly."""
     rt = _db_runtime(StrategyName.SIM_B0)
-    subject = _add_db_booking(rt, f"sub-stale-{stale_trigger}", hours=200 / 60, target_soc=80.0)
+    subject = _add_db_booking(
+        rt,
+        "sub-stale-booking" if stale_trigger == "booking_version_after_scan" else "sub-stale-clock",
+        hours=200 / 60,
+        target_soc=80.0,
+    )
     await _replan(rt)
 
     orig_scan = negotiation_lifecycle.scan_and_propose_negotiations

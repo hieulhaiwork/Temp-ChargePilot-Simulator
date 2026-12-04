@@ -52,6 +52,8 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
     CMD python -c "import os, urllib.request as u; u.urlopen('http://localhost:%s/health' % os.environ.get('PORT', '8000'))" || exit 1
 
+# G7.1: never auto-migrate a database on startup. Public/container deployment
+# is not supported until G7.6; host-loopback Showcase is the accepted target.
 # Keep one worker because station runtime, WebSocket connections,
 # event bus and chat checkpoints are process-local.
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn src.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]
+CMD ["sh", "-c", "exec uvicorn src.main:app --host 127.0.0.1 --port ${PORT:-8000} --workers 1 --no-proxy-headers"]

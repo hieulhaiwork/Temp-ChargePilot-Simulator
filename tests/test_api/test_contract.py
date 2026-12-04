@@ -59,10 +59,14 @@ def test_openapi_exposes_planned_contract():
 async def test_vehicle_catalog_is_public(client):
     response = await client.get("/api/v1/vehicles")
     assert response.status_code == 200
-    assert "DEMO-60" in {v["vehicle_model"] for v in response.json()}
+    assert sorted(v["vehicle_model"] for v in response.json()) == ["VF3", "VF8_NEW_2026", "VF9_123"]
+    synthetic = await client.get(
+        "/api/v1/energy-estimates", params={"vehicle_model": "DEMO-60", "soc_now": 32, "soc_target": 80}
+    )
+    assert synthetic.status_code == 404
 
 
-async def test_energy_estimate_uses_fr3_formula(client):
+async def test_energy_estimate_uses_fr3_formula(synthetic_vehicle_catalog, client):
     params = {"vehicle_model": "DEMO-60", "soc_now": 32, "soc_target": 80}
     resp = await client.get("/api/v1/energy-estimates", params=params)
     assert resp.status_code == 200
@@ -74,7 +78,7 @@ async def test_energy_estimate_uses_fr3_formula(client):
 async def test_energy_estimate_rejects_bad_input(client):
     unknown = await client.get("/api/v1/energy-estimates", params={"vehicle_model": "X", "soc_now": 1, "soc_target": 2})
     reversed_soc = await client.get(
-        "/api/v1/energy-estimates", params={"vehicle_model": "DEMO-60", "soc_now": 80, "soc_target": 20}
+        "/api/v1/energy-estimates", params={"vehicle_model": "VF3", "soc_now": 80, "soc_target": 20}
     )
     assert unknown.status_code == 404
     assert reversed_soc.status_code == 422

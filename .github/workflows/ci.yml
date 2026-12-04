@@ -68,7 +68,7 @@ jobs:
 
       # Eval OFFLINE: OPENAI_API_KEY phải RỖNG (code coi mọi chuỗi không rỗng là key thật); kết quả ghi ra thư mục tạm.
       - name: Agent eval (offline — dataset + thresholds)
-        run: python eval/run_agent_eval.py --offline --out "$RUNNER_TEMP/agent-eval"
+        run: python eval/run_agent_eval.py --legacy-fixture --offline --out "$RUNNER_TEMP/agent-eval"
         env:
           OPENAI_API_KEY: ""
 

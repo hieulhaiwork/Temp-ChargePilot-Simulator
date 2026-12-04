@@ -4,7 +4,7 @@
 #
 # Các root dependencies theo nhóm; versions trực tiếp và gián tiếp khóa phía dưới.
 # profile core: numpy scipy gymnasium
-# profile runtime: fastapi uvicorn[standard] pydantic pydantic-settings python-dotenv langchain langgraph langchain-openai langchain-anthropic pyyaml sqlalchemy alembic pyjwt
+# profile runtime: fastapi uvicorn[standard] pydantic pydantic-settings python-dotenv langchain langgraph langchain-openai langchain-anthropic pyyaml sqlalchemy alembic pyjwt psycopg[binary]
 # profile test: pytest pytest-asyncio
 # profile dev: ruff httpx[socks]
 # profile no-deps: ev2gym
@@ -55,6 +55,8 @@ orjson==3.13.0
 ormsgpack==1.13.1
 packaging==26.4
 pluggy==1.7.0
+psycopg==3.3.9
+psycopg-binary==3.3.9
 pydantic==2.13.4
 pydantic-core==2.46.4
 pydantic-settings==2.15.0

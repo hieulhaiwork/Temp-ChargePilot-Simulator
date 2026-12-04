@@ -1,7 +1,7 @@
 """Cửa DUY NHẤT của tầng ứng dụng tới dữ liệu bền vững (ADR-005).
 
 Vì sao một module: mọi chỗ ghi/đọc dữ liệu đi qua đây; bên dưới là SQLAlchemy 2 (src/db/),
-SQLite cho dữ liệu cần lưu. Đáp ứng NFR "simulator mất trạng thái:
+PostgreSQL cho dữ liệu cần lưu. Đáp ứng NFR "simulator mất trạng thái:
 giữ lịch gần nhất và cảnh báo" — lịch và booking được khôi phục từ đây.
 
 Quy ước (docs/plan/40-database.md §5):
@@ -16,16 +16,17 @@ Chỉ module này (và src/db/**) được import sqlalchemy / src.db — tests/
 Owner: TV3. Task: T1.6.
 """
 
-import sqlite3
-from contextlib import closing
+import re
 from datetime import UTC, datetime, timedelta
+from os import getenv
 from pathlib import Path
 from typing import Literal
+from uuid import uuid4
 
 from alembic.script import ScriptDirectory
-from sqlalchemy import delete, or_, select, text, update
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.engine import make_url
+from sqlalchemy import delete, inspect, or_, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 from src.config import get_settings
@@ -44,6 +45,7 @@ from src.db.tables import (
     NegotiationConsentRow,
     NegotiationProposalRow,
     NotificationRow,
+    RunRow,
     SchedulePlanRow,
     StationEventRow,
     UserRow,
@@ -75,7 +77,7 @@ def init(database_url: str | None = None) -> None:
 
     KHÔNG tạo bảng: schema do Alembic quản lý (`alembic upgrade head`).
     """
-    db_session.configure(database_url or get_settings().database_url)
+    db_session.configure(get_settings().database_url if database_url is None else database_url)
 
 
 def dispose() -> None:
@@ -83,39 +85,146 @@ def dispose() -> None:
     db_session.dispose()
 
 
-def claim_interactive_database(url: str, path: Path) -> None:
-    """Reserve one migrated, empty SQLite run database before any application writes."""
-    parsed = make_url(url)
-    message = f"Cần DATABASE_URL trỏ tới SQLite mới đã migrate tại {path}. Hãy tạo run ID mới."
-    if parsed.drivername not in {"sqlite", "sqlite+pysqlite"} or parsed.query or not parsed.database:
-        raise ValueError(message)
-    path = path.absolute()
-    if Path(parsed.database).absolute() != path or path.resolve() != path or not path.is_file():
-        raise ValueError(message)
-    if path.stat().st_nlink != 1:
-        raise ValueError(message)
-    marker = path.with_suffix(".claimed")
-    if marker.exists():
-        raise ValueError(f"Database đã được dùng cho Interactive Scenario. {message}")
+def _expected_heads() -> set[str]:
+    return set(ScriptDirectory(str(Path(__file__).resolve().parents[2] / "migrations")).get_heads())
+
+
+def _require_migrated(connection: Connection) -> None:
+    if set(inspect(connection).get_table_names()) != {*Base.metadata.tables, "alembic_version"}:
+        raise ValueError("G7.1 yêu cầu schema PostgreSQL mới đã migrate đầy đủ.")
+    if set(connection.execute(text("SELECT version_num FROM alembic_version")).scalars()) != _expected_heads():
+        raise ValueError("G7.1 yêu cầu Alembic head hiện hành.")
+
+
+def _test_schema_name(url: str) -> str:
+    """A fixture-only escape hatch, never a public or .env-driven app startup."""
+    schema = getenv("G7_TEST_SCHEMA", "")
+    test_url = getenv("TEST_DATABASE_URL", "")
+    if not re.fullmatch(r"cp_test_[0-9a-f]{32}", schema) or not test_url:
+        raise ValueError("G7 test startup requires an explicit isolated test schema.")
+    base = db_session.postgresql_url(test_url)
+    active = db_session.postgresql_url(url)
+    expected = base.set(query={**base.query, "options": f"-csearch_path={schema}"})
+    if active != expected or base.database != "chargepilot_test" or base.username != "chargepilot_test":
+        raise ValueError("G7 test startup requires TEST_DATABASE_URL for the dedicated test database and role.")
+    if set(base.query) - db_session.SAFE_CONNECTION_OPTIONS:
+        raise ValueError("G7 test startup refused unsupported connection options.")
+    return schema
+
+
+def _require_test_schema(connection: Connection, schema: str) -> None:
+    actual = connection.execute(
+        text(
+            "SELECT current_database(), current_user, current_schema(), "
+            "(SELECT rolsuper OR rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname = current_user)"
+        )
+    ).one()
+    if tuple(actual) != ("chargepilot_test", "chargepilot_test", schema, False):
+        raise ValueError("G7 test startup refused a non-isolated database/schema/role.")
+
+
+def validate_test_startup(url: str) -> None:
+    schema = _test_schema_name(url)
+    engine = db_session.make_engine(url, dedicated=True)
     try:
-        with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as connection:
-            tables = connection.execute(
-                "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'"
+        with engine.connect() as connection:
+            _require_test_schema(connection, schema)
+            _require_migrated(connection)
+    finally:
+        engine.dispose()
+
+
+class RunClaim:
+    """Holds a dedicated session lock; the committed singleton is never deleted by the app."""
+
+    def __init__(self, engine: Engine, connection: Connection, run_id: str, fence: str) -> None:
+        self._engine = engine
+        self._connection = connection
+        self.run_id = run_id
+        self._fence = fence
+
+    def _set_status(self, status: str, *, finished: bool = False) -> None:
+        # Never reconnect transparently: a lost session cannot retain ownership.
+        if self._connection.invalidated or self._connection.closed:
+            raise RuntimeError("Lost G7 run claim connection")
+        result = self._connection.execute(
+            update(RunRow)
+            .where(RunRow.run_id == self.run_id, RunRow.owner_fence == self._fence)
+            .values(status=status, finished_at=datetime.now(UTC) if finished else None)
+        )
+        if result.rowcount != 1:
+            self._connection.rollback()
+            raise RuntimeError("Lost G7 run ownership")
+        self._connection.commit()
+
+    def activate(self) -> None:
+        self._set_status("active")
+
+    def close(self, *, failed: bool) -> None:
+        try:
+            self._set_status("failed" if failed else "stopped", finished=True)
+        finally:
+            # NullPool physically closes the connection and releases the session lock.
+            try:
+                self._connection.close()
+            finally:
+                self._engine.dispose()
+
+
+def claim_interactive_run(url: str, run_id: str, *, test_schema: bool = False) -> RunClaim:
+    """Reserve an empty migrated PG checkpoint before any seed/startup writes.
+
+    One run EVER per product database; test schemas isolate disposable fixture claims.
+    A crashed app leaves its marker behind, so a different run_id cannot resume it.
+    """
+    schema = _test_schema_name(url) if test_schema else None
+    parsed = db_session.checkpoint_url(url) if schema is None else None
+    engine = db_session.make_engine(url, dedicated=True)
+    connection = None
+    try:
+        connection = engine.connect()
+        if schema is not None:
+            _require_test_schema(connection, schema)
+        else:
+            database, role, active_schema, privileged = connection.execute(
+                text(
+                    "SELECT current_database(), current_user, current_schema(), "
+                    "(SELECT rolsuper OR rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname = current_user)"
+                )
+            ).one()
+            if active_schema != "public" or database != parsed.database or role != parsed.username or privileged:
+                raise ValueError("G7.1 requires a fresh dedicated public schema and non-admin application role.")
+        # Stable for each schema, independently of run_id; fixed product schema = fixed DB lock.
+        acquired = connection.execute(
+            text("SELECT pg_try_advisory_lock(hashtextextended(current_schema()::text, 701019))")
+        ).scalar_one()
+        if not acquired:
+            raise ValueError("G7.1 checkpoint đã có tiến trình sở hữu.")
+        _require_migrated(connection)
+        if connection.execute(select(RunRow.run_id).limit(1)).first():
+            raise ValueError("G7.1 checkpoint đã được dùng. Không được chạy lại trước G7.4.")
+        for table in Base.metadata.sorted_tables:
+            if connection.execute(select(table).limit(1)).first():
+                raise ValueError("G7.1 checkpoint không rỗng; không tự động xoá hoặc migrate dữ liệu cũ.")
+        fence = uuid4().hex
+        connection.execute(
+            RunRow.__table__.insert().values(
+                run_id=run_id,
+                single_use_slot=1,
+                owner_fence=fence,
+                status="created",
+                created_at=datetime.now(UTC),
             )
-            if {row[0] for row in tables} != {*Base.metadata.tables, "alembic_version"}:
-                raise ValueError(message)
-            expected_revisions = ScriptDirectory(str(Path(__file__).resolve().parents[2] / "migrations")).get_heads()
-            revisions = connection.execute("SELECT version_num FROM alembic_version")
-            if {row[0] for row in revisions} != set(expected_revisions):
-                raise ValueError(message)
-            for table in Base.metadata.sorted_tables:
-                if connection.execute(f'SELECT 1 FROM "{table.name}" LIMIT 1').fetchone():
-                    raise ValueError(f"Database không rỗng. {message}")
-        # O_EXCL also refuses two starters which both observed an empty database.
-        with marker.open("x"):
-            pass
-    except (sqlite3.Error, OSError) as exc:
-        raise ValueError(message) from exc
+        )
+        connection.commit()
+        return RunClaim(engine, connection, run_id, fence)
+    except BaseException:
+        try:
+            if connection is not None:
+                connection.close()
+        finally:
+            engine.dispose()
+        raise
 
 
 def ping() -> bool:
@@ -229,17 +338,19 @@ def save_booking(booking: Booking, *, idempotency_key: str | None = None, reques
                 )
     except IntegrityError as exc:
         # Chỉ vi phạm UNIQUE (Q6) mới là "đã có lịch hiệu lực"; khoá ngoại / lỗi khác ném lại nguyên trạng.
-        if not is_unique_violation(exc):
-            raise
-        raise DomainError(ErrorCode.BOOKING_CONFLICT, "Bạn đang có một lịch sạc hiệu lực khác") from exc
+        if is_unique_violation(exc, "uq_bookings_one_active_per_resident"):
+            raise DomainError(ErrorCode.BOOKING_CONFLICT, "Bạn đang có một lịch sạc hiệu lực khác") from exc
+        if is_unique_violation(exc, "pk_idempotency_keys"):
+            # Global receipt key remains until G7.4; never disclose another resident's receipt.
+            raise DomainError(ErrorCode.IDEMPOTENCY_MISMATCH, "Idempotency-Key đã dùng cho một yêu cầu khác") from exc
+        raise
 
 
-def is_unique_violation(exc: IntegrityError) -> bool:
-    """Identify SQLite UNIQUE/PRIMARY KEY conflicts without masking other integrity errors."""
-    return getattr(exc.orig, "sqlite_errorcode", None) in {
-        sqlite3.SQLITE_CONSTRAINT_UNIQUE,
-        sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY,
-    }
+def is_unique_violation(exc: IntegrityError, *constraints: str) -> bool:
+    """Match PostgreSQL 23505 and, for domain mappings, the exact constraint name."""
+    return getattr(exc.orig, "sqlstate", None) == "23505" and (
+        not constraints or getattr(getattr(exc.orig, "diag", None), "constraint_name", None) in constraints
+    )
 
 
 def get_booking(booking_id: str) -> Booking | None:
@@ -397,7 +508,7 @@ def save_decision_trace(summary: DecisionTraceSummary, full_payload: dict | None
     else:
         values["full_payload"] = full_payload
     with db_session.session_scope() as s:
-        stmt = sqlite_insert(DecisionTraceRow.__table__).values(**values)
+        stmt = pg_insert(DecisionTraceRow.__table__).values(**values)
         written = s.execute(
             stmt.on_conflict_do_update(
                 index_elements=[DecisionTraceRow.correlation_id],
@@ -408,7 +519,7 @@ def save_decision_trace(summary: DecisionTraceSummary, full_payload: dict | None
         booking_ids = full_payload.get("booking_ids", []) if full_payload else []
         if written and booking_ids:
             s.execute(
-                sqlite_insert(DecisionTraceBookingRow.__table__)
+                pg_insert(DecisionTraceBookingRow.__table__)
                 .values(
                     [
                         {"booking_id": booking_id, "correlation_id": written, "decided_at": summary.decided_at}
@@ -725,9 +836,7 @@ def append_event(event: StationEvent) -> None:
             column.key: getattr(row, column.key) for column in StationEventRow.__table__.columns if column.key != "seq"
         }
         s.execute(
-            sqlite_insert(StationEventRow.__table__)
-            .values(**values)
-            .on_conflict_do_nothing(index_elements=["event_id"])
+            pg_insert(StationEventRow.__table__).values(**values).on_conflict_do_nothing(index_elements=["event_id"])
         )
 
 
@@ -934,7 +1043,7 @@ def persist_negotiation_proposal(
             s.add(mappers.negotiation_proposal_to_row(created))
             return "created", created
     except IntegrityError as exc:
-        if not is_unique_violation(exc):
+        if not is_unique_violation(exc, "uq_negotiation_proposals_one_active_per_booking"):
             raise
         active = get_active_negotiation_proposal(booking_id)
         if active is not None:
@@ -1102,7 +1211,7 @@ def reject_negotiation_proposal(
             s.add(mappers.negotiation_consent_to_row(consent))
             return proposal
     except IntegrityError as exc:
-        if is_unique_violation(exc):
+        if is_unique_violation(exc, "uq_negotiation_consents_resident_idempotency"):
             raise DomainError(ErrorCode.IDEMPOTENCY_MISMATCH, "Idempotency-Key đã dùng cho một yêu cầu khác") from exc
         raise
 
@@ -1138,7 +1247,7 @@ def begin_negotiation_apply(
             s.add(mappers.vehicle_revision_to_row(revision))
             return proposal
     except IntegrityError as exc:
-        if is_unique_violation(exc):
+        if is_unique_violation(exc, "uq_negotiation_consents_resident_idempotency"):
             raise DomainError(ErrorCode.IDEMPOTENCY_MISMATCH, "Idempotency-Key đã dùng cho một yêu cầu khác") from exc
         raise
 

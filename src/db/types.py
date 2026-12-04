@@ -1,8 +1,9 @@
-"""Kiểu cột SQLite."""
+"""Kiểu cột PostgreSQL."""
 
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, DateTime
+from sqlalchemy import DateTime
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Dialect
 from sqlalchemy.types import TypeDecorator
 
@@ -10,9 +11,7 @@ from sqlalchemy.types import TypeDecorator
 class UtcDateTime(TypeDecorator):
     """Thời điểm lưu ở UTC, vào/ra LUÔN có múi giờ.
 
-    Vì sao tồn tại: SQLite không giữ múi giờ — đọc lại ra `datetime` naive, trong khi hợp đồng
-    dữ liệu dùng AwareDatetime (src/models/). Lúc ghi: đổi sang UTC, TỪ CHỐI giá trị naive
-    (fail loudly). Lúc đọc: gắn lại UTC. Múi giờ gốc của người dùng vẫn nằm trong cột `payload`.
+    PostgreSQL TIMESTAMPTZ retains the instant; normalize both directions to UTC.
     """
 
     impl = DateTime(timezone=True)
@@ -29,9 +28,9 @@ class UtcDateTime(TypeDecorator):
         if value is None:
             return None
         if value.tzinfo is None:
-            return value.replace(tzinfo=UTC)
+            raise ValueError("TIMESTAMPTZ returned a naive datetime")
         return value.astimezone(UTC)
 
 
 # Mỗi trường cần lọc có cột riêng. JSON lưu tài liệu và bằng chứng có cấu trúc.
-JsonDoc = JSON()
+JsonDoc = JSONB(none_as_null=True)

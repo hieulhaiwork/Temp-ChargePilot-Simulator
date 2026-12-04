@@ -5,15 +5,21 @@ không cần monkeypatch ChatOpenAI — mock đúng tầng (tại seam), phần 
 được test thật 100%.
 """
 
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
+import yaml
 from httpx import ASGITransport, AsyncClient
 from langgraph.checkpoint.memory import MemorySaver
 
 from src.llm_chat.graph import build_graph
 from src.llm_chat.schemas import AgentDecision, FinalAnswer
+from src.models.station import Tariff
+from src.services import catalog
+
+CATALOG_FIXTURES = Path(__file__).parent / "fixtures" / "catalog"
 
 
 class ScriptedReasoner:
@@ -61,25 +67,60 @@ async def fake_generate(state, partial: bool = False) -> FinalAnswer:
 
 @pytest.fixture(scope="session", autouse=True)
 def _dispose_test_database():
-    """DATABASE_URL đã được ép về SQLite tạm ở tests/__init__.py.
+    """One real migrated PostgreSQL schema per pytest process/worker."""
+    import os
 
-    Dựng schema bằng Alembic (đúng như lúc chạy thật, ADR-005) một lần cho cả phiên test, rồi đóng engine khi xong.
-    """
-    from pathlib import Path
-
-    from alembic import command
-    from alembic.config import Config
-
-    from src.config import get_settings
+    from scripts.pg_test_schema import isolated_schema
     from src.services import repository
 
-    root = Path(__file__).resolve().parents[1]
-    cfg = Config(str(root / "alembic.ini"))
-    cfg.set_main_option("script_location", str(root / "migrations"))
-    cfg.set_main_option("sqlalchemy.url", get_settings().database_url)
-    command.upgrade(cfg, "head")
-    yield
-    repository.dispose()
+    with isolated_schema(os.environ["G7_TEST_SCHEMA"], migrate=True):
+        try:
+            yield
+        finally:
+            repository.dispose()
+
+
+@pytest.fixture
+def fresh_pg_url():
+    """A new disposable schema for migration/owner-claim tests."""
+    from scripts.pg_test_schema import isolated_schema
+
+    with isolated_schema() as url:
+        yield url
+
+
+@pytest.fixture
+def synthetic_vehicle_catalog(monkeypatch):
+    """Add DEMO-60 at the catalog read seam for this test's runtime and graph."""
+    from src.services import runtime
+
+    read_yaml = catalog._read_yaml
+    vehicle_path = catalog.CONFIG_DIR / "vehicles.yaml"
+    synthetic = read_yaml(CATALOG_FIXTURES / "demo-60.v1.yaml")
+
+    def read_with_synthetic(path):
+        data = read_yaml(path)
+        if path == vehicle_path:
+            data["vehicles"].append(synthetic)
+        return data
+
+    runtime.reset_runtime()
+    catalog.load_vehicle_catalog.cache_clear()
+    catalog.load_demo_personas.cache_clear()
+    try:
+        with monkeypatch.context() as scoped:
+            scoped.setattr(catalog, "_read_yaml", read_with_synthetic)
+            yield
+    finally:
+        runtime.reset_runtime()
+        catalog.load_vehicle_catalog.cache_clear()
+        catalog.load_demo_personas.cache_clear()
+
+
+@pytest.fixture
+def synthetic_tariff() -> Tariff:
+    path = CATALOG_FIXTURES / "tariff-tou.v1.yaml"
+    return Tariff.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
 
 
 @pytest.fixture(autouse=True)
