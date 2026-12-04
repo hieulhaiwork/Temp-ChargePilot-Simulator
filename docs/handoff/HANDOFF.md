@@ -1,6 +1,6 @@
 # HANDOFF — ChargePilot
 
-**G7.6 · PATCH_READY / LOCAL_MATRIX_PENDING** · Lock RELEASED (ChatGPT). Human giao triển khai cổng tích hợp cuối sau G7.5B v2 local PASS. Chưa duyệt kết quả G7.6/G8.
+**G7.6 v2 · HANDOFF_READY** · Lock RELEASED (Codex). Browser E2E, Docker final và teardown PASS. G7.6 chờ reviewer độc lập và Human duyệt.
 
 ## 0. Giao thức tiếp nhận
 
@@ -10,9 +10,9 @@ Ghi approval, phạm vi, khoá chỉnh sửa trước khi sửa; giữ work củ
 
 ## 1. Checkpoint hiện hành
 
-- Baseline mirror: 20d7fc8b2cc4a609afe18c6b4ce55d2334ba4e51; detached sạch khi nhận. Human đã gửi G7.5B v2 verifier exit 0 và giao G7.6. Không overwrite work khác.
+- Human giao sửa và chạy hai checkpoint tích hợp còn thiếu. Git thực tế là `feature/demo-showcase` tại `81c1ce5`, với working tree G7.6 có sẵn và index trống. Lệch checkpoint mirror cũ `20d7fc8` là `RECOVERABLE`. `git diff --check` PASS.
 - Hiện trạng: PG/Alembic 0011, một Primary Runtime/worker, account và owned vehicles giữ qua run, dữ liệu vận hành scoped theo run. Giữ auth, advisory-lock fence, Guard, AI-1 consent/CAS, AI-4 read-only và Battle isolation theo [AGENTS](../../AGENTS.md).
 - Bản gốc lịch sử được sao nguyên byte vào archive. Human kiểm bản sao bền vững trước khi áp patch; raw local 217 log chưa được duyệt di dời, transitional ignore còn hiệu lực.
 - [Báo cáo hiện hành](CURRENT_REPORT.md) · [Archive index](README.md) · [Timeline và đóng góp](../DEVELOPMENT_HISTORY.md).
-- Git của candidate: detached mirror, index trống; không commit/push. Code là nguồn sự thật; chạy kiểm thử thật, không đọc kết quả lịch sử thay test.
-- Tiếp theo: Human áp G7.6, chuẩn hóa format/contract với các generator đã khóa, chạy verifier đầy đủ, gửi evidence ZIP/log và mirror để review độc lập (kể cả timing baseline). G8 UI chỉ sau G7.6 accepted. Không deploy, live LLM, import lịch sử hoặc tự approve ADR-023.
+- G7.6 v1 giữ exit 1 và measurement gốc tại `/tmp/chargepilot-g76-verify.ylgufl8s/`. V2 sửa ba script harness, Browser E2E và Docker final đều exit 0, focused tooling 9 PASS và teardown có 0 test schema. Evidence riêng tại `/tmp/chargepilot-g76-v2.4oenyaSs/remediation-status.json`.
+- Reviewer đối chiếu kết quả hai lượt và các sửa đổi harness. Full verifier v2 NOT_RUN. Human quyết định nghiệm thu G7.6 trước khi giao G8.

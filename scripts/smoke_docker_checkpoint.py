@@ -154,6 +154,20 @@ def terminal_status(url: str, count: int = 1) -> None:
         engine.dispose()
 
 
+def normalize_constraint_definition(definition: str) -> str:
+    # pg_dump/restore can reparse a varchar-literal array cast to text[] as
+    # individual casts to text. Match only that equivalent representation.
+    element = r"\('[a-zA-Z0-9_]+'::character varying\)::text"
+
+    def cast_array(match: re.Match[str]) -> str:
+        literals = re.sub(r"\(('[a-zA-Z0-9_]+'::character varying)\)::text", r"\1", match[1])
+        return f"(ARRAY[{literals}])::text[]"
+
+    if ":CHECK (" in definition:
+        return re.sub(rf"(?<= = ANY \()ARRAY\[({element}(?:, {element})*)\]", cast_array, definition)
+    return definition
+
+
 def database_signature(url: str) -> dict:
     engine = make_engine(url, dedicated=True)
     try:
@@ -169,14 +183,15 @@ def database_signature(url: str) -> dict:
                 ).scalars()
                 hashes = [hashlib.sha256(row.encode()).hexdigest() for row in rows]
                 tables[name] = {"rows": len(hashes), "sha256": hashlib.sha256("".join(hashes).encode()).hexdigest()}
-            constraints = list(
-                conn.scalars(
+            constraints = [
+                normalize_constraint_definition(definition)
+                for definition in conn.scalars(
                     text(
                         "SELECT conname || ':' || pg_get_constraintdef(oid) FROM pg_constraint "
                         "WHERE connamespace=current_schema()::regnamespace ORDER BY conrelid::regclass::text, conname, pg_get_constraintdef(oid)"
                     )
                 )
-            )
+            ]
             return {"tables": tables, "constraints": constraints}
     finally:
         engine.dispose()

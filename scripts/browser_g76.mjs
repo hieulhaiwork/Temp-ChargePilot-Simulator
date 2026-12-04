@@ -145,11 +145,31 @@ try {
     await dialog.getByLabel("Kịch bản Battle", { exact: true }).selectOption("hybrid_evening");
     await dialog.getByLabel("Policy bên trái", { exact: true }).selectOption("B0");
     await dialog.getByLabel("Policy bên phải", { exact: true }).selectOption("M3a");
-    const battlePending = waitResponse("/api/v1/demo/battle", "POST", 90000);
+    // The full trace exceeds Chromium's default per-response DevTools buffer.
+    const network = await context.newCDPSession(page);
+    const battlePath = "/api/v1/demo/battle";
+    let battleRequestId;
+    network.on("Network.requestWillBeSent", ({ request, requestId }) => {
+      if (request.url === api + battlePath && request.method === "POST") battleRequestId = requestId;
+    });
+    const traceBufferSize = 64 * 1024 * 1024;
+    await network.send("Network.enable", {
+      maxResourceBufferSize: traceBufferSize,
+      maxTotalBufferSize: 2 * traceBufferSize,
+    });
+    const battlePending = waitResponse(battlePath, "POST", 90000);
     start = performance.now();
     await dialog.getByRole("button", { name: /Bắt đầu Battle/ }).click();
-    const battle = await jsonOk(await battlePending);
+    const battleResponse = await battlePending;
+    assert.ok(battleResponse.ok(), `HTTP ${battleResponse.status()} at ${battlePath}`);
+    assert.equal(await battleResponse.finished(), null);
+    assert.ok(battleRequestId, "Missing Chromium request for Battle");
+    const { body, base64Encoded } = await network.send("Network.getResponseBody", { requestId: battleRequestId });
+    await network.detach();
+    const battle = JSON.parse(base64Encoded ? Buffer.from(body, "base64").toString("utf8") : body);
     assert.equal(battle.sourceKind, "battle");
+    assert.equal(battle.left.provenance.policyId, "B0");
+    assert.equal(battle.right.provenance.policyId, "M3a");
     for (const key of ["workloadHash", "stationConfigHash", "tariffHash", "catalogContentHash"]) {
       assert.ok(battle.left.provenance[key]);
       assert.equal(battle.left.provenance[key], battle.right.provenance[key]);

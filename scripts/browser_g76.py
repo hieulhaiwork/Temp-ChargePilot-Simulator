@@ -10,6 +10,7 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -73,8 +74,9 @@ def main() -> None:
     api_url = f"http://127.0.0.1:{args.api_port}"
     inherited = {key: os.environ[key] for key in ("PATH", "HOME") if key in os.environ}
     with isolated_schema(migrate=True) as url, tempfile.TemporaryDirectory(prefix="cp-g76-browser-") as scratch:
-        seed_catalogs(url)
         env = checkpoint_environment(test_url, url, resident=True)
+        with patch.dict(os.environ, {key: env[key] for key in ("TEST_DATABASE_URL", "G7_TEST_SCHEMA")}):
+            seed_catalogs(url)
         env.update(
             PYTHONPATH=str(ROOT),
             CORS_ORIGINS=frontend_url,
