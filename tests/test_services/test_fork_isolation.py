@@ -64,13 +64,29 @@ async def test_admission_fork_does_not_mutate_live_stateful_optimizer():
 
 
 async def test_stateless_policy_is_still_shared_by_the_fork():
+    from src.models.station import PlanningPolicyConfig
     config, tariff = catalog.load_station_config(), catalog.load_tariff()
+    config = config.model_copy(
+        update={"planning": PlanningPolicyConfig(dc_charging_model="synthetic_taper_v1")}
+    )
     scenario = catalog.load_scenario("hybrid_evening")
     start = datetime.combine(datetime(2026, 11, 23).date(), scenario.start_time, tzinfo=VN)
     rt = build_sim_runtime(scenario, StrategyName.SIM_M3A, config, tariff, start)
     frt = fork_runtime(rt, [])
     assert frt.simulator.kernel.algorithms is rt.simulator.kernel.algorithms
     assert frt.simulator.adapter.dc_model is rt.simulator.adapter.dc_model
+
+
+async def test_dynamic_profile_provider_is_copied_by_the_fork():
+    config, tariff = catalog.load_station_config(), catalog.load_tariff()
+    scenario = catalog.load_scenario("hybrid_evening")
+    start = datetime.combine(datetime(2026, 11, 23).date(), scenario.start_time, tzinfo=VN)
+    rt = build_sim_runtime(scenario, StrategyName.SIM_M3A, config, tariff, start)
+    frt = fork_runtime(rt, [])
+    live_dc = rt.simulator.adapter.dc_model
+    fork_dc = frt.simulator.adapter.dc_model
+    assert live_dc is not fork_dc
+    assert live_dc.profiles == fork_dc.profiles
 
 
 async def test_foundation_fork_copies_nested_runtime_dtos_and_keeps_sinks_isolated():

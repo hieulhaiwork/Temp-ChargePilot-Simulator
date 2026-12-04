@@ -43,3 +43,11 @@ No frozen evidence or migration 0001–0006 has been regenerated or changed.
 - Matched single-run B0 smoke: historical delivered 395.463 kWh / unmet 294.027 kWh / cost 1,670,258 VND; profile delivered 390.954 kWh / unmet 298.535 kWh / cost 1,645,562 VND. This is a smoke, not the required 8-run R3 evidence.
 - Historical/profile smoke both reported zero `power_limit_violations`; this is not a full safety regression gate.
 - Docker: unavailable from this WSL shell (`docker info` failed; Docker Desktop npipe API was unreachable), so isolated PostgreSQL backend tests and runtime smoke were NOT_RUN.
+
+## G7.2 v3 takeover — V3-0
+
+- Status: `IN_PROGRESS`
+- Agent: Copilot Coding Agent
+- Independent review state: `CHANGES_REQUIRED` at mirror `e0b0f68c1be22864067d33a65315e1810e1dd593`
+- Local branch/HEAD: `feature/demo-showcase` / `b05054f53b039434cfefcf46fb4a89ad882a4430`
+- Scope: reproduce and close the four v2 failures, complete PG/product coverage, benchmark provenance, matched evidence, and final handoff.

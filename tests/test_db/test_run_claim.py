@@ -112,6 +112,38 @@ async def test_noninteractive_nonfixture_lifespan_rejects_before_seed(monkeypatc
             pytest.fail("Blocked startup")
 
 
+@pytest.mark.parametrize("provider", [None, "synthetic_taper_v1", "missing"])
+async def test_invalid_product_provider_preflight_prevents_claim(monkeypatch, provider):
+    from types import SimpleNamespace
+    from src.config import get_settings
+    from src.main import app, lifespan
+    from src.models.station import PlanningPolicyConfig
+    from src.services import catalog, repository
+
+    settings = get_settings()
+    config = catalog.load_station_config().model_copy(
+        update={"planning": PlanningPolicyConfig(dc_charging_model=provider) if provider is not None else None}
+    )
+    inputs = SimpleNamespace(run_id="invalid-provider", config=config)
+    monkeypatch.setattr(settings, "g7_isolated_checkpoint", True)
+    monkeypatch.setattr(settings, "app_env", "test")
+    monkeypatch.setattr(settings, "interactive_scenario", "typical_day")
+
+    import src.main as main
+    monkeypatch.setattr(main, "resolve_interactive_inputs", lambda _settings: inputs)
+    monkeypatch.setattr(main, "local_demo_personas_enabled", lambda _settings: True)
+    from src.services import runtime
+    monkeypatch.setattr(runtime, "require_fresh_primary_runtime", lambda: None)
+    monkeypatch.setattr(
+        repository,
+        "claim_interactive_run",
+        lambda *args, **kwargs: pytest.fail("Invalid provider must fail before claim"),
+    )
+    with pytest.raises(ValueError, match="vinfast_profiles_v0_1"):
+        async with lifespan(app):
+            pytest.fail("Invalid provider startup must not yield")
+
+
 async def test_live_checkpoint_denies_remote_or_forwarded_http_and_ws(monkeypatch):
     from httpx import ASGITransport, AsyncClient
 

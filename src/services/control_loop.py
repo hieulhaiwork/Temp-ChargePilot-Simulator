@@ -46,6 +46,7 @@ from src.models.control import (
     CommandType,
     DecisionLogEntry,
     Role,
+    COMMAND_QUANTUM_KW,
     quantize_kw,
 )
 from src.models.events import EventType, StationEvent, ViolationKind, WsMessage, WsMessageType
@@ -415,7 +416,12 @@ def diff_commands(previous: SchedulePlan | None, new: SchedulePlan, state: Stati
         desired = first_power.get(booking_id, 0.0) if booking_id else 0.0
         current = conn.power_kw if conn.booking_id == booking_id else 0.0
         if abs(desired - current) > POWER_TOL_KW:
-            commands.append(command(CommandType.SET_POWER, conn.connector_id, booking_id, quantize_kw(desired)))
+            encoded = (
+                round(desired, 9)
+                if 0.0 < desired < COMMAND_QUANTUM_KW
+                else quantize_kw(desired)
+            )
+            commands.append(command(CommandType.SET_POWER, conn.connector_id, booking_id, encoded))
     return commands
 
 

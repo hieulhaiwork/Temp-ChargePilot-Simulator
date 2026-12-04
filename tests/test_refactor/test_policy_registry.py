@@ -153,8 +153,18 @@ def test_missing_planning_block_keeps_live_strategy(monkeypatch):
     from src.services.runtime import live_policy
 
     config = catalog.load_station_config()
-    assert config.planning is None  # station.yaml hiện hành không khai khối này
+    assert config.planning is not None
+    assert config.planning.dc_charging_model == "vinfast_profiles_v0_1"
+    assert config.planning.policy_id is None
+    assert config.planning.version is None
+    assert config.planning.parameters == {}
     assert live_policy(config) == ("M3a", {})
+
+    from src.models.station import PlanningPolicyConfig
+    legacy = config.model_copy(update={"planning": None})
+    assert legacy.planning is None
+    monkeypatch.setenv("LIVE_STRATEGY", "M3a")
+    assert live_policy(legacy) == ("M3a", {})
 
 
 def test_planning_block_selects_policy_version_and_parameters(new_policy):

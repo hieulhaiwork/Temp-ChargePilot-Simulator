@@ -487,6 +487,16 @@ def make_station(config: StationConfig, start: datetime, engine: str | None = No
     return HybridStation(config, start=start, dc_charging_model=dc_name)
 
 
+def validate_product_dc_composition(config: StationConfig) -> None:
+    """Fail closed before startup/claim for the G7.2 product provider contract."""
+    dc_name = config.planning.dc_charging_model if config.planning is not None else None
+    if dc_name != "vinfast_profiles_v0_1":
+        raise ValueError(
+            "G7.2 product runtime requires explicit dc_charging_model=vinfast_profiles_v0_1 "
+            "in the station planning configuration"
+        )
+
+
 def make_scheduler(
     strategy: StrategyName | str,
     station: Callable[[], object],

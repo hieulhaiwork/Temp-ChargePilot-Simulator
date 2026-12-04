@@ -78,6 +78,7 @@ async def lifespan(app: FastAPI):
             if not settings.g7_isolated_checkpoint or not local_demo_personas_enabled(settings):
                 raise ValueError("G7.1 requires G7_ISOLATED_CHECKPOINT=true and local loopback demo.")
             runtime.require_fresh_primary_runtime()
+            runtime.validate_product_dc_composition(inputs.config)
             claim = repository.claim_interactive_run(
                 settings.database_url,
                 inputs.run_id,

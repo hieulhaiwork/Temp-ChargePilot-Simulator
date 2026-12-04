@@ -23,7 +23,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from src.models.charging import PowerSlot, SchedulePlan, SessionPlan, StrategyName
-from src.models.control import quantize_kw
+from src.models.control import COMMAND_QUANTUM_KW, quantize_kw
 from src.models.decisions import ApprovedDecision, ReasonCode
 from src.models.physical_constraints import TOL, ConstraintViolationError, valid_kw
 from src.models.physical_limits import effective_limits
@@ -350,7 +350,9 @@ def _to_plan(scheduler, ctx, station, assignments, setpoints, queue, interval, s
         bid = progress.booking_id
         connector = connector_of.get(bid, progress.connector_id)
         if connector:
-            slots = [PowerSlot(start=ctx.now, power_kw=quantize_kw(setpoints.get(bid, 0.0)))]
+            planned_kw = setpoints.get(bid, 0.0)
+            encoded_kw = round(planned_kw, 9) if 0.0 < planned_kw < COMMAND_QUANTUM_KW else quantize_kw(planned_kw)
+            slots = [PowerSlot(start=ctx.now, power_kw=encoded_kw)]
         elif bid in etas:
             slots = [PowerSlot(start=etas[bid], power_kw=0.0)]  # ước tính lúc có cổng — cho ETA hàng chờ (AC2)
         else:

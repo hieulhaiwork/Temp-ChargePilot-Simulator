@@ -73,7 +73,16 @@ def test_shipped_station_matches_g0_normalized_snapshots(monkeypatch):
     assert not (catalog.CONFIG_DIR / "station.yaml").exists()
     s9 = catalog.load_station_config(default_profile)
     assert s9.station_id == STATION and len(s9.connectors) == 9
-    assert canonical_sha256(s9.model_dump(mode="json")) == expected_s9
+    assert s9.planning is not None
+    assert s9.planning.dc_charging_model == "vinfast_profiles_v0_1"
+    assert s9.planning.policy_id is None
+    assert s9.planning.version is None
+    assert s9.planning.parameters == {}
+    g0_projection = s9.model_copy(
+        update={"planning": None}
+    )
+    assert canonical_sha256(g0_projection.model_dump(mode="json")) == expected_s9
+    assert canonical_sha256(s9.model_dump(mode="json")) != expected_s9
     assert canonical_sha256(load_4port_fixture().model_dump(mode="json")) == expected_4port
     with pytest.raises(catalog.UnknownStationProfileError, match="hybrid_4port"):
         catalog.load_station_config("hybrid_4port")

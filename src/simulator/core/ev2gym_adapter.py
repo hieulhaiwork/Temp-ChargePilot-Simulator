@@ -28,13 +28,20 @@ class DCEV(PrecisionEV):
     the DC model. The adapter reports actual DC power from the stored energy.
     """
 
-    def record_charge(self, stored: float) -> None:
+    def record_charge(self, stored: float) -> float:
+        headroom = max(0.0, self.desired_capacity - self.current_capacity)
+        applied = min(max(0.0, stored), headroom)
         self.prev_capacity = self.current_capacity
-        self.current_capacity += stored
-        self.current_energy = stored
-        self.total_energy_exchanged += stored
-        self.abs_total_energy_exchanged += stored
-        self.required_energy -= stored
+        self.current_capacity += applied
+        if applied >= headroom:
+            self.current_capacity = self.desired_capacity
+        self.current_energy = applied
+        self.total_energy_exchanged += applied
+        self.abs_total_energy_exchanged += applied
+        self.required_energy -= applied
+        if headroom <= 0.0:
+            self.current_capacity = self.desired_capacity
+        return applied
 
     def get_battery_degradation(self):
         raise NotImplementedError("ChargePilot DC does not model EV2Gym battery degradation")
@@ -183,7 +190,7 @@ class EV2GymAdapter:
                 raise ConstraintViolationError(f"DC response evaluation failed for {vehicle_id}: {exc}") from exc
             if isinstance(stored, bool) or not isinstance(stored, Real) or not isfinite(stored) or stored < 0:
                 raise ConstraintViolationError(f"Invalid DC energy response for {vehicle_id}")
-            ev.record_charge(stored)
+            stored = ev.record_charge(stored)
         else:
             volts = station.voltage * sqrt(station.phases)
             stored, _ = ev.step(output_kw * 1000 / volts, station.voltage, phases=station.phases, type="AC")
