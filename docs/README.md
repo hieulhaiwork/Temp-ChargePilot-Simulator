@@ -27,7 +27,7 @@
 - [`src/simulator/README.md`](../src/simulator/README.md) — Unified Core `StationKernel`, CLI nghiên cứu `src/simulator/run.py` và viewer standalone `src/simulator/viewer/chargepilot-replay.html`.
 - [`eval/README.md`](../eval/README.md) — Phân loại offline template smoke (`--smoke`), AI eval, research benchmark, performance benchmark và frozen baseline.
 - [Chỉ mục bằng chứng từng tệp](../eval/evidence/FILE_INDEX.md) · [Điều hướng nhóm gốc](../eval/evidence/README.md).
-- [Quick Start PostgreSQL test](../README.md#4-khởi-chạy-nhanh-quick-start) · [CI và kiểm chứng G7.5](handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md). Thiết lập runner từ giai đoạn đầu có trong [hồ sơ CI](plan/55-ci-runner.md).
+- [Quick Start PostgreSQL test](../README.md#4-khởi-chạy-nhanh-quick-start) · [Các tầng kiểm thử và CI](../README.md#kiểm-thử-theo-tầng) · [Bàn giao reviewer](handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md). Thiết lập runner từ giai đoạn đầu có trong [hồ sơ CI](plan/55-ci-runner.md).
 
 ---
 

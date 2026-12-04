@@ -2,14 +2,14 @@
 
 [Checkpoint](HANDOFF.md) · [Timeline](../DEVELOPMENT_HISTORY.md) · [Bằng chứng từng tệp](../../eval/evidence/FILE_INDEX.md).
 
-Mỗi hàng mô tả một tệp tại thời điểm của nguồn. Vai trò tác giả báo cáo, người triển khai, reviewer và Human được ghi theo bằng chứng. Hồ sơ lịch sử giữ nguyên nội dung. Tệp chỉ mục này là ngoại lệ tự tham chiếu.
+Mỗi hàng mô tả một tệp tại thời điểm của nguồn. Vai trò tác giả báo cáo, người triển khai, reviewer và Human được ghi theo bằng chứng. Hồ sơ lịch sử giữ nguyên nội dung. Tệp chỉ mục này là ngoại lệ tự tham chiếu. Các tệp lịch sử vẫn giữ nguyên trong cây. Bản sao ngoài repo giữ nguyên đường dẫn tương đối và SHA để tra cứu theo manifest, xem [trạng thái archive](PRODUCT_FINALIZATION_G7_5_REPORT.md).
 
 ## Hiện hành và G7
 
 | Tệp | Giai đoạn, ngày, trạng thái | Nội dung và kết quả | Vai trò và nguồn | Bằng chứng và giới hạn |
 |---|---|---|---|---|
-| [HANDOFF.md](HANDOFF.md) | G7.5 · 2026-12-04 · checkpoint | Ghi phê duyệt G7.4, phạm vi G7.5, trạng thái Git và quyền chỉnh sửa. Tổng hợp ma trận mới nhất, các cổng hoãn và bước review độc lập trước khi Human quyết. | Human quyết định, Codex bàn giao. [Report G7.5](PRODUCT_FINALIZATION_G7_5_REPORT.md). | Tham chiếu bằng chứng theo cổng, quyền duyệt ở Human. |
-| [PRODUCT_FINALIZATION_G7_5_REPORT.md](PRODUCT_FINALIZATION_G7_5_REPORT.md) | G7.5 · 2026-12-04 · implementation | Ghi consumer đã bỏ/giữ, CI PostgreSQL và image smoke, measurement credential, chỉ mục đóng góp, diff và kết quả kiểm thử từng cổng trên candidate. | Human giao gate, Codex triển khai/tự kiểm theo ma trận. | Chờ review độc lập và Human. |
+| [HANDOFF.md](HANDOFF.md) | G7.5 · 2026-12-04 · checkpoint | Ghi phê duyệt G7.4, phạm vi G7.5, trạng thái Git và quyền chỉnh sửa. Tổng hợp ma trận mới nhất, các cổng hoãn và bước review độc lập trước khi Human quyết. | Human quyết định; Codex v1, ChatGPT tiếp quản v2. [Report G7.5](PRODUCT_FINALIZATION_G7_5_REPORT.md). | Tham chiếu bằng chứng theo cổng, quyền duyệt ở Human. |
+| [PRODUCT_FINALIZATION_G7_5_REPORT.md](PRODUCT_FINALIZATION_G7_5_REPORT.md) | G7.5 v1/v2/B · 2026-12-04 · implementation | Ghi consumer đã bỏ/giữ, CI PostgreSQL và image smoke, measurement credential, chỉ mục đóng góp, diff và kết quả kiểm thử từng cổng trên candidate. | Human giao gate; Codex v1 và ChatGPT v2 triển khai/tự kiểm riêng từng lượt. | Chờ review độc lập và Human. |
 | [HANDOFF_HISTORY_2026-12-04_G74.md](HANDOFF_HISTORY_2026-12-04_G74.md) | G7.4B2 · 2026-12-04 · archive | Bản lưu byte-identical trước G7.5. Chứa lịch sử chuyển giao G6/G7, quyết định Human và tái hiện race mất advisory lock bằng GET/PUT, SSE/WS. | Codex hotfix và tự kiểm, ChatGPT B2. Xem §6, §8 và §9. | Mirror ea27fba. §9 ghi 1.200 backend và 10/10 lần lặp ca gốc. |
 | [PRODUCT_FINALIZATION_G7_4B2_REPORT.md](PRODUCT_FINALIZATION_G7_4B2_REPORT.md) | G7.4B2 · 2026-12-04 · implementation | Run UUID, quyền chủ runtime, heartbeat, server-bound stores và UI theo generation. Báo cáo smoke restart, concurrent owner và crash trên PostgreSQL với tài khoản giữ qua run. | Human quyết D7-02, ChatGPT implementation/verification theo đầu tệp. | Bản trước hotfix. Hotfix ở bản lưu G7.4. |
 | [PRODUCT_FINALIZATION_G7_4B1_REPORT.md](PRODUCT_FINALIZATION_G7_4B1_REPORT.md) | G7.4B1 · 2026-12-04 · identity checkpoint | Migration 0010, credential hash, xe theo chủ sở hữu, provisioning create-only và Operator bootstrap loopback. Kết quả local dùng PostgreSQL riêng và giữ policy một run trước B2. | Human xác nhận G7.4A. ChatGPT ghi checkpoint tại bản lưu G7.4 §8. | Ref đầu vào 58301c5. |

@@ -25,10 +25,16 @@ def seed_catalogs(url: str) -> None:
 
 
 def checkpoint_environment(test_url: str, database_url: str, *, resident: bool = False) -> dict[str, str]:
-    options = postgresql_url(database_url).query.get("options", "")
+    base = postgresql_url(test_url)
+    scoped = postgresql_url(database_url)
+    options = scoped.query.get("options", "")
     match = re.fullmatch(rf"-csearch_path=({SCHEMA_PATTERN})", str(options))
-    if match is None:
-        raise ValueError("Expected an isolated PostgreSQL schema")
+    if (
+        match is None
+        or (base.database, base.username) != ("chargepilot_test", "chargepilot_test")
+        or scoped.difference_update_query(["options"]) != base
+    ):
+        raise ValueError("Expected an isolated schema in the declared PostgreSQL test database")
     return {
         "APP_ENV": "test",
         "APP_HOST": "127.0.0.1",

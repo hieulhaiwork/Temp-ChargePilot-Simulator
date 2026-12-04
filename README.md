@@ -141,6 +141,17 @@ Từ cây mã sạch không có `.env`, dùng venv backend đã kiểm pin. Lệ
 
 Mỗi tiến trình pytest migrate và dọn schema do nó tạo. CI chạy cùng service test, kiểm dư schema và thu hồi đúng tài nguyên của job. [Chi tiết kiểm chứng và image smoke](docs/handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md).
 
+### Kiểm thử theo tầng
+
+| Khi cần | Lệnh và phạm vi |
+|---|---|
+| Rà nhanh khi đang sửa | `make check-fast` chạy lint, format, docs/indices và OpenAPI. Dùng backend venv trong snapshot sạch. Cổng này không mở kết nối PostgreSQL. |
+| Khoanh vùng thay đổi | `python -m pytest <path-or-nodeid> -q` với PostgreSQL test đã cấp như trên. Một lựa chọn trống trả mã lỗi của pytest. |
+| Hồi quy backend | `make check` giữ full `tests/`, gồm migration, cùng lint, format và guidebook. `make check-all` giữ thêm OpenAPI và F1, `make eval-test` chạy suite eval riêng. |
+| Nghiệm thu ứng viên | Verifier G7.5B chạy một lượt backend và một lượt eval. Simulator dùng venv tối thiểu, frontend dùng lockfile, Docker smoke dùng image thực và PG test. [Lệnh và evidence](docs/handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md). |
+
+CI giữ các job backend, frontend, simulator và image smoke riêng. Backend chạy migration cases trong full `tests/`.
+
 - Khi có API key LLM thật, đổi `LLM_PROVIDER=openai` và đặt `OPENAI_API_KEY` (để trống khi không có key thật; chuỗi placeholder sẽ bị coi là key thật).
 - Swagger API: `http://127.0.0.1:8000/docs` · Health/Ready: `http://127.0.0.1:8000/health`, `http://127.0.0.1:8000/ready`.
 

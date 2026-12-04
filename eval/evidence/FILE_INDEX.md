@@ -1,12 +1,19 @@
 # Chỉ mục bằng chứng từng tệp
 
-Liên kết dẫn tới tệp do Git theo dõi. Mốc ở tiêu đề áp dụng cho các hàng trong nhóm. Mô tả dựa trên tiêu đề, schema, metadata hoặc tổng kết của nguồn. Vai trò chưa xác định được ghi trực tiếp. Chỉ mục không tự liệt kê.
+Các dòng có liên kết dẫn tới tệp trong cây nguồn. Mốc ở tiêu đề áp dụng cho các hàng trong nhóm. Các bundle AI-4 có thể vắng mặt trong mirror được tách ở cuối và không có link nội bộ giả; nếu repo nguồn vẫn track chúng, mỗi hàng mô tả tương ứng được tính vào coverage. Mô tả dựa trên tiêu đề, schema, metadata hoặc tổng kết của nguồn. Vai trò chưa xác định được ghi trực tiếp. Chỉ mục không tự liệt kê.
 
 [Timeline](../../docs/DEVELOPMENT_HISTORY.md) · [Handoff](../../docs/handoff/README.md).
 
 | Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
 |---|---|---|---|---|
 | [README.md](README.md) | Điều hướng | Nhóm benchmark, nguồn số đo G6 và quy tắc bảo quản evidence gốc. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
+
+## Quy ước lưu evidence
+
+- Giữ trong Git các fixture, checksums, benchmark/replay và hợp đồng có consumer, cùng tóm tắt có provenance. Cùng quy tắc cho AI-1, AI-4, simulator, optimizer, frontend, refactor và từng gate.
+- Đặt output sinh lại trong thư mục kết quả đã quy định. Dùng `.evidence-local/` cho raw scratch mới. Archive riêng nằm ngoài product repo. Bản gốc ổn định theo path và SHA. [Archive và danh sách đề xuất](../../docs/handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md).
+- Các hàng liên kết là evidence được giữ trong cây nguồn. Các hàng mirror-optional ở phụ lục chỉ áp dụng cho những đường dẫn gốc liệt kê tường minh. Repo nguồn đếm chúng khi có tệp. Raw local và bundle hạn chế chưa công bố chỉ được mô tả theo nhóm.
+
 
 ## SC-16 và chạy lại R&D (2026-11-21)
 
@@ -166,71 +173,6 @@ Chạy variant riêng. [Phân loại của nguồn](2026-11-23-refactor-phase4/A
 | [2026-11-23-refactor-phase4/raw/bench_tmpdir.py](2026-11-23-refactor-phase4/raw/bench_tmpdir.py) | Harness | Chạy benchmark Phase 4 trong thư mục tạm để tách output khỏi baseline. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
 | [2026-11-23-refactor-phase4/raw/bench_variant.py](2026-11-23-refactor-phase4/raw/bench_variant.py) | Harness | Tái lập variant thử nghiệm cho thứ tự reduction và quy tắc làm tròn. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
 
-## AI-4 P0 (2026-11-24)
-
-Các phép kiểm P0 chạy trên candidate tại thời điểm ghi. [Điều kiện](2026-11-24-ai4-p0/README.md).
-
-| Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
-|---|---|---|---|---|
-| [2026-11-24-ai4-p0/CHECKSUMS.sha256](2026-11-24-ai4-p0/CHECKSUMS.sha256) | Manifest | SHA-256 cho candidate AI-4 P0, provenance môi trường và probe issues. Xác nhận đúng byte khi còn đủ bundle nguồn. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
-| [2026-11-24-ai4-p0/README.md](2026-11-24-ai4-p0/README.md) | Báo cáo | Mapping local/mirror, checks môi trường, probe R01–R05 và giới hạn timeout/lần thử lại. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
-| [2026-11-24-ai4-p0/check_benchmark_provenance.py](2026-11-24-ai4-p0/check_benchmark_provenance.py) | Harness | Xác minh dữ kiện provenance benchmark AI-4 P0 trên baseline đã chỉ định. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
-| [2026-11-24-ai4-p0/probe_issues.py](2026-11-24-ai4-p0/probe_issues.py) | Harness | Tái hiện các phát hiện R01–R05 trên candidate P0 và in kết quả assertions. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
-| [2026-11-24-ai4-p0/run.sh](2026-11-24-ai4-p0/run.sh) | Harness | Đặt scratch cho AI-4 P0, đối chiếu mirror, hashes và chạy cổng kiểm đầu. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
-| [2026-11-24-ai4-p0/run_async_checks.sh](2026-11-24-ai4-p0/run_async_checks.sh) | Harness | Chạy các probe và suite async AI-4 P0 trong scratch đã provision. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
-| [2026-11-24-ai4-p0/run_golden_crlf.sh](2026-11-24-ai4-p0/run_golden_crlf.sh) | Harness | Kiểm riêng sự khác biệt CRLF ảnh hưởng phép so golden ở lượt P0. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
-
-## AI-4.0 G1 (2026-11-24)
-
-Evidence safety trước remediation. [Scope](2026-11-24-ai4-4-0/README.md).
-
-| Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
-|---|---|---|---|---|
-| [2026-11-24-ai4-4-0/CHECKSUMS.sha256](2026-11-24-ai4-4-0/CHECKSUMS.sha256) | Manifest | SHA-256 cho cổng an toàn fork/guard của AI-4.0 G1. Xác nhận đúng byte khi còn đủ bundle nguồn. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
-| [2026-11-24-ai4-4-0/README.md](2026-11-24-ai4-4-0/README.md) | Báo cáo | Evidence safety G1 trước/sau patch, provenance repo tạm và kết quả focused trong phạm vi local. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
-| [2026-11-24-ai4-4-0/run_gate.sh](2026-11-24-ai4-4-0/run_gate.sh) | Harness | Điều phối cổng an toàn fork/guard của AI-4.0 G1. Lệnh dùng thư mục scratch và ghi log theo cổng. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
-
-## AI-4.0 G1 remediation (2026-11-24)
-
-Regressions review sau candidate đầu. [Scope](2026-11-24-ai4-4-0-remediation/README.md).
-
-| Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
-|---|---|---|---|---|
-| [2026-11-24-ai4-4-0-remediation/CHECKSUMS.sha256](2026-11-24-ai4-4-0-remediation/CHECKSUMS.sha256) | Manifest | SHA-256 cho 20 ca remediation G1 và kiểm patch đúng SHA. Xác nhận đúng byte khi còn đủ bundle nguồn. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
-| [2026-11-24-ai4-4-0-remediation/README.md](2026-11-24-ai4-4-0-remediation/README.md) | Báo cáo | 20 ca remediation G1, kết quả trước vá, cổng runtime SQLite lịch sử và PostgreSQL unavailable tại thời điểm đó. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
-| [2026-11-24-ai4-4-0-remediation/run_gate.sh](2026-11-24-ai4-4-0-remediation/run_gate.sh) | Harness | Điều phối 20 ca remediation G1 và kiểm patch đúng SHA. Lệnh dùng thư mục scratch và ghi log theo cổng. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
-
-## AI-4.1 G2 WHY (2026-11-24)
-
-Engine WHY xác định. [Scope](2026-11-24-ai4-4-1/README.md).
-
-| Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
-|---|---|---|---|---|
-| [2026-11-24-ai4-4-1/CHECKSUMS.sha256](2026-11-24-ai4-4-1/CHECKSUMS.sha256) | Manifest | SHA-256 cho deterministic WHY Engine Gate 2. Xác nhận đúng byte khi còn đủ bundle nguồn. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
-| [2026-11-24-ai4-4-1/README.md](2026-11-24-ai4-4-1/README.md) | Báo cáo | WHY xác định G2 với harness và báo cáo các cổng. PostgreSQL runtime còn PENDING ở đợt này. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
-| [2026-11-24-ai4-4-1/run_gate.sh](2026-11-24-ai4-4-1/run_gate.sh) | Harness | Điều phối deterministic WHY Engine Gate 2. Lệnh dùng thư mục scratch và ghi log theo cổng. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
-| [2026-11-24-ai4-4-1/run_why_eval.py](2026-11-24-ai4-4-1/run_why_eval.py) | Harness | Đánh giá WHY có kiểm bằng chứng, quyền và temporal slices theo candidate G2. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
-
-## AI-4.1 G2 WHY remediation (2026-11-24)
-
-Theo dõi consent và replay khi re-review. [Scope](2026-11-24-ai4-4-1-remediation/README.md).
-
-| Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
-|---|---|---|---|---|
-| [2026-11-24-ai4-4-1-remediation/CHECKSUMS.sha256](2026-11-24-ai4-4-1-remediation/CHECKSUMS.sha256) | Manifest | SHA-256 cho các lỗi re-review consent và replay G2. Xác nhận đúng byte khi còn đủ bundle nguồn. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
-| [2026-11-24-ai4-4-1-remediation/README.md](2026-11-24-ai4-4-1-remediation/README.md) | Báo cáo | Re-review G2 cho consent và replay, đối chiếu regression trước/sau và các SHA của candidate. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
-| [2026-11-24-ai4-4-1-remediation/run_gate.sh](2026-11-24-ai4-4-1-remediation/run_gate.sh) | Harness | Điều phối các lỗi re-review consent và replay G2. Lệnh dùng thư mục scratch và ghi log theo cổng. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
-| [2026-11-24-ai4-4-1-remediation/run_why_eval.py](2026-11-24-ai4-4-1-remediation/run_why_eval.py) | Harness | Oracle WHY tách production evidence helpers, kiểm các case remediation consent/replay. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
-
-## AI-4.2a G3 WHAT-IF (2026-11-24)
-
-Harness thử WHAT-IF trước các đợt tích hợp cuối.
-
-| Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
-|---|---|---|---|---|
-| [2026-11-24-ai4-4-2a/run_g3_eval.py](2026-11-24-ai4-4-2a/run_g3_eval.py) | Harness | Replay dataset WHAT-IF G3 và ghi kết quả từng case theo fixture của gate. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
-| [2026-11-24-ai4-4-2a/run_gate.sh](2026-11-24-ai4-4-2a/run_gate.sh) | Harness | Điều phối WHAT-IF G3 với cây scratch và candidate patch. Lệnh dùng thư mục scratch và ghi log theo cổng. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
-
 ## Unified Core final baseline (2026-11-24)
 
 Baseline cuối refactor được dùng để đối chiếu frozen version.
@@ -250,27 +192,6 @@ Bộ dữ liệu versioned baseline mà API và image đọc.
 | [2026-11-24-unified-core-frozen-baseline/README.md](2026-11-24-unified-core-frozen-baseline/README.md) | Báo cáo | Xác định snapshot đóng băng của backend, nguồn cách chạy và catalog/phiên bản tại thời điểm đo. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
 | [2026-11-24-unified-core-frozen-baseline/benchmark.json](2026-11-24-unified-core-frozen-baseline/benchmark.json) | JSON | 100 lượt theo manifest frozen, 5 kịch bản × 4 policy × 5 seed. API trả bản versioned. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
 | [2026-11-24-unified-core-frozen-baseline/manifest.json](2026-11-24-unified-core-frozen-baseline/manifest.json) | Manifest | backend-unified-core-frozen version 2026-11-24-frozen, ref a9def2f, 100 lượt, SHA-256 của benchmark và thông tin tái lập. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
-
-## AI-4.2b WHAT-IF (2026-11-25)
-
-Measurement và harness giai đoạn WHAT-IF.
-
-| Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
-|---|---|---|---|---|
-| [2026-11-25-ai4-4-2b/measure_what_if.py](2026-11-25-ai4-4-2b/measure_what_if.py) | Harness | Đo WHAT-IF trên fixture 4.2b và ghi đầu ra riêng cho các điều kiện chạy. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
-| [2026-11-25-ai4-4-2b/run_gate.sh](2026-11-25-ai4-4-2b/run_gate.sh) | Harness | Điều phối WHAT-IF 4.2b, phép đo trong scratch tách biệt. Lệnh dùng thư mục scratch và ghi log theo cổng. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
-
-## AI-4.4a tích hợp (2026-11-26)
-
-Công cụ/patch của candidate tại thời điểm 4.4a. Kết quả từng phép kiểm phải đọc từ hồ sơ gate.
-
-| Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
-|---|---|---|---|---|
-| [2026-11-26-ai4-4-4a/browser_smoke.mjs](2026-11-26-ai4-4-4a/browser_smoke.mjs) | Harness | Tập thao tác smoke trình duyệt trên candidate AI-4.4a. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
-| [2026-11-26-ai4-4-4a/candidate.patch](2026-11-26-ai4-4-4a/candidate.patch) | Patch | Delta candidate tích hợp AI-4.4a dùng cho harness của đợt 26/11. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
-| [2026-11-26-ai4-4-4a/candidate.sha256](2026-11-26-ai4-4-4a/candidate.sha256) | Manifest | Checksum để xác nhận patch candidate AI-4.4a. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
-| [2026-11-26-ai4-4-4a/run_demo.py](2026-11-26-ai4-4-4a/run_demo.py) | Harness | Dựng app demo cho AI-4.4a với dữ liệu và môi trường test lịch sử. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
-| [2026-11-26-ai4-4-4a/verify.sh](2026-11-26-ai4-4-4a/verify.sh) | Harness | Chạy kiểm ứng viên 4.4a theo mode backend/frontend, nhận source tree và output raw riêng. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
 
 ## G6-A và baseline G5 (2026-12-03)
 
@@ -305,3 +226,93 @@ Codex triển khai G6-B và ghi phép đo tự kiểm theo [báo cáo G6-B](../.
 ## G7.5 (2026-12-04)
 
 Codex triển khai và tự kiểm. [Báo cáo G7.5](../../docs/handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md) ghi từng log ngoài repo, nguồn lệnh, kết quả và giới hạn. Các log tạm không phải đường dẫn Git. Bản lưu G7.4 được lập chỉ mục theo [hồ sơ bàn giao](../../docs/handoff/README.md).
+
+## Phụ lục — Evidence AI-4 có thể vắng mặt trong mirror
+
+30 mô tả sau được Codex ghi ở G7.5 v1 từ workspace gốc. Các path dưới đây tương đối với thư mục evidence. Chúng khớp quy tắc gitignore và không có bản trong snapshot 1005c24, nhưng có thể vẫn được Git track ở repo gốc. Checker tính mỗi hàng nếu tệp có trong inventory nguồn, cho phép vắng mặt ở mirror và vẫn phát hiện thiếu/trùng hàng. Không xác nhận checksum, nội dung hoặc kết quả của các tệp này từ mirror. Đọc hồ sơ nguồn ở [docs/ai4](../../docs/ai4) và [README evidence](README.md); yêu cầu Human cung cấp bundle nếu cần kiểm độc lập. Không xóa, di chuyển hoặc tự đưa bundle vào Git.
+
+### AI-4 P0 (2026-11-24)
+
+Các phép kiểm P0 chạy trên candidate tại thời điểm ghi. `2026-11-24-ai4-p0/README.md`.
+
+| Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
+|---|---|---|---|---|
+| `2026-11-24-ai4-p0/CHECKSUMS.sha256` | Manifest | SHA-256 cho candidate AI-4 P0, provenance môi trường và probe issues. Xác nhận đúng byte khi còn đủ bundle nguồn. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
+| `2026-11-24-ai4-p0/README.md` | Báo cáo | Mapping local/mirror, checks môi trường, probe R01–R05 và giới hạn timeout/lần thử lại. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
+| `2026-11-24-ai4-p0/check_benchmark_provenance.py` | Harness | Xác minh dữ kiện provenance benchmark AI-4 P0 trên baseline đã chỉ định. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
+| `2026-11-24-ai4-p0/probe_issues.py` | Harness | Tái hiện các phát hiện R01–R05 trên candidate P0 và in kết quả assertions. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
+| `2026-11-24-ai4-p0/run.sh` | Harness | Đặt scratch cho AI-4 P0, đối chiếu mirror, hashes và chạy cổng kiểm đầu. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
+| `2026-11-24-ai4-p0/run_async_checks.sh` | Harness | Chạy các probe và suite async AI-4 P0 trong scratch đã provision. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
+| `2026-11-24-ai4-p0/run_golden_crlf.sh` | Harness | Kiểm riêng sự khác biệt CRLF ảnh hưởng phép so golden ở lượt P0. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
+
+### AI-4.0 G1 (2026-11-24)
+
+Evidence safety trước remediation. `2026-11-24-ai4-4-0/README.md`.
+
+| Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
+|---|---|---|---|---|
+| `2026-11-24-ai4-4-0/CHECKSUMS.sha256` | Manifest | SHA-256 cho cổng an toàn fork/guard của AI-4.0 G1. Xác nhận đúng byte khi còn đủ bundle nguồn. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
+| `2026-11-24-ai4-4-0/README.md` | Báo cáo | Evidence safety G1 trước/sau patch, provenance repo tạm và kết quả focused trong phạm vi local. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
+| `2026-11-24-ai4-4-0/run_gate.sh` | Harness | Điều phối cổng an toàn fork/guard của AI-4.0 G1. Lệnh dùng thư mục scratch và ghi log theo cổng. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
+
+### AI-4.0 G1 remediation (2026-11-24)
+
+Regressions review sau candidate đầu. `2026-11-24-ai4-4-0-remediation/README.md`.
+
+| Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
+|---|---|---|---|---|
+| `2026-11-24-ai4-4-0-remediation/CHECKSUMS.sha256` | Manifest | SHA-256 cho 20 ca remediation G1 và kiểm patch đúng SHA. Xác nhận đúng byte khi còn đủ bundle nguồn. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
+| `2026-11-24-ai4-4-0-remediation/README.md` | Báo cáo | 20 ca remediation G1, kết quả trước vá, cổng runtime SQLite lịch sử và PostgreSQL unavailable tại thời điểm đó. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
+| `2026-11-24-ai4-4-0-remediation/run_gate.sh` | Harness | Điều phối 20 ca remediation G1 và kiểm patch đúng SHA. Lệnh dùng thư mục scratch và ghi log theo cổng. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
+
+### AI-4.1 G2 WHY (2026-11-24)
+
+Engine WHY xác định. `2026-11-24-ai4-4-1/README.md`.
+
+| Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
+|---|---|---|---|---|
+| `2026-11-24-ai4-4-1/CHECKSUMS.sha256` | Manifest | SHA-256 cho deterministic WHY Engine Gate 2. Xác nhận đúng byte khi còn đủ bundle nguồn. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
+| `2026-11-24-ai4-4-1/README.md` | Báo cáo | WHY xác định G2 với harness và báo cáo các cổng. PostgreSQL runtime còn PENDING ở đợt này. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
+| `2026-11-24-ai4-4-1/run_gate.sh` | Harness | Điều phối deterministic WHY Engine Gate 2. Lệnh dùng thư mục scratch và ghi log theo cổng. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
+| `2026-11-24-ai4-4-1/run_why_eval.py` | Harness | Đánh giá WHY có kiểm bằng chứng, quyền và temporal slices theo candidate G2. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
+
+### AI-4.1 G2 WHY remediation (2026-11-24)
+
+Theo dõi consent và replay khi re-review. `2026-11-24-ai4-4-1-remediation/README.md`.
+
+| Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
+|---|---|---|---|---|
+| `2026-11-24-ai4-4-1-remediation/CHECKSUMS.sha256` | Manifest | SHA-256 cho các lỗi re-review consent và replay G2. Xác nhận đúng byte khi còn đủ bundle nguồn. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
+| `2026-11-24-ai4-4-1-remediation/README.md` | Báo cáo | Re-review G2 cho consent và replay, đối chiếu regression trước/sau và các SHA của candidate. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
+| `2026-11-24-ai4-4-1-remediation/run_gate.sh` | Harness | Điều phối các lỗi re-review consent và replay G2. Lệnh dùng thư mục scratch và ghi log theo cổng. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
+| `2026-11-24-ai4-4-1-remediation/run_why_eval.py` | Harness | Oracle WHY tách production evidence helpers, kiểm các case remediation consent/replay. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
+
+### AI-4.2a G3 WHAT-IF (2026-11-24)
+
+Harness thử WHAT-IF trước các đợt tích hợp cuối.
+
+| Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
+|---|---|---|---|---|
+| `2026-11-24-ai4-4-2a/run_g3_eval.py` | Harness | Replay dataset WHAT-IF G3 và ghi kết quả từng case theo fixture của gate. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
+| `2026-11-24-ai4-4-2a/run_gate.sh` | Harness | Điều phối WHAT-IF G3 với cây scratch và candidate patch. Lệnh dùng thư mục scratch và ghi log theo cổng. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
+
+### AI-4.2b WHAT-IF (2026-11-25)
+
+Measurement và harness giai đoạn WHAT-IF.
+
+| Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
+|---|---|---|---|---|
+| `2026-11-25-ai4-4-2b/measure_what_if.py` | Harness | Đo WHAT-IF trên fixture 4.2b và ghi đầu ra riêng cho các điều kiện chạy. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
+| `2026-11-25-ai4-4-2b/run_gate.sh` | Harness | Điều phối WHAT-IF 4.2b, phép đo trong scratch tách biệt. Lệnh dùng thư mục scratch và ghi log theo cổng. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
+
+### AI-4.4a tích hợp (2026-11-26)
+
+Công cụ/patch của candidate tại thời điểm 4.4a. Kết quả từng phép kiểm phải đọc từ hồ sơ gate.
+
+| Tệp | Loại | Phạm vi hoặc kết quả | Vai trò và nguồn | Giới hạn |
+|---|---|---|---|---|
+| `2026-11-26-ai4-4-4a/browser_smoke.mjs` | Harness | Tập thao tác smoke trình duyệt trên candidate AI-4.4a. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
+| `2026-11-26-ai4-4-4a/candidate.patch` | Patch | Delta candidate tích hợp AI-4.4a dùng cho harness của đợt 26/11. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
+| `2026-11-26-ai4-4-4a/candidate.sha256` | Manifest | Checksum để xác nhận patch candidate AI-4.4a. | Không xác định từ tệp. | Bằng chứng lịch sử tại ref và môi trường nguồn. |
+| `2026-11-26-ai4-4-4a/run_demo.py` | Harness | Dựng app demo cho AI-4.4a với dữ liệu và môi trường test lịch sử. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |
+| `2026-11-26-ai4-4-4a/verify.sh` | Harness | Chạy kiểm ứng viên 4.4a theo mode backend/frontend, nhận source tree và output raw riêng. | Không xác định từ tệp. | Mã tái lập theo candidate nguồn. |

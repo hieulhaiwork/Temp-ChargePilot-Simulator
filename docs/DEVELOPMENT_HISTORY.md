@@ -52,10 +52,31 @@ Các benchmark MVP đo cấu hình bãi, seed và tập tải của thời đi�
 | G7.3 · 2026-12-04 | Migration 0008, biểu giá tuần theo ngày mô phỏng, chi phí điện lưới theo bản ghim. | Human xác nhận local verification và mở G7.4. [G7.3](handoff/PRODUCT_FINALIZATION_G7_3_REPORT.md). |
 | G7.4A/B1 · 2026-12-04 | Scope cho 13 bảng vận hành, credential và nhiều xe theo chủ sở hữu. | Human xác nhận hai checkpoint trước B2. [G7.4A](handoff/PRODUCT_FINALIZATION_G7_4A_REPORT.md) · [B1](handoff/PRODUCT_FINALIZATION_G7_4B1_REPORT.md). |
 | G7.4B2 · 2026-12-04 | Run tuần tự và fence request/job, snapshot cuối. Hotfix đảm bảo rollback khi advisory lock mất giữa thao tác. | Human quyết D7-02. ChatGPT triển khai B2, Codex tái hiện/sửa hotfix, Human duyệt sau review độc lập. [B2](handoff/PRODUCT_FINALIZATION_G7_4B2_REPORT.md) · [Hotfix](handoff/HANDOFF_HISTORY_2026-12-04_G74.md). |
-| G7.5 · 2026-12-04 | Dọn residue persona/SQLite, CI PostgreSQL, measurement credential và chỉ mục hồ sơ. | Human giao gate, Codex triển khai và tự kiểm. Review độc lập và phê duyệt G7.5 còn mở. [G7.5](handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md). |
+| G7.5 · 2026-12-04 | Dọn residue persona/SQLite, CI PostgreSQL, measurement credential và chỉ mục hồ sơ. | Human giao gate; Codex v1 triển khai/tự kiểm, ChatGPT tiếp quản v2 sau hết quota để sửa index sạch/CI và hoàn tất kiểm chứng. Review độc lập và phê duyệt G7.5 còn mở. [G7.5](handoff/PRODUCT_FINALIZATION_G7_5_REPORT.md). |
+| G7.5B · 2026-12-04 | Verifier v2 local PASS được đối chiếu với working tree. Archive byte-identical, ledger đóng góp, chính sách artifact và kiểm thử theo tầng. | Human giao lại Codex. Tình trạng ma trận và quyết định di dời xem [checkpoint](handoff/HANDOFF.md). |
 | G7.6 · Pending | Nghiệm thu trình duyệt và hiệu năng xuyên tầng, gồm phần C.4 đã hoãn. | Chờ Human. Public hosting và xử lý dữ liệu lịch sử có quyết định riêng. [Roadmap](handoff/PRODUCT_FINALIZATION_G7_DESIGN.md). |
 
+## Tra nhanh theo thành viên (tên trong WORKLOG)
+
+| Thành viên theo nguồn | Đóng góp có bằng chứng trực tiếp | Nguồn đối chiếu |
+|---|---|---|
+| Le Hien Hieu | Simulator hybrid EV2Gym, profile DC VinFast, replay, MVP-2 DC và MVP-3 AC/Global Optimizer, hướng dẫn BE tích hợp. | [WORKLOG 19/11](../WORKLOG.md#2026-11-19), [21/11](../WORKLOG.md#2026-11-21), PR #7; [evidence simulator](../eval/evidence/2026-11-22/SIMULATOR_EVAL_EVIDENCE.md). |
+| LufkyMama | Thiết kế contract/skeleton, backend, Guard, auth, LiveStation, tích hợp hybrid, chạy lại R&D, CI và deploy thử ở giai đoạn đầu. | [WORKLOG 16/11](../WORKLOG.md#2026-11-16), [17/11](../WORKLOG.md#2026-11-17), [19/11](../WORKLOG.md#2026-11-19), [21/11](../WORKLOG.md#2026-11-21), [22/11](../WORKLOG.md#2026-11-22); PR #1, #2, #5, #8–10. |
+| HaiVuu | Agent SSE, quick reply, prompt hybrid; sửa các vấn đề Agent/DB và evidence F1 thủ công (WIP tại ngày ghi). | [WORKLOG 21/11](../WORKLOG.md#2026-11-21), [22/11](../WORKLOG.md#2026-11-22); PR #6, #12; [F1](../eval/evidence/2026-11-22/AGENT_MANUAL_EVAL.md). |
+| LamBui | Màn vận hành desktop/hybrid, SiteMap, khôi phục tích hợp approval, UI fixes và hook thu AI log. | [WORKLOG 18/11](../WORKLOG.md#2026-11-18), [20/11](../WORKLOG.md#2026-11-20), [21/11](../WORKLOG.md#2026-11-21); PR #3, #4. |
+
+Sau 22/11, WORKLOG có tổng kết cấp đội theo giai đoạn, không gắn cá nhân cho mọi gate. Không suy ra người sở hữu toàn bộ AI-1, AI-4, Unified Core, UI 3D hay Product G0–G7 từ tên agent hoặc tác giả commit mirror. Cần đối chiếu PR/assignment gốc và xác nhận thành viên để bổ sung attribution chi tiết. Tóm tắt theo người ở đây không bao gồm phần đóng góp chưa có nguồn xác minh và không phải bảng chấm điểm.
+
 ## Cách truy nguồn đóng góp
+
+| Nguồn ghi tên | Vai trò có bằng chứng | Mốc và nguồn trực tiếp |
+|---|---|---|
+| LufkyMama | Thiết kế skeleton và CI, tích hợp SC-16, implementation backend, triển khai môi trường thử tại mốc 22/11 | [16/11](../WORKLOG.md#2026-11-16) · [17/11](../WORKLOG.md#2026-11-17) · [21/11](../WORKLOG.md#2026-11-21) · [22/11](../WORKLOG.md#2026-11-22) |
+| Le Hien Hieu | Implementation simulator hybrid, profile VinFast và replay. Sau đó phát triển optimizer MVP-2/MVP-3 | [19/11](../WORKLOG.md#2026-11-19) · [21/11](../WORKLOG.md#2026-11-21) · [Evidence simulator](../eval/evidence/2026-11-22/SIMULATOR_EVAL_EVIDENCE.md) |
+| LamBui | Implementation UI vận hành, SiteMap, hook Antigravity và tích hợp phê duyệt | [18/11](../WORKLOG.md#2026-11-18) · [19/11](../WORKLOG.md#2026-11-19) · [20/11](../WORKLOG.md#2026-11-20) · [21/11](../WORKLOG.md#2026-11-21) |
+| HaiVuu | Implementation SSE/prompt hybrid và bằng chứng F1 thủ công theo worklog. PR #12 còn mở tại mốc ghi | [21/11](../WORKLOG.md#2026-11-21) · [22/11](../WORKLOG.md#2026-11-22) · [F1 thủ công](../eval/evidence/2026-11-22/AGENT_MANUAL_EVAL.md) |
+| Human Supervisor | Quyết định phạm vi và phê duyệt checkpoint. G7.4 D7-02 về run tuần tự và dữ liệu bền | [Bản lưu G7.4](handoff/HANDOFF_HISTORY_2026-12-04_G74.md) · [Checkpoint](handoff/HANDOFF.md) |
+| Tác giả, agent và reviewer theo từng báo cáo sau 22/11 | Triển khai, tự kiểm và review độc lập ghi theo từng gate. UNKNOWN khi chưa có nguồn gắn công việc cụ thể với thành viên | [Chỉ mục handoff](handoff/README.md) · [JOURNAL](../JOURNAL.md) |
 
 1. [WORKLOG](../WORKLOG.md) và [JOURNAL](../JOURNAL.md) ghi tên/handle theo nhiệm vụ và thời điểm tích hợp.
 2. [Chỉ mục handoff](handoff/README.md) phân biệt người quyết định, người thực hiện và reviewer. Báo cáo người thực hiện mô tả kết quả tự kiểm.

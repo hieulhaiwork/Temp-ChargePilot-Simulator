@@ -339,17 +339,23 @@ async def measure(test_url: str, *, smoke: bool):
                                 warmup=warm_battle,
                             )
                         )
-                        while not task.done():
-                            await call(
-                                client,
-                                "station_during_battle",
-                                "GET",
-                                "/api/v1/operator/station",
-                                headers=operator,
-                                warmup=warm_battle,
-                            )
-                            await asyncio.sleep(0.2)
-                        result = (await task).json()
+                        try:
+                            while not task.done():
+                                await call(
+                                    client,
+                                    "station_during_battle",
+                                    "GET",
+                                    "/api/v1/operator/station",
+                                    headers=operator,
+                                    warmup=warm_battle,
+                                )
+                                await asyncio.sleep(0.2)
+                            result = (await task).json()
+                        finally:
+                            if not task.done():
+                                task.cancel()
+                            # Observe any failure and drain the task before leaving the run/schema.
+                            await asyncio.gather(task, return_exceptions=True)
                         provenance["battle"] = result["left"]["provenance"]
                         provenance["battle_policy_kpis"] = {
                             side: {

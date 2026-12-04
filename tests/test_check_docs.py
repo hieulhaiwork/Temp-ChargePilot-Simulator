@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check_docs.py"
 _SPEC = importlib.util.spec_from_file_location("check_docs_module", _SCRIPT)
@@ -159,3 +162,83 @@ def test_retired_persona_path_allowed_only_in_historical_adr(tmp_path: Path) -> 
         repo_path_docs=[archive, "README.md"],
     )
     assert result.errors == ["REPOPATH missing [README.md:1] -> `config/demo_personas.yaml`"]
+
+
+def test_evidence_index_distinguishes_local_only_and_checks_missing_duplicate_rows(tmp_path: Path) -> None:
+    index = tmp_path / "FILE_INDEX.md"
+    index.write_text(
+        "| [one.md](one.md) | Report |\n"
+        "| [one.md](one.md) | Duplicate |\n"
+        "| [absent.json](absent.json) | Not tracked |\n"
+        "| `local-only.txt` | Historical local-only |\n",
+        encoding="utf-8",
+    )
+    covered, errors = check_docs.check_index_coverage(index, {"one.md", "two.json"})
+    assert covered == 1
+    assert errors == [
+        "INDEX missing row [FILE_INDEX.md] -> two.json",
+        "INDEX unexpected row [FILE_INDEX.md] -> absent.json",
+        "INDEX duplicate row [FILE_INDEX.md] -> one.md",
+    ]
+
+
+def test_index_inventory_ignores_local_bundle_and_includes_new_evidence(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    _write(tmp_path, ".gitignore", "/eval/evidence/*-ai4-*/\n")
+    _write(tmp_path, "eval/evidence/FILE_INDEX.md", "# Index")
+    _write(tmp_path, "eval/evidence/new/report.md", "# Report")
+    _write(tmp_path, "eval/evidence/2026-11-24-ai4-p0/README.md", "# Local")
+    expected = check_docs.indexed_source_files(tmp_path, "eval/evidence/FILE_INDEX.md")
+    assert expected == {"new/report.md"}
+
+
+@pytest.mark.parametrize("present", [False, True])
+def test_mirror_optional_rows_cover_both_mirror_and_original_git_inventory(tmp_path: Path, present: bool) -> None:
+    index = tmp_path / "FILE_INDEX.md"
+    path = "2026-11-24-ai4-p0/README.md"
+    index.write_text(
+        f"| [report.md](report.md) | Report |\n{check_docs.MIRROR_OPTIONAL_EVIDENCE_HEADING}\n"
+        f"| `{path}` | Historical report |\n",
+        encoding="utf-8",
+    )
+    expected = {"report.md", path} if present else {"report.md"}
+    assert check_docs.check_index_coverage(index, expected) == (len(expected), [])
+
+
+def test_mirror_optional_does_not_hide_duplicates_missing_or_invalid_paths(tmp_path: Path) -> None:
+    index = tmp_path / "FILE_INDEX.md"
+    path = "2026-11-24-ai4-p0/README.md"
+    index.write_text(
+        f"| [{path}]({path}) | Report |\n{check_docs.MIRROR_OPTIONAL_EVIDENCE_HEADING}\n"
+        f"| `{path}` | Duplicate |\n"
+        "| `2026-11-24-ai4-p0/../other.md` | Invalid |\n"
+        "| `new-file.md` | Outside appendix scope |\n",
+        encoding="utf-8",
+    )
+    covered, errors = check_docs.check_index_coverage(index, {path, "new-file.md", "2026-11-24-ai4-p0/other.py"})
+    assert covered == 1
+    assert errors == [
+        "INDEX invalid mirror-optional row [FILE_INDEX.md] -> 2026-11-24-ai4-p0/../other.md",
+        "INDEX invalid mirror-optional row [FILE_INDEX.md] -> new-file.md",
+        "INDEX missing row [FILE_INDEX.md] -> 2026-11-24-ai4-p0/other.py",
+        "INDEX missing row [FILE_INDEX.md] -> new-file.md",
+        f"INDEX duplicate row [FILE_INDEX.md] -> {path}",
+    ]
+
+
+def test_tracked_ignored_evidence_still_requires_index_row(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    _write(tmp_path, ".gitignore", "/eval/evidence/*-ai4-*/\n")
+    _write(tmp_path, "eval/evidence/FILE_INDEX.md", "# Index")
+    path = "2026-11-24-ai4-p0/README.md"
+    _write(tmp_path, f"eval/evidence/{path}", "# Synthetic historical fixture")
+    # This is a disposable fixture repository, not the product index.
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-f", f"eval/evidence/{path}"], check=True)
+    expected = check_docs.indexed_source_files(tmp_path, "eval/evidence/FILE_INDEX.md")
+    assert expected == {path}
+    index = tmp_path / "eval/evidence/FILE_INDEX.md"
+    assert check_docs.check_index_coverage(index, expected)[1] == [f"INDEX missing row [FILE_INDEX.md] -> {path}"]
+    index.write_text(
+        f"{check_docs.MIRROR_OPTIONAL_EVIDENCE_HEADING}\n| `{path}` | Historical report |\n", encoding="utf-8"
+    )
+    assert check_docs.check_index_coverage(index, expected) == (1, [])

@@ -66,7 +66,7 @@ jobs:
       - name: Check docs
         run: python scripts/check_docs.py --all
 
-      - name: Run migration, backend and offline evaluation checks
+      - name: Run backend including migrations and offline evaluation checks
         run: |
           # Checkout is clean, and no inherited provider keys or tracing endpoint enter the test subprocess.
           [[ ! -e .env && ! -L .env ]]
@@ -74,7 +74,6 @@ jobs:
             APP_ENV=test OPENAI_API_KEY= OPENAI_BASE_URL= LLM_PROVIDER=openai \
             LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
             bash --noprofile --norc -euo pipefail <<'CHECKS'
-          python -m pytest tests/test_db/test_migrations.py -q --tb=short
           python -m pytest tests/ -q --tb=short
           python -m pytest eval/tests/ -q --tb=short -p no:cacheprovider
           python scripts/export_openapi.py --check
@@ -192,8 +191,8 @@ jobs:
 
       - name: Build image and record size
         run: |
-          docker build --label "com.chargepilot.test-owner=$TEST_PROJECT" -t "p019-backend:$TEST_PROJECT" .
-          docker image inspect "p019-backend:$TEST_PROJECT" --format 'Image size - {{.Size}} bytes' >> "$GITHUB_STEP_SUMMARY"
+          env -i PATH="$PATH" HOME="$HOME" docker --context default build --label "com.chargepilot.test-owner=$TEST_PROJECT" -t "p019-backend:$TEST_PROJECT" .
+          env -i PATH="$PATH" HOME="$HOME" docker --context default image inspect "p019-backend:$TEST_PROJECT" --format 'Image size - {{.Size}} bytes' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run checkpoint image and verify real PostgreSQL, auth, and frozen benchmark
         run: python scripts/smoke_docker_checkpoint.py --project "$TEST_PROJECT"

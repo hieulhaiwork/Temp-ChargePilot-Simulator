@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -169,6 +170,11 @@ _INLINE_CODE_RE = re.compile(r"(`+)([^`]*?)\1")
 _ATX_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 _HTML_ANCHOR_RE = re.compile(r"""<a\s+[^>]*?(?:id|name)\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
 _MD_INLINE_LINK_TEXT_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_INDEX_ROW_RE = re.compile(r"^\|\s*\[[^\]]+\]\(([^)]+)\)\s*\|")
+_MIRROR_OPTIONAL_ROW_RE = re.compile(r"^\|\s*`([^`]+)`\s*\|")
+MIRROR_OPTIONAL_EVIDENCE_HEADING = "## Phụ lục — Evidence AI-4 có thể vắng mặt trong mirror"
+_AI4_EVIDENCE_PATH_RE = re.compile(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}-ai4-[a-z0-9-]+/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+")
+FILE_INDEXES = ("docs/handoff/README.md", "eval/evidence/FILE_INDEX.md")
 
 
 @dataclass
@@ -411,6 +417,66 @@ def check_product_docs(
     return res
 
 
+def check_index_coverage(index: Path, expected: set[str]) -> tuple[int, list[str]]:
+    """Require one row per source file, including explicit mirror-optional evidence when present."""
+    if not index.is_file():
+        return 0, [f"INDEX missing: {index.name}"]
+    linked: Counter[str] = Counter()
+    optional: Counter[str] = Counter()
+    errors: list[str] = []
+    in_optional = False
+    for _, line in _iter_prose_lines(index.read_text(encoding="utf-8")):
+        if line.startswith("## "):
+            in_optional = index.name == "FILE_INDEX.md" and line == MIRROR_OPTIONAL_EVIDENCE_HEADING
+        if match := _INDEX_ROW_RE.match(line):
+            linked[unquote(match[1])] += 1
+        elif in_optional and (match := _MIRROR_OPTIONAL_ROW_RE.match(line)):
+            path = match[1]
+            if not _AI4_EVIDENCE_PATH_RE.fullmatch(path) or any(part in {".", ".."} for part in path.split("/")):
+                errors.append(f"INDEX invalid mirror-optional row [{index.name}] -> {path}")
+                continue
+            optional[path] += 1
+
+    # Gitignore does not affect already tracked paths. The original repository
+    # may track historical AI-4 sources that were omitted from a mirror snapshot.
+    # Count their explicitly indexed optional rows when the files are expected.
+    present = linked.keys() | (optional.keys() & expected)
+    errors += [f"INDEX missing row [{index.name}] -> {path}" for path in sorted(expected - present)]
+    errors += [f"INDEX unexpected row [{index.name}] -> {path}" for path in sorted(linked.keys() - expected)]
+    errors += [
+        f"INDEX duplicate row [{index.name}] -> {path}"
+        for path, count in sorted((linked + optional).items())
+        if count > 1
+    ]
+    return len(expected & present), errors
+
+
+def indexed_source_files(root: Path, index_rel: str) -> set[str]:
+    """Include tracked files (even if ignored) and new non-ignored files."""
+    index = Path(index_rel)
+    result = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            index.parent.as_posix(),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    return {
+        Path(path).relative_to(index.parent).as_posix()
+        for path in result.stdout.decode("utf-8").split("\0")
+        if path and path != index_rel and (root / path).is_file()
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="ChargePilot doc-code sync checker (guidebook + F06 product scope).")
     mode = parser.add_mutually_exclusive_group()
@@ -445,6 +511,19 @@ def main(argv: list[str] | None = None) -> int:
             f"{p_res.repo_paths_checked} declared repo paths."
         )
         all_errors.extend(p_res.errors)
+
+        if (args.root / ".git").exists():
+            for index_rel in FILE_INDEXES:
+                try:
+                    expected = indexed_source_files(args.root, index_rel)
+                except (OSError, subprocess.CalledProcessError):
+                    all_errors.append(f"INDEX inventory failed: {index_rel}")
+                    continue
+                covered, errors = check_index_coverage(args.root / index_rel, expected)
+                print(f"[index] {index_rel}: {covered}/{len(expected)} files.")
+                all_errors.extend(errors)
+        else:
+            print("[index] NOT_RUN: Git metadata is unavailable; link validation still ran.")
 
     if all_errors:
         print(f"\n❌ {len(all_errors)} lỗi:")

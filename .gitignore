@@ -72,7 +72,15 @@ out/
 # Claude Code — worktree tạm cục bộ, không commit
 .claude/worktrees/
 
-# AI-4 generated evidence and historical verification artifacts
+# Large research reference
+/docs/research/RESEARCH-SC-16.pdf
+
+# Local raw evidence for any phase or component. Keep curated summaries and
+# required inputs in their normal tracked locations.
+/.evidence-local/
+
+# Transitional paths for historical bundles still stored in place. Keep these
+# until a verified durable archive, exact relocation approval, and link migration.
 /eval/evidence/*-ai4-*/
 
 # Generated evaluation and simulation outputs
@@ -82,7 +90,7 @@ out/
 /src/simulator/outputs/
 /docs/refactor/raw/
 
-# Local AI collaboration and review artifacts
+# Local collaboration and legacy recovery paths retained pending archive approval
 **/collaboration_chat.md
 /G6B_V3_REVIEW_CODEX_HANDOFF/
 /G6B_TECH_LEAD_REVIEW.md
@@ -90,8 +98,3 @@ out/
 /docs/ai4/PHASE_*_REPORT.md
 /docs/ai4/BASELINE.md
 /docs/ai4/PROJECT_STATE.md
-
-
-
-# Large research reference
-/docs/research/RESEARCH-SC-16.pdf

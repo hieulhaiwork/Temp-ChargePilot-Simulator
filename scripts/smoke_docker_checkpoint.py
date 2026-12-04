@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -85,7 +86,7 @@ print('Image smoke PASS: non-root, package and hash, health/readiness, login, st
 
 
 def docker(*args: str, **kwargs) -> subprocess.CompletedProcess:
-    return subprocess.run(["docker", *args], timeout=100, check=True, **kwargs)
+    return subprocess.run(["docker", "--context", "default", *args], timeout=100, check=True, **kwargs)
 
 
 def terminal_status(url: str) -> None:
@@ -106,12 +107,26 @@ def smoke(project: str) -> None:
         "--filter",
         f"label=com.chargepilot.test-owner={project}",
         "--filter",
+        f"label=com.docker.compose.project={project}",
+        "--filter",
         "label=com.docker.compose.service=postgres-test",
         capture_output=True,
         text=True,
     ).stdout.strip()
     if not pg or "\n" in pg:
         raise RuntimeError("Expected one owned PostgreSQL test container")
+    image = f"p019-backend:{project}"
+    owner = docker(
+        "image",
+        "inspect",
+        "-f",
+        '{{index .Config.Labels "com.chargepilot.test-owner"}}',
+        image,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if owner != project:
+        raise RuntimeError("Refusing an image not owned by the disposable test project")
     test_url = base_url()
     test_dsn = postgresql_url(test_url)
     port = docker("port", pg, "5432/tcp", capture_output=True, text=True).stdout.strip()
@@ -127,31 +142,58 @@ def smoke(project: str) -> None:
         seed_catalogs(url)
         env["PORT"] = "8000"
         env_args = [part for key in env for part in ("--env", key)]
-        docker(
-            "run",
-            "-d",
-            "--name",
-            name,
-            "--label",
-            f"com.chargepilot.test-owner={project}",
-            "--network",
-            f"container:{pg}",
-            *env_args,
-            f"p019-backend:{project}",
-            env={**os.environ, **env},
-            stdout=subprocess.DEVNULL,
-        )
+
+        def owned_app() -> str:
+            app = docker("ps", "-aq", "--filter", f"name=^/{name}$", capture_output=True, text=True).stdout.strip()
+            if not app:
+                return ""
+            if (
+                "\n" in app
+                or docker(
+                    "inspect",
+                    "-f",
+                    '{{index .Config.Labels "com.chargepilot.test-owner"}}',
+                    app,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+                != project
+            ):
+                raise RuntimeError("Refusing to operate on an unowned smoke container")
+            return app
+
+        # A stale container would invalidate smoke and could hold an earlier schema.
+        if owned_app():
+            raise RuntimeError("Smoke container already exists")
         try:
+            docker(
+                "run",
+                "-d",
+                "--name",
+                name,
+                "--label",
+                f"com.chargepilot.test-owner={project}",
+                "--network",
+                f"container:{pg}",
+                *env_args,
+                image,
+                env={**os.environ, **env},
+                stdout=subprocess.DEVNULL,
+            )
             docker("exec", name, "python", "-c", PROBE)
         except subprocess.SubprocessError:
-            logs = docker("logs", "--tail", "80", name, capture_output=True, text=True)
-            redacted = logs.stdout + logs.stderr
-            for value in (env["JWT_SECRET"], env["DATABASE_URL"], env["TEST_DATABASE_URL"], env["SEED_USERS_JSON"]):
-                redacted = redacted.replace(value, "[test value]")
-            print(redacted, file=sys.stderr)
+            app = owned_app()
+            if app:
+                logs = docker("logs", "--tail", "80", app, capture_output=True, text=True)
+                redacted = logs.stdout + logs.stderr
+                for value in (env["JWT_SECRET"], env["DATABASE_URL"], env["TEST_DATABASE_URL"], env["SEED_USERS_JSON"]):
+                    redacted = redacted.replace(value, "[test value]")
+                print(redacted, file=sys.stderr)
             raise
         finally:
-            docker("stop", "-t", "15", name, stdout=subprocess.DEVNULL)
+            app = owned_app()
+            if app:
+                docker("stop", "-t", "15", app, stdout=subprocess.DEVNULL)
         terminal_status(url)
 
 
@@ -163,7 +205,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", required=True)
     args = parser.parse_args()
-    if not args.project.startswith("cp-g75-"):
+    if not re.fullmatch(r"cp-g75-[a-z0-9-]+", args.project):
         parser.error("Expected a disposable cp-g75 project")
     test_url = base_url()
     # Preserve the Docker CLI context for subprocesses, without sharing its

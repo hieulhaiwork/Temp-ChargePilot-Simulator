@@ -1,5 +1,5 @@
 .PHONY: install run test eval-test lint format format-check docs-check docs-check-product openapi openapi-check migrate eval eval-strict eval-agent eval-agent-canonical \
-	benchmark check check-all web-check typecheck clean
+	benchmark check-fast check check-all web-check typecheck clean
 
 # Windows không có `python3`; trong venv / CI lệnh `python` luôn có. Ghi đè: make test PYTHON=python3
 PYTHON ?= python
@@ -76,6 +76,9 @@ benchmark:
 
 typecheck:
 	mypy src/
+
+# Cổng tĩnh không chạy pytest hay khởi động PostgreSQL. Chạy từ snapshot test sạch.
+check-fast: lint format-check docs-check-product openapi-check
 
 # Bộ check bắt buộc sau mỗi thay đổi code (không sửa file): lint + format + test + docs.
 check: lint format-check test docs-check
