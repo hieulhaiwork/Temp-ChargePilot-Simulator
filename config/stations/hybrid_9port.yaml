@@ -1,12 +1,11 @@
-# ChargePilot product station. Materialized from the resolved G0 S9 profile.
-station_id: CP-S9-DEMO
-name: Bãi sạc ChargePilot Demo 3D
+station_id: CP-01
+name: Bãi sạc ChargePilot
 timezone: Asia/Ho_Chi_Minh
-power_limit_kw: 260.0
-grid_input_limit_kw: 260.0
+power_limit_kw: 248.21052631578948
+grid_input_limit_kw: 248.21052631578948
 zone_budgets_kw:
-  AC: 33.0
-  DC: 214.0
+  AC: 19.8
+  DC: 216.0
 physical_zone_cap_kw:
   AC: 33.0
   DC: 360.0
@@ -37,13 +36,13 @@ step_minutes: 1
 horizon_hours: 24
 default_charging_efficiency: 0.98
 guard:
-  max_state_age_seconds: 60.0
+  max_state_age_seconds: 60
   flap_window_minutes: 10
   flap_max_toggles: 3
   approval_ttl_minutes: 15
   after_apply_failsafe: true
 optimizer:
-  unmet_penalty_factor: 100.0
+  unmet_penalty_factor: 100
   early_charge_factor: 0.001
   smoothing_factor: 0.001
   dc_turnover_factor: 0.05
