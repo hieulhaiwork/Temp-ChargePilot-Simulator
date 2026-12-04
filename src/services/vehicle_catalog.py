@@ -11,6 +11,7 @@ from uuid import NAMESPACE_URL, uuid5
 from pydantic import ConfigDict, Field
 
 from src.models.charging import VehiclePin, VehicleSpec
+from src.models.simulation import CatalogProvenance
 from src.simulator import resolve_versioned_curve
 
 ALIASES = MappingProxyType(
@@ -125,6 +126,40 @@ class CatalogSnapshot:
             }
             for item in self._specs.values()
         ]
+
+    def provenance(self, station_efficiency: float) -> CatalogProvenance:
+        manifest = self.manifest()
+        return CatalogProvenance(
+            source="postgresql-pinned" if self.run_id else "canonical-seed" if self.versioned else "historical",
+            manifest_sha256=self.digest,
+            content_sha256=catalog_hash(
+                [{key: value for key, value in item.items() if key != "effective_efficiency"} for item in manifest]
+            ),
+            revisions=[
+                {
+                    **{
+                        key: item.get(key)
+                        for key in (
+                            "vehicle_model",
+                            "model_id",
+                            "model_revision_id",
+                            "revision_no",
+                            "content_hash",
+                            "dc_curve",
+                            "curve_version",
+                            "visual_asset_key",
+                            "usable_capacity_kwh",
+                            "max_ac_power_kw",
+                            "max_dc_kw",
+                        )
+                    },
+                    "effective_efficiency": item.get("effective_efficiency")
+                    or item.get("charging_efficiency")
+                    or station_efficiency,
+                }
+                for item in manifest
+            ],
+        )
 
     def specs(self) -> dict[str, VehicleSpec]:
         return {

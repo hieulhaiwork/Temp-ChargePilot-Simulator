@@ -90,3 +90,25 @@ async def test_confirm_booking_interrupts_for_resident_confirmation(synthetic_ve
         assert payload["tool"] == "confirm_booking"
     finally:
         get_settings.cache_clear()
+
+
+@pytest.mark.parametrize(
+    ("alias", "code", "kwh"),
+    [
+        ("VF3", "VINFAST_VF3_P001", 11.184),
+        ("VF8_NEW_2026", "VINFAST_VF8_P001", 36.078),
+        ("VF9_123", "VINFAST_VF9_P001", 73.8),
+    ],
+)
+def test_product_agent_tools_resolve_pinned_identity(product_vehicle_catalog, alias, code, kwh):
+    claim, _ = product_vehicle_catalog
+    for model in (alias, code):
+        lookup = json.loads(TOOL_REGISTRY["lookup_vehicle"].invoke({"vehicle_model": model}))
+        assert lookup["vehicle_model"] == code
+        assert lookup["model_revision_id"] == claim.snapshot.pin(code).model_revision_id
+        estimate = json.loads(
+            TOOL_REGISTRY["estimate_charging_energy"].invoke({"vehicle_model": model, "soc_now": 20, "soc_target": 80})
+        )
+        assert estimate["vehicle_model"] == code
+        assert estimate["battery_energy_kwh"] == pytest.approx(kwh)
+        assert estimate["grid_energy_kwh"] == pytest.approx(kwh / 0.98)

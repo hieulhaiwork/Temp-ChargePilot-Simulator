@@ -33,16 +33,19 @@
 
 ---
 
-## 2. Phạm vi gate hiện tại — G7.1 (PostgreSQL-only infrastructure)
+## 2. Phạm vi gate hiện tại — G7.2 (Versioned vehicle catalog)
 
 - **Human-approved direction:** G7 Data Foundation: PostgreSQL-only + shared logical run scope, versioned vehicle/tariff catalogs, resident credential auth; preserve Interactive Showcase, Primary Live Runtime, Battle/sandbox isolation, Guard/AI/physics invariants. Chi tiết [G7 Design](PRODUCT_FINALIZATION_G7_DESIGN.md) và [ADR-023 Proposed](../adr/ADR-023-postgresql-data-foundation.md); không tự nâng ADR Accepted.
 - **G7.0 review:** `ACCEPTED_FOR_G7.1_ISOLATED_IMPLEMENTATION`; Human áp dụng patch G7.0 (doc-check PASS) và cho phép G7.1. Chỉ triển khai fresh isolated PG checkpoint, không migration dữ liệu lịch sử.
 - **G7.1:** driver, explicit PG URL + schema/migration 0001→0006, JSONB/TIMESTAMPTZ/SQLSTATE + native upsert, Compose local/test, fixture PG, durable singleton run claim trước seed + advisory session lock, direct loopback only. Báo cáo [G7.1 Report](PRODUCT_FINALIZATION_G7_1_REPORT.md).
-- **Ranh giới còn giữ:** một run duy nhất trên DB checkpoint G7.1–3, không tái dùng, không public; shared run scope/lock-loss fencing đầy đủ G7.4. Catalog YAML, legacy vehicle IDs, persona/auth như trước (G7.2/3/4 mới đổi); G7.5 cleanup docs/scripts/CI; G6-C.4 deferred vào G7.6. Không commit/push/merge/deploy, không xoá/import DB.
+- **G7.2 v3 hoàn thiện:** Human đã chốt 3 mã canonical và profile DC; PG migration 0007 + seed bất biến + pin, explicit product provider, terminal residual đã qua Guard, isolated Battle/AI, benchmark lịch sử/canonical tách biệt. Xem [G7.2 Report](PRODUCT_FINALIZATION_G7_2_REPORT.md). Chờ nghiệm thu Human, chưa mở G7.3.
+- **Ranh giới còn giữ:** một run duy nhất trên DB checkpoint G7.1–3, không tái dùng, không public; shared run scope/lock-loss fencing đầy đủ G7.4. Tariff YAML và persona/auth như trước (G7.3/4 mới đổi); catalog PG canonical đã triển khai G7.2, YAML lịch sử chỉ fixture; G7.5 cleanup docs/scripts/CI; G6-C.4 deferred vào G7.6. Không commit/push/merge/deploy, không xoá/import DB.
 
 ---
 
 ## 3. Trạng thái kiểm chứng gần nhất
+
+- **G7.2 v3 hoàn thiện trên mirror `3c89e8e`: `G7_2_V3_READY_FOR_REVIEW` · `HANDOFF_READY`.** ChatGPT takeover sau khi Human dừng Luna. Python 3.12.16 + PG16.2 dedicated: backend **1166 PASS**, final PG **38 PASS** (subset, sau bổ sung test assertions), eval **37 PASS**, minimal simulator **183 PASS**, frontend **108 PASS**, typecheck/lint/build 18/18 pages PASS. F1 4 × 55 offline/mock PASS. Actual Uvicorn: G7.1 0006 → 0007, seed 3/0, HTTP200 + FR3, marker stopped, 3 pins, refused DB reuse exit 3. Benchmark 16 matched runs (exact G7.1, historical, canonical seed, PG pinned) safety 0; history parity exact, PG/seed parity exact trừ thời gian; SLA không giảm, unmet tăng nhẹ. Broader Ruff scripts còn 8 lỗi pre-existing riêng log scripts (không sửa); project lint/format/docs/API PASS. [Báo cáo](PRODUCT_FINALIZATION_G7_2_REPORT.md). Chờ Human apply patch + chạy verify local + gửi output.
 
 - **G7.1 v2 local**: `G7_1_V2_READY_FOR_REVIEW` · `HANDOFF_READY`. Đóng 24 lỗi cũ. R1 dùng DEMO-60 fixture có scope và kiểm catalog sản phẩm riêng. R2 cấp tariff fixture cho các oracle WHAT-IF/KPI, kiểm riêng biểu giá sản phẩm. R3 giữ 55 ca và ngưỡng, chọn fixture explicit cho offline/mock. R4 chặn môi trường bẩn trước pip và kiểm hai venv Python 3.12.3 mới. Docker Compose test Healthy, PostgreSQL 16.16, tập trung R1–R4 **199 PASS**, PostgreSQL **82 PASS**, full backend **1.141 PASS**, eval **31 PASS**, simulator **180 PASS**, frontend unit **107 PASS**. F1 offline/mock **55/55 PASS** mỗi chế độ, Ruff/docs/OpenAPI-gen **PASS**. Real Uvicorn loopback **PASS**, exact head 0006, catalog/tariff sản phẩm, persona, marker `stopped`, từ chối reuse và DB không rỗng. [Báo cáo v2, lệnh và hash](PRODUCT_FINALIZATION_G7_1_REPORT.md#5-remediation-v2-trên-cây-local-human).
 - **G7.1 v1 mirror**: `G7_1_READY_FOR_HUMAN_VALIDATION` trên snapshot mirror. PostgreSQL 16.2, focused 54, full backend 1.134, eval 30, minimal simulator 180 và frontend 107 PASS. Independent source review ban đầu có hai P1, sửa và re-review xong ở v1. Log Human sau patch ghi backend 1.112 PASS / 22 FAIL, eval 28 PASS / 2 FAIL; đó là baseline của remediation v2. [Bằng chứng mirror và local](PRODUCT_FINALIZATION_G7_1_REPORT.md).
@@ -74,17 +77,20 @@
 
 ## 5. Trạng thái Git hiện tại
 
-- **Cây local Human:** `feature/demo-showcase` @ `b05054f53b039434cfefcf46fb4a89ad882a4430`. Handoff cũ hơn workspace, `RECOVERABLE`. G7.0/G7.1 đã dirty trước takeover, remediation làm tiếp trên cây đó. Cuối lượt có 51 tracked file thay đổi và 9 untracked file khi dùng `git status --short --untracked-files=all`, staged rỗng, `git diff --check` PASS.
-- **Đối chiếu cấu hình:** working tree/index/HEAD khớp blob local. Hai blob mirror `86d10ab` khớp `HEAD^` cho đúng hai YAML, và commit local `b05054f` chứa thay đổi danh mục/biểu giá. SHA-256 trước/sau của mỗi YAML trùng nhau. Tập file remediation và số liệu kiểm chứng ghi tại [report v2](PRODUCT_FINALIZATION_G7_1_REPORT.md#5-remediation-v2-trên-cây-local-human).
+- **Remote review:** detached worktree riêng từ exact input mirror `3c89e8e2865f5b44b1df05e66fd8fa2684e79e62` (Luna partial v3). Baseline sạch; sau hoàn thiện 34 tracked modified và 1 file test untracked, index trống. Diff check sạch; no commit/push. Patch chuyển giao cho Human, không tự nhận đã sửa cây local.
+- **Human local:** branch/HEAD và dirty inventory cần người dùng xác nhận sau apply; snapshot trước takeover là mirror do Human gửi, không đồng nhất Git SHA với branch local `feature/demo-showcase`. Không reset/checkout/clean/stash để ép khớp mirror. Chỉ apply nếu check thành công.
+- **Protected:** config/seed, tariff, historical vehicle fixtures, migrations, Guard, optimizer, curves, golden, frozen evidence, CI, logging scripts unchanged; DCEV adapter restored exact v2. Xem report để kiểm checksum.
 
 ---
 
 ## 6. Agent & Khoá chỉnh sửa
 
+- **ChatGPT ĐÃ NHẢ KHÓA G7.2 v3 (04/12/2026)** — Human dừng Luna và trực tiếp chuyển giao; RECOVERABLE, checkout mirror detached sạch tại `3c89e8e`. V3-0–V3-6 hoàn thiện trên cây riêng, test PostgreSQL cô lập; HANDOFF_READY chờ Human apply/review, không commit/push/deploy.
+
 - **Copilot Coding Agent GIỮ KHÓA G7.2 v2 (04/12/2026)** — takeover remediation theo Human-approved prompt. Local branch `feature/demo-showcase` @ `b05054f`, existing G7.1/G7.2 v1 dirty work kept. Report IN_PROGRESS tại [PRODUCT_FINALIZATION_G7_2_REPORT.md](PRODUCT_FINALIZATION_G7_2_REPORT.md). Lock is limited to R0–R4 G7.2 v2; no commit/push/deploy.
 - **Copilot Coding Agent ĐÃ NHẢ KHOÁ G7.2 v2 (04/12/2026)** — stopped at `G7_2_V2_PARTIAL_R1`. Explicit product provider and benchmark provider split implemented. Docker/PostgreSQL test environment is unavailable in the current shell, so R2–R4 are NOT_RUN and remain for the next agent.
-- **Copilot Coding Agent GIỮ KHÓA G7.2 v3 (04/12/2026)** — takeover focused remediation v3. Independent review baseline `CHANGES_REQUIRED`; lock limited to V3-0–V3-6 and evidence updates; no commit/push/deploy/CI changes.
-- **Codex GIỮ KHÓA G7.2 (04/12/2026 +0700)** — Human duyệt implementation và kiểm thử checkpoint PostgreSQL cô lập. Local `feature/demo-showcase` @ `b05054f`, 51 tracked dirty và 9 untracked, index trống. `RECOVERABLE`: mirror riêng, trạng thái checkout khớp handoff G7.1 v2, đủ bốn hash đầu vào. Diff check sạch, không xung đột khóa.
+- **Copilot Coding Agent ĐÃ DỪNG / KHOÁ ĐƯỢC HUMAN CHUYỂN GIAO G7.2 v3 (04/12/2026)** — takeover focused remediation v3. Independent review baseline `CHANGES_REQUIRED`; lock limited to V3-0–V3-6 and evidence updates; no commit/push/deploy/CI changes.
+- **Codex G7.2 — khoá lịch sử đã được supersede qua v2/v3 (04/12/2026 +0700)** — Human duyệt implementation và kiểm thử checkpoint PostgreSQL cô lập. Local `feature/demo-showcase` @ `b05054f`, 51 tracked dirty và 9 untracked, index trống. `RECOVERABLE`: mirror riêng, trạng thái checkout khớp handoff G7.1 v2, đủ bốn hash đầu vào. Diff check sạch, không xung đột khóa.
 - **Codex ĐÃ NHẢ KHOÁ G7.1 v2 (04/12/2026 +0700)** — `G7_1_V2_READY_FOR_REVIEW` · `HANDOFF_READY`. Human duyệt remediation R1–R4, kiểm thử và smoke cục bộ trên DB dùng một lần riêng. Kết quả local và các điểm chờ review ghi ở §3–§5.
 - **ChatGPT ĐÃ NHẢ KHOÁ G7.1 (04/12/2026 +0700)** — `G7_1_READY_FOR_HUMAN_VALIDATION` · `HANDOFF_READY`. Human đã cho phép G7.1; G7.0 review accepted isolated implementation; G7.1 independent source re-review không còn P1, real PG regression xanh; Docker/CI/Human inventory và final acceptance pending. Không commit/push/deploy hoặc đụng DB thật.
 - **G6-C.3 v2 (R1–R4) — Gemini ĐÃ NHẢ KHOÁ lúc 22:48 +0700 ngày 03/12/2026.**
@@ -94,13 +100,15 @@
 
 ## 7. Việc tiếp theo
 
-1. **Independent Reviewer / Human:** review độc lập diff local và [báo cáo G7.1 v2](PRODUCT_FINALIZATION_G7_1_REPORT.md#5-remediation-v2-trên-cây-local-human), rồi quyết nghiệm thu. CI provisioning và Docker image smoke là mục còn thiếu, cần quyền riêng.
+1. **Human / Independent Reviewer:** apply patch G7.2 v3 vào đúng trạng thái local, chạy lệnh verify trên test DB riêng, gửi terminal output và mirror cập nhật để nghiệm thu độc lập. Chưa tự ACCEPTED hoặc chuyển G7.3; CI provisioning và Docker image smoke nằm ngoài gate.
 2. **Human Supervisor:** hoàn tất kiểm kê dữ liệu lịch sử ngoài workspace, backup có checksum và diễn tập restore trước khi duyệt migration/import.
 3. **G7.2–6:** catalog xe, tariff, scope/auth, cleanup, cuối cùng G7.6 real Docker smoke & regression xuyên tầng (postponed G6-C.4). Public deployment, replay HTML, raw evidence và deliverable còn thiếu vẫn quyết định riêng (§4).
 
 ---
 
 ## 8. Nhật ký checkpoint gần nhất
+
+- **04/12/2026, ChatGPT, mirror `3c89e8e` + patch** — G7.2 v3 `READY_FOR_REVIEW`, `HANDOFF_READY`, 4 lỗi v2 đóng, Luna adapter không an toàn được revert, actual PG matrix, provenance benchmark + Battle API, 16 matched runs, full verification và smoke. Nhả khóa, không push. [Report](PRODUCT_FINALIZATION_G7_2_REPORT.md).
 
 - **04/12/2026, Codex, local `b05054f`** — R1–R4 đã kiểm trên PostgreSQL test 16.16 qua Docker Compose, Uvicorn smoke qua PostgreSQL riêng. `G7_1_V2_READY_FOR_REVIEW` · `HANDOFF_READY`. Đóng 24 lỗi local v1, giữ hash cấu hình, labels/thresholds và frozen evidence. Chờ Human review độc lập.
 

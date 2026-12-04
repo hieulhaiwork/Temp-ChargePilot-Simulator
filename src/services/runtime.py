@@ -34,7 +34,7 @@ from src.models.charging import Booking, BookingStatus, SchedulePlan, StrategyNa
 from src.models.control import Approval, ApprovalStatus, Command, DecisionLogEntry, Role
 from src.models.events import EventType, StationEvent, WsMessage, WsMessageType
 from src.models.planning import Scheduler
-from src.models.simulation import Scenario
+from src.models.simulation import CatalogProvenance, Scenario
 from src.models.station import ConnectorStatus, LoadPoint, StationConfig, Tariff
 from src.models.station_protocols import StationSimulator, VehicleVisit
 from src.services.errors import DomainError
@@ -109,6 +109,7 @@ class StationRuntime:
     recorder: SimRecorder = field(default_factory=SimRecorder)
     live: bool = True
     station_profile_id: str | None = None
+    catalog_provenance: CatalogProvenance | None = None
     # Final Acceptance §1.2 — sự kiện trạm phát sinh khi tiến đồng hồ (bất kỳ consumer nào gọi sync_clock) nằm ở đây tới
     # khi control_loop nhận (on_event / run_forever / deliver_pending) — không consumer nào được bỏ sự kiện.
     _outbox: deque[StationEvent] = field(default_factory=lambda: deque(maxlen=OUTBOX_MAX))
@@ -462,6 +463,13 @@ class StationRuntime:
         future.add_done_callback(self.deliveries.discard)
 
 
+def _catalog_provenance(config: StationConfig) -> CatalogProvenance | None:
+    from src.services import catalog
+
+    snapshot = catalog.active_vehicle_catalog()
+    return snapshot.provenance(config.default_charging_efficiency) if snapshot is not None else None
+
+
 def make_station(config: StationConfig, start: datetime, engine: str | None = None):
     """Trạm mô phỏng của backend: `HybridStation` trên kernel dùng chung với simulator (ADR-018, ADR-019 Phase 3).
 
@@ -477,11 +485,7 @@ def make_station(config: StationConfig, start: datetime, engine: str | None = No
 
     snapshot = catalog.active_vehicle_catalog()
     if snapshot is not None and snapshot.versioned:
-        if dc_name != "vinfast_profiles_v0_1":
-            raise ValueError(
-                "The versioned vehicle catalog requires explicit dc_charging_model=vinfast_profiles_v0_1 "
-                "in the station planning configuration"
-            )
+        validate_product_dc_composition(config)
     if dc_name is None:
         return HybridStation(config, start=start)  # mặc định: SyntheticTaperV1 như cũ
     return HybridStation(config, start=start, dc_charging_model=dc_name)
@@ -740,6 +744,7 @@ def get_runtime(*, interactive: "InteractiveScenario | None" = None) -> StationR
         store=store,
         plan=repository.latest_plan(),
         station_profile_id=profile,
+        catalog_provenance=_catalog_provenance(config),
         simulation_clock=sim_clock,
         interactive=interactive,
     )
@@ -804,6 +809,7 @@ def build_sim_runtime(
         config,
         tariff.model_copy(deep=True),
         station_profile_id=station_profile_id,
+        catalog_provenance=_catalog_provenance(config),
     )
 
 
@@ -838,6 +844,7 @@ def fork_runtime(rt: StationRuntime, bookings: list[Booking]) -> StationRuntime:
         rt.tariff.model_copy(deep=True),
         bookings=[b.model_copy(deep=True) for b in bookings],
         approvals=[a.model_copy(deep=True) for a in rt.store.pending_approvals()],
+        catalog_provenance=deepcopy(rt.catalog_provenance),
     )
     frt.plan = rt.plan.model_copy(deep=True) if rt.plan is not None else None
     frt.station_profile_id = rt.station_profile_id
@@ -860,6 +867,7 @@ def _memory_runtime(
     bookings: list[Booking] = (),
     approvals: list[Approval] = (),
     station_profile_id: str | None = None,
+    catalog_provenance: CatalogProvenance | None = None,
 ) -> StationRuntime:
     store_bookings: dict[str, Booking] = {b.booking_id: b for b in bookings}
     store_approvals: dict[str, Approval] = {a.approval_id: a for a in approvals}
@@ -897,6 +905,7 @@ def _memory_runtime(
         store=store,
         live=False,
         station_profile_id=station_profile_id,
+        catalog_provenance=catalog_provenance,
     )
     rt_ref.append(rt)
     return rt

@@ -40,7 +40,7 @@ python eval/run_agent_eval.py --canonical-fixture --out /tmp/agent-eval-canonica
 # 3. Smoke pipeline template offline (fail nếu có exception, dataset rỗng, report hỏng hoặc chạm report mặc định)
 OPENAI_API_KEY="" python eval/run_eval.py --smoke --out /tmp/eval-report.md
 
-# 4. Benchmark nghiên cứu trên cấu hình Showcase 9 cổng (xuất tạm, không chạm frozen baseline)
+# 4. Benchmark lịch sử G7.1 (historical catalog + synthetic provider mặc định)
 python eval/run_benchmark.py \
   --station-profile hybrid_9port \
   --scenario-purpose battle \
@@ -48,8 +48,18 @@ python eval/run_benchmark.py \
   --strategies B0,M3a \
   --seeds 42 \
   --strict-incidents \
-  --out /tmp/bench-s9
+  --out /tmp/bench-s9-history
+
+# 5. Candidate G7.2: canonical seed fixture + profile DC tường minh (không claim DB)
+python eval/run_benchmark.py \
+  --station-profile hybrid_9port \
+  --scenario-purpose battle \
+  --catalog canonical-seed --dc-provider vinfast_profiles_v0_1 \
+  --scenarios hybrid_evening,hybrid_power_drop --strategies B0,M3a --seeds 42 \
+  --strict-incidents --out "$(mktemp -d)/g72-canonical"
 ```
+
+Benchmark canonical-seed không mở DB và không giả run pin; nội dung revision được đối chiếu với PG thật ở test product. Manifest ghi source/catalog content và manifest hash, cấu hình/provider thực, fingerprint v2, raw workload và physical workload hash đã chuẩn hoá alias (không bỏ thông số vật lý). Legacy historical + profiles chỉ là counterfactual nghiên cứu. Canonical + synthetic bị từ chối; canonical cần output mới/rỗng. Không ghi vào evidence/archive. Bảng API baseline cũ vẫn đọc artifact đóng băng.
 
 Flag `--legacy-fixture` dùng xe giả [DEMO-60 v1](../tests/fixtures/catalog/demo-60.v1.yaml) cho cả validator và graph trong tiến trình eval. Khi chạy graph, flag buộc dùng mock LLM. Lệnh chạy với catalog sản phẩm cần truyền `--dataset` tương thích. Với template smoke, đặt `OPENAI_API_KEY=""` theo ví dụ trên.
 

@@ -160,10 +160,11 @@ def test_missing_planning_block_keeps_live_strategy(monkeypatch):
     assert config.planning.parameters == {}
     assert live_policy(config) == ("M3a", {})
 
-    from src.models.station import PlanningPolicyConfig
+    from src.config import get_settings
+
     legacy = config.model_copy(update={"planning": None})
     assert legacy.planning is None
-    monkeypatch.setenv("LIVE_STRATEGY", "M3a")
+    monkeypatch.setattr(get_settings(), "live_strategy", "M3a")
     assert live_policy(legacy) == ("M3a", {})
 
 

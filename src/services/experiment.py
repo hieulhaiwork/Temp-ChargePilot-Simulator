@@ -59,7 +59,10 @@ def resolve_experiment(rt) -> ResolvedExperiment:
         raise ValueError(f"Scheduler {type(scheduler).__name__} không có metadata thành phần — không resolve được")
     station = rt.simulator
     time_config = station.time.as_dict() if getattr(station, "time", None) is not None else {}
+    vehicle_catalog = getattr(rt, "catalog_provenance", None)
     draft = ResolvedExperiment(
+        schema_version="2" if vehicle_catalog is not None else "1",
+        vehicle_catalog=vehicle_catalog,
         policy_id=str(scheduler.policy_id),
         policy_version=str(scheduler.policy_version),
         components={key: _component(_lookup(metadata, path)) for key, path in COMPONENTS},

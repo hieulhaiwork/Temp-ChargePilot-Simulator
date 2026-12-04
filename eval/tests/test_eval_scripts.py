@@ -360,3 +360,74 @@ async def test_run_eval_default_report_guard_protects_present_and_absent_cases(t
     present_default.unlink()
     with pytest.raises(ValueError, match="deleted"):
         run_eval.verify_default_report_unchanged(present_default, sentinel)
+
+
+def test_benchmark_catalog_modes_and_output_guards(tmp_path):
+    from eval import run_benchmark
+    from src.models.station import PlanningPolicyConfig
+    from src.services import catalog
+
+    assert run_benchmark._parse_args([]).catalog == "historical"
+    assert run_benchmark._parse_args([]).dc_provider == "synthetic_taper_v1"
+    assert run_benchmark.main(["--catalog", "canonical-seed"]) == 2
+    assert run_benchmark.main(["--catalog", "canonical-seed", "--out", str(tmp_path)]) == 2
+    assert run_benchmark.main(["--out", str(ROOT / "eval" / "evidence")]) == 2
+    config = catalog.load_station_config().model_copy(
+        update={
+            "planning": PlanningPolicyConfig(
+                policy_id="M2b", version="1", parameters={"optimizer_dc": {"horizon_minutes": 30}}
+            )
+        }
+    )
+    overridden = run_benchmark._benchmark_config(config, "synthetic_taper_v1")
+    assert overridden.planning.policy_id == "M2b" and overridden.planning.version == "1"
+    assert overridden.planning.parameters == config.planning.parameters
+    assert overridden.planning.dc_charging_model == "synthetic_taper_v1"
+    assert run_benchmark._benchmark_config(catalog.load_station_config(), "synthetic_taper_v1").planning is None
+
+
+@pytest.mark.parametrize(
+    ("mode", "provider"),
+    [
+        ("historical", "synthetic_taper_v1"),
+        ("historical", "vinfast_profiles_v0_1"),
+        ("canonical-seed", "vinfast_profiles_v0_1"),
+    ],
+)
+def test_benchmark_cli_records_actual_catalog_and_provider(tmp_path, monkeypatch, mode, provider):
+    from eval import run_benchmark
+    from src.services import catalog
+
+    original = catalog.load_scenario
+
+    def short(*args, **kwargs):
+        return original(*args, **kwargs).model_copy(update={"duration_hours": 2, "n_vehicles": 3, "incidents": []})
+
+    monkeypatch.setattr(catalog, "load_scenario", short)
+    assert (
+        run_benchmark.main(
+            [
+                "--catalog",
+                mode,
+                "--dc-provider",
+                provider,
+                "--scenarios",
+                "hybrid_evening",
+                "--strategies",
+                "B0",
+                "--seeds",
+                "42",
+                "--out",
+                str(tmp_path),
+            ]
+        )
+        == 0
+    )
+    report = json.loads((tmp_path / "benchmark.json").read_text())
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    run = report["runs"][0]
+    identity = run["experiment"]["vehicle_catalog"]
+    assert manifest["catalog_mode"] == mode and identity["source"] == mode
+    assert run["experiment"]["dc_charging_model"]["name"] == provider
+    assert run["inputs"]["physical_workload_sha256"] and "catalog_run_id" not in run["inputs"]
+    assert (all(v["model_revision_id"] for v in identity["revisions"])) == (mode == "canonical-seed")

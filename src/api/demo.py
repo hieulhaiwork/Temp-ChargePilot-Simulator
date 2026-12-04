@@ -63,6 +63,10 @@ class DemoTraceProvenance(_CamelModel):
     station_config_hash: str
     tariff_hash: str
     experiment_fingerprint: str
+    physical_workload_hash: str | None = None
+    catalog_content_hash: str | None = None
+    catalog_manifest_hash: str | None = None
+    dc_provider: str | None = None
     incidents: DemoIncidentCounts
     horizon_minutes: int
     step_minutes: int
@@ -85,6 +89,10 @@ class DemoVehicleResponse(_CamelModel):
     display_name: str
     source_booking_id: str | None = None
     vehicle_model: str
+    vehicle_model_code: str | None = None
+    vehicle_model_label: str | None = None
+    visual_asset_key: Literal["VF3", "VF8", "VF9"] | None = None
+    model_revision_id: str | None = None
     paint_hex: int
     zone: Literal["AC", "DC"]
     connector_id: str | None = None

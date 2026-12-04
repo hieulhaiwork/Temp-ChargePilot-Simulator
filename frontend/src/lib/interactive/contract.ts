@@ -47,7 +47,10 @@ export interface DemoVehicleState {
   readonly isHero: boolean;
   readonly displayName: string;
   readonly vehicleModel: VehicleModelCode;
-  readonly vehicleModelLabel?: string;
+  readonly vehicleModelLabel?: string | null;
+  readonly vehicleModelCode?: string | null;
+  readonly visualAssetKey?: "VF3" | "VF8" | "VF9" | null;
+  readonly modelRevisionId?: string | null;
   readonly paintHex: number;
   readonly zone: Zone | null;
   readonly connectorId: LiveConnectorId | null;
@@ -126,6 +129,10 @@ export interface TraceProvenance {
   readonly stationConfigHash: string;
   readonly tariffHash: string;
   readonly experimentFingerprint: string;
+  readonly physicalWorkloadHash?: string | null;
+  readonly catalogContentHash?: string | null;
+  readonly catalogManifestHash?: string | null;
+  readonly dcProvider?: string | null;
   readonly incidents: DemoIncidentCounts;
   readonly horizonMinutes: number;
   readonly stepMinutes: number;

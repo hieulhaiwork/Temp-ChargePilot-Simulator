@@ -416,6 +416,21 @@ Gate order kept with minimum change: run skeleton/reservation in G7.1 required t
 11. **Rollback:** snapshot PG before schema changes; restore prior gated ref and DB snapshot, preserve seeds and historical fixtures; no drop of real vehicle data.
 12. **Agent:** backend + simulator integration agent familiar with Unified Core, independent numeric reviewer. Complexity high / risk high (physics identity).
 
+**Decision addendum — 04/12/2026 (Human-approved G7.2 activation).** Keep canonical codes
+`VINFAST_VF3_P001`, `VINFAST_VF8_P001`, `VINFAST_VF9_P001`, revision 1, with existing
+`vf3_synthetic_v0_1`, `vf8_shape_proxy_v0_1`, `simolin_2025_generic` at version 0.1.0 respectively.
+The product station explicitly selects `vinfast_profiles_v0_1`; the G7.0 numerical-equivalence
+condition refers to identity changes under the **same provider**, not equivalence to historical
+synthetic taper after an approved provider change. VF3 is synthetic referenced to OEM claims,
+VF8 cross-generation shape proxy, VF9 generic Simolin proxy (not OEM profile validation).
+Preserve all capacities, caps, efficiencies, curve coefficients, Guard and optimizer. The
+backend may transmit an exact already-approved positive terminal DC residual to avoid
+stranding sub-quantum energy; completion still requires actual stored energy and unchanged
+kernel SOC tolerance. Provider validation precedes the one-use claim. Offline benchmark
+defaults to historical/synthetic; candidate canonical-seed/profiles requires explicit flags
+and a new output directory, with distinct catalog and physical workload digests. Neither
+candidate evidence nor this addendum approves deployment, ADR acceptance or G7.3.
+
 ### G7.3 — Tariff management
 
 1. **Goal:** weekly, versioned, effective-date procurement tariff from PG with explicit pin.

@@ -65,10 +65,9 @@ async def test_admission_fork_does_not_mutate_live_stateful_optimizer():
 
 async def test_stateless_policy_is_still_shared_by_the_fork():
     from src.models.station import PlanningPolicyConfig
+
     config, tariff = catalog.load_station_config(), catalog.load_tariff()
-    config = config.model_copy(
-        update={"planning": PlanningPolicyConfig(dc_charging_model="synthetic_taper_v1")}
-    )
+    config = config.model_copy(update={"planning": PlanningPolicyConfig(dc_charging_model="synthetic_taper_v1")})
     scenario = catalog.load_scenario("hybrid_evening")
     start = datetime.combine(datetime(2026, 11, 23).date(), scenario.start_time, tzinfo=VN)
     rt = build_sim_runtime(scenario, StrategyName.SIM_M3A, config, tariff, start)
@@ -77,16 +76,42 @@ async def test_stateless_policy_is_still_shared_by_the_fork():
     assert frt.simulator.adapter.dc_model is rt.simulator.adapter.dc_model
 
 
-async def test_dynamic_profile_provider_is_copied_by_the_fork():
+async def test_dynamic_profile_provider_is_copied_by_the_fork(product_vehicle_catalog):
+    from src.services import simulation_service
+
     config, tariff = catalog.load_station_config(), catalog.load_tariff()
     scenario = catalog.load_scenario("hybrid_evening")
     start = datetime.combine(datetime(2026, 11, 23).date(), scenario.start_time, tzinfo=VN)
     rt = build_sim_runtime(scenario, StrategyName.SIM_M3A, config, tariff, start)
-    frt = fork_runtime(rt, [])
+    claim, _ = product_vehicle_catalog
+    generated = simulation_service.generate_bookings(scenario.model_copy(update={"seed": 42}), config, start)
+    assert {b.request.vehicle_model for b in generated} == set(claim.snapshot.specs())
+    for b in generated:
+        pin = claim.snapshot.pin(b.request.vehicle_model)
+        assert b.vehicle_pin == pin and b.energy.efficiency == pin.effective_efficiency
+        assert b.energy.vehicle_model == pin.vehicle_model
+        visit = visit_of(b, start)
+        assert (visit.curve_id, visit.curve_version, visit.curve_reference_kw) == (
+            pin.curve_id,
+            pin.curve_version,
+            pin.max_dc_kw,
+        )
+    assert simulation_service.generate_bookings(scenario.model_copy(update={"seed": 42}), config, start) == generated
+    bookings = [b for b in generated if b.request.zone == "DC"]
+    assert bookings
+    first, *others = bookings
+    rt.simulator.upsert_vehicle(visit_of(first, rt.clock()))
     live_dc = rt.simulator.adapter.dc_model
+    assert first.booking_id in live_dc.profiles
+    frt = fork_runtime(rt, [first])
     fork_dc = frt.simulator.adapter.dc_model
-    assert live_dc is not fork_dc
-    assert live_dc.profiles == fork_dc.profiles
+    assert live_dc is not fork_dc and live_dc.profiles == fork_dc.profiles
+    if others:
+        added = others[0]
+    else:
+        added = first.model_copy(update={"booking_id": "fork-only"})
+    frt.simulator.upsert_vehicle(visit_of(added, frt.clock()))
+    assert added.booking_id in fork_dc.profiles and added.booking_id not in live_dc.profiles
 
 
 async def test_foundation_fork_copies_nested_runtime_dtos_and_keeps_sinks_isolated():

@@ -78,9 +78,7 @@ def test_shipped_station_matches_g0_normalized_snapshots(monkeypatch):
     assert s9.planning.policy_id is None
     assert s9.planning.version is None
     assert s9.planning.parameters == {}
-    g0_projection = s9.model_copy(
-        update={"planning": None}
-    )
+    g0_projection = s9.model_copy(update={"planning": None})
     assert canonical_sha256(g0_projection.model_dump(mode="json")) == expected_s9
     assert canonical_sha256(s9.model_dump(mode="json")) != expected_s9
     assert canonical_sha256(load_4port_fixture().model_dump(mode="json")) == expected_4port

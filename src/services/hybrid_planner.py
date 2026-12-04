@@ -47,6 +47,7 @@ POLICIES: Mapping[StrategyName, tuple[str, str, str, str]] = {
     for strategy in (StrategyName.SIM_B0, StrategyName.SIM_M2B, StrategyName.SIM_M3A, StrategyName.SIM_M3B)
 }
 SIMULATOR_STRATEGIES = frozenset(POLICIES)
+POWER_TOL_KW = 0.01  # Shared planning/dispatch deadband; unchanged for ordinary commands.
 POLICY_VERSION = "1"  # B0 / M2b / M3a / M3b đóng băng (registry.POLICIES)
 TARIFF_HORIZON_HOURS = 48
 # Thành phần policy (khoá `planning.parameters` của station.yaml) → trường selection của resolve_algorithms.
@@ -203,6 +204,7 @@ class SimulatorScheduler:
         self.metadata: dict = {}
         self.last_diagnostics: dict = {}
         self.last_approved: ApprovedDecision | None = None
+        self.last_terminal_setpoints: dict[str, float] = {}
         self.configure(station())
 
     def algorithms(self, station=None) -> Algorithms:
@@ -252,12 +254,17 @@ class SimulatorScheduler:
         # Giữ khoá trạm suốt lúc đọc: plan() chạy trên thread solver, request khác có thể step() trạm cùng lúc.
         with station.lock:
             self.last_approved = None
+            self.last_terminal_setpoints = {}
             try:
                 approved = self.decide(station, ctx)
                 self.last_approved = approved  # DecisionTrace backend (services/decision_trace.py)
                 assignments = dict(approved.proposal.assignments)
                 setpoints = dict(approved.setpoints_kw)
                 interval = approved.proposal.interval_minutes
+                if station.dc_model_name == "vinfast_profiles_v0_1":
+                    self.last_terminal_setpoints = _terminal_setpoints(approved)
+                    if self.last_terminal_setpoints:
+                        self.last_diagnostics["terminal_setpoints_kw"] = dict(self.last_terminal_setpoints)
             except ConstraintViolationError:
                 # REJECTED_BEFORE_APPLY: không cấp điện mới, giữ gán cổng hiện tại (lịch an toàn 0 kW).
                 logger.exception("%s: Physical Guard từ chối đề xuất — lịch an toàn (0 kW)", self.policy_id)
@@ -341,6 +348,28 @@ def _fit_with_minimums(
     return result
 
 
+def _terminal_setpoints(approved: ApprovedDecision) -> dict[str, float]:
+    """Retain exact approved DC power only for a near-target interval.
+
+    The normal quantum/deadband can strand the last fraction of a Wh. Use the
+    planner's observation (not battery ground truth); never increase a setpoint
+    or manufacture one if power was denied. The dispatcher and kernel still
+    enforce all business and physical constraints.
+    """
+    proposal = approved.proposal
+    observation = proposal.observation
+    hours = proposal.interval_minutes / 60
+    result = {}
+    for bid, kw in approved.setpoints_kw.items():
+        candidate = proposal.candidates.get(bid)
+        if candidate is None or candidate.cabinet.zone != "DC" or not 0 < kw <= POWER_TOL_KW + COMMAND_QUANTUM_KW:
+            continue
+        remaining = observation.vehicles[bid].remaining_kwh
+        if 0 < remaining <= kw * observation.scenario.efficiency * hours + TOL:
+            result[bid] = kw
+    return result
+
+
 def _to_plan(scheduler, ctx, station, assignments, setpoints, queue, interval, started) -> SchedulePlan:
     """Bước đầu của lịch = setpoint của khoảng quyết định này (receding horizon, như MPC của backend)."""
     connector_of = {vid: station.connector_of(port) for port, vid in assignments.items()}
@@ -351,7 +380,7 @@ def _to_plan(scheduler, ctx, station, assignments, setpoints, queue, interval, s
         connector = connector_of.get(bid, progress.connector_id)
         if connector:
             planned_kw = setpoints.get(bid, 0.0)
-            encoded_kw = round(planned_kw, 9) if 0.0 < planned_kw < COMMAND_QUANTUM_KW else quantize_kw(planned_kw)
+            encoded_kw = scheduler.last_terminal_setpoints.get(bid, quantize_kw(planned_kw))
             slots = [PowerSlot(start=ctx.now, power_kw=encoded_kw)]
         elif bid in etas:
             slots = [PowerSlot(start=etas[bid], power_kw=0.0)]  # ước tính lúc có cổng — cho ETA hàng chờ (AC2)

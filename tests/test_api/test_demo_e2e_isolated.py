@@ -31,7 +31,7 @@ def _parse_sse_done(body_text: str) -> dict:
     return events[-1]["data"]
 
 
-async def test_e2e_dual_role_booking_battle_and_ai4_why(client, clean_db, monkeypatch):
+async def test_e2e_dual_role_booking_battle_and_ai4_why(client, product_vehicle_catalog, monkeypatch):
     """Persona JWTs → HITL booking → isolated Battle → grounded AI-4 WHY."""
     from src.main import app
 
@@ -86,7 +86,7 @@ async def test_e2e_dual_role_booking_battle_and_ai4_why(client, clean_db, monkey
                 AgentDecision(thought=tool, action="tool", tool_name=tool, tool_args={"request": req})
                 for tool in ("propose_charging_plan", "confirm_booking")
             ] + [AgentDecision(thought="done", action="final", enough_data=True, final_answer="Đã giữ lịch sạc")]
-            monkeypatch.setattr(routes, "agent", make_test_graph(ScriptedReasoner(decisions)))
+            monkeypatch.setattr(routes, "agent", make_test_graph(ScriptedReasoner(decisions * 2)))
 
             stream_resp = await client.post(
                 "/api/v1/chat/stream",
@@ -96,8 +96,30 @@ async def test_e2e_dual_role_booking_battle_and_ai4_why(client, clean_db, monkey
             assert stream_resp.status_code == 200, stream_resp.text
             pending_reply = _parse_sse_done(stream_resp.text)
             assert pending_reply["status"] == "needs_confirmation"
-            quote_id = pending_reply["pending"]["quote_id"]
+            rejected_id = pending_reply["pending"]["quote_id"]
             assert repository.list_bookings() == []
+            rejected = await client.patch(
+                "/api/v1/chat/sessions/e2e-res",
+                headers=res_headers,
+                json={"resume": "reject", "quote_id": rejected_id},
+            )
+            assert rejected.status_code == 200 and repository.list_bookings() == []
+            second = await client.post(
+                "/api/v1/chat/stream",
+                headers=res_headers,
+                json={"message": "Lấy phương án sạc lại", "session_id": "e2e-res"},
+            )
+            assert second.status_code == 200
+            pending_reply = _parse_sse_done(second.text)
+            assert pending_reply["status"] == "needs_confirmation"
+            quote_id = pending_reply["pending"]["quote_id"]
+            assert quote_id != rejected_id
+            stale = await client.patch(
+                "/api/v1/chat/sessions/e2e-res",
+                headers=res_headers,
+                json={"resume": "approve", "quote_id": rejected_id},
+            )
+            assert stale.status_code == 409 and repository.list_bookings() == []
 
             confirmed = await client.patch(
                 "/api/v1/chat/sessions/e2e-res",
@@ -110,6 +132,55 @@ async def test_e2e_dual_role_booking_battle_and_ai4_why(client, clean_db, monkey
             booking = current_resp.json()
             assert booking is not None
             booking_id = booking["booking_id"]
+            claim, _ = product_vehicle_catalog
+            assert booking["request"]["vehicle_model"] == "VINFAST_VF8_P001"
+            assert repository.get_booking(booking_id).vehicle_pin == claim.snapshot.pin("VINFAST_VF8_P001")
+            # Actual pinned snapshot and counterfactual engine; no provider/DB mutation.
+            from src.models.control import Role
+            from src.models.copilot import ActorContext
+            from src.models.recommendation import MaxSocByDeadline
+            from src.models.what_if import ReviseVehicle
+            from src.services.copilot.recommendation import run_recommendation
+            from src.services.copilot.snapshot import build_sandbox_runtime, capture_atomic_snapshot
+            from src.services.copilot.what_if import run_what_if
+            from src.services.experiment import resolve_experiment
+
+            rt = runtime.get_runtime()
+            snapshot = await capture_atomic_snapshot(rt, horizon_minutes=120)
+            sandbox = build_sandbox_runtime(snapshot)
+            assert resolve_experiment(sandbox).fingerprint == snapshot.experiment.fingerprint
+            assert snapshot.experiment.vehicle_catalog.manifest_sha256 == claim.snapshot.digest
+            assert sandbox.simulator.adapter.dc_model is not rt.simulator.adapter.dc_model
+            actor = ActorContext(
+                actor_id=repository.get_booking(booking_id).resident_id,
+                role=Role.RESIDENT,
+                station_id=rt.config.station_id,
+            )
+            physics_before = rt.simulator.snapshot_physics_state()
+            db_before = repository.list_bookings()
+            traces_before = repository.list_decision_traces()
+            what_if = await run_what_if(
+                snapshot, actor, ReviseVehicle(op="revise_vehicle", booking_id=booking_id, target_soc=75.0)
+            )
+            assert what_if.status == "completed" and not what_if.applied
+            assert what_if.experiment_fingerprint == snapshot.experiment.fingerprint
+            how_to = await run_recommendation(
+                snapshot,
+                actor,
+                MaxSocByDeadline(
+                    goal="max_soc_by_deadline",
+                    booking_id=booking_id,
+                    deadline=T0 + timedelta(hours=2),
+                    min_target_soc=55,
+                    max_target_soc=75,
+                    allow_lower_target=True,
+                    allow_later_deadline=False,
+                    allow_subject_original_sla_regression=True,
+                ),
+            )
+            assert how_to.search_status in {"found", "partial", "no_feasible_candidate"}
+            assert rt.simulator.snapshot_physics_state() == physics_before
+            assert repository.list_bookings() == db_before and repository.list_decision_traces() == traces_before
 
             request = {"scenario_id": "hybrid_evening", "left_policy_id": "B0", "right_policy_id": "M3a"}
             forbidden = await client.post("/api/v1/demo/battle", headers=res_headers, json=request)
@@ -127,8 +198,19 @@ async def test_e2e_dual_role_booking_battle_and_ai4_why(client, clean_db, monkey
             for side in ("left", "right"):
                 trace = bundle[side]
                 assert trace["provenance"]["profileId"] == "hybrid_9port"
+                assert trace["provenance"]["dcProvider"] == "vinfast_profiles_v0_1"
+                assert trace["provenance"]["catalogManifestHash"] == claim.snapshot.digest
+                assert (
+                    trace["provenance"]["physicalWorkloadHash"] == bundle["left"]["provenance"]["physicalWorkloadHash"]
+                )
                 max_out = max(frame["gridOutputKw"] for frame in trace["frames"][:-1])
                 assert trace["finalKpis"]["peakLoadKw"] == pytest.approx(max_out, abs=0.000501)
+                assert all(
+                    v["vehicleModelCode"] in claim.snapshot.specs()
+                    and v["modelRevisionId"] == claim.snapshot.pin(v["vehicleModelCode"]).model_revision_id
+                    for frame in trace["frames"]
+                    for v in frame["vehicles"]
+                )
                 assert all(
                     v["bookingId"] != booking_id and v["sourceBookingId"] is None
                     for frame in trace["frames"]

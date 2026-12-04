@@ -113,35 +113,49 @@ async def test_noninteractive_nonfixture_lifespan_rejects_before_seed(monkeypatc
 
 
 @pytest.mark.parametrize("provider", [None, "synthetic_taper_v1", "missing"])
-async def test_invalid_product_provider_preflight_prevents_claim(monkeypatch, provider):
-    from types import SimpleNamespace
+async def test_invalid_product_provider_preflight_prevents_claim(monkeypatch, claim_url, provider):
+    from dataclasses import replace
+
     from src.config import get_settings
     from src.main import app, lifespan
     from src.models.station import PlanningPolicyConfig
-    from src.services import catalog, repository
+    from src.services import catalog, runtime
+    from src.services.interactive_scenario import resolve_interactive_inputs
 
+    command.upgrade(alembic_config(claim_url), "head")
+    repository.seed_vehicle_catalog(claim_url, load_manifest(), test_schema=True)
     settings = get_settings()
-    config = catalog.load_station_config().model_copy(
-        update={"planning": PlanningPolicyConfig(dc_charging_model=provider) if provider is not None else None}
-    )
-    inputs = SimpleNamespace(run_id="invalid-provider", config=config)
+    monkeypatch.setattr(settings, "database_url", claim_url)
     monkeypatch.setattr(settings, "g7_isolated_checkpoint", True)
     monkeypatch.setattr(settings, "app_env", "test")
+    monkeypatch.setattr(settings, "app_host", "127.0.0.1")
+    monkeypatch.setattr(settings, "control_loop_enabled", True)
     monkeypatch.setattr(settings, "interactive_scenario", "typical_day")
-
-    import src.main as main
-    monkeypatch.setattr(main, "resolve_interactive_inputs", lambda _settings: inputs)
-    monkeypatch.setattr(main, "local_demo_personas_enabled", lambda _settings: True)
-    from src.services import runtime
-    monkeypatch.setattr(runtime, "require_fresh_primary_runtime", lambda: None)
-    monkeypatch.setattr(
-        repository,
-        "claim_interactive_run",
-        lambda *args, **kwargs: pytest.fail("Invalid provider must fail before claim"),
+    monkeypatch.setattr(settings, "interactive_run_id", "preflight-test")
+    monkeypatch.setenv("CHARGEPILOT_DEMO_ENABLED", "1")
+    valid = resolve_interactive_inputs(settings)
+    config = valid.config.model_copy(
+        update={"planning": PlanningPolicyConfig(dc_charging_model=provider) if provider is not None else None}
     )
-    with pytest.raises(ValueError, match="vinfast_profiles_v0_1"):
+    import src.main as main
+
+    monkeypatch.setattr(main, "resolve_interactive_inputs", lambda _settings: replace(valid, config=config))
+    engine = make_engine(claim_url)
+    try:
+        with pytest.raises(ValueError, match="vinfast_profiles_v0_1"):
+            async with lifespan(app):
+                pytest.fail("Invalid provider startup must not yield")
+        with engine.connect() as conn:
+            for table in ("runs", "run_vehicle_revisions", "bookings", "users"):
+                assert conn.scalar(text(f"SELECT count(*) FROM {table}")) == 0
+        monkeypatch.setattr(main, "resolve_interactive_inputs", resolve_interactive_inputs)
         async with lifespan(app):
-            pytest.fail("Invalid provider startup must not yield")
+            assert runtime.get_runtime().simulator.dc_model_name == "vinfast_profiles_v0_1"
+            assert catalog.current_vehicle_catalog().run_id == "preflight-test"
+        with engine.connect() as conn:
+            assert conn.scalar(text("SELECT status FROM runs")) == "stopped"
+    finally:
+        engine.dispose()
 
 
 async def test_live_checkpoint_denies_remote_or_forwarded_http_and_ws(monkeypatch):

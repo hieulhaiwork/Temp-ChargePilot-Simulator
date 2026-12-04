@@ -59,6 +59,7 @@ from src.services.errors import DomainError
 from src.services.experiment import canonical_sha256, try_resolve_experiment
 from src.services.hybrid_planner import as_policy_ref, policy_key
 from src.services.runtime import StationRuntime, build_sim_runtime, get_runtime, make_station, visit_of
+from src.services.vehicle_catalog import ALIASES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # Baseline có version mà S8 hiển thị (Phase 4 quyết định 8). Baseline nghiệm thu cuối = thư mục mới + đổi hằng này.
@@ -234,6 +235,41 @@ def _resolve_run_station(
     return station_config, resolved_profile
 
 
+def physical_workload_sha256(bookings: list[Booking], config: StationConfig) -> str:
+    """Hash matching physical/consent inputs across historical and canonical identity migration.
+
+    Exclude run IDs, revision pins, catalog labels and curves (tracked separately
+    by the resolved experiment). Preserve booking order and all physical inputs.
+    """
+    rows = []
+    for booking in bookings:
+        request = booking.request.model_dump(mode="json")
+        request["vehicle_model"] = ALIASES.get(request["vehicle_model"], request["vehicle_model"])
+        energy = booking.energy.model_dump(mode="json")
+        energy["vehicle_model"] = ALIASES.get(energy["vehicle_model"], energy["vehicle_model"])
+        pin = booking.vehicle_pin
+        vehicle = catalog.get_vehicle(booking.request.vehicle_model)
+        rows.append(
+            {
+                "booking": booking.booking_id,
+                "resident": booking.resident_id,
+                "request": request,
+                "energy": energy,
+                "max_charge_power_kw": booking.max_charge_power_kw,
+                "capacity": pin.usable_capacity_kwh if pin else vehicle.usable_capacity_kwh,
+                "ac": vehicle.max_ac_power_kw,
+                "dc": pin.max_dc_kw if pin else vehicle.max_dc_kw,
+                "eff": pin.effective_efficiency
+                if pin
+                else vehicle.charging_efficiency or config.default_charging_efficiency,
+                "created": str(booking.created_at),
+                "planned": str(booking.planned_start),
+                "consent": booking.consent.model_dump(mode="json"),
+            }
+        )
+    return canonical_sha256(rows)
+
+
 async def _run(
     scenario: Scenario,
     strategy: StrategyName | str,
@@ -287,6 +323,8 @@ async def _run(
         scenario_sha256=canonical_sha256(scenario.model_dump(mode="json")),
         workload_sha256=canonical_sha256([by_id[key].model_dump(mode="json") for key in sorted(by_id)]),
         seed=scenario.seed,
+        physical_workload_sha256=physical_workload_sha256(bookings, config),
+        catalog_run_id=catalog.current_vehicle_catalog().run_id,
     )
     rt: StationRuntime = build_sim_runtime(
         scenario, strategy, config, tariff, start, station_profile_id=station_profile_id

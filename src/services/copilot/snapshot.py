@@ -475,6 +475,7 @@ def build_sandbox_runtime(snapshot: CapturedSnapshot) -> StationRuntime:
         snapshot.tariff.model_copy(deep=True),
         bookings=[b.model_copy(deep=True) for b in snapshot.known_bookings],
         approvals=[a.model_copy(deep=True) for a in snapshot.pending_approvals],
+        catalog_provenance=deepcopy(snapshot.experiment.vehicle_catalog),
     )
     frt.booking_version = snapshot.envelope.booking_version
     frt.plan = snapshot.plan.model_copy(deep=True) if snapshot.plan is not None else None

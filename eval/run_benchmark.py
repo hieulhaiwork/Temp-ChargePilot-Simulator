@@ -75,7 +75,13 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Benchmark các policy đã đăng ký trên cùng kịch bản (AC7)")
     parser.add_argument("--station-profile", help="Profile trong config/stations (mặc định: STATION_PROFILE)")
     parser.add_argument("--scenario-purpose", choices=list(ScenarioPurpose), default=ScenarioPurpose.BATTLE)
-    parser.add_argument("--out", type=Path, default=RESULTS_DIR, help="Thư mục xuất kết quả tạm")
+    parser.add_argument("--out", type=Path, help="Thư mục xuất kết quả tạm (bắt buộc với canonical-seed)")
+    parser.add_argument(
+        "--catalog",
+        choices=("historical", "canonical-seed"),
+        default="historical",
+        help="Historical YAML fixture hoặc canonical seed đã validate (không claim PostgreSQL)",
+    )
     parser.add_argument("--scenarios", default="", help="scenario_id, phân cách bằng dấu phẩy (mặc định: tất cả)")
     parser.add_argument("--strategies", default="", help="Policy ID, phân cách bằng dấu phẩy (mặc định: cả registry)")
     parser.add_argument("--seeds", default="", help="Danh sách seed, vd 1,2,3,4,5 (mặc định: seed của từng kịch bản)")
@@ -91,6 +97,35 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="Provider DC tường minh; mặc định synthetic_taper_v1 giữ benchmark lịch sử G7.1",
     )
     return parser.parse_args(argv)
+
+
+def _benchmark_config(config, provider: str):
+    """Override only DC provider; retain historical null planning when equivalent."""
+    planning = config.planning
+    if provider == "synthetic_taper_v1" and (
+        planning is None or (planning.policy_id is None and planning.version is None and not planning.parameters)
+    ):
+        return config.model_copy(deep=True, update={"planning": None})
+    planning = planning.model_copy(deep=True) if planning is not None else PlanningPolicyConfig()
+    return config.model_copy(
+        deep=True, update={"planning": planning.model_copy(update={"dc_charging_model": provider})}
+    )
+
+
+def _output_path(args) -> Path:
+    if args.catalog == "canonical-seed":
+        if args.dc_provider != "vinfast_profiles_v0_1" or args.out is None:
+            raise ValueError("canonical-seed requires --dc-provider vinfast_profiles_v0_1 and explicit --out")
+        if args.out.exists() and (not args.out.is_dir() or any(args.out.iterdir())):
+            raise ValueError("canonical-seed requires a new or empty output directory")
+    output = (args.out or RESULTS_DIR).resolve()
+    for protected in (RESULTS_DIR.parent / "evidence", RESULTS_DIR / "archive"):
+        if output.is_relative_to(protected.resolve()) or protected.resolve().is_relative_to(output):
+            # Historical default remains allowed (writes only 3 known files in eval/results).
+            if output == RESULTS_DIR.resolve() and args.catalog == "historical":
+                continue
+            raise ValueError("Cannot write benchmark into frozen evidence/archive or their ancestors")
+    return output
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -110,6 +145,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     strategies = [as_policy_ref(s) for s in policies]
     try:
+        output = _output_path(args)
         if not strategies:
             raise ValueError("Cần ít nhất một policy")
         seeds = [int(s) for s in args.seeds.split(",") if s] or None
@@ -123,12 +159,18 @@ def main(argv: list[str] | None = None) -> int:
         )
         if not scenarios:
             raise ValueError(f"Không có kịch bản {purpose} cho {profile}")
-        provider_config = config.model_copy(
-            deep=True,
-            update={"planning": PlanningPolicyConfig(dc_charging_model=args.dc_provider)},
-        )
-        source_profile_id = None if args.dc_provider != "vinfast_profiles_v0_1" else profile
-        with catalog.vehicle_catalog_fixture(historical_catalog()):
+        provider_config = _benchmark_config(config, args.dc_provider)
+        source_profile_id = profile if provider_config == config else None
+        if args.catalog == "canonical-seed":
+            from scripts.seed_catalog import load_manifest
+            from src.services.vehicle_catalog import CatalogSnapshot
+
+            snapshot = CatalogSnapshot(load_manifest())
+        else:
+            snapshot = historical_catalog()
+        if catalog.active_vehicle_catalog() is not None and catalog.active_vehicle_catalog().run_id is not None:
+            raise ValueError("Offline benchmark cannot run inside an active PostgreSQL checkpoint")
+        with catalog.vehicle_catalog_fixture(snapshot):
             report = simulation_service.run_benchmark(
                 scenarios,
                 strategies,
@@ -149,12 +191,24 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if report.source is not None:
         report.source.code_commit = _git_commit()
-    output = args.out
+        report.source.note += (
+            f" | catalog={args.catalog}; source_profile={profile}; requested_provider={args.dc_provider}"
+        )
     output.mkdir(parents=True, exist_ok=True)
     data = report.model_dump_json(indent=2)
     (output / "benchmark.json").write_text(data, encoding="utf-8")
     (output / "benchmark.md").write_text(render_markdown(report), encoding="utf-8")
     manifest = build_manifest(report, data, argv if argv is not None else sys.argv[1:])
+    manifest["catalog_mode"] = args.catalog
+    manifest["source_profile_id"] = profile
+    manifest["requested_dc_provider"] = args.dc_provider
+    manifest["code_dirty"] = _git_dirty()
+    from src.services.demo_trace_service import trace_revision
+
+    try:
+        manifest["working_tree_physics_fingerprint"] = trace_revision().working_tree_fingerprint
+    except (OSError, subprocess.SubprocessError):
+        manifest["working_tree_physics_fingerprint"] = None
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"==> Đã ghi {output / 'benchmark.md'} (+ benchmark.json, manifest.json)")
     return 0
@@ -188,6 +242,16 @@ def build_manifest(report: BenchmarkReport, benchmark_json: str, argv: list[str]
         "experiments": experiments,
         "experiment_fingerprints": {pid: exp["fingerprint"] for pid, exp in experiments.items()},
     }
+
+
+def _git_dirty() -> bool | None:
+    try:
+        result = subprocess.run(
+            ["git", "status", "--porcelain"], capture_output=True, text=True, check=True, timeout=10
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return bool(result.stdout.strip())
 
 
 def _git_commit() -> str | None:

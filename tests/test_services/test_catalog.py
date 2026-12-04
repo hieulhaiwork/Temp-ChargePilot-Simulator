@@ -107,7 +107,8 @@ def test_synthetic_vehicle_has_test_only_provenance(synthetic_vehicle_catalog):
     }
 
 
-def test_product_catalog_excludes_synthetic_vehicle():
+def test_product_catalog_excludes_synthetic_vehicle(product_vehicle_catalog):
+    assert catalog.current_vehicle_catalog().run_id == product_vehicle_catalog[0].run_id
     with pytest.raises(catalog.UnknownVehicleError, match="DEMO-60"):
         catalog.get_vehicle("DEMO-60")
 

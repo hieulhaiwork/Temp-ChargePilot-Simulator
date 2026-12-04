@@ -189,11 +189,13 @@ def _drive(rt, pending, minutes: int) -> list[tuple]:
 
 def _live_like(scenario, config, tariff):
     """Runtime dựng ĐÚNG như get_runtime (make_station + live_scheduler), store trong bộ nhớ, cùng kịch bản."""
-    from src.services.runtime import _memory_runtime, live_scheduler
+    from src.services.runtime import _catalog_provenance, _memory_runtime, live_scheduler
 
     station = make_station(config, _start(scenario))
     station.reset(scenario)
-    return _memory_runtime(station, live_scheduler(config, station), config, tariff)
+    return _memory_runtime(
+        station, live_scheduler(config, station), config, tariff, catalog_provenance=_catalog_provenance(config)
+    )
 
 
 def test_non_default_parameters_give_the_same_results_in_live_benchmark_and_admission():
@@ -341,3 +343,43 @@ def test_old_baseline_without_experiments_still_loads(monkeypatch):
     report = simulation_service.latest_benchmark()
     assert report.source.experiments == {}  # baseline 2026-11-24 không có khoá này — evidence cũ không sửa
     assert all(run.experiment is None for run in report.runs)
+
+
+def test_catalog_fingerprint_distinguishes_content_not_run_id_and_preserves_old_artifacts():
+    import json
+    from pathlib import Path
+
+    from scripts.seed_catalog import load_manifest
+    from src.models.simulation import ResolvedExperiment
+    from src.services.experiment import canonical_sha256, resolve_experiment
+    from src.services.vehicle_catalog import CatalogSnapshot
+
+    config = catalog.load_station_config()
+    scenario = _scenario()
+    entries = load_manifest()
+
+    def experiment(snapshot):
+        with catalog.vehicle_catalog_fixture(snapshot):
+            rt = build_sim_runtime(scenario, "M3a", config, catalog.load_tariff(), _start(scenario))
+        # Resolve outside fixture scope to prove provenance was captured at composition.
+        return resolve_experiment(rt)
+
+    first = experiment(CatalogSnapshot(entries, run_id="a", station_efficiency=0.98))
+    second = experiment(CatalogSnapshot(entries, run_id="b", station_efficiency=0.98))
+    assert first.schema_version == "2" and first.fingerprint == second.fingerprint
+    assert first.vehicle_catalog.source == "postgresql-pinned"
+    seed = experiment(CatalogSnapshot(entries))
+    assert seed.vehicle_catalog.content_sha256 == first.vehicle_catalog.content_sha256
+    assert seed.vehicle_catalog.manifest_sha256 != first.vehicle_catalog.manifest_sha256
+    changed = entries[0].model_copy(update={"source": "test provenance revision", "content_hash": None})
+    changed = changed.validate_revision()
+    assert experiment(CatalogSnapshot([changed, *entries[1:]])).fingerprint != seed.fingerprint
+
+    from src.services.simulation_service import BENCHMARK_BASELINE_DIR
+
+    frozen = json.loads((Path(BENCHMARK_BASELINE_DIR) / "manifest.json").read_text(encoding="utf-8"))
+    assert frozen["experiments"]
+    for data in frozen["experiments"].values():
+        old = ResolvedExperiment.model_validate(data)
+        assert old.schema_version == "1" and old.vehicle_catalog is None
+        assert canonical_sha256(old.model_dump(mode="json", exclude={"fingerprint"})) == old.fingerprint

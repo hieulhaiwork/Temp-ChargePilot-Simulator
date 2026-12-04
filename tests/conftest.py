@@ -97,20 +97,26 @@ def product_vehicle_catalog(fresh_pg_url, monkeypatch):
 
     from scripts.pg_test_schema import alembic_config
     from scripts.seed_catalog import load_manifest
+    from src.config import get_settings
     from src.services import repository
 
     options = parse_qs(urlparse(fresh_pg_url).query)["options"][0]
     monkeypatch.setenv("G7_TEST_SCHEMA", options.removeprefix("-csearch_path="))
+    monkeypatch.setenv("DATABASE_URL", fresh_pg_url)
+    get_settings.cache_clear()
     command.upgrade(alembic_config(fresh_pg_url), "head")
     repository.seed_vehicle_catalog(fresh_pg_url, load_manifest(), test_schema=True)
     claim = repository.claim_interactive_run(fresh_pg_url, "catalog-test", test_schema=True)
     claim.activate()
     catalog.attach_run_catalog(claim.snapshot)
     try:
+        repository.init(fresh_pg_url)
         yield claim, fresh_pg_url
     finally:
+        repository.dispose()
         catalog.detach_run_catalog(claim.snapshot)
         claim.close(failed=False)
+        get_settings.cache_clear()
 
 
 @pytest.fixture

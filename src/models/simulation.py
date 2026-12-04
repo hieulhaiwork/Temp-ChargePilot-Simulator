@@ -6,7 +6,7 @@ cùng định dạng kịch bản, nếu không số trên web và số trong b�
 
 from datetime import time
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
@@ -141,6 +141,15 @@ class ResolvedComponent(BaseModel):
     parameters: dict[str, Any] = Field(default_factory=dict)
 
 
+class CatalogProvenance(BaseModel):
+    """Detached vehicle catalog identity; independent of random run IDs."""
+
+    source: Literal["postgresql-pinned", "canonical-seed", "historical"]
+    manifest_sha256: str
+    content_sha256: str
+    revisions: list[dict[str, Any]]
+
+
 class ResolvedExperiment(BaseModel):
     """Cấu hình thí nghiệm ĐÃ RESOLVE của một run (Final Acceptance §3.2) — đủ để tái lập và để so hai run.
 
@@ -162,6 +171,7 @@ class ResolvedExperiment(BaseModel):
     time_config: dict[str, int | None] = Field(default_factory=dict, description="TimeConfig của trạm (P1)")
     station_config_sha256: str = Field(description="sha256 của StationConfig đã nạp (topology, giới hạn, optimizer)")
     tariff_sha256: str | None = Field(default=None, description="sha256 của biểu giá đã nạp")
+    vehicle_catalog: CatalogProvenance | None = Field(default=None, exclude_if=lambda value: value is None)
     fingerprint: str = Field(description="sha256 ổn định của toàn bộ cấu hình đã resolve ở trên")
 
 
@@ -189,6 +199,8 @@ class RunInputs(BaseModel):
     scenario_purpose: ScenarioPurpose | None = None
     scenario_sha256: str
     workload_sha256: str
+    physical_workload_sha256: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    catalog_run_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     seed: int
 
 

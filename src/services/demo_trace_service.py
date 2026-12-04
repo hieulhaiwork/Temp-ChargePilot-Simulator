@@ -317,6 +317,12 @@ class DemoTraceCollector:
                 "stationConfigHash": experiment.station_config_sha256,
                 "tariffHash": experiment.tariff_sha256,
                 "experimentFingerprint": experiment.fingerprint,
+                "physicalWorkloadHash": result.inputs.physical_workload_sha256 if result.inputs else None,
+                "catalogContentHash": experiment.vehicle_catalog.content_sha256 if experiment.vehicle_catalog else None,
+                "catalogManifestHash": experiment.vehicle_catalog.manifest_sha256
+                if experiment.vehicle_catalog
+                else None,
+                "dcProvider": experiment.dc_charging_model.name,
                 "incidents": {"planned": incidents.planned, "applied": incidents.applied, "skipped": incidents.skipped},
                 "horizonMinutes": horizon_minutes,
                 "stepMinutes": 1,

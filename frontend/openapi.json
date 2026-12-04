@@ -928,6 +928,44 @@
         "title": "CandidateSet",
         "type": "object"
       },
+      "CatalogProvenance": {
+        "description": "Detached vehicle catalog identity; independent of random run IDs.",
+        "properties": {
+          "content_sha256": {
+            "title": "Content Sha256",
+            "type": "string"
+          },
+          "manifest_sha256": {
+            "title": "Manifest Sha256",
+            "type": "string"
+          },
+          "revisions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Revisions",
+            "type": "array"
+          },
+          "source": {
+            "enum": [
+              "postgresql-pinned",
+              "canonical-seed",
+              "historical"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "manifest_sha256",
+          "content_sha256",
+          "revisions"
+        ],
+        "title": "CatalogProvenance",
+        "type": "object"
+      },
       "ChargeMode": {
         "description": "FR2 — cách cư dân tới sạc.",
         "enum": [
@@ -2838,6 +2876,39 @@
             "title": "Basecommit",
             "type": "string"
           },
+          "catalogContentHash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalogcontenthash"
+          },
+          "catalogManifestHash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalogmanifesthash"
+          },
+          "dcProvider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dcprovider"
+          },
           "experimentFingerprint": {
             "title": "Experimentfingerprint",
             "type": "string"
@@ -2848,6 +2919,17 @@
           },
           "incidents": {
             "$ref": "#/components/schemas/DemoIncidentCounts"
+          },
+          "physicalWorkloadHash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Physicalworkloadhash"
           },
           "policyDescription": {
             "title": "Policydescription",
@@ -3039,6 +3121,17 @@
             "title": "Ishero",
             "type": "boolean"
           },
+          "modelRevisionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modelrevisionid"
+          },
           "paintHex": {
             "title": "Painthex",
             "type": "integer"
@@ -3080,6 +3173,44 @@
           "vehicleModel": {
             "title": "Vehiclemodel",
             "type": "string"
+          },
+          "vehicleModelCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vehiclemodelcode"
+          },
+          "vehicleModelLabel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vehiclemodellabel"
+          },
+          "visualAssetKey": {
+            "anyOf": [
+              {
+                "enum": [
+                  "VF3",
+                  "VF8",
+                  "VF9"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visualassetkey"
           },
           "zone": {
             "enum": [
@@ -6028,6 +6159,16 @@
             "description": "TimeConfig của trạm (P1)",
             "title": "Time Config",
             "type": "object"
+          },
+          "vehicle_catalog": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -6100,6 +6241,28 @@
       "RunInputs": {
         "description": "Danh tính kịch bản và workload của lần chạy, bổ sung cho ResolvedExperiment.",
         "properties": {
+          "catalog_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Run Id"
+          },
+          "physical_workload_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Physical Workload Sha256"
+          },
           "scenario_purpose": {
             "anyOf": [
               {

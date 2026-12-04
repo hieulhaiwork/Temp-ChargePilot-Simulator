@@ -191,6 +191,8 @@ def open_trace(
         "applied": None,
         "closed": False,
     }
+    if diagnostics.get("terminal_setpoints_kw"):
+        trace["terminal_setpoints_kw"] = dict(diagnostics["terminal_setpoints_kw"])
     trace["power"] = {
         "proposed": {"unit": "kW", "source": "kernel.proposal", "by_booking_kw": trace["proposed_setpoints_kw"]},
         "approved": {"unit": "kW", "source": "kernel.approval", "by_booking_kw": trace["approved_setpoints_kw"]},

@@ -1582,6 +1582,25 @@ export interface components {
             version: "chargepilot.how_to_candidates/1";
         };
         /**
+         * CatalogProvenance
+         * @description Detached vehicle catalog identity; independent of random run IDs.
+         */
+        CatalogProvenance: {
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Manifest Sha256 */
+            manifest_sha256: string;
+            /** Revisions */
+            revisions: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "postgresql-pinned" | "canonical-seed" | "historical";
+        };
+        /**
          * ChargeMode
          * @description FR2 — cách cư dân tới sạc.
          * @enum {string}
@@ -2348,11 +2367,19 @@ export interface components {
         DemoTraceProvenance: {
             /** Basecommit */
             baseCommit: string;
+            /** Catalogcontenthash */
+            catalogContentHash?: string | null;
+            /** Catalogmanifesthash */
+            catalogManifestHash?: string | null;
+            /** Dcprovider */
+            dcProvider?: string | null;
             /** Experimentfingerprint */
             experimentFingerprint: string;
             /** Horizonminutes */
             horizonMinutes: number;
             incidents: components["schemas"]["DemoIncidentCounts"];
+            /** Physicalworkloadhash */
+            physicalWorkloadHash?: string | null;
             /** Policydescription */
             policyDescription: string;
             /** Policyid */
@@ -2419,6 +2446,8 @@ export interface components {
             displayName: string;
             /** Ishero */
             isHero: boolean;
+            /** Modelrevisionid */
+            modelRevisionId?: string | null;
             /** Painthex */
             paintHex: number;
             /**
@@ -2436,6 +2465,12 @@ export interface components {
             sourceBookingId?: string | null;
             /** Vehiclemodel */
             vehicleModel: string;
+            /** Vehiclemodelcode */
+            vehicleModelCode?: string | null;
+            /** Vehiclemodellabel */
+            vehicleModelLabel?: string | null;
+            /** Visualassetkey */
+            visualAssetKey?: ("VF3" | "VF8" | "VF9") | null;
             /**
              * Zone
              * @enum {string}
@@ -3642,6 +3677,7 @@ export interface components {
             time_config?: {
                 [key: string]: number | null;
             };
+            vehicle_catalog?: components["schemas"]["CatalogProvenance"] | null;
         };
         /** ReviseVehicle */
         ReviseVehicle: {
@@ -3668,6 +3704,10 @@ export interface components {
          * @description Danh tính kịch bản và workload của lần chạy, bổ sung cho ResolvedExperiment.
          */
         RunInputs: {
+            /** Catalog Run Id */
+            catalog_run_id?: string | null;
+            /** Physical Workload Sha256 */
+            physical_workload_sha256?: string | null;
             scenario_purpose?: components["schemas"]["ScenarioPurpose"] | null;
             /** Scenario Sha256 */
             scenario_sha256: string;

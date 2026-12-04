@@ -65,16 +65,29 @@ async def test_vehicle_catalog_is_public(client, product_vehicle_catalog):
         ("VINFAST_VF9_P001", "VinFast VF 9", "VF9"),
     ]
     assert all(v["revision_no"] == 1 and v["curve_version"] == "0.1.0" for v in response.json())
-    legacy = await client.get(
-        "/api/v1/energy-estimates", params={"vehicle_model": "VF8_NEW_2026", "soc_now": 32, "soc_target": 80}
-    )
-    assert legacy.status_code == 200
-    assert legacy.json()["vehicle_model"] == "VINFAST_VF8_P001"
-    assert legacy.json()["battery_energy_kwh"] == pytest.approx(60.13 * 0.48)
-    synthetic = await client.get(
-        "/api/v1/energy-estimates", params={"vehicle_model": "DEMO-60", "soc_now": 32, "soc_target": 80}
-    )
-    assert synthetic.status_code == 404
+    claim, _ = product_vehicle_catalog
+    for alias, canonical, capacity in (
+        ("VF3", "VINFAST_VF3_P001", 18.64),
+        ("VF8_NEW_2026", "VINFAST_VF8_P001", 60.13),
+        ("VF9_123", "VINFAST_VF9_P001", 123),
+    ):
+        pin = claim.snapshot.pin(canonical)
+        assert pin and pin.vehicle_model == canonical and pin.curve_version == "0.1.0"
+        for code in (alias, canonical):
+            result = await client.get(
+                "/api/v1/energy-estimates", params={"vehicle_model": code, "soc_now": 20, "soc_target": 80}
+            )
+            assert result.status_code == 200
+            data = result.json()
+            assert data["vehicle_model"] == canonical
+            assert data["battery_energy_kwh"] == pytest.approx(capacity * 0.6)
+            assert data["efficiency"] == 0.98
+            assert data["grid_energy_kwh"] == pytest.approx(capacity * 0.6 / 0.98)
+    for code in ("DEMO-60", "unknown"):
+        rejected = await client.get(
+            "/api/v1/energy-estimates", params={"vehicle_model": code, "soc_now": 20, "soc_target": 80}
+        )
+        assert rejected.status_code == 404
 
 
 async def test_energy_estimate_uses_fr3_formula(synthetic_vehicle_catalog, client):

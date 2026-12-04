@@ -83,6 +83,14 @@ def test_invalid_curve_does_not_seed_any_model(empty_catalog_db):
 def test_published_revision_and_run_pins_are_immutable(product_vehicle_catalog):
     claim, url = product_vehicle_catalog
     engine = make_engine(url)
+    from src.services.vehicle_catalog import CatalogSnapshot
+
+    seed = CatalogSnapshot(load_manifest()).provenance(0.98)
+    pinned = claim.snapshot.provenance(0.98)
+    assert seed.content_sha256 == pinned.content_sha256
+    assert seed.revisions == pinned.revisions
+    assert seed.source == "canonical-seed" and pinned.source == "postgresql-pinned"
+    assert seed.manifest_sha256 != pinned.manifest_sha256
     try:
         for statement, constraint in (
             ("UPDATE vehicle_model_revisions SET max_ac_power_kw=19", "ck_vehicle_model_revisions_immutable_published"),
@@ -106,9 +114,20 @@ def test_published_revision_and_run_pins_are_immutable(product_vehicle_catalog):
         engine.dispose()
 
 
-async def test_booking_alias_idempotency_and_live_physics_use_pinned_revision(product_vehicle_catalog):
+@pytest.mark.parametrize(
+    ("alias", "canonical", "profile", "curve"),
+    [
+        ("VF3", "VINFAST_VF3_P001", "VF3", "vf3_synthetic_v0_1"),
+        ("VF8_NEW_2026", "VINFAST_VF8_P001", "VF8_NEW_2026", "vf8_shape_proxy_v0_1"),
+        ("VF9_123", "VINFAST_VF9_P001", "VF9_123", "simolin_2025_generic"),
+    ],
+)
+async def test_booking_alias_idempotency_and_live_physics_use_pinned_revision(
+    product_vehicle_catalog, alias, canonical, profile, curve, monkeypatch
+):
     claim, url = product_vehicle_catalog
     repository.init(url)
+    monkeypatch.setattr(runtime, "_live_clock", lambda _config: lambda: NOW)
     try:
         repository.upsert_user(
             UserRecord(
@@ -121,7 +140,7 @@ async def test_booking_alias_idempotency_and_live_physics_use_pinned_revision(pr
         )
         now = runtime.get_runtime().clock()
         request = ChargeRequest(
-            vehicle_model="VF3",
+            vehicle_model=alias,
             soc_now=20,
             soc_target=50,
             mode=ChargeMode.WALK_IN,
@@ -130,22 +149,36 @@ async def test_booking_alias_idempotency_and_live_physics_use_pinned_revision(pr
         )
         quote = charging_service.quote(request, "fixture-res")
         assert quote.feasible
-        assert quote.vehicle_pin == claim.snapshot.pin("VINFAST_VF3_P001")
+        assert quote.vehicle_pin == claim.snapshot.pin(canonical)
         result = await charging_service.book(request, "fixture-res", idempotency_key="canonical-alias-fixture")
         same = await charging_service.book(
-            request.model_copy(update={"vehicle_model": "VINFAST_VF3_P001"}),
+            request.model_copy(update={"vehicle_model": canonical}),
             "fixture-res",
             idempotency_key="canonical-alias-fixture",
         )
         assert result.booking_id == same.booking_id
-        assert same.request.vehicle_model == "VINFAST_VF3_P001"
+        assert same.request.vehicle_model == canonical
         assert same.vehicle_pin == quote.vehicle_pin
         assert repository.get_booking(same.booking_id).vehicle_pin == quote.vehicle_pin
         rt = runtime.get_runtime()
-        assert rt.simulator.adapter.dc_model.profiles[same.booking_id].model == "VF3"
+        assert rt.simulator.adapter.dc_model.profiles[same.booking_id].model == profile
 
         from src.db.session import get_engine
 
+        with get_engine().connect() as conn:
+            assert conn.execute(text("SELECT current_database(), current_user")).one() == (
+                "chargepilot_test",
+                "chargepilot_test",
+            )
+            assert (
+                conn.scalar(text("SELECT current_schema()"))
+                == parse_qs(urlparse(url).query)["options"][0].split("=")[1]
+            )
+            row = conn.execute(
+                text("SELECT vehicle_run_id, model_revision_id FROM bookings WHERE booking_id=:bid"),
+                {"bid": same.booking_id},
+            ).one()
+            assert tuple(row) == (claim.run_id, quote.vehicle_pin.model_revision_id)
         statements = []
         engine = get_engine()
 
@@ -154,12 +187,22 @@ async def test_booking_alias_idempotency_and_live_physics_use_pinned_revision(pr
 
         event.listen(engine, "before_cursor_execute", observe)
         try:
-            fork = rt.simulator.fork()
-            assert (
-                fork.adapter.dc_model.profiles[same.booking_id]
-                == rt.simulator.adapter.dc_model.profiles[same.booking_id]
-            )
-            assert runtime.visit_of(same, now).curve_id == "vf3_synthetic_v0_1"
+            from src.models.events import EventType, StationEvent
+            from src.services import control_loop
+            from src.services.experiment import resolve_experiment
+
+            fork = runtime.fork_runtime(rt, [same])
+            # Boundary read of pending approvals is expected; no catalog SQL is allowed.
+            assert all("approvals" in sql.lower() and sql.lstrip().upper().startswith("SELECT") for sql in statements)
+            statements.clear()
+            before = rt.simulator.snapshot_physics_state()
+            assert fork.simulator.adapter.dc_model is not rt.simulator.adapter.dc_model
+            assert fork.simulator.adapter.dc_model.profiles == rt.simulator.adapter.dc_model.profiles
+            assert runtime.visit_of(same, now).curve_id == curve
+            assert resolve_experiment(fork).fingerprint == resolve_experiment(rt).fingerprint
+            await control_loop.on_event(StationEvent(type=EventType.TICK, occurred_at=now), fork)
+            fork.simulator.step(1)
+            assert rt.simulator.snapshot_physics_state() == before
         finally:
             event.remove(engine, "before_cursor_execute", observe)
         assert statements == []
@@ -167,6 +210,28 @@ async def test_booking_alias_idempotency_and_live_physics_use_pinned_revision(pr
         with pytest.raises(IntegrityError) as err, engine.begin() as conn:
             conn.execute(text("UPDATE bookings SET model_revision_id = NULL"))
         assert err.value.orig.diag.constraint_name == "ck_bookings_vehicle_pin_payload"
-        assert catalog.get_vehicle("VF3").content_hash == same.vehicle_pin.content_hash
+        # Other-run or mismatched model/revision cannot be persisted even with the same user.
+        for statement in (
+            "UPDATE bookings SET vehicle_run_id = 'different-run'",
+            "UPDATE bookings SET model_revision_id = '00000000000000000000000000000000'",
+        ):
+            with pytest.raises(IntegrityError) as mismatch, engine.begin() as conn:
+                conn.execute(text(statement))
+            assert mismatch.value.orig.sqlstate in {"23514", "23503"}
+        assert repository.get_booking(same.booking_id).vehicle_pin == same.vehicle_pin
+        assert catalog.get_vehicle(alias).content_hash == same.vehicle_pin.content_hash
+
+        from src.models.api import BookingChangeRequest
+        from src.models.charging import BookingStatus
+        from src.services.errors import DomainError
+
+        with pytest.raises(DomainError):
+            await charging_service.cancel(same.booking_id, "not-owner")
+        changed = await charging_service.change(same.booking_id, BookingChangeRequest(soc_target=55), "fixture-res")
+        assert changed.vehicle_pin == same.vehicle_pin
+        assert repository.get_booking(same.booking_id).request.soc_target == 55
+        cancelled = await charging_service.cancel(same.booking_id, "fixture-res")
+        assert cancelled.status == BookingStatus.CANCELLED
+        assert repository.get_booking(same.booking_id).vehicle_pin == same.vehicle_pin
     finally:
         repository.dispose()

@@ -46,7 +46,6 @@ from src.models.control import (
     CommandType,
     DecisionLogEntry,
     Role,
-    COMMAND_QUANTUM_KW,
     quantize_kw,
 )
 from src.models.events import EventType, StationEvent, ViolationKind, WsMessage, WsMessageType
@@ -55,11 +54,10 @@ from src.models.planning import PlanningContext
 from src.models.station import LoadPoint, StationState
 from src.services import decision_trace, solver
 from src.services.errors import DomainError
+from src.services.hybrid_planner import POWER_TOL_KW
 from src.services.runtime import SAFETY_ATTEMPT_LIMIT, StationRuntime
 
 logger = logging.getLogger(__name__)
-
-POWER_TOL_KW = 0.01  # command deadband: đổi công suất nhỏ hơn mức này không sinh lệnh (tránh lệnh rác)
 
 
 def _ws(kind: WsMessageType, payload, rt: StationRuntime) -> WsMessage:
@@ -123,7 +121,25 @@ async def _on_event_locked(event: StationEvent, rt: StationRuntime, batch: tuple
     plan = await solver.run_async(rt.scheduler.plan, ctx)
     version = max(rt.plan.version if rt.plan else 0, ctx.state.schedule_version) + 1
     plan = plan.model_copy(update={"version": version})
-    wanted = [c.model_copy(update={"correlation_id": correlation_id}) for c in diff_commands(rt.plan, plan, ctx.state)]
+    terminal_setpoints = getattr(rt.scheduler, "last_terminal_setpoints", None)
+    held_dc_power = {}
+    if getattr(rt.simulator, "dc_model_name", None) == "vinfast_profiles_v0_1":
+        dc_ports = {c.connector_id for c in ctx.config.connectors if c.zone == "DC"}
+        held_dc_power = {
+            c.connector_id: c.power_kw
+            for c in rt.simulator.safety_state().connectors
+            if c.connector_id in dc_ports and c.booking_id
+        }
+    wanted = [
+        c.model_copy(update={"correlation_id": correlation_id})
+        for c in diff_commands(
+            rt.plan,
+            plan,
+            ctx.state,
+            terminal_setpoints=terminal_setpoints,
+            held_dc_power=held_dc_power,
+        )
+    ]
     exclusions: list[dict] = []
     commands = _filter_held(rt, wanted, exclusions) if not rt.has_pending_safety() else []
     entries = []
@@ -376,7 +392,14 @@ def build_guard_context(rt: StationRuntime, actor_role: Role | None) -> GuardCon
     )
 
 
-def diff_commands(previous: SchedulePlan | None, new: SchedulePlan, state: StationState) -> list[Command]:
+def diff_commands(
+    previous: SchedulePlan | None,
+    new: SchedulePlan,
+    state: StationState,
+    *,
+    terminal_setpoints: dict[str, float] | None = None,
+    held_dc_power: dict[str, float] | None = None,
+) -> list[Command]:
     """So lịch mới với trạng thái trạm → lệnh cho bước ĐẦU: ASSIGN_CONNECTOR rồi SET_POWER.
 
     Chỉ áp bước t=0 (receding horizon). Xe đang chờ chỉ được gán khi lịch cho nó cổng NGAY (không còn trong
@@ -415,13 +438,16 @@ def diff_commands(previous: SchedulePlan | None, new: SchedulePlan, state: Stati
         booking_id = occupant.get(conn.connector_id)
         desired = first_power.get(booking_id, 0.0) if booking_id else 0.0
         current = conn.power_kw if conn.booking_id == booking_id else 0.0
-        if abs(desired - current) > POWER_TOL_KW:
-            encoded = (
-                round(desired, 9)
-                if 0.0 < desired < COMMAND_QUANTUM_KW
-                else quantize_kw(desired)
-            )
-            commands.append(command(CommandType.SET_POWER, conn.connector_id, booking_id, encoded))
+        terminal = (terminal_setpoints or {}).get(booking_id)
+        held = (held_dc_power or {}).get(conn.connector_id, current)
+        if terminal is not None and 0 < desired == terminal:
+            # Compare to exact held command, not clipped/rounded display readback.
+            if desired != held:
+                commands.append(command(CommandType.SET_POWER, conn.connector_id, booking_id, desired))
+        elif abs(desired - current) > POWER_TOL_KW or (
+            desired == 0 and conn.connector_id in (held_dc_power or {}) and held > 0
+        ):
+            commands.append(command(CommandType.SET_POWER, conn.connector_id, booking_id, quantize_kw(desired)))
     return commands
 
 
