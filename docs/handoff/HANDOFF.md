@@ -1,6 +1,6 @@
 # HANDOFF — ChargePilot
 
-**G7.6 v2 · HANDOFF_READY** · Lock RELEASED (Codex). Browser E2E, Docker final và teardown PASS. G7.6 chờ reviewer độc lập và Human duyệt.
+**G8.1 · HANDOFF_READY** · Lock RELEASED (Codex). Human đã duyệt G7.6 và phạm vi G8.1 theo prompt. Smoke Chromium và PostgreSQL thật PASS trên checkpoint riêng với chat Mock. Chờ reviewer độc lập và Human nghiệm thu trên laptop.
 
 ## 0. Giao thức tiếp nhận
 
@@ -10,9 +10,17 @@ Ghi approval, phạm vi, khoá chỉnh sửa trước khi sửa; giữ work củ
 
 ## 1. Checkpoint hiện hành
 
+- Launcher riêng tại `127.0.0.1:8765`. Dùng `make demo-launcher` trong repo root. Presentation khởi chạy một Shared Run. Public Live hiển thị giới hạn và khóa Start.
+- Dùng nguyên `DATABASE_URL` từ `.env` theo mặc định. Tạo installation Compose riêng cần xác nhận. Trước khi claim run, xác minh role ứng dụng, Alembic head, catalog và credential hai vai trò. Seed create-only và migration qua CLI với guard hiện có. Stop giữ PostgreSQL và volume.
+- Git thực tế là `feature/demo-showcase` tại `79742d5`. Lệch checkpoint `81c1ce5` và mirror `95572b4` được phân loại `RECOVERABLE`. Khi nhận việc, index và diff tracked trống, prompt đã có sẵn dưới `docs/product_finalization/` và chưa được theo dõi. Khi bàn giao, index vẫn trống. Thay đổi nằm ở Makefile, launcher dưới `scripts/`, kiểm thử G8.1 và tài liệu. `git diff --check` PASS. [Prompt đã duyệt](../product_finalization/ChargePilot-G8.1-Codex-Launcher-prompt.md).
+- **PASS** 36 tooling tests, lint/format scoped, syntax JS/Bash và docs check. Smoke xác minh bốn UUID khác nhau, migrate `0011`, seed catalog và credential, đăng nhập Resident/Operator, giữ xe sở hữu, đổi tốc độ và policy, Restart có xác nhận và dùng lại DB hiện có. Teardown fixture PASS. Evidence tại `/tmp/chargepilot-g81-smoke-restart/`.
+- **NOT_RUN** tự mở trình duyệt Windows, live Gemini/Local/ASR, cài lại dependency từ venv rỗng và path nâng 0010 trong Launcher. Human chạy `make demo-launcher` với cấu hình và DB thật trên laptop, rồi chuyển reviewer độc lập. [Báo cáo và lệnh tái lập](CURRENT_REPORT.md).
+
+## 2. Bằng chứng giữ lại từ G7.6
+
 - Human giao sửa và chạy hai checkpoint tích hợp còn thiếu. Git thực tế là `feature/demo-showcase` tại `81c1ce5`, với working tree G7.6 có sẵn và index trống. Lệch checkpoint mirror cũ `20d7fc8` là `RECOVERABLE`. `git diff --check` PASS.
 - Hiện trạng: PG/Alembic 0011, một Primary Runtime/worker, account và owned vehicles giữ qua run, dữ liệu vận hành scoped theo run. Giữ auth, advisory-lock fence, Guard, AI-1 consent/CAS, AI-4 read-only và Battle isolation theo [AGENTS](../../AGENTS.md).
 - Bản gốc lịch sử được sao nguyên byte vào archive. Human kiểm bản sao bền vững trước khi áp patch; raw local 217 log chưa được duyệt di dời, transitional ignore còn hiệu lực.
 - [Báo cáo hiện hành](CURRENT_REPORT.md) · [Archive index](README.md) · [Timeline và đóng góp](../DEVELOPMENT_HISTORY.md).
 - G7.6 v1 giữ exit 1 và measurement gốc tại `/tmp/chargepilot-g76-verify.ylgufl8s/`. V2 sửa ba script harness, Browser E2E và Docker final đều exit 0, focused tooling 9 PASS và teardown có 0 test schema. Evidence riêng tại `/tmp/chargepilot-g76-v2.4oenyaSs/remediation-status.json`.
-- Reviewer đối chiếu kết quả hai lượt và các sửa đổi harness. Full verifier v2 NOT_RUN. Human quyết định nghiệm thu G7.6 trước khi giao G8.
+- Full verifier v2 NOT_RUN. Human đã duyệt G7.6 trước khi giao G8.1.

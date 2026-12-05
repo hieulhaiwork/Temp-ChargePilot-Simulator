@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ChargePilot Demo Launcher</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/launcher.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div><p class="brand">CHARGEPILOT</p><h1>Demo Launcher</h1></div>
+    <div class="session"><span class="phase" id="phase">Đang tải</span><span>Máy này · 127.0.0.1</span></div>
+  </header>
+  <main>
+    <form id="configuration" autocomplete="off">
+      <div class="actions">
+        <button type="submit" class="primary" id="start">Start</button>
+        <button type="button" id="stop">Stop</button>
+        <button type="button" id="restart">Restart</button>
+        <a id="website" target="_blank" rel="noopener" hidden>Mở Showcase ↗</a>
+        <span id="notice" role="status">Đang tải cấu hình…</span>
+      </div>
+      <div class="layout">
+        <div class="panels">
+          <section class="panel">
+            <h2>Chế độ &amp; kịch bản</h2>
+            <div class="fields">
+              <label>Chế độ<select id="mode"><option value="presentation">Presentation</option><option value="public">Public Live · Chưa hỗ trợ ở bản này</option></select></label>
+              <label>Trạm<select id="profile"></select></label>
+              <label>Kịch bản Interactive<select id="scenario"></select></label>
+              <label>Policy hiệu lực<select id="policy" aria-describedby="policy-note"></select></label>
+              <label>Tốc độ mô phỏng<select id="speed"><option value="1">1×</option><option value="30">30×</option><option value="60">60×</option><option value="120">120×</option><option value="custom">Tùy chỉnh</option></select></label>
+              <label id="custom-field" hidden>Hệ số tùy chỉnh<input type="number" id="scale" min="0" max="3600" step="any" inputmode="decimal"></label>
+            </div>
+            <p id="mode-note" class="note">Presentation dùng một Shared Run hữu hạn. Hold khi tương tác đang bật theo yêu cầu của luồng ghi.</p>
+            <p id="policy-note" class="note" hidden></p>
+          </section>
+          <section class="panel">
+            <h2>Chat AI &amp; thương lượng</h2>
+            <div class="fields">
+              <label>Provider<select id="provider"><option value="gemini">Gemini</option><option value="openai">OpenAI-compatible</option><option value="local">Local</option><option value="mock">Mock offline</option></select></label>
+              <label>Hồ sơ thương lượng<select id="negotiation"><option value="demo">demo</option><option value="default">default</option></select></label>
+            </div>
+            <p id="ai-note" class="note"></p>
+            <p id="asr" class="note"></p>
+            <button type="button" id="test-ai">Kiểm tra chat AI</button>
+          </section>
+          <section class="panel">
+            <h2>PostgreSQL</h2>
+            <div class="fields">
+              <label>Checkpoint<select id="database"><option value="existing">DB hiện có từ .env</option><option value="dedicated">Checkpoint riêng của Launcher</option></select></label>
+              <label>Compose project<input id="compose-project" maxlength="63" placeholder="Tên project khi dùng Compose"></label>
+            </div>
+            <label class="check" id="compose-field"><input id="start-compose" type="checkbox">Cho phép bật service postgres của project đã chọn nếu đang dừng</label>
+            <p id="database-note" class="note"></p>
+            <div class="row"><button type="button" id="inspect">Kiểm tra DB</button><button type="button" id="create">Tạo checkpoint riêng</button></div>
+            <p id="db-result" class="note" hidden></p>
+            <ul id="accounts" class="accounts" hidden></ul>
+            <details id="provision">
+              <summary>Provision tài khoản trên checkpoint chưa dùng</summary>
+              <p class="note">Chọn các vai trò còn thiếu. Launcher kiểm tra credential trong DB trước khi mở run.</p>
+              <div id="account-forms"></div>
+            </details>
+          </section>
+        </div>
+        <aside class="panels" aria-label="Trạng thái Launcher">
+          <section class="panel">
+            <div class="section-title"><h2>Kiểm tra khởi chạy</h2><button type="button" id="install">Cài dependency</button></div>
+            <ol id="checklist" class="checklist"></ol>
+            <dl id="effective" hidden></dl>
+          </section>
+          <section class="panel">
+            <div class="section-title"><h2>Nhật ký</h2><button type="button" id="save">Lưu cấu hình</button></div>
+            <pre id="logs" tabindex="0">Chưa có thao tác.</pre>
+          </section>
+        </aside>
+      </div>
+    </form>
+  </main>
+  <dialog id="dialog">
+    <form method="dialog" autocomplete="off">
+      <h2 id="dialog-title"></h2>
+      <p id="dialog-message" class="note"></p>
+      <label id="port-field" hidden>Cổng PostgreSQL mới<input id="port" type="number" min="1024" max="65535" step="1" value="55434"></label>
+      <div class="row dialog-actions"><button value="cancel">Hủy</button><button class="primary" value="accept" id="confirm-action">Xác nhận</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

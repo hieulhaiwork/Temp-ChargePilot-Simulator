@@ -1,6 +1,39 @@
-# G7.6 — Nghiệm thu tích hợp cuối
+# G8.1 — Demo Launcher cục bộ
 
-**G7.6 v2 · HANDOFF_READY** · Browser E2E và Docker final PASS trên PostgreSQL test riêng. Kết quả do Codex chạy và chờ reviewer độc lập cùng Human nghiệm thu.
+**G8.1 · HANDOFF_READY.** Human duyệt G7.6 và giao G8.1 trên `feature/demo-showcase`. Git cục bộ tại `79742d5`. Mirror `95572b4` dùng để tham chiếu G7.6 v2. Codex triển khai và tự kiểm. Nghiệm thu độc lập còn mở.
+
+## Chuyển giao G8.1
+
+- Trước G8.1, người vận hành tự chạy migration, seed, Uvicorn và Next.js. Giờ `make demo-launcher` mở giao diện loopback để kiểm tra và khởi chạy Showcase bằng một nút Start.
+- Launcher chặn claim run khi thiếu catalog hoặc credential, tránh tình huống đã chạy rồi mới phát hiện thiếu tài khoản. Khi cần catalog hoặc credential mới, Launcher gọi Alembic và seed CLI với guard G7 hiện có rồi đọc lại PostgreSQL.
+- Thay đổi thuộc công cụ khởi chạy Web hai vai trò (F5), credential (FR1) và xe sở hữu (F10). Một Shared Run hữu hạn dùng kịch bản Interactive và hold hiện có. Battle vẫn chạy theo luồng riêng của sản phẩm. [Feature Registry](../FEATURE_REGISTRY.md).
+- Các bước CLI trở thành phương án dự phòng. Launcher dùng `DATABASE_URL` hiện có theo mặc định. Tạo checkpoint riêng là thao tác tường minh, lưu credential hệ thống quyền `0600` trong `.local/launcher/`.
+- Stop và Restart quản lý các tiến trình con do Launcher mở. Restart hỏi xác nhận và tạo run mới. PostgreSQL giữ tài khoản, xe và lịch sử trên cùng checkpoint. Public Live là lựa chọn chưa hỗ trợ. [Quick Start](../../README.md#4-khởi-chạy-nhanh-quick-start).
+
+## Kiểm chứng G8.1
+
+| Cổng | Kết quả |
+|---|---|
+| Tooling tập trung | **PASS** 36 pytest, gồm 29 case Launcher. Kiểm tra allowlist, redaction, quyền HTTP loopback, từ chối cấu hình sai, trình tự DB, cổng bị chiếm, timeout, lỗi một phần, hủy và quyền sở hữu tiến trình. |
+| Kiểm tra tĩnh | **PASS** Ruff check/format trên tệp sửa, syntax Node/Bash, docs check `--all`, `git diff --check` và script mở Launcher với `--help`. |
+| Chromium và PostgreSQL 16 Docker | **PASS** tạo checkpoint riêng, migrate `0011`, xác minh catalog và credential hai vai trò. Đăng nhập hai vai trò từ Showcase trên Chromium. Sau Stop → Start và Restart, xác minh cùng user ID, xe sở hữu, đồng hồ và policy qua API có run fence. Bốn UUID khác nhau, ở `60×/M3a`, `30×/M3a`, `30×/M3b` và `60×/M3a`. Chat dùng Mock. |
+| Dùng lại DB và vòng đời tiến trình | **PASS** mở lại Launcher, dùng DB có sẵn qua `DATABASE_URL` với `POSTGRES_DB` khác tên. Cùng container PostgreSQL, bỏ qua migration và seed. Đóng Chromium giữ run hoạt động. Ctrl+C dọn các tiến trình và giải phóng cổng 8000/3000. Teardown chỉ xóa Compose fixture sở hữu. |
+| Lỗi và secret | **PASS** lượt cuối không ghi nhận uncaught browser exception hay fixture secret trong phản hồi Launcher/nhật ký. Các lượt trước phát hiện thiếu run header khi đọc `/status` và hai điểm đồng bộ trong harness Chromium. Đã sửa và chạy lại toàn luồng. |
+| Phần còn lại | **NOT_RUN** kết nối live Gemini/OpenAI-compatible/Local, ASR thật, Windows auto-open, cấu hình `.env` và DB trên laptop Human, cài dependency từ venv rỗng và nhánh nâng 0010 bằng Launcher. Full suite G7 và OpenAPI export/gen không chạy lại ở gate tooling này. |
+
+Evidence đã redact lưu dưới `/tmp/chargepilot-g81-smoke-restart/` gồm `smoke.json`, `fresh.json`, `reuse.json` và `launcher.log`. Smoke tạo bản sao mã tạm với `.env` fixture, Docker Compose project và cổng PG riêng. Có thể tái lập với Docker Desktop đang chạy, Node 22, backend venv và Playwright/Chromium cài riêng.
+
+```bash
+.local/g72-backend/bin/python scripts/smoke_launcher.py \
+  --playwright-dir /path/to/toolkit \
+  --out /tmp/chargepilot-g81-repro
+```
+
+Có thể thêm `--chromium /path/to/chromium` để dùng executable có sẵn. Lượt PASS dùng Chrome for Testing đã cache cùng ba thư viện giải nén vào `/tmp`. Smoke dùng cổng Showcase 8000/3000 và xác minh chúng được giải phóng.
+
+## G7.6 — Nghiệm thu tích hợp cuối
+
+**G7.6 v2** · Browser E2E và Docker final PASS trên PostgreSQL test riêng. Human đã duyệt G7.6 khi giao G8.1.
 
 ## G7.6 v1
 
@@ -16,4 +49,4 @@ Evidence v1 ở `/tmp/chargepilot-g76-verify.ylgufl8s/`, gồm `run-status.json`
 - Docker final **PASS** cho startup/readiness, auth, Battle provenance trong image thiếu `.git`, upgrade 0010 → 0011, hai run tuần tự, account và xe giữ nguyên, booking scope, backup/restore 22 bảng và 92 constraint.
 - Focused regression **PASS** với 9 pytest tooling, Ruff, format và syntax JS/Bash. Comparator nhận diện đủ 92 định nghĩa tương đương và phát hiện đổi literal, type hoặc tên. Teardown **PASS** trên cả sáu project đã tạo, với 0 test schema trước khi xoá và 0 container/network của từng project sau teardown.
 
-Evidence v2 ở `/tmp/chargepilot-g76-v2.4oenyaSs/`, gồm `remediation-status.json`, `browser-4/browser.json`, `docker-3/docker-final.json` và terminal logs theo lượt. V2 chỉ sửa harness. Full verifier và live LLM **NOT_RUN** cho v2. Reviewer đối chiếu evidence hai lượt trước khi Human quyết định G7.6. [Tiêu chí](G7_RELEASE_PLAN.md).
+Evidence v2 ở `/tmp/chargepilot-g76-v2.4oenyaSs/`, gồm `remediation-status.json`, `browser-4/browser.json`, `docker-3/docker-final.json` và terminal logs theo lượt. V2 chỉ sửa harness. Full verifier và live LLM **NOT_RUN** cho v2. [Tiêu chí](G7_RELEASE_PLAN.md).

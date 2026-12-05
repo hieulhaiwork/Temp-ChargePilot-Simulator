@@ -1,4 +1,4 @@
-.PHONY: install run test eval-test lint format format-check docs-check docs-check-product openapi openapi-check migrate eval eval-strict eval-agent eval-agent-canonical \
+.PHONY: install demo-launcher run test eval-test lint format format-check docs-check docs-check-product openapi openapi-check migrate eval eval-strict eval-agent eval-agent-canonical \
 	benchmark check-fast check check-all web-check typecheck clean
 
 # Windows không có `python3`; trong venv / CI lệnh `python` luôn có. Ghi đè: make test PYTHON=python3
@@ -11,6 +11,9 @@ EV2GYM_VERSION := 2.0.0
 
 install:
 	$(PYTHON) scripts/dependencies.py install backend
+
+demo-launcher:
+	@bash scripts/demo_launcher.sh
 
 # Local PostgreSQL checkpoint; see README §4 for explicit migration, catalog and account seeding.
 run:

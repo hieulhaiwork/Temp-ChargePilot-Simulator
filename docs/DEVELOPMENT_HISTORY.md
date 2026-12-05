@@ -55,7 +55,8 @@ Các benchmark MVP đo cấu hình bãi, seed và tập tải của thời đi�
 | G7.5 · 2026-12-04 | Dọn residue persona/SQLite, CI PostgreSQL, measurement credential và chỉ mục hồ sơ. | Human giao gate; Codex v1 triển khai/tự kiểm, ChatGPT tiếp quản v2 sau hết quota để sửa index sạch/CI và hoàn tất kiểm chứng. Review độc lập và phê duyệt G7.5 còn mở. [G7.5](handoff/CURRENT_REPORT.md). |
 | G7.5B · 2026-12-04 | Verifier v2 local PASS được đối chiếu với working tree. Archive byte-identical, ledger đóng góp, chính sách artifact và kiểm thử theo tầng. | Human giao lại Codex. Tình trạng ma trận và quyết định di dời xem [checkpoint](handoff/HANDOFF.md). |
 | G7.5B v2 · 2026-12-04 | Archive handoff nguyên byte, sửa verifier độc lập, trạm CP-01 248,21 kW. | Human chốt cấu hình, ChatGPT sửa candidate; Human cung cấp full verifier exit 0, mirror 20d7fc8. [Báo cáo](handoff/CURRENT_REPORT.md). |
-| G7.6 · 2026-12-04 | Tích hợp cuối (C.4): provenance Docker, restart, backup/restore, Chromium, đo PostgreSQL và đối chứng lịch sử. | Human giao ChatGPT thực hiện; patch ready, local matrix và review pending. Public hosting và xử lý dữ liệu lịch sử có quyết định riêng. [Roadmap](handoff/README.md#archive-product_finalization_g7_design). |
+| G7.6 · 2026-12-04 | Tích hợp cuối (C.4): provenance Docker, restart, backup/restore, Chromium, đo PostgreSQL và đối chứng lịch sử. | Human giao ChatGPT thực hiện, Codex kiểm lại Browser E2E và Docker final trên v2. Human duyệt G7.6 trước khi mở G8.1. [G7.6](handoff/CURRENT_REPORT.md#g76-v2) · [Roadmap](handoff/README.md#archive-product_finalization_g7_design). |
+| G8.1 · 2026-12-05 | Demo Launcher cục bộ cho Presentation, checkpoint PostgreSQL và vòng đời Showcase. | Human chốt phạm vi, Codex triển khai và tự kiểm. [Bàn giao](handoff/HANDOFF.md). |
 
 ## Tra nhanh theo thành viên (tên trong WORKLOG)
 

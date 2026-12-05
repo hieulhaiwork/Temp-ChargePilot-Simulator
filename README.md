@@ -48,12 +48,30 @@ Chi tiết kiến trúc và sơ đồ luồng: [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ## 4. Khởi chạy nhanh (Quick Start)
 
-> **Đây là hướng dẫn khởi chạy chuẩn duy nhất cho Interactive Showcase cục bộ.** G7.4B2 (Alembic head 0011) dùng một DB PostgreSQL local, nhiều run tuần tự trên cùng DB; mỗi thời điểm chỉ một backend sở hữu station. Chỉ migrate DB chưa có run từ checkpoint 0010 hoặc provision installation mới (không import dữ liệu lịch sử từ 0010/SQLite; giữ nguyên backup). Image smoke cục bộ có quy trình trong [báo cáo G7.5](docs/handoff/CURRENT_REPORT.md). Public deployment và nghiệm thu trình duyệt/hiệu năng thuộc quyết định riêng.
+> **Đây là hướng dẫn khởi chạy chuẩn cho Interactive Showcase cục bộ.** PostgreSQL và Alembic head 0011 hỗ trợ nhiều run tuần tự trên cùng DB. Mỗi thời điểm một backend sở hữu station.
 
 ### Yêu cầu môi trường
 - Python **3.12** (`.python-version`)
 - Node.js **22** (`frontend/.nvmrc`) và `npm`
 - PostgreSQL **16** (Docker Compose hoặc PostgreSQL cài local).
+
+### Cách khuyến nghị trên WSL — Demo Launcher
+
+Sau khi cài backend venv một lần theo bên dưới, chạy tại thư mục gốc repository.
+
+```bash
+make demo-launcher
+```
+
+Lệnh ưu tiên `.local/g72-backend`, rồi `.venv` nếu là Python 3.12. Có thể đặt `DEMO_LAUNCHER_PYTHON` tới executable của backend venv khác. Nếu trình duyệt chưa mở, truy cập `http://127.0.0.1:8765`. Khi dependency frontend thiếu hoặc lệch lockfile, dùng **Cài dependency** trong Launcher.
+
+- Chọn **Presentation**, trạm, kịch bản Interactive, policy, tốc độ và provider rồi bấm **Start**. Launcher đợi backend và website sẵn sàng, sau đó mở `http://localhost:3000`. **Public Live** chưa hỗ trợ. Hold khi tương tác vẫn được dùng trong Presentation.
+- Với DB đã chạy, giữ **DB hiện có từ .env** và bấm **Kiểm tra DB**. Launcher dùng nguyên `DATABASE_URL`. Tên DB ứng dụng có thể khác `POSTGRES_DB`. Để bật container đang dừng, nhập đúng Compose project đã tạo và chọn cho phép bật service `postgres`.
+- Với installation mới, dùng **Tạo checkpoint riêng**, chọn cổng còn trống và xác nhận. Docker Compose tạo DB và role ứng dụng riêng. Launcher lưu credential hệ thống của installation này trong tệp quyền `0600` dưới `.local/launcher/`. Chọn provision các vai trò còn thiếu và nhập mật khẩu 12–256 ký tự trước **Start**. Launcher kiểm lại revision, catalog và credential từ DB trước khi Uvicorn claim run. Với DB đã có run mà thiếu credential, tạo checkpoint riêng và giữ dữ liệu cũ.
+- **Stop** và Ctrl+C chỉ dừng tiến trình Showcase do Launcher mở. PostgreSQL và volume được giữ. **Restart** hỏi xác nhận trước khi mở UUID run mới. Tài khoản, xe và lịch sử vẫn có trên cùng checkpoint. Booking và phiên sạc đang hoạt động thuộc run cũ. Lựa chọn của Start thành công được lưu cục bộ để dùng lại.
+- **Kiểm tra chat AI** gọi router của provider đã chọn khi bạn xác nhận. Gemini đọc cấu hình OpenAI-compatible đang có trong `.env`. ASR dùng cấu hình riêng. Launcher hiện trạng thái đã cấu hình hoặc kết quả kiểm tra, còn API key nằm trong cấu hình backend.
+
+### CLI dự phòng
 
 ### Bước 1 — Cài đặt môi trường backend & frontend (lần đầu)
 
@@ -116,7 +134,7 @@ python -m uvicorn src.main:app --host 127.0.0.1 --port 8000 --workers 1 --no-pro
 
 Seed account là create-only và atomic cả manifest; chạy lại trước claim không đổi mật khẩu, hồ sơ hoặc xe. Chỉ dùng account do bạn provision; không có credential mặc định. Operator có thể dùng nút vận hành cục bộ khi bật flag hoặc provision account role operator bằng cùng CLI. Nếu không có xe, thêm trong Hồ sơ trước khi đặt lịch.
 
-**Từ lần chạy thứ hai:** giữ nguyên `DATABASE_URL`, không chạy lại seed catalog/accounts. Chạy lại lệnh Uvicorn (cùng environment phía trên). Backend nhận advisory lock độc quyền, đánh dấu run cũ bị gián đoạn là `failed` nếu cần, tạo UUID mới và mô phỏng station từ đầu. Tài khoản, xe của cư dân và bản ghi run cũ giữ nguyên; booking, phê duyệt, thông báo, AI jobs/chat, hold đồng hồ và lịch sạc đang hoạt động không được replay sang run mới. `alembic upgrade head` trên DB đã ở 0011 và đang dừng là no-op; không migrate DB lịch sử ở phiên bản cũ.
+**Từ lần chạy thứ hai:** giữ nguyên `DATABASE_URL`, không chạy lại seed catalog/accounts. Chạy lại lệnh Uvicorn (cùng environment phía trên). Backend nhận advisory lock độc quyền, đánh dấu run cũ bị gián đoạn là `failed` nếu cần, tạo UUID mới và mô phỏng station từ đầu. Tài khoản, xe của cư dân và bản ghi run cũ giữ nguyên; booking, phê duyệt, thông báo, AI jobs/chat, hold đồng hồ và lịch sạc đang hoạt động không được replay sang run mới. `alembic upgrade head` trên DB đã ở 0011 và đang dừng là no-op; không migrate DB lịch sử ở phiên bản cũ. Đọc `SELECT version_num FROM alembic_version` bằng kết nối chỉ đọc để kiểm revision. Migration guard hiện tại thiết kế cho `upgrade head`, còn `alembic current` có thể báo `KeyError`.
 
 Cư dân có thể đăng nhập cùng tài khoản ở nhiều thiết bị: profile, xe, booking và thông báo của **đúng tài khoản** đồng bộ; bản nháp/chat/hold của mỗi phiên độc lập. Các tài khoản chia sẻ cùng tình trạng bãi sạc, không thấy dữ liệu riêng của nhau. JWT còn hạn với cùng secret có thể dùng lại; nếu secret thay đổi, đăng nhập lại. Frontend tự xác minh run (REST `X-Expected-Run-ID`, WebSocket auth `expected_run_id`); dữ liệu/lệnh cũ bị từ chối. Đến horizon, run chuyển `completed` và chỉ xem snapshot cuối cho đến lần khởi động mới. Không xóa marker, dữ liệu hoặc volume để reset station.
 
