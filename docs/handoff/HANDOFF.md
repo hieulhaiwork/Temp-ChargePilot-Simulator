@@ -1,6 +1,6 @@
 # HANDOFF — ChargePilot
 
-**G8.4 v2 · HANDOFF_READY** · Lock RELEASED (review patch). Human yêu cầu patch sau review G8.4 v1 CONDITIONAL_PASS / NO-GO. Baseline mirror `4f77848`; detached reviewer tại đúng commit, index trống; local ref gốc của Codex `6bb2d85` có thể khác mirror; sai lệch RECOVERABLE. Patch chỉ sửa các item review, không stage/commit/push. Chờ reviewer độc lập và Human nghiệm thu; chưa mở gate tiếp theo.
+**G8.5 · HANDOFF_READY** · Lock RELEASED (Codex). Human duyệt vá G8.5 A–E trên mirror merge optimizer `7ca61d6`; detached HEAD, index sạch khi tiếp nhận. Checkpoint G8.4 v2 cũ: RECOVERABLE. Patch local tự kiểm; chưa Human nghiệm thu/reviewer độc lập. Không commit/push, giữ thuật toán/Guard/schema và phạm vi Showcase local.
 
 ## 0. Giao thức tiếp nhận
 
@@ -8,7 +8,15 @@ Theo [AGENTS](../../AGENTS.md): đọc checkpoint, chạy `git status --short`, 
 MINOR: lệch tham chiếu nhỏ; RECOVERABLE: checkpoint cũ hoặc ref khác nhưng nội dung xác minh được; BLOCKING: xung đột quyền hoặc nguy cơ ghi đè. Repository thắng checkpoint.
 Ghi approval, phạm vi, khoá chỉnh sửa trước khi sửa; giữ work của agent khác, ghi PASS/FAIL/NOT_RUN và nhả khoá khi bàn giao. Human duyệt gate/ADR/Git/deploy/dữ liệu lịch sử; reviewer độc lập xác minh.
 
-## 1. G8.4 v2 — Bằng chứng bàn giao
+## 1. G8.5 — Bằng chứng bàn giao
+
+- Launcher nạp registry optimizer đã merge trong sản phẩm: sáu policy Live (B0, M2b, M3a, M3b, M3a-RCL, RT3-C2); LAB2-BBF chỉ Battle. Tôn trọng policy ghim bởi profile, xóa override Live cũ khi chuyển về Stable; vẫn giữ gate production, research CLI opt-in.
+- Resident bấm đề xuất để tạo quote mới, không tự book; chỉ xác nhận quote khả thi, giữ xe/role/mode, không lặp đề xuất vô ích, báo rõ lỗi và booking thành công. Form 12 giờ và cuối run; không thu hẹp horizon của admission nội bộ/AI.
+- Battle có nút trong panel Operator, lý do vô hiệu hóa cụ thể và được mở sau run hoàn tất khi đã xác minh snapshot. RBAC/run fence vẫn kiểm tra; không mở các thao tác Live khác. Reset có xác nhận, loại trừ Battle đồng thời, giữ tài khoản/lịch sử và xác minh run mới trong Launcher.
+- **PASS** full backend 1.434 test trên PostgreSQL riêng; 17 focused test trên code cuối (gồm 2 regression bổ sung), frontend 121 test + targeted 5 test sau bổ sung assertion panel, lint/typecheck/build; smoke Launcher + Chromium + PostgreSQL + Mock AI: RT3-C2 Live, B0 vs RT3-C2 Battle, Kiosk guard, VF8 chọn đề xuất/confirm, Reset UUID mới được Launcher nhận, Restart M3b. Battle completed kiểm backend bằng test PostgreSQL thật.
+- **NOT_RUN** Docker Compose thật, live AI, Chromium completed-run Battle, public deployment, đo/tu chỉnh chất lượng optimizer. Chờ Human nghiệm thu trên laptop; không đổi schema 0011, thuật toán, physics, Guard hay lịch sử. [Báo cáo](CURRENT_REPORT.md).
+
+## 1b. G8.4 v2 — Bằng chứng bàn giao
 
 - Continuous Kiosk: dự báo lại phút commit xác định, chờ ranh giới quyết định thật nếu cần, kiểm lại toàn bộ trạng thái và cam kết; không tạo hold, không bỏ Guard hoặc safety. Probe booking Resident 12 giờ PASS 3/3 ở 30× và 3/3 ở 120×; vẫn từ chối trạng thái không xác minh được.
 - Smoke Chromium + PostgreSQL fixture thật PASS (Existing DB thay bước Docker); full backend 1.235 PASS trước bổ sung xử lý ranh giới cuối; focused regression code cuối 18/18 PASS và hash tương thích lịch sử; check-fast 73 tooling tests PASS. Docker thật/live AI/public NOT_RUN.

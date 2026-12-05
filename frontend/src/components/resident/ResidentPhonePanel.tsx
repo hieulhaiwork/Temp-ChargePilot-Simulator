@@ -51,6 +51,7 @@ function ScopedResidentPhone({
   onHeroBookingChange,
 }: ResidentPhonePanelProps) {
   const residentSession = useDemoRoleSession("resident");
+  const [bookingNotice, setBookingNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<ResidentTab>("plan");
   const [planNeedsFreeze, setPlanNeedsFreeze] = useState(false);
   const [notifNeedsFreeze, setNotifNeedsFreeze] = useState(false);
@@ -68,6 +69,7 @@ function ScopedResidentPhone({
     if (exitBlocked) return;
     if (next !== "plan") setPlanNeedsFreeze(false);
     if (next !== "notifications") setNotifNeedsFreeze(false);
+    setBookingNotice(null);
     setTab(next);
   };
 
@@ -279,11 +281,15 @@ function ScopedResidentPhone({
                         )}
                         {tab === "book" && (
                           <ResidentBookingForm
+                            runEndMs={snapshot?.interactiveScenario
+                              ? Date.parse(snapshot.interactiveScenario.started_at) + snapshot.interactiveScenario.duration_minutes * 60_000
+                              : undefined}
                             onBooked={(booking) => {
                               onHeroBookingChange?.({
                                 bookingId: booking.booking_id,
                                 connectorId: booking.connector_id ?? null,
                               });
+                              setBookingNotice(booking.booking_id);
                               setPlanNeedsFreeze(false);
                               setTab("plan");
                             }}
@@ -292,6 +298,12 @@ function ScopedResidentPhone({
                       </div>
                     )}
                   </>
+                )}
+                {tab === "plan" && bookingNotice && (
+                  <div role="status" className="m-2 rounded-lg border border-emerald-400/40 bg-emerald-500/15 p-3 text-xs font-semibold text-emerald-100">
+                    Đã tạo lịch sạc #{bookingNotice}
+                    <button type="button" onClick={() => setBookingNotice(null)} className="ml-2 underline">Đóng</button>
+                  </div>
                 )}
                 {tab === "plan" && (
                   <ResidentPlanView

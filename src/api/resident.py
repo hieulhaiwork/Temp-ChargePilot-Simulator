@@ -64,7 +64,7 @@ IdempotencyKey = Annotated[
 def quote(body: ChargeRequest, user: ResidentUser) -> ScheduleProposal:
     """S3 — phương án what-if (chưa giữ chỗ); không khả thi thì có phương án thay thế (FR4)."""
     return charging_service.quote(
-        charging_service.resolve_owned_request(body, user.user_id, explicit=True), user.user_id
+        charging_service.resolve_owned_request(body, user.user_id, explicit=True), user.user_id, form_window=True
     )
 
 
@@ -80,6 +80,7 @@ async def create_booking(
         charging_service.resolve_owned_request(body, user.user_id, explicit=True),
         user.user_id,
         idempotency_key=idempotency_key,
+        form_window=True,
     )
     response.headers["Location"] = f"{API_PREFIX}/resident/bookings/{booking.booking_id}"
     return booking

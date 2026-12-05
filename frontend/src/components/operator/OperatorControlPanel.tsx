@@ -33,6 +33,12 @@ export interface OperatorControlPanelProps {
   battleOpen?: boolean;
   canOpenBattle: boolean;
   onOpenBattle: () => void;
+  battleReason?: string | null;
+  resetAvailable?: boolean;
+  canReset?: boolean;
+  resetBusy?: boolean;
+  resetError?: string | null;
+  onReset?: () => void;
   onClose: () => void;
   onSwitchToResident: () => void;
   onClockStatusChange?: (status: DemoClockStatus) => void;
@@ -53,6 +59,8 @@ function ScopedOperatorPanel({
   selectedCabinet, selectedBooking, onSelectCabinet, onSelectBooking,
   clockStatus,
   battleOpen = false,
+  canOpenBattle, onOpenBattle, battleReason,
+  resetAvailable, canReset, resetBusy, resetError, onReset,
   onClose, onSwitchToResident,
   onClockStatusChange,
   onClockRefresh,
@@ -66,7 +74,7 @@ function ScopedOperatorPanel({
   const [interactionBusy, setInteractionBusy] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
-  const exitBlocked = interactionBusy || loggingOut;
+  const exitBlocked = interactionBusy || loggingOut || Boolean(resetBusy);
   useLayoutEffect(() => {
     onInteractionBusyChange?.(exitBlocked);
   }, [exitBlocked, onInteractionBusyChange]);
@@ -305,8 +313,21 @@ function ScopedOperatorPanel({
           </InteractionBusyProvider>
         )}
       </div>
-      {operatorSession && <div className="flex justify-end border-t border-white/10 p-2">
+      {operatorSession && <div className="flex flex-col gap-1 border-t border-white/10 p-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" disabled={!canOpenBattle || exitBlocked || battleOpen} onClick={onOpenBattle}
+            title={battleReason ?? "Mở đối chứng độc lập"} className="rounded-lg bg-amber-500/25 px-2 py-1 font-semibold text-amber-100 disabled:opacity-45">
+            Mở Battle Mode
+          </button>
+          {resetAvailable && <button type="button" disabled={!canReset || exitBlocked} onClick={onReset}
+            className="rounded-lg bg-white/10 px-2 py-1 text-slate-100 disabled:opacity-45">Reset mô phỏng</button>}
+        </div>
+        {battleReason && <p className="text-[11px] text-slate-300">{battleReason}</p>}
+        {resetBusy && <p role="status" className="text-xs text-sky-200">Đang khởi động run mới…</p>}
+        {resetError && <p role="alert" className="text-xs text-rose-200">{resetError}</p>}
+        <div className="flex justify-end">
         <button type="button" disabled={exitBlocked} onClick={onSwitchToResident} className="rounded px-2 py-1 text-emerald-200 hover:bg-white/10 disabled:opacity-45">← Sang giao diện Cư dân</button>
+        </div>
       </div>}
     </aside>
     </RoleSessionProvider>

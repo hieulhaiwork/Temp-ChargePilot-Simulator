@@ -1,3 +1,26 @@
+# G8.5 — Review fixes sau merge Optimizer
+
+**HANDOFF_READY (self-test).** Human duyệt sửa booking Resident, Battle Operator và tích hợp optimizer vào sản phẩm hiện tại. Mirror nền `7ca61d604b181c9add1ba6787de22995028fed17`; checkout detached, index trống, checkpoint G8.4 v2 cũ RECOVERABLE. Không stage/commit/push.
+
+| Hạng mục | Thay đổi |
+|---|---|
+| A · Resident booking | Bấm đề xuất tự tạo quote mới, không tự tạo booking; chỉ xác nhận quote khả thi, có trạng thái đang tính/lỗi và thông báo thành công khi trở lại Lịch sạc. Bảo toàn identity/mode; loại phương án giữ nguyên yêu cầu, không vượt horizon form 12 giờ/còn lại của run. Backend chỉ kiểm horizon form trên REST quote/create, giữ contract admission nội bộ/AI. |
+| B · Operator Battle | Nút trong panel và thanh vai trò; lý do disabled rõ ràng. Run active cần WS đã xác minh; run completed cần capability và observation xác minh. Run fence chỉ cho phép đọc catalog và POST Battle độc lập trên completed run, vẫn RBAC và kiểm owner/run ID; các Live mutation khác bị khóa. |
+| C · Optimizer trong Showcase | Launcher nạp pack bbf (bao gồm các pack tiền nhiệm) ngay khi tạo config; hiển thị 4 policy Stable và M3a-RCL/RT3-C2 đủ điều kiện Live; LAB2-BBF chỉ Battle. Chọn policy mới dùng LIVE_POLICY_ID, quay về Stable xóa override; profile ghim policy vẫn ưu tiên. Backend xác minh đúng metadata policy. CLI benchmark/direct startup giữ opt-in, không thay production guard, thuật toán hay safety. |
+| D · Reset | Nút Reset mô phỏng ở Operator local có xác nhận; endpoint đã có của RunSupervisor, trả 202 rồi tạo UUID mới. Reset và Battle không chồng lấn. Launcher chỉ nhận UUID mới khi kiểm lại metadata, DB và policy; history/tài khoản giữ nguyên. |
+| E · Handoff/contract | Đồng bộ OpenAPI và type sinh tự động; README/.env.example chỉ rõ cách chọn policy, Battle và reset; sửa whitespace cuối 4 tài liệu merge. |
+
+## Kiểm chứng
+
+- **PASS** toàn bộ backend: **1.434 test** (PostgreSQL 16 isolated, 297,54 s); sau khi collection bắt đầu bổ sung 2 regression, đã chạy riêng nhóm 17 test (đều PASS). Full suite có test completed-run Battle: Operator được chạy, Resident/stale run bị chặn, Live không thay đổi.
+- **PASS** frontend lint/typecheck/121 Vitest test/build production; thêm assertion nút panel và chạy lại 5 test UI PASS. **PASS** check-fast (lint/format/docs/OpenAPI/tooling); bổ sung test Launcher kiểm adoption của reset UUID, chạy focused PASS.
+- **PASS** smoke HTTP Launcher + Chromium thật + PostgreSQL riêng + Mock AI, không export thủ công cấu hình policy pack: Start RT3-C2, Battle B0 vs RT3-C2 render kết quả, Kiosk guard, Resident VF8 bấm đề xuất tự quote lại và xác nhận (SOC 47%), Reset tạo UUID mới, Launcher nhận chính xác UUID, Restart M3b. Không có page error. Harness review sử dụng Existing DB fixture riêng thay cho Docker, không sửa logic sản phẩm để fake response.
+- **NOT_RUN** Docker Compose thật, API AI thật, Chromium riêng ở trạng thái completed, public deployment, benchmark/điều chỉnh chất lượng thuật toán optimizer. Giữ schema 0011, Guard, physics, role và giới hạn an toàn.
+
+Chờ Human áp patch đúng baseline, chạy Launcher và nghiệm thu trên laptop. Reviewer độc lập và quyết định mở gate vẫn thuộc Human.
+
+---
+
 # G8.4 v2 — Review fixes cho Charging Kiosk
 
 **HANDOFF_READY (self-test, chưa Human nghiệm thu).** Patch incremental trên mirror `4f77848` (G8.4 v1); checkout reviewer detached tại đúng commit, index trống. Human yêu cầu patch sau review CONDITIONAL_PASS / NO-GO. Không stage/commit/push, không migration mới, không đổi UI, Guard, optimizer, giới hạn S9, admission Resident hoặc research physics.

@@ -305,38 +305,45 @@ def _with_changes(req: ChargeRequest, **changes) -> ChargeRequest:
 def _alternatives(
     rt: StationRuntime, candidate: Booking, deliverable_kwh: float, start: datetime | None, connector_id: str | None
 ) -> list[Alternative]:
-    """FR4 — luôn ≥ 1 phương án: giờ khác (đủ điện), mức pin thấp hơn (kịp giờ), vào hàng đợi."""
+    """FR4 — editable suggestions, not a guarantee of feasibility. Never repeat an unchanged request."""
     req = candidate.request
     vehicle = _vehicle(req.vehicle_model)
-    begin = max(start or req.arrival_time or rt.clock(), rt.clock())
+    now = rt.clock()
+    begin = max(start or req.arrival_time or now, now)
     hours_needed = candidate.energy.grid_energy_kwh / candidate.max_charge_power_kw
-    later = begin + timedelta(hours=hours_needed)
+    later = max(begin + timedelta(hours=hours_needed), req.deadline + timedelta(minutes=15))
     later = later.replace(second=0, microsecond=0) + timedelta(minutes=15 - later.minute % 15)
-    options = [
-        Alternative(
-            kind=AlternativeKind.OTHER_TIME,
-            description=f"Lấy xe lúc {_local(later, rt)} để đạt {req.soc_target:g}%",
-            deadline=later,
-            request=_with_changes(req, deadline=later),  # G6: bấm là đổi được, không cần nhập lại
+    interactive = getattr(rt, "interactive", None)
+    limit = None
+    if interactive is not None and req.mode == ChargeMode.RESERVATION:
+        limit = min(now + timedelta(hours=12), interactive.start + timedelta(minutes=interactive.duration_minutes))
+        later = min(later, limit.replace(second=0, microsecond=0))
+    options = []
+    if later > req.deadline:
+        options.append(
+            Alternative(
+                kind=AlternativeKind.OTHER_TIME,
+                description=f"Lấy xe lúc {_local(later, rt)} để đạt {req.soc_target:g}% (gợi ý, cần tính lại)",
+                deadline=later,
+                request=_with_changes(req, deadline=later),
+            )
         )
-    ]
     efficiency = candidate.energy.efficiency
     reachable = math.floor(req.soc_now + max(deliverable_kwh, 0) * efficiency / vehicle.usable_capacity_kwh * 100)
-    if req.soc_now < reachable < req.soc_target:
+    if req.soc_now < reachable < req.soc_target and (limit is None or req.deadline <= limit):
         options.append(
             Alternative(
                 kind=AlternativeKind.LOWER_TARGET,
-                description=f"Sạc tới {reachable}% thì kịp giờ lấy xe",
+                description=f"Thử sạc tới {reachable}% để kịp giờ lấy xe (cần tính lại)",
                 soc_target=reachable,
                 request=_with_changes(req, soc_target=reachable),
             )
         )
-    if connector_id is None:
+    if not options:
         options.append(
             Alternative(
-                kind=AlternativeKind.JOIN_QUEUE,
-                description="Vào hàng đợi, hệ thống gán cổng khi có cổng trống",
-                request=req,
+                kind=AlternativeKind.OTHER_TIME,
+                description="Chưa có phương án thay thế trong khung giờ hợp lệ. Hãy sửa giờ đến, vùng sạc hoặc mục tiêu pin.",
             )
         )
     return options
@@ -360,7 +367,9 @@ def _own_active(booking_id: str, resident_id: str) -> Booking:
 # ---- API ---------------------------------------------------------------------------------
 
 
-def _continuous_request(rt: StationRuntime, request: ChargeRequest, *, booking_id: str | None = None) -> None:
+def _continuous_request(
+    rt: StationRuntime, request: ChargeRequest, *, booking_id: str | None = None, form_window: bool = False
+) -> None:
     """Validate an Interactive reservation and reject stale Continuous mutations."""
     if (
         rt.interactive is not None
@@ -370,6 +379,13 @@ def _continuous_request(rt: StationRuntime, request: ChargeRequest, *, booking_i
         and request.arrival_time < rt.simulator.now
     ):
         raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Giờ đến theo lịch đã qua. Hãy chọn giờ sớm nhất còn khả dụng.")
+    if form_window and rt.interactive is not None and booking_id is None and request.mode == ChargeMode.RESERVATION:
+        latest = min(
+            rt.simulator.now + timedelta(hours=12),
+            rt.interactive.start + timedelta(minutes=rt.interactive.duration_minutes),
+        )
+        if request.deadline > latest:
+            raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Đặt lịch trong 12 giờ và trước khi run kết thúc.")
     if rt.interaction_mode != "continuous":
         return
     now = rt.simulator.now
@@ -383,7 +399,7 @@ def _continuous_request(rt: StationRuntime, request: ChargeRequest, *, booking_i
         raise DomainError(ErrorCode.BOOKING_CONFLICT, "Xe đã rời trạm. Hãy tải lại lịch sạc.")
 
 
-def quote(request: ChargeRequest, resident_id: str) -> ScheduleProposal:
+def quote(request: ChargeRequest, resident_id: str, *, form_window: bool = False) -> ScheduleProposal:
     """What-if cho màn S3: hỏi bộ tối ưu phương án, KHÔNG giữ chỗ.
 
     Cách làm (ADR-019 Phase 3): chạy policy đang vận hành trên bản fork của trạm với booking giả định
@@ -394,7 +410,7 @@ def quote(request: ChargeRequest, resident_id: str) -> ScheduleProposal:
     rt.sync_clock()
     # Final Acceptance §2.4: quote giữ consent mặc định như cũ (chưa có consent cuối) nhưng ghi rõ giả định đó.
     request = resolve_owned_request(request, resident_id)
-    _continuous_request(rt, request)
+    _continuous_request(rt, request, form_window=form_window)
     candidate = _hypothetical(rt, request, resident_id, QUOTE_ID)
     return admission.run_sync(_what_if(rt, candidate, assume_consent=True))
 
@@ -454,6 +470,7 @@ async def book(
     *,
     accepted_quote: AcceptedQuote | None = None,
     scheduled_at: datetime | None = None,
+    form_window: bool = False,
 ) -> Booking:
     """Chốt lịch (sau khi cư dân bấm "Xác nhận" ở S3). Phát BOOKING_CREATED → control_loop tính lại ngay.
 
@@ -489,7 +506,7 @@ async def book(
         seen = rt.admission_fingerprint()  # Final Acceptance §2.3: booking + nguồn / cổng lỗi / policy
         seen_minute = rt.simulator.now
         if scheduled_at is None:
-            _continuous_request(rt, request)
+            _continuous_request(rt, request, form_window=form_window)
         source = BookingSource.SCENARIO_RESERVATION if scheduled_at is not None else BookingSource.RESIDENT_APP
         candidate = _hypothetical(rt, request, resident_id, booking_id).model_copy(
             update={"consent": chosen, "source": source, "declared_departure_at": request.deadline}
@@ -508,7 +525,7 @@ async def book(
             if scheduled_at is None:
                 if rt.interactive is not None and request.mode == ChargeMode.RESERVATION:
                     rt.sync_clock()
-                _continuous_request(rt, request)
+                _continuous_request(rt, request, form_window=form_window)
                 if rt.interaction_mode == "continuous" and rt.simulator.now != seen_minute:
                     continue
             _ensure_no_active_booking(resident_id)

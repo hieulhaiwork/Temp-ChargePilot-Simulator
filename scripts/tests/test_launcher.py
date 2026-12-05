@@ -47,6 +47,65 @@ def control(settings, tmp_path):
     instance.close()
 
 
+def test_merged_optimizer_is_one_showcase_registry(settings):
+    from src.services import catalog, runtime
+
+    choices = settings.defaults()
+    for policy in settings.policies:
+        selected = choices.model_copy(update={"policy": policy})
+        child = settings.settings(selected, settings.base.database_url)
+        assert child.policy_packs == "bbf"
+        assert child.live_policy_id == (policy if policy in config.RND_LIVE_POLICY_IDS else "")
+        assert child.live_strategy == (policy if policy in config.FROZEN_LIVE_STRATEGIES else "M3a")
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(runtime, "get_settings", lambda: child)
+            assert runtime.live_policy(catalog.load_station_config(selected.profile))[0] == policy
+    with pytest.raises(config.LauncherError, match="Live"):
+        settings.settings(choices.model_copy(update={"policy": "LAB2-BBF"}), settings.base.database_url)
+    # A previous .env LIVE_POLICY_ID must not silently win when the user selects a stable policy.
+    settings.base = settings.base.model_copy(update={"live_policy_id": "RT3-C2"})
+    assert settings.defaults().policy == "RT3-C2"
+    child = settings.settings(choices.model_copy(update={"policy": "M3b"}), settings.base.database_url)
+    assert child.live_policy_id == "" and child.live_strategy == "M3b"
+
+
+def test_launcher_adopts_only_verified_reset_run(control, monkeypatch):
+    from io import BytesIO
+
+    choices = control.config.defaults()
+    settings = control.config.settings(choices, control.config.base.database_url)
+    control.phase = "ready"
+    control.effective = {"run_id": "old", "run_status": "active", "policy": choices.policy}
+    capability = {"run_id": "old", "run_status": "completed"}
+
+    def open_response(req, **kwargs):
+        if isinstance(req, str):
+            return BytesIO(json.dumps(capability).encode())
+        assert req.get_header("X-expected-run-id") == "new"
+        return BytesIO(b'{"status":"ready"}')
+
+    monkeypatch.setattr(controller.OPENER, "open", open_response)
+    control._refresh_runtime(control.effective, choices, settings)
+    assert control.effective["run_status"] == "completed"
+    capability.update(run_id="new", run_status="active")
+
+    def rejected(*args):
+        raise config.LauncherError("not verified")
+
+    monkeypatch.setattr(control, "_verify_effective", rejected)
+    control._refresh_runtime(control.effective, choices, settings)
+    assert control.effective["run_id"] == "old"
+
+    def verified(chosen, actual_settings, info, agent):
+        assert chosen == choices and actual_settings == settings
+        assert info is not capability and info == capability and agent["status"] == "ready"
+        return {"run_id": "new", "run_status": "active", "policy": choices.policy}
+
+    monkeypatch.setattr(control, "_verify_effective", verified)
+    control._refresh_runtime(control.effective, choices, settings)
+    assert control.effective["run_id"] == "new"
+
+
 def test_discovery_and_safe_effective_configuration(settings, monkeypatch):
     choices = settings.defaults()
     assert (choices.profile, choices.scenario, choices.scale, choices.provider) == (
@@ -57,7 +116,9 @@ def test_discovery_and_safe_effective_configuration(settings, monkeypatch):
     )
     assert set(settings.profiles[choices.profile]["scenarios"]) == {"typical_day"}
     assert settings.profiles[choices.profile]["ports"] == 9
-    assert settings.policies == {"B0": "1", "M2b": "1", "M3a": "1", "M3b": "1"}
+    assert set(settings.policies) == {"B0", "M2b", "M3a", "M3b", "M3a-RCL", "RT3-C2"}
+    assert "LAB2-BBF" not in settings.policies and "LAB2-BBF" in settings.battle_policies
+    assert settings.base.policy_packs == "bbf" and settings.base.simulation_reset_enabled
     for name in (
         "APP_ENV",
         "LLM_PROVIDER",

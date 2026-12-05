@@ -9,7 +9,7 @@ Owner: TV3. Task: T2.6, T3.2, T3.6.
 
 from datetime import date
 
-from fastapi import APIRouter, BackgroundTasks, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 
 from src.api.deps import OperatorUser
 from src.models.api import (
@@ -89,11 +89,19 @@ async def reset_simulation(
     user: OperatorUser, request: Request, background: BackgroundTasks
 ) -> SimulationResetAccepted:
     """PR-C1 (D-02 step 1): close the current simulation run (history kept) and start a fresh one, no service restart.
-    Off unless SIMULATION_RESET_ENABLED (R&D environment)."""
+    Enabled by the local Showcase Launcher; direct startup remains opt-in."""
     supervisor = getattr(request.app.state, "run_supervisor", None)
     if supervisor is None:
         raise DomainError(ErrorCode.RUN_NOT_READY, "Không có run để reset")
-    previous = supervisor.request_reset()
+    # Do not reset catalogs/runtime during an independent Battle (including one on a completed run).
+    from src.api.demo import _run_slot
+
+    if not _run_slot.acquire(blocking=False):
+        raise HTTPException(429, "Battle đang chạy; hãy đợi trước khi reset", headers={"Retry-After": "2"})
+    try:
+        previous = supervisor.request_reset()
+    finally:
+        _run_slot.release()
     background.add_task(supervisor.trigger_reset)  # runs after the 202 response is sent (QA-C1-01)
     return SimulationResetAccepted(previous_run_id=previous)
 

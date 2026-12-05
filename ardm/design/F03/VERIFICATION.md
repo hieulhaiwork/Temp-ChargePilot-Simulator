@@ -87,4 +87,3 @@ Mỗi test bên dưới thuộc F03-IMPL dù một số tên gate lịch sử l�
 
 F03-IMPL chưa được báo pass cho tới khi toàn bộ test ID §2 chạy thật trong runner cô lập và kết quả
 được ghi. F03-DESIGN không chạy các test đó và không tự phê duyệt implementation.
-

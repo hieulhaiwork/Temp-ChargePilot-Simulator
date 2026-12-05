@@ -81,4 +81,3 @@ Mọi timeout, thiếu witness, runtime chậm watermark, snapshot đổi, appro
 `Comp(r)`, policy thiếu hoặc lỗi không phân loại được đều trả INDETERMINATE và ít nhất một phương án
 an toàn. Không nhánh fallback nào được nâng lên FEASIBLE. INFEASIBLE PHYSICAL chỉ hợp lệ khi chứng
 chỉ optimistic đã được verifier độc lập kiểm thành công.
-

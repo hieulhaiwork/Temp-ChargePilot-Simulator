@@ -42,7 +42,7 @@ function isoToClockSlot(iso: string | null | undefined, stationNowIso?: string |
   return slotFromTotal(dayOffset * 24 * 60 + target.hour * 60 + target.minute);
 }
 
-export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking) => void }) {
+export function ResidentBookingForm({ onBooked, runEndMs }: { onBooked?: (booking: Booking) => void; runEndMs?: number }) {
   const api = useApiClient();
   const canWrite = useCanWrite();
   const queryClient = useQueryClient();
@@ -73,7 +73,8 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
   const nowMs = clockRef ? Date.parse(clockRef) : Number.NaN;
   const nowTotal = clockRef ? getStationLocalParts(clockRef).totalMinutesInDay : nowRoundedMinutes();
   const minArrivalTotal = nowTotal + Number(Number.isFinite(nowMs) && nowMs % 60_000 !== 0);
-  const maxHorizonTotal = nowTotal + MAX_HORIZON_HOURS * 60;
+  const horizonMs = Math.min(nowMs + MAX_HORIZON_HOURS * 3600_000, runEndMs ?? Infinity);
+  const maxHorizonTotal = nowTotal + (Number.isFinite(horizonMs) ? Math.floor((horizonMs - nowMs) / 60_000) : MAX_HORIZON_HOURS * 60);
   const maxArrivalTotal = maxHorizonTotal - MIN_WINDOW_MINUTES;
   const arrivalSlot = selectedArrival ?? slotFromTotal(minArrivalTotal);
   const startTotal = Math.max(minArrivalTotal, slotToTotal(arrivalSlot));
@@ -115,6 +116,8 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
     (deadlineMs - nowMs > MAX_HORIZON_HOURS * 3600_000 || arrivalMs - nowMs > MAX_HORIZON_HOURS * 3600_000)
   ) {
     timeValidationError = MAX_HORIZON_NOTICE;
+  } else if (runEndMs != null && deadlineMs > runEndMs) {
+    timeValidationError = "Giờ lấy xe phải trước hoặc tại thời điểm run kết thúc.";
   }
 
   const request: ChargeRequest = {
@@ -193,27 +196,45 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
     }
   };
 
+  const alternativeRequest = (alt: Alternative): ChargeRequest | null => {
+    if (!proposal || alt.kind === "join_queue" || (!alt.request && alt.soc_target == null && !alt.deadline)) return null;
+    const original = proposal.request;
+    const next = alt.request ?? {
+      ...original,
+      soc_target: alt.soc_target ?? original.soc_target,
+      deadline: alt.deadline ?? original.deadline,
+    };
+    // Alternatives may change time or target, never the resident's identity/vehicle ownership or booking mode.
+    const body: ChargeRequest = {...next, mode: "reservation", vehicle_model: original.vehicle_model,
+      owned_vehicle_id: original.owned_vehicle_id};
+    const arrival = Date.parse(body.arrival_time ?? "");
+    const deadline = Date.parse(body.deadline);
+    if (!Number.isFinite(nowMs) || !Number.isFinite(arrival) || !Number.isFinite(deadline) ||
+        arrival < nowMs || deadline - arrival < MIN_WINDOW_MINUTES * 60_000 ||
+        deadline > horizonMs ||
+        body.soc_target <= body.soc_now || body.soc_target > 100 ||
+        (body.arrival_time === original.arrival_time && body.deadline === original.deadline &&
+         body.soc_target === original.soc_target && body.zone === original.zone)) return null;
+    return body;
+  };
+
   const handleApplyAlternative = (alt: Alternative) => {
-    if (busy) return;
-    if (alt.request) {
-      if (alt.request.owned_vehicle_id) setVehicle(alt.request.owned_vehicle_id);
-      setSocNow(alt.request.soc_now);
-      setSocTarget(alt.request.soc_target);
-      setZone(alt.request.zone);
-      const altArrival = isoToClockSlot(alt.request.arrival_time, clockRef);
-      if (altArrival) setArrivalSlot(altArrival);
-      const altDeadline = isoToClockSlot(alt.request.deadline, clockRef);
-      if (altDeadline) setDeadlineSlot(altDeadline);
-    } else {
-      if (alt.soc_target != null) {
-        setSocTarget(Math.max(minTarget, Math.min(100, alt.soc_target)));
-      }
-      const altDeadline = isoToClockSlot(alt.deadline, clockRef);
-      if (altDeadline) setDeadlineSlot(altDeadline);
-    }
-    // Luôn yêu cầu tính lại phương án (quote) trước khi xác nhận, không bao giờ tự động confirm.
-    setProposal(null);
-    setTimeAdjustNotice("Đã áp dụng gợi ý vào biểu mẫu — hãy bấm Xem phương án sạc để kiểm tra lại.");
+    if (busy || !canWrite()) return;
+    const body = alternativeRequest(alt);
+    if (!body) return;
+    if (body.owned_vehicle_id) setVehicle(body.owned_vehicle_id);
+    setSocNow(body.soc_now);
+    setSocTarget(body.soc_target);
+    setZone(body.zone);
+    const altArrival = isoToClockSlot(body.arrival_time, clockRef);
+    if (altArrival) setArrivalSlot(altArrival);
+    const altDeadline = isoToClockSlot(body.deadline, clockRef);
+    if (altDeadline) setDeadlineSlot(altDeadline);
+    setTimeAdjustNotice(null);
+    confirm.reset();
+    // Keep the proposal visible during re-quote, but lock all confirmation while pending.
+    // Only the fresh successful quote can expose a new confirmation/idempotency key.
+    quote.mutate(body);
   };
 
   const handleSubmitQuote = (e: FormEvent) => {
@@ -353,11 +374,11 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
                   </div>
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={busy || !alternativeRequest(alt)}
                     onClick={() => handleApplyAlternative(alt)}
                     className="self-start rounded bg-sky-400/25 px-2.5 py-1 text-[10.5px] font-semibold text-sky-100 hover:bg-sky-400/40 disabled:opacity-45"
                   >
-                    Áp dụng để tính lại
+                    {alternativeRequest(alt) ? "Áp dụng để tính lại" : "Sửa yêu cầu để tiếp tục"}
                   </button>
                 </div>
               ))}
@@ -370,13 +391,15 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
             </p>
           )}
 
+          {quote.isPending && <p role="status" className="text-sky-200">Đang tính lại phương án đã chọn…</p>}
+          {quote.isError && <ErrorPanel error={quote.error} />}
           {confirm.isError && <ErrorPanel error={confirm.error} />}
           <div className="flex items-center gap-2 pt-1">
             <button
               type="button"
-              disabled={!activeProposal.feasible || busy}
+              disabled={!activeProposal.feasible || busy || quote.isError}
               onClick={() => {
-                if (!activeProposal.feasible || busy || !canWrite()) return;
+                if (!activeProposal.feasible || busy || quote.isError || !canWrite()) return;
                 confirm.mutate({ request: proposal.request, key: proposal.key });
               }}
               className="flex-1 rounded-lg bg-emerald-500 px-3 py-2 font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-45"
@@ -386,7 +409,7 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
             <button
               type="button"
               disabled={busy}
-              onClick={() => setProposal(null)}
+              onClick={() => { quote.reset(); confirm.reset(); setProposal(null); }}
               className="rounded-lg bg-white/10 px-3 py-2 font-semibold text-slate-200 hover:bg-white/20 disabled:opacity-45"
             >
               Sửa yêu cầu

@@ -770,7 +770,7 @@ export interface paths {
         /**
          * Reset Simulation
          * @description PR-C1 (D-02 step 1): close the current simulation run (history kept) and start a fresh one, no service restart.
-         *     Off unless SIMULATION_RESET_ENABLED (R&D environment).
+         *     Enabled by the local Showcase Launcher; direct startup remains opt-in.
          */
         post: operations["reset_simulation_api_v1_operator_simulation_resets_post"];
         delete?: never;
@@ -2368,6 +2368,8 @@ export interface components {
             run_id?: string | null;
             /** Run Status */
             run_status?: string | null;
+            /** Simulation Reset Enabled */
+            simulation_reset_enabled?: boolean | null;
         };
         /** DemoClockHoldRequest */
         DemoClockHoldRequest: {

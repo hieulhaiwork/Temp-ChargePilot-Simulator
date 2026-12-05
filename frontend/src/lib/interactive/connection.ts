@@ -27,6 +27,7 @@ export const getDemoInteractionMode = () => interactionMode;
 let currentRun: string | null = null;
 let currentStatus: RunStatus | null = null;
 let guestKiosk = false;
+let simulationResetEnabled = false;
 let epoch = 0;
 const retiredRuns = new Set<string>();
 const listeners = new Set<() => void>();
@@ -37,6 +38,7 @@ let appliedSequence = 0;
 export const getDemoRunId = () => currentRun;
 export const getDemoRunEpoch = () => epoch;
 export const getDemoRunStatus = () => currentStatus;
+export const getDemoSimulationResetEnabled = () => simulationResetEnabled;
 export const getDemoGuestKiosk = () => currentStatus === "active" && guestKiosk;
 export function subscribeDemoRunChange(listener: () => void) {
   runChangeListeners.add(listener);
@@ -96,7 +98,10 @@ export async function verifyDemoBackend(signal?: AbortSignal) {
   const mode = data.interaction_mode ?? "freeze";
   if (mode !== "freeze" && mode !== "continuous") throw new Error("Mode tương tác không hợp lệ.");
   adoptRun(runId, runStatus, sequence, mode);
-  if (sequence >= appliedSequence) guestKiosk = data.guest_kiosk === true;
+  if (sequence >= appliedSequence) {
+    guestKiosk = data.guest_kiosk === true;
+    simulationResetEnabled = data.simulation_reset_enabled === true;
+  }
   return { ...connection, liveProfile: data.live_profile, localOperatorBootstrap: data.local_operator_bootstrap === true,
     runId, runStatus: currentStatus };
 }

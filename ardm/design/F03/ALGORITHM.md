@@ -154,4 +154,3 @@ policy, target thấp hơn vẫn > current SOC, hoặc mô tả chờ/retry khi 
 WALK_IN, còn request đã là WALK_IN phải chọn một alternative khác. Generator chạy sau verdict, vẫn
 trong total budget; nếu không thể dựng request hợp lệ, dùng OTHER_TIME mô tả-only và nói rõ cần quote
 lại.
-

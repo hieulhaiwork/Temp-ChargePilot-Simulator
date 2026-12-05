@@ -13,12 +13,13 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, m
 from sqlalchemy.engine import URL
 
 from scripts.seed_catalog import load_manifest
-from src.config import Settings
+from src.config import FROZEN_LIVE_STRATEGIES, RND_LIVE_POLICY_IDS, Settings
 from src.db.session import SAFE_CONNECTION_OPTIONS, postgresql_url
 from src.models.identity import MAX_ACCOUNT_PASSWORD_LENGTH, MIN_ACCOUNT_PASSWORD_LENGTH
 from src.models.simulation import ScenarioPurpose
 from src.optimizer.registry import policy_specs
-from src.services import catalog
+from src.services import catalog, runtime
+from src.services.policy_display import display_name
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = "http://127.0.0.1:8000"
@@ -40,6 +41,10 @@ FORCED = {
     "decision_trace_dir": "",
     "log_level": "INFO",
     "station_engine": "hybrid",
+    # Showcase product ships the merged optimizer packs; direct benchmark startup keeps its opt-in contract.
+    "policy_packs": "bbf",
+    "simulation_reset_enabled": True,
+    "battle_policy_ids": "B0,M2b,M3a,M3b,M3a-RCL,RT3-C2,LAB2-BBF",
 }
 HOST_ENV = {
     "PATH",
@@ -284,7 +289,16 @@ class Configuration:
         if not PROJECT.fullmatch(self.compose_project):
             self.compose_project = ""
         self.models = [{"id": entry.vehicle_model, "name": entry.display_name} for entry in load_manifest()]
-        self.policies = {spec.id: spec.version for spec in policy_specs()}
+        runtime.enable_policy_packs(self.base.policy_packs)
+        eligible = set(FROZEN_LIVE_STRATEGIES) | set(RND_LIVE_POLICY_IDS)
+        registry = {spec.id: spec for spec in policy_specs()}
+        self.policies = {key: spec.version for key, spec in registry.items() if key in eligible}
+        if set(self.policies) != eligible:
+            raise LauncherError("Registry thiếu policy Live của Showcase.")
+        self.policy_labels = {key: display_name(key) for key in self.policies}
+        self.battle_policies = {
+            key: display_name(key) for key in self.base.battle_policy_ids.split(",") if key in registry
+        }
         self.profiles = {}
         for profile in catalog.list_station_profiles():
             station = catalog.load_station_config(profile)
@@ -319,7 +333,7 @@ class Configuration:
         scenario = (
             self.base.interactive_scenario if self.base.interactive_scenario in scenarios else next(iter(scenarios))
         )
-        policy = self.profiles[profile]["policy"] or self.base.live_strategy
+        policy = self.profiles[profile]["policy"] or self.base.live_policy_id or self.base.live_strategy
         provider = self.base.llm_provider
         if provider == "openai" and self.is_gemini():
             provider = "gemini"
@@ -374,7 +388,9 @@ class Configuration:
         if not profile or choices.scenario not in profile["scenarios"]:
             raise LauncherError("Hãy chọn kịch bản Interactive thuộc đúng trạm. Kịch bản Battle dành cho Battle.")
         if choices.policy not in self.policies:
-            raise LauncherError("Hãy chọn policy trong registry.")
+            raise LauncherError(
+                "Hãy chọn policy đủ điều kiện Live trong registry; policy thử nghiệm chỉ dành cho Battle."
+            )
         if profile["policy"] and choices.policy != profile["policy"]:
             raise LauncherError("Policy của cấu hình trạm được ưu tiên. Chọn policy hiệu lực hiển thị trên Launcher.")
 
@@ -385,7 +401,8 @@ class Configuration:
                 "database_url": database_url,
                 "station_profile": choices.profile,
                 "interactive_scenario": choices.scenario,
-                "live_strategy": choices.policy,
+                "live_strategy": choices.policy if choices.policy in FROZEN_LIVE_STRATEGIES else "M3a",
+                "live_policy_id": choices.policy if choices.policy in RND_LIVE_POLICY_IDS else "",
                 "sim_time_scale": choices.scale,
                 "interaction_mode": choices.interaction_mode,
                 "llm_provider": "openai" if choices.provider == "gemini" else choices.provider,

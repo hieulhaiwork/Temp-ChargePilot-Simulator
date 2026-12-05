@@ -329,6 +329,7 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
     // 2. R1: Battle button MUST be disabled before verified Live WS snapshot
     const btnBattle = () => screen.getByRole("button", { name: /⚔️ Battle Mode/i }) as HTMLButtonElement;
     expect(btnBattle().disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Mở Battle Mode" }).disabled).toBe(true);
     fireEvent.click(btnBattle());
     expect(screen.queryByRole("dialog", { name: /Battle Mode — Đối chứng thuật toán độc lập/i })).toBeNull();
 
@@ -401,7 +402,8 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
     // 7. Switch back to Operator -> same Live WS still active; Battle opens, WS 4401 closes it, re-login does NOT reopen, zero static replay fetch
     fireEvent.click(screen.getByRole("button", { name: /2\. Ban quản lý/ }));
     expect(sockets).toHaveLength(1);
-    fireEvent.click(btnBattle());
+    if (!screen.queryByRole("button", { name: "Mở Battle Mode" })) fireEvent.click(screen.getByRole("button", { name: /Bảng Ban quản lý/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Mở Battle Mode" }));
     await screen.findByRole("dialog", { name: /Battle Mode — Đối chứng thuật toán độc lập/i });
     await act(async () => {
       sockets[0].onclose?.({ code: 4401, reason: "expired" });
@@ -617,17 +619,19 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
     expect(screen.getByText("Giảm mục tiêu xuống 60%")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Xác nhận đặt lịch" }) as HTMLButtonElement).disabled).toBe(true);
 
-    // Applying alternative fills form for re-quote (NEVER auto-confirms)
+    // Applying alternative automatically re-quotes (NEVER auto-confirms)
     fireEvent.click(screen.getByRole("button", { name: "Áp dụng để tính lại" }));
-    expect(postSpy).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "Xem phương án sạc" })).toBeTruthy();
+    await waitFor(() => expect(postSpy).toHaveBeenCalledTimes(2));
+    expect(postSpy.mock.calls[1][0]).toBe("/api/v1/resident/quotes");
+    expect(postSpy.mock.calls[1][1]).toMatchObject({ body: { soc_target: 60 } });
 
-    // Re-quoting returns conditional feasible proposal -> shows estimate wording & approval dependency counts
-    fireEvent.click(screen.getByRole("button", { name: "Xem phương án sạc" }));
+    // Fresh conditional feasible proposal -> explicit confirmation (NOT auto-booked).
     const conditionalBox = await screen.findByTestId("proposal-conditional");
     expect(screen.getByText("Ước tính kịp giờ lấy xe")).toBeTruthy();
     expect(conditionalBox.textContent).toContain("1 đề nghị cho xe của bạn");
     expect(conditionalBox.textContent).toContain("2 đề nghị khác trong trạm");
     expect(screen.getByText(/Không có sự cố sụt nguồn mới/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Xác nhận đặt lịch" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(postSpy).toHaveBeenCalledTimes(2);
   });
 });

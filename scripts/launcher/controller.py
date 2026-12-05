@@ -9,6 +9,8 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
+from urllib.error import URLError
+from urllib.request import Request
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -39,7 +41,7 @@ from scripts.launcher.database import (
     verify_demo_password,
 )
 from scripts.launcher.demo_credentials import DemoCredentials
-from scripts.launcher.processes import CancelledError, Processes, free_port, open_browser
+from scripts.launcher.processes import OPENER, CancelledError, Processes, free_port, open_browser
 from src.api.run_fence import EXPECTED_RUN_HEADER
 from src.models.identity import DEMO_DOMAIN, MAX_ACCOUNT_PASSWORD_LENGTH, MIN_ACCOUNT_PASSWORD_LENGTH, demo_account_kind
 from src.services import auth, repository
@@ -98,6 +100,7 @@ class Controller:
         self.database = None
         self._database_url = None
         self.effective = None
+        self._runtime_config = None
         self._active_db = None
         self.ai_tested = set()
         self.ai_results = {}
@@ -161,6 +164,8 @@ class Controller:
                 "password_policy": {"min": MIN_ACCOUNT_PASSWORD_LENGTH, "max": MAX_ACCOUNT_PASSWORD_LENGTH},
                 "profiles": self.config.profiles,
                 "policies": self.config.policies,
+                "policy_labels": self.config.policy_labels,
+                "battle_policies": self.config.battle_policies,
                 "models": self.config.models,
                 "stages": STAGES,
                 "existing": target_summary(self.config.base.database_url) | {"project": self.config.compose_project},
@@ -415,6 +420,39 @@ class Controller:
                     if child.poll() is not None:
                         self._schedule(self._died, label, "stopping")
                         break
+                previous = self.effective if self.phase == "ready" else None
+                launch_config = self._runtime_config
+            if previous is not None and launch_config is not None:
+                self._refresh_runtime(previous, *launch_config)
+
+    def _refresh_runtime(self, previous, choices, settings):
+        """Adopt only a newly verified run from the same owned backend and launch configuration."""
+        try:
+            with OPENER.open(API + "/demo/capability", timeout=1.5) as response:
+                capability = json.load(response)
+            run_id = capability.get("run_id")
+            status = capability.get("run_status")
+            if run_id == previous["run_id"]:
+                if status not in {"active", "completed"}:
+                    return
+                verified = {**previous, "run_status": status}
+            elif status == "active":
+                req = Request(API + "/status", headers={EXPECTED_RUN_HEADER: run_id or ""})
+                with OPENER.open(req, timeout=1.5) as response:
+                    agent = json.load(response)
+                verified = self._verify_effective(choices, settings, capability, agent)
+            else:
+                return
+        except (OSError, URLError, ValueError, LauncherError, SQLAlchemyError):
+            # During reset the authority may temporarily be unavailable. Never adopt an unverified run.
+            return
+        with self.lock:
+            if self.phase != "ready" or self.effective is not previous:
+                return
+            if verified != previous:
+                self.effective = verified
+                detail = "đã hoàn tất (Battle vẫn khả dụng)" if status == "completed" else "đang hoạt động"
+                self._stage("backend", "success", f"Run {verified['run_id']} {detail}.")
 
     def _died(self, label):
         raise LauncherError(f"{label} đã thoát. Launcher đã dừng phần còn lại. Kiểm tra nhật ký rồi Start lại.")
@@ -958,6 +996,7 @@ class Controller:
         with self.lock:
             self.processes.checkpoint()
             self.effective = effective
+            self._runtime_config = (choices, settings)
             self._active_db = self._db_identity(choices, target)
             self.message = f"Showcase đang chạy. Mở {WEBSITE} để đăng nhập."
         return "ready"
@@ -993,6 +1032,7 @@ class Controller:
             )
         return {
             "run_id": run_id,
+            "run_status": "active",
             "profile": choices.profile,
             "scenario": choices.scenario,
             "scale": choices.scale,

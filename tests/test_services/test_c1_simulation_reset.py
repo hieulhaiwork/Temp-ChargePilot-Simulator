@@ -189,6 +189,26 @@ async def test_reset_endpoint_triggers_only_after_the_response():
     assert calls == ["accepted", "triggered"]
 
 
+async def test_reset_refuses_during_battle():
+    from types import SimpleNamespace
+
+    from fastapi import BackgroundTasks, HTTPException
+
+    from src.api.demo import _run_slot
+    from src.api.operations import reset_simulation
+
+    calls = []
+    supervisor = SimpleNamespace(request_reset=lambda: calls.append("reset"), trigger_reset=lambda: None)
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(run_supervisor=supervisor)))
+    assert _run_slot.acquire(blocking=False)
+    try:
+        with pytest.raises(HTTPException) as exc:
+            await reset_simulation(None, request, BackgroundTasks())
+        assert exc.value.status_code == 429 and calls == []
+    finally:
+        _run_slot.release()
+
+
 def test_an_accepted_reset_that_never_triggered_stops_blocking():
     import time as _time
 

@@ -16,6 +16,7 @@ import type {
 } from "@/components/station/engine/DualCanvasRenderer";
 import { type GraphicsTier, type PickedObjectInfo } from "@/components/station/engine/StationScene3D";
 import { resolveSceneLayout, sceneLayoutSignature, type SceneLayout } from "@/components/station/engine/sceneLayout";
+import { unwrap } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { formatLiveClockStatus } from "@/lib/interactive/clockClient";
 import type { DemoWorldSnapshot } from "@/lib/interactive/contract";
@@ -28,10 +29,10 @@ import {
   type StationToast,
 } from "@/lib/interactive/formatters";
 import { LiveStationAdapter } from "@/lib/interactive/liveAdapter";
-import { clearDemoRoleIfCurrent, isDemoRoleSessionCurrent, useDemoRoleSession } from "@/lib/interactive/sessionStore";
+import { clearDemoRoleIfCurrent, getDemoApiClient, isDemoRoleSessionCurrent, useDemoRoleSession } from "@/lib/interactive/sessionStore";
 import { usePublicObservation } from "@/lib/interactive/usePublicObservation";
 import { useLiveClockStatus } from "@/lib/interactive/useLiveClockStatus";
-import { getDemoGuestKiosk, getDemoInteractionMode, getDemoRunId, useDemoRunEpoch, verifyDemoBackend } from "@/lib/interactive/connection";
+import { getDemoGuestKiosk, getDemoInteractionMode, getDemoRunId, getDemoRunStatus, getDemoSimulationResetEnabled, useDemoRunEpoch, verifyDemoBackend } from "@/lib/interactive/connection";
 import type { SocketStatus } from "@/lib/ws/client";
 import { policyNameOf } from "@/lib/policies";
 
@@ -102,6 +103,8 @@ function RunWorkspace() {
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [interactionBusy, setInteractionBusy] = useState(false);
   const [kioskBusy, setKioskBusy] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
   const [kioskOpen, setKioskOpen] = useState(false);
   const [kioskFirstAttempt, setKioskFirstAttempt] = useState<string | null>(null);
   const wideWorkspace = useSyncExternalStore(subscribeWidth, () => window.matchMedia?.(WIDE_WORKSPACE)?.matches ?? false, () => false);
@@ -178,15 +181,25 @@ function RunWorkspace() {
   [verification, operatorGeneration]);
   const liveClock = useLiveClockStatus(liveActionReady, operatorGeneration, isLiveVerified);
 
-  const canOpenBattle =
-    role === "operator" && operatorGeneration !== undefined && liveActionReady && !interactionBusy && !kioskBusy && !kioskOpen;
+  // Completed-run Battle is read/compute only: ownership and RBAC are verified by the API.
+  // Never turn this capability into live mutation readiness.
+  const completedVerified = getDemoRunStatus() === "completed" && observer.frame?.completed === true && !observer.error;
+  const battleReady = liveActionReady || completedVerified;
+  const battleReason = interactionBusy || kioskBusy ? "Đợi thao tác đang xử lý hoàn tất."
+    : resetBusy ? "Đang reset mô phỏng."
+    : kioskOpen ? "Đóng Charging Kiosk trước khi mở Battle."
+    : !battleReady ? "Cần kết nối Live WebSocket hoặc snapshot run đã hoàn tất được xác minh."
+    : null;
+  const canOpenBattle = role === "operator" && operatorGeneration !== undefined && !battleReason;
   const showBattleModal =
     battleModalOwner !== null &&
     role === "operator" &&
     operatorGeneration !== undefined &&
     battleModalOwner.generation === operatorGeneration &&
     battleModalOwner.attemptId === liveAttemptId &&
-    liveActionReady;
+    battleReady;
+  const resetAvailable = getDemoSimulationResetEnabled();
+  const canReset = resetAvailable && canOpenBattle && !showBattleModal;
 
   const displayReady = detailed ? liveActionReady : observer.ready;
   const completed = detailed ? currentLive?.socketStatus === "completed" : observer.frame?.completed;
@@ -295,14 +308,40 @@ function RunWorkspace() {
   }, [operatorGeneration, liveAttemptId]);
 
   const handleSwitchRole = (nextRole: WorkspaceRole) => {
-    if (interactionBusy || kioskBusy) return;
+    if (interactionBusy || kioskBusy || resetBusy) return;
     if (nextRole !== "operator") setBattleModalOwner(null);
     setRole(nextRole);
   };
 
   const handleOpenBattle = () => {
-    if (!canOpenBattle || !isLiveVerified() || operatorGeneration === undefined) return;
+    if (!canOpenBattle || (!completedVerified && !isLiveVerified()) || !isDemoRoleSessionCurrent("operator", operatorGeneration) || operatorGeneration === undefined) return;
     setBattleModalOwner({ generation: operatorGeneration, attemptId: liveAttemptId });
+  };
+
+  const handleReset = async () => {
+    if (!canReset || !isDemoRoleSessionCurrent("operator", operatorGeneration) ||
+        (!completedVerified && !isLiveVerified())) return;
+    if (!window.confirm("Khởi động run mới? Các lịch đang hoạt động của run cũ sẽ kết thúc; tài khoản và lịch sử được giữ lại.")) return;
+    const previousRun = getDemoRunId();
+    setResetBusy(true);
+    setResetError(null);
+    try {
+      const result = await unwrap(getDemoApiClient("operator").POST("/api/v1/operator/simulation/resets"));
+      if (result.previous_run_id !== previousRun) throw new Error("Run đã thay đổi.");
+      // Run epoch remounts the workspace and refreshes session generations when a new run is claimed.
+      for (let i = 0; i < 30; i++) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        if (getDemoRunId() !== previousRun) return;
+        await verifyDemoBackend().catch(() => {});
+        if (getDemoRunId() !== previousRun) return;
+      }
+      throw new Error("Chưa xác minh được run mới. Kiểm tra Launcher hoặc thử kết nối lại.");
+    } catch (err) {
+      if (getDemoRunId() === previousRun) {
+        setResetError(err instanceof Error ? err.message : "Reset mô phỏng thất bại.");
+        setResetBusy(false);
+      }
+    }
   };
 
   const handleLiveRecovery = () => {
@@ -442,7 +481,7 @@ function RunWorkspace() {
           >
             <button
               type="button"
-              disabled={interactionBusy || kioskBusy}
+              disabled={interactionBusy || kioskBusy || resetBusy}
               onClick={() => handleSwitchRole("resident")}
               className={`rounded-lg px-2.5 py-1.5 font-semibold disabled:opacity-50 ${
                 role === "resident" ? "bg-emerald-500 text-slate-950" : "text-slate-200 hover:bg-white/15"
@@ -452,7 +491,7 @@ function RunWorkspace() {
             </button>
             <button
               type="button"
-              disabled={interactionBusy || kioskBusy}
+              disabled={interactionBusy || kioskBusy || resetBusy}
               onClick={() => handleSwitchRole("operator")}
               className={`rounded-lg px-2.5 py-1.5 font-semibold disabled:opacity-50 ${
                 role === "operator" ? "bg-sky-400 text-slate-950" : "text-slate-200 hover:bg-white/15"
@@ -469,7 +508,7 @@ function RunWorkspace() {
                 title={
                   canOpenBattle
                     ? "Mở đối chứng Battle Mode độc lập"
-                    : "Cần kết nối Live WebSocket đã xác minh trước khi mở Battle Mode"
+                    : battleReason ?? "Đăng nhập Operator trước khi mở Battle"
                 }
                 onClick={handleOpenBattle}
                 className="rounded-lg bg-amber-500/25 px-2.5 py-1.5 font-semibold text-amber-100 hover:bg-amber-500/40 disabled:opacity-50"
@@ -600,7 +639,7 @@ function RunWorkspace() {
         )}
           {!kioskOpen && (
             <button type="button" aria-label="Đến trực tiếp" aria-expanded={kioskOpen}
-              disabled={interactionBusy || kioskBusy || showBattleModal}
+              disabled={interactionBusy || kioskBusy || showBattleModal || resetBusy}
               onClick={() => {
                 if (kioskFirstAttempt === null) setKioskFirstAttempt(newKioskAttempt());
                 setKioskOpen(true);
@@ -664,7 +703,7 @@ function RunWorkspace() {
             />
           ) : (
             <OperatorControlPanel
-              liveReady={liveActionReady}
+              liveReady={liveActionReady && !resetBusy}
               interactionMode={getDemoInteractionMode()}
               isLiveVerified={isLiveVerified}
               snapshot={currentLive?.snapshot ?? null}
@@ -675,6 +714,12 @@ function RunWorkspace() {
               onSelectBooking={(id) => setPickedTarget({side: "left", kind: "vehicle", id})}
               battleOpen={showBattleModal}
               canOpenBattle={canOpenBattle}
+              battleReason={battleReason}
+              resetAvailable={resetAvailable}
+              canReset={canReset}
+              resetBusy={resetBusy}
+              resetError={resetError}
+              onReset={() => void handleReset()}
               onOpenBattle={handleOpenBattle}
               onClose={() => {
                 if (!interactionBusy) setDrawerOpen(false);

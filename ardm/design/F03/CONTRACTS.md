@@ -172,4 +172,3 @@ Thêm additive các segment `admission_precheck`, `admission_rollout`, `quote_pe
 ADMISSION_E2E. Mỗi segment có cùng `trace_id`, `parent_span_id` trỏ root ADMISSION_E2E, start/end
 rõ ràng. KERNEL là span con riêng scope KERNEL; gate max 1000 ms chỉ áp KERNEL, không áp admission.
 ADMISSION_E2E ghi p50/p95/p99/max nhưng pilot không có SLA.
-

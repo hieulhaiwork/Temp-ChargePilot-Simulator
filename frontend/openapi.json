@@ -2360,6 +2360,17 @@
               }
             ],
             "title": "Run Status"
+          },
+          "simulation_reset_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Simulation Reset Enabled"
           }
         },
         "required": [
@@ -15465,7 +15476,7 @@
     },
     "/api/v1/operator/simulation/resets": {
       "post": {
-        "description": "PR-C1 (D-02 step 1): close the current simulation run (history kept) and start a fresh one, no service restart.\nOff unless SIMULATION_RESET_ENABLED (R&D environment).",
+        "description": "PR-C1 (D-02 step 1): close the current simulation run (history kept) and start a fresh one, no service restart.\nEnabled by the local Showcase Launcher; direct startup remains opt-in.",
         "operationId": "reset_simulation_api_v1_operator_simulation_resets_post",
         "responses": {
           "202": {

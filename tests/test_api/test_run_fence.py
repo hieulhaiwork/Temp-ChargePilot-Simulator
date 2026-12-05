@@ -553,6 +553,22 @@ def test_horizon_final_snapshot_is_read_only(shared_checkpoint, monkeypatch):
                 client.get(PREFIX + "/demo/final-station", headers={**op, "X-Expected-Run-ID": "wrong"}).status_code
                 == 409
             )
+            for path in ("/simulation/policies", "/simulation/scenarios"):
+                assert client.get(PREFIX + path, headers=op).status_code == 200
+                assert client.get(PREFIX + path, headers=a).status_code == 403
+                assert client.get(PREFIX + path, headers={**op, "X-Expected-Run-ID": "wrong"}).status_code == 409
+            payload = {"scenario_id": "hybrid_evening", "left_policy_id": "B0", "right_policy_id": "M3a"}
+            assert client.post(PREFIX + "/demo/battle", headers=a, json=payload).status_code == 403
+            before = rt.simulator.now
+            battle = client.post(PREFIX + "/demo/battle", headers=op, json=payload)
+            assert battle.status_code == 200, battle.text[:500]
+            assert battle.headers["X-Run-ID"] == "fence-a"
+            assert (
+                battle.json()["left"]["provenance"]["workloadHash"]
+                == battle.json()["right"]["provenance"]["workloadHash"]
+            )
+            assert rt.simulator.now == before
+            assert client.post(PREFIX + "/operator/schedule/replans", headers=op).status_code == 503
             authority = app.state.run_authority
             row_to_user = repository.mappers.row_to_user
 

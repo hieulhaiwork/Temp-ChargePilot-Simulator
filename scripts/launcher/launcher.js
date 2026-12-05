@@ -45,10 +45,10 @@ function renderScenarioDetail() {
 function updateProfile(scenario = $("scenario").value, policy = $("policy").value) {
   const profile = metadata.profiles[$("profile").value];
   options("scenario", Object.entries(profile.scenarios).map(([key, item]) => [key, `${item.name.replace(/ · S\d+$/, "")} · ${profile.station_id} · ${item.time} · ${item.hours}h`]), scenario);
-  options("policy", Object.entries(metadata.policies).map(([key, version]) => [key, `${key} · v${version}`]), profile.policy || policy);
+  options("policy", Object.entries(metadata.policies).map(([key, version]) => [key, `${key} · ${metadata.policy_labels?.[key] || key} · v${version}`]), profile.policy || policy);
   renderScenarioDetail();
-  $("policy-note").hidden = !profile.policy;
-  $("policy-note").textContent = profile.policy ? `Profile trạm cố định policy ${profile.policy}.` : "";
+  $("policy-note").hidden = false;
+  $("policy-note").textContent = profile.policy ? `Profile trạm cố định policy ${profile.policy}.` : "Chỉ liệt kê policy đủ điều kiện Live. LAB2-BBF dành cho Battle Mode.";
 }
 
 function renderProjects() {
@@ -312,7 +312,7 @@ function render() {
   $("effective").hidden = !state.effective;
   if (state.effective) {
     const effective = state.effective;
-    $("effective").replaceChildren(...[["Run", effective.run_id], ["Trạm", effective.profile], ["Kịch bản", effective.scenario],
+    $("effective").replaceChildren(...[["Run", effective.run_id], ["Trạng thái run", effective.run_status === "completed" ? "Hoàn tất" : "Đang chạy"], ["Trạm", effective.profile], ["Kịch bản", effective.scenario],
       ["Policy", effective.policy], ["Interaction Mode", effective.interaction_mode === "continuous" ? "Continuous" : "Freeze"], ["Tốc độ", `${effective.scale}×`], ["Chat", effective.provider],
       ["Thương lượng", effective.negotiation]].flatMap(([label, value]) => [element("dt", label), element("dd", value)]));
   }

@@ -201,6 +201,7 @@ class DemoCapability(BaseModel):
     run_id: str | None = None
     run_status: str | None = None
     guest_kiosk: bool | None = None
+    simulation_reset_enabled: bool | None = None
 
 
 class DemoClockStatusResponse(BaseModel):
@@ -292,6 +293,7 @@ def capability(response: Response, request: Request) -> DemoCapability:
         run_id=authority.run_id if authority else None,
         run_status=authority.status if authority else None,
         guest_kiosk=kiosk_available(request),
+        simulation_reset_enabled=True if get_settings().simulation_reset_enabled else None,
     )
 
 
@@ -481,12 +483,15 @@ def operator_session(body: LocalOperatorSessionRequest, request: Request, respon
 
 
 @router.post("/battle", response_model=BattleRunResponse, responses={429: {"model": ErrorResponse}})
-def battle(body: BattleRequest, user: OperatorUser, response: Response) -> dict:
+def battle(body: BattleRequest, user: OperatorUser, response: Response, request: Request) -> dict:
     """Thực thi hai lượt mô phỏng Battle độc lập trên cùng kịch bản và workload cho Operator (G4)."""
     require_demo_backend()
     if not _run_slot.acquire(blocking=False):
         raise HTTPException(429, "Một lượt mô phỏng Battle khác đang chạy", headers={"Retry-After": "2"})
     try:
+        supervisor = getattr(request.app.state, "run_supervisor", None)
+        if supervisor is not None and supervisor.reset_requested:
+            raise HTTPException(503, "Đang reset mô phỏng; thử lại sau", headers={"Retry-After": "2"})
         result = run_battle(body, trace_revision())
     except catalog.UnknownScenarioError as exc:
         raise HTTPException(404, f"Không tìm thấy kịch bản Battle: {body.scenario_id!r}") from exc

@@ -142,6 +142,14 @@ class RunSupervisor:
         if self._exit_error is not None:
             raise self._exit_error  # QA-C1-05: errors while closing the run at shutdown propagate, as before PR-C1
 
+    @property
+    def reset_requested(self) -> bool:
+        """Block new independent Battle jobs from acceptance until the next cycle is ready."""
+        return self.resetting or (
+            self._reset_pending
+            and (self._reset.is_set() or time.monotonic() - self._pending_at <= self.RESET_ACCEPT_TIMEOUT_S)
+        )
+
     def request_reset(self) -> str:
         """Accept an operator reset of the CURRENT run; returns its run id. Raises DomainError when not possible."""
         authority = getattr(self.app.state, "run_authority", None)

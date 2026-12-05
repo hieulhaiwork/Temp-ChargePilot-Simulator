@@ -86,6 +86,17 @@ class RunFenceMiddleware:
             and scope["method"] == "POST"
             and authority.status == "completed"
         )
+        # Battle is isolated from live storage. A completed owned run may still be compared;
+        # no other Live action or endpoint is enabled.
+        final = final or (
+            authority.status == "completed"
+            and (scope["method"], path)
+            in {
+                ("GET", "/api/v1/simulation/scenarios"),
+                ("GET", "/api/v1/simulation/policies"),
+                ("POST", "/api/v1/demo/battle"),
+            }
+        )
         if not final and authority.status != "active":
             await refuse(ErrorCode.RUN_NOT_READY, "Run không còn nhận thao tác.")
             return

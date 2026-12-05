@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.models.simulation import ScenarioPurpose
-from src.services import catalog, hybrid_planner, runtime, simulation_service
+from src.services import catalog, hybrid_planner, runtime, simulation_service, solver
 from src.services.demo_trace_service import DemoTraceCollector, TraceRevision
 
 
@@ -87,17 +87,18 @@ def run_battle(request: BattleRequest, revision: TraceRevision) -> dict:
             revision=revision,
             source_kind="battle",
         )
-        simulation_service.run_scenario(
-            run_scenario,
-            policy_id,
-            strict_incidents=True,
-            trace_observer=observer,
-            station_config=run_config,
-            workload=run_workload,
-            station_profile_id=profile_id,
-            scenario_purpose=ScenarioPurpose.BATTLE,
-            tariff=run_tariff,
-        )
+        with solver.background():
+            simulation_service.run_scenario(
+                run_scenario,
+                policy_id,
+                strict_incidents=True,
+                trace_observer=observer,
+                station_config=run_config,
+                workload=run_workload,
+                station_profile_id=profile_id,
+                scenario_purpose=ScenarioPurpose.BATTLE,
+                tariff=run_tariff,
+            )
         if observer.bundle is None:
             raise RuntimeError(f"Battle runner chưa hoàn tất trace cho policy {policy_id!r}")
         bundles.append(observer.bundle)
