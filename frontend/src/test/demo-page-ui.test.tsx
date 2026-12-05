@@ -300,6 +300,26 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
 
     // 1. Canonical "/" renders Interactive Showcase directly (Live-only, NO replay controls, NO static trace fetch)
     render(<HomePage />);
+    const assertCameraRow = (panelLabel?: string) => {
+      const host = screen.getByTestId("workspace-right-controls");
+      const camera = screen.getByRole("group", { name: "Góc nhìn camera" });
+      expect(host.className).toContain("grid-rows-[minmax(0,1fr)_auto]");
+      expect(host.children).toHaveLength(2);
+      expect(host.lastElementChild).toBe(camera);
+      for (const name of ["Toàn cảnh", "Từ trên", "Khu AC", "Khu DC"]) {
+        expect((screen.getByRole("button", {name}) as HTMLButtonElement).disabled).toBe(false);
+      }
+      if (panelLabel) {
+        const panel = screen.getByLabelText(panelLabel);
+        expect(host.firstElementChild?.contains(panel)).toBe(true);
+        expect(panel.className).toContain("max-h-full");
+        expect(panel.contains(camera)).toBe(false);
+      }
+    };
+    assertCameraRow("Bảng điều khiển Ban quản lý");
+    fireEvent.click(screen.getByRole("button", {name:"Mở rộng"}));
+    assertCameraRow("Bảng điều khiển Ban quản lý");
+    fireEvent.click(screen.getByRole("button", {name:"Thu gọn"}));
     await waitFor(() => expect(sockets).toHaveLength(1));
     expect(fetchedUrls.some((u) => u.includes("/demo/traces/") || u.includes("/api/v1/demo/replay"))).toBe(false);
     expect(screen.queryByLabelText("Thanh tua thời gian mô phỏng")).toBeNull();
@@ -359,6 +379,8 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
     if (freeze) await waitFor(() => expect(clockHoldEvents).toContainEqual({ method: "DELETE", auth: "Bearer op-g5-jwt" }));
     expect(clockHoldEvents.some((e) => e.auth === "Bearer res-g5-jwt")).toBe(false);
 
+    assertCameraRow("Giao diện điện thoại Cư dân");
+
     // 5. Opening "Đặt lịch" acquires Resident clock hold; confirming booking uses Resident JWT, switches back to "Lịch sạc" and releases Resident hold
     fireEvent.click(screen.getByRole("tab", { name: "Đặt lịch" }));
     if (freeze) await waitFor(() => expect(clockHoldEvents).toContainEqual({ method: "POST", auth: "Bearer res-g5-jwt" }));
@@ -373,6 +395,7 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
 
     // 6. Close Resident phone
     fireEvent.click(screen.getByRole("button", { name: "Đóng bảng cư dân" }));
+    assertCameraRow();
 
     // 7. Switch back to Operator -> same Live WS still active; Battle opens, WS 4401 closes it, re-login does NOT reopen, zero static replay fetch
     fireEvent.click(screen.getByRole("button", { name: /2\. Ban quản lý/ }));
@@ -391,6 +414,7 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
     if (!screen.queryByRole("button", { name: "Vào vận hành cục bộ" })) fireEvent.click(screen.getByRole("button", { name: /Bảng Ban quản lý/ }));
     const submitLogin = await screen.findByRole<HTMLButtonElement>("button", { name: "Vào vận hành cục bộ" });
     expect(screen.getByLabelText("Email Operator")).toBeTruthy();
+    assertCameraRow("Bảng điều khiển Ban quản lý");
     await waitFor(() => expect(submitLogin.disabled).toBe(false));
     fireEvent.click(submitLogin);
     await waitFor(() => expect(sockets).toHaveLength(2));

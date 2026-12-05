@@ -129,7 +129,7 @@ function ScopedOperatorPanel({
     <RoleSessionProvider role="operator" canWrite={canWrite}>
     <aside
       aria-label="Bảng điều khiển Ban quản lý"
-      className={`pointer-events-auto flex h-[calc(100vh-120px)] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-slate-600 bg-[#101923f8] text-xs text-slate-100 shadow-2xl backdrop-blur-md ${operatorSession ? expanded ? "w-[1020px]" : "w-[620px]" : "w-[420px]"}`}
+      className={`pointer-events-auto flex h-full min-h-0 max-h-full max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-slate-600 bg-[#101923f8] text-xs text-slate-100 shadow-2xl backdrop-blur-md ${operatorSession ? expanded ? "w-[1020px]" : "w-[620px]" : "w-[420px]"}`}
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2 border-b border-white/10 px-4 py-3">

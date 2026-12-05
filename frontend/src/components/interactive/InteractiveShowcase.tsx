@@ -14,7 +14,7 @@ import type {
   HardwareStats,
 } from "@/components/station/engine/DualCanvasRenderer";
 import { type GraphicsTier, type PickedObjectInfo } from "@/components/station/engine/StationScene3D";
-import { resolveSceneLayout, type SceneLayout } from "@/components/station/engine/sceneLayout";
+import { resolveSceneLayout, sceneLayoutSignature, type SceneLayout } from "@/components/station/engine/sceneLayout";
 import { ApiError } from "@/lib/api/errors";
 import { formatLiveClockStatus } from "@/lib/interactive/clockClient";
 import type { DemoWorldSnapshot } from "@/lib/interactive/contract";
@@ -35,13 +35,6 @@ import type { SocketStatus } from "@/lib/ws/client";
 type WorkspaceRole = "resident" | "operator";
 
 const EMPTY_LAYOUT: SceneLayout = resolveSceneLayout([]);
-
-function layoutSignature(layout: SceneLayout): string {
-  return [...layout.byConnector.values()]
-    .map((b) => `${b.connectorId}:${b.cabinetId}:${b.sceneBayId}:${b.zone}:${b.maxPowerKw}`)
-    .sort()
-    .join("|");
-}
 
 interface LiveConnectionState {
   attemptId: number;
@@ -191,7 +184,7 @@ function RunWorkspace() {
           generation,
           snapshot: displayed?.snapshot ?? (sameAttempt ? prev.snapshot : null),
           layout:
-            displayed && layoutSignature(previousLayout) !== layoutSignature(displayed.layout)
+            displayed && sceneLayoutSignature(previousLayout) !== sceneLayoutSignature(displayed.layout)
               ? displayed.layout
               : previousLayout,
           socketStatus: status,
@@ -578,9 +571,9 @@ function RunWorkspace() {
       )}
 
       {/* Right Role Panel Host (Resident Phone OR Operator Control Panel) */}
-      {drawerOpen && (
-        <div className="pointer-events-none fixed top-[84px] right-3 z-30">
-          {role === "resident" ? (
+      <div data-testid="workspace-right-controls" className="pointer-events-none fixed top-[84px] right-3 bottom-3 z-30 grid max-w-[calc(100vw-24px)] grid-rows-[minmax(0,1fr)_auto] gap-3">
+        <div className="flex min-h-0 justify-end">
+          {drawerOpen && (role === "resident" ? (
             <ResidentPhonePanel
               liveReady={observer.ready}
               interactionMode={getDemoInteractionMode()}
@@ -617,9 +610,29 @@ function RunWorkspace() {
               onClockRefresh={liveClock.refresh}
               onInteractionBusyChange={setInteractionBusy}
             />
-          )}
+          ))}
         </div>
-      )}
+        {/* Keep presets in a dedicated row, never underneath either drawer. */}
+        <div role="group" aria-label="Góc nhìn camera" className="pointer-events-auto flex max-w-full flex-wrap justify-end gap-1 justify-self-end rounded-xl border border-white/15 bg-[#10171de0] p-1.5 text-xs backdrop-blur-md">
+          {(
+            [
+              ["aerial", "Toàn cảnh"],
+              ["top", "Từ trên"],
+              ["ac", "Khu AC"],
+              ["dc", "Khu DC"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => engineRef.current?.applyPreset(key as CameraPresetKey)}
+              className="rounded-lg px-2.5 py-1.5 font-medium text-slate-200 hover:bg-white/15"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
 
       {/* Live event toasts */}
       {role === "operator" && operatorSession !== null && toasts.length > 0 && (
@@ -659,29 +672,6 @@ function RunWorkspace() {
           </ul>
         </div>
       )}
-
-      {/* Bottom camera preset bar */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-end p-3">
-        <div className="pointer-events-auto flex gap-1 rounded-xl border border-white/15 bg-[#10171de0] p-1.5 text-xs backdrop-blur-md">
-          {(
-            [
-              ["aerial", "Toàn cảnh"],
-              ["top", "Từ trên"],
-              ["ac", "Khu AC"],
-              ["dc", "Khu DC"],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => engineRef.current?.applyPreset(key as CameraPresetKey)}
-              className="rounded-lg px-2.5 py-1.5 font-medium text-slate-200 hover:bg-white/15"
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
 
       {/* Independent Battle Mode Modal (G4 v2 contract preserved) */}
       {showBattleModal && operatorGeneration !== undefined && (

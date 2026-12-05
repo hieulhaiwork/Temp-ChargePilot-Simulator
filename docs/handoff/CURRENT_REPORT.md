@@ -1,3 +1,19 @@
+# G8.3 v2 — Camera và bố cục panel
+
+**HANDOFF_READY; chờ Human nghiệm thu trực quan.** Human báo camera reset định kỳ khi quan sát không đăng nhập và panel che các góc nhìn. Baseline nội dung G8.3 đã áp; patch bổ sung chỉ sửa frontend và handoff.
+
+- Nguyên nhân reset: `usePublicObservation` tạo layout/Map mới từ mỗi response. Effect của `StationSceneViewport` phụ thuộc vào reference layout, tái dựng `DualCanvasRenderer` và áp góc aerial. V2 dùng chữ ký các connector/cabinet/bay/zone/định mức, độc lập với thứ tự và telemetry, nên vẫn cập nhật snapshot mà giữ renderer và camera khi topology không đổi. Topology đổi thật vẫn tái dựng.
+- Nguyên nhân che góc nhìn: panel Operator có height 100vh−120px nhưng bắt đầu ở top 84px, lấn vào hàng preset. V2 dùng một right workspace với grid `minmax(0, 1fr)` và `auto`: panel scroll độc lập ở hàng trên, camera preset ở hàng dưới luôn giữ chỗ, có wrap ở màn hẹp. Áp cả login, thu gọn/mở rộng, Resident và khi đóng panel.
+- Trace `background_request_rejected`: `interactive_scenario._release_request` gọi `charging_service.book`; `_what_if` dùng rollout của policy hiện hành, chỉ chấp nhận khi có connector và unmet ≤ 0,05 kWh. Nếu proposal không khả thi, `PROPOSAL_EXPIRED` chứa các phương án thay thế; xe nền không được tạo booking/không tự gia nhập queue trong nhánh đó. Thời điểm lấy xe trong detail là gợi ý thay đổi, không phải deadline gốc hay bảo đảm. Không đủ dữ liệu trace để quy lỗi riêng optimizer; safety/nguồn/cổng/xe/lịch/consent đều có thể ảnh hưởng. Không sửa admission hoặc policy trong v2.
+
+## Kiểm chứng
+
+- **PASS** frontend lint, typecheck, 116 Vitest tests (25 test files), production build. Regression mock renderer qua các frame quan sát thật của hook: telemetry/thứ tự connector đổi không dispose/rebuild; định mức cổng đổi thật thì tái dựng. DOM regression: camera presets ở row riêng khi panel mở rộng/thu gọn, chuyển Resident, đóng panel và màn login; cả Freeze/Continuous.
+- **NOT_RUN** chromium render/WebGL thực do không có executable khả dụng, Docker và API AI thật. Không chạy lại backend vì không đổi backend. Human kiểm tra xoay 360°, zoom, preset và không chồng lấn trong viewport thật.
+- Không stage/commit/push; không sửa schema, optimizer, Guard hoặc credential.
+
+---
+
 # G8.3 — Operator dashboard, quan sát và danh tính
 
 **HANDOFF_READY; self-test, chờ Human nghiệm thu.** Baseline mirror `29c2cd7` (G8.2 v4 đã được Human nghiệm thu). Patch incremental, không commit/push hoặc migration mới.

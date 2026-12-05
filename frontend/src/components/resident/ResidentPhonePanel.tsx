@@ -134,7 +134,7 @@ function ScopedResidentPhone({
   return (
     <aside
       aria-label="Giao diện điện thoại Cư dân"
-      className="pointer-events-auto flex h-[calc(100vh-148px)] w-[405px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-[26px] border-2 border-emerald-400/35 bg-[#0f171ef5] text-xs text-[#eef3f5] shadow-2xl backdrop-blur-md"
+      className="pointer-events-auto flex h-full min-h-0 max-h-full w-[405px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-[26px] border-2 border-emerald-400/35 bg-[#0f171ef5] text-xs text-[#eef3f5] shadow-2xl backdrop-blur-md"
     >
       {/* Phone header */}
       <div className="flex items-start justify-between gap-2 border-b border-white/10 px-4 py-3">

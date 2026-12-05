@@ -12,7 +12,7 @@ import type {
   ViewMode,
 } from "./engine/DualCanvasRenderer";
 import type { GraphicsConfig, GraphicsTier, PickedObjectInfo } from "./engine/StationScene3D";
-import type { SceneLayout } from "./engine/sceneLayout";
+import { sceneLayoutSignature, type SceneLayout } from "./engine/sceneLayout";
 
 const cameraOptions: readonly { value: CameraPresetKey; label: string }[] = [
   { value: "aerial", label: "Toàn cảnh" },
@@ -59,6 +59,7 @@ export function StationSceneViewport({
   onPick,
   onConfigSync,
 }: Props) {
+  const topologyKey = sceneLayoutSignature(layout);
   const host = useRef<HTMLDivElement>(null);
   const [renderer, setRenderer] = useState<DualCanvasRenderer | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -115,9 +116,10 @@ export function StationSceneViewport({
       callbacksRef.current.onEngineReady?.(null);
       scene?.dispose();
     };
-    // Chỉ khởi tạo lại WebGLRenderer khi topology layout thực sự đổi.
+    // A fresh layout object on every public poll is not a topology change.
+    // Keep the WebGL context and OrbitControls (including the user's camera) alive.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layout]);
+  }, [topologyKey]);
 
   useEffect(() => {
     renderer?.setMode(mode);

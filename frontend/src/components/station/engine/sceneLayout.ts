@@ -37,6 +37,13 @@ export function resolveSceneLayout(connectors: readonly DemoConnector[]) {
 
 export type SceneLayout = ReturnType<typeof resolveSceneLayout>;
 
+/** Identity of the static 3D topology, independent of telemetry and Map identity/order. */
+export function sceneLayoutSignature(layout: SceneLayout): string {
+  return JSON.stringify([...layout.byConnector.values()]
+    .map(b => [b.connectorId, b.cabinetId, b.sceneBayId, b.zone, b.maxPowerKw])
+    .sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
+}
+
 export function indexSnapshot(snapshot: DemoWorldSnapshot, layout: SceneLayout) {
   const bays = new Map<string, DemoBayState>();
   const vehicles = new Map(snapshot.vehicles.map((vehicle) => [vehicle.bookingId, vehicle]));

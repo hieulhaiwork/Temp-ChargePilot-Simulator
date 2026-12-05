@@ -1,6 +1,6 @@
 # HANDOFF — ChargePilot
 
-**G8.3 · HANDOFF_READY** · Lock RELEASED (ChatGPT patch). Human nghiệm thu G8.2 v4 và duyệt UI Operator, quan sát độc lập phiên Operator và đăng ký Resident / cấp Operator tại Launcher. Baseline mirror `29c2cd7`; không deploy, không đổi optimizer hoặc Guard.
+**G8.3 v2 · HANDOFF_READY** · Lock RELEASED (ChatGPT patch). Human báo panel che nút góc nhìn, camera khách reset định kỳ và hỏi trace admission. Baseline nội dung G8.3 đã áp từ patch trước; chỉ sửa hai lỗi frontend. Human nghiệm thu G8.2 v4 và duyệt UI Operator, quan sát độc lập phiên Operator và đăng ký Resident / cấp Operator tại Launcher. Baseline mirror `29c2cd7`; không deploy, không đổi optimizer hoặc Guard.
 
 ## 0. Giao thức tiếp nhận
 
@@ -8,7 +8,13 @@ Theo [AGENTS](../../AGENTS.md): đọc checkpoint, chạy `git status --short`, 
 MINOR: lệch tham chiếu nhỏ; RECOVERABLE: checkpoint cũ hoặc ref khác nhưng nội dung xác minh được; BLOCKING: xung đột quyền hoặc nguy cơ ghi đè. Repository thắng checkpoint.
 Ghi approval, phạm vi, khoá chỉnh sửa trước khi sửa; giữ work của agent khác, ghi PASS/FAIL/NOT_RUN và nhả khoá khi bàn giao. Human duyệt gate/ADR/Git/deploy/dữ liệu lịch sử; reviewer độc lập xác minh.
 
-## 1. Checkpoint hiện hành — G8.3
+## 1. Checkpoint hiện hành — G8.3 v2
+
+- Patch incremental trên đúng nội dung G8.3 (mirror nền `29c2cd7` + patch G8.3). Human báo lỗi hai vùng giao diện: dùng grid hai hàng để các camera preset có vùng riêng dưới panel (login, Operator thu gọn/mở rộng, Resident, đóng panel). Renderer giữ nguyên theo chữ ký topology; snapshot polling không còn tái khởi tạo WebGL/OrbitControls chỉ vì Map mới; khi topology thật đổi vẫn dựng lại.
+- **PASS** frontend lint/typecheck/116 Vitest tests/production build. Regression kiểm polling ẩn danh cập nhật telemetry và giữ renderer/camera, topology thật đổi thì dựng lại, camera row độc lập với panel ở cả Freeze/Continuous. **NOT_RUN** Chromium thật (không có executable khả dụng), Docker/live AI/full backend; không sửa backend, optimizer, Guard, schema hay admission. Chờ Human nghiệm thu trực quan.
+- Trace `background_request_rejected` là từ chối admission của yêu cầu xe nền; không có booking mới cho yêu cầu đó. Các mốc/SOC trong detail là gợi ý thay đổi, chưa phải lịch cam kết. Giải thích thêm tại [báo cáo](CURRENT_REPORT.md). Không stage/commit/push.
+
+### G8.3 — Bằng chứng giữ lại
 
 - Operator dashboard: Tổng quan / Phiên & Lịch / Cảnh báo & Duyệt HITL / AI Copilot, bảng mở rộng, đầu nối AC/DC, KPI có đơn vị, lịch slot thật, danh sách phiên/hàng đợi, lọc tick, quyết định thực và badge HITL; Battle vẫn biệt lập.
 - Runtime do Launcher Start, đăng xuất không Stop. Quan sát 3D chỉ đọc không cần Operator JWT, projection không có booking ID/SOC/danh tính; chi tiết Operator vẫn dùng JWT và WS đã xác minh. Resident tự đăng ký trên Showcase đang active, role cố định, không chiếm domain demo/legacy/persona. Tạo thêm Operator demo qua Launcher admin local sau Check DB và Stop, giữ advisory owner guard; mật khẩu sinh ngẫu nhiên.
