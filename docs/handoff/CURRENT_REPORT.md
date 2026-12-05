@@ -1,3 +1,80 @@
+# G8.2 v4 — Demo Accounts
+
+**HANDOFF_READY; self-test, chưa nghiệm thu độc lập.** Human duyệt tự tạo tài khoản demo thực, lọc demo/legacy và cấp lại mật khẩu qua Launcher, tab riêng. Patch incremental trên G8.2 v3, mirror `833ac6b`, không stage/commit/push, không migration mới.
+
+| Phạm vi | Thay đổi |
+|---|---|
+| Launch Config / Demo Accounts | Chung Start/Stop/Restart, chọn cùng DB; bảng Role, Email, Password, Actions, tìm email, lọc role, Refresh từ DB; không trả email account thường. Không còn form nhập account mới ở Launch Config. |
+| New Database | Tạo installation riêng, migrate/catalog/seed hai role mặc định với domain `example.demo.invalid` và mật khẩu ngẫu nhiên 16 ký tự, Resident có VF3 nếu canonical model có sẵn. Không mở runtime. Existing Check chỉ đọc DB; nút khởi tạo tường minh chỉ tạo vai trò thiếu ở DB chưa dùng. |
+| Reset Password | POST CSRF local, bắt buộc xác nhận, Stop, đúng DB đã kiểm và role/email demo hoặc hai legacy chính xác. Repository guard role app sở hữu DB, head 0011 và advisory xact lock 701019; chỉ update password_hash. Không sửa dữ liệu nghiệp vụ. HMAC stamp của demo JWT đổi khi hash đổi, từ chối JWT cũ kể cả JWT demo phát hành trước v4. Tài khoản thật không đổi. |
+| Credential | Mật khẩu demo tạo tự động lưu cục bộ 0600; biết mật khẩu cũ có thể lưu lại sau khi xác minh. Reveal/copy xác minh DB, tự che sau 20 giây/đổi tab, lỗi hiển thị tại tab. Nếu reset đã commit nhưng lưu local thất bại, trả mật khẩu mới duy nhất qua POST có CSRF và hiển thị hộp thoại copy. Không log/poll mật khẩu hoặc hash. |
+
+## Nghiệm thu kỹ thuật v4
+
+- **PASS** `make check-fast`: lint, format, docs, OpenAPI, 68 tooling tests, JS/Bash syntax.
+- **PASS** 82 bài test PostgreSQL 16 thật: `tests/test_services/test_service_contracts.py tests/test_api/test_owned_vehicles.py tests/test_architecture.py` (schema fixture riêng).
+- **PASS** HTTP launcher + PostgreSQL 16 local fixture riêng, real backend + Next: kiểm tra DB trống không seed, khởi tạo tự động hai role, catalog/revision/không tạo run; query demo + legacy, loại tài khoản thường, từ chối reset khi DB có owner khác/Showcase ready. Sau Stop reset Resident và legacy Operator, giữ user_id/email/role/xe và run lịch sử, login mới thành công, login/JWT cũ 401, JWT của tài khoản khác hợp lệ; teardown fixture riêng.
+- **PASS** DOM jsdom: tab, shared controls, New DB flow mock, filter, show/hide, reset confirmation, inline error, refresh, ready guard và đổi DB.
+- **NOT_RUN** Docker Compose và Chromium thật (môi trường không có executable), full backend suite, live AI. Browser smoke đã cập nhật New Database → Demo Accounts → Start → Stop/Reset → Start; chạy trên máy Human bằng `python scripts/smoke_launcher.py --playwright-dir /path/to/toolkit --out /tmp/g82-v4-repro`. Không mở G8.3.
+
+---
+
+# G8.2 v3 — Launcher workflow refinement
+
+**HANDOFF_READY; self-test, chưa nghiệm thu độc lập.** Human duyệt luồng PostgreSQL và Create Accounts độc lập. Baseline nội dung G8.2 v2, Git mirror `833ac6b`, không commit/push. Patch bổ sung, không migration mới.
+
+| Hạng mục | Thay đổi |
+|---|---|
+| PostgreSQL | Existing Database hiện Kiểm tra DB. New Database chưa có installation hiện Tạo Database; đã có hiện Kiểm tra DB và Tạo Database khác. Bỏ menu Quản lý Database; chọn New Database không tự tạo DB. DB/volume cũ không bị xóa. Dedicated project được refresh từ status; không ghi nhầm project đã đổi. |
+| Create Accounts | `POST /api/provision` dùng guard CSRF/loopback, validate 1 hoặc 2 vai trò còn thiếu. Có thể provision lần lượt, chuẩn bị migration/catalog còn thiếu bằng CLI guard cũ, kiểm lại role/email/password theo DB, lưu mật khẩu opt-in nếu chọn. Không claim run, không mở backend/frontend, không cần gọi AI. Đang có owner hoặc DB đã có run thì từ chối. |
+| Start | Chỉ enabled khi DB đã xác minh và đủ hai vai trò, chưa có owner khác; backend kiểm lại. POST Start có account bị từ chối. Start vẫn preflight/reconcile schema/catalog còn thiếu trên checkpoint chưa dùng có đủ account, không seed credential. Stop/Restart giữ tài khoản/xe/lịch sử cùng checkpoint. |
+| Bất biến | Password 6–256, hash, authentication, Freeze/Continuous, Guard, consent, optimizer, Battle và run fence giữ nguyên. Không mở Sign up. |
+
+**Kiểm chứng:**
+- PASS `make check-fast`: 63 tooling tests, lint/format/docs/OpenAPI/JS/Bash syntax; gồm guard provision, role thiếu, stale dedicated project, HTTP CSRF và không gọi Start khi provision.
+- PASS DOM jsdom (mock HTTP): contextual DB actions, ẩn/hiện form, tạo từng role, reset draft khi đổi DB, Start chỉ gửi choices.
+- PASS HTTP smoke trên Launcher thật, PostgreSQL 16 riêng, Mock AI: Existing Database fixture trống được inspect; provision Resident, verify local saved credential, schema/catalog, SQL xác nhận 0 runs và không lắng nghe 8000/3000; Start thiếu Operator bị từ chối; provision Operator cũng không tạo run; Start Freeze rồi Stop/Start Continuous, login/clock/hold/Restart mode guard đều qua; DB đã dùng từ chối provision. Fixture DB/role thu hồi. Đây không phải Chromium E2E.
+- NOT_RUN Docker Compose thật, Chromium thật (thiếu executable), full backend suite, live AI. Browser smoke `scripts/smoke_launcher.mjs` đã cập nhật luồng New Database → Create Accounts → Start. Human tái lập trên laptop với `python scripts/smoke_launcher.py --restart-only --playwright-dir /path/to/toolkit --out /tmp/g82-v3-repro`.
+
+---
+
+# G8.2 v2 — Điều chỉnh UX Account và password policy
+
+**HANDOFF_READY; self-test, chưa nghiệm thu độc lập.** Human yêu cầu nhãn New Database, giao diện phân biệt mật khẩu đã/chưa lưu, giảm tối thiểu mật khẩu tạo mới từ 12 xuống 6. Patch bổ sung trên nội dung G8.2; không commit/push, không đổi revision 0011.
+
+- Chính sách tạo tài khoản 6–256 ký tự (không ép kiểu ký tự); Launcher lấy giới hạn từ bootstrap backend, xác nhận khớp mật khẩu; seed CLI và seed startup đều kiểm tra lại. Giữ đăng nhập tài khoản hiện hữu, scrypt, JWT, create-only, role/ownership. Lưu mật khẩu đã tồn tại không phải tạo mật khẩu mới.
+- New Database chỉ đổi nhãn, không thay đổi installation/schema. Demo Accounts chỉ trả thêm trạng thái cục bộ, không trả mật khẩu hay hash qua status/preset; ô nhập hiện khi chưa lưu, khi đã lưu dùng placeholder che, nút hiện/copy/xóa bản lưu. Mật khẩu lưu cục bộ opt-in 0600 như G8.2, được xác minh lại khi hiện/copy.
+- Sign up chưa triển khai. Khi bổ sung cần tái sử dụng giới hạn backend, xác thực danh tính/chống brute force, không cho tự đăng ký role Operator, đánh giá lại bảo mật nếu public.
+
+**Kiểm chứng:** PASS make check-fast (56 tooling tests, lint/format/docs/OpenAPI/syntax); PASS 42 test auth/owned vehicles/service contracts/demo capability dùng PostgreSQL thật riêng; PASS jsdom kiểm giao diện (mock credential/refresh) form min 6, unsaved/saved, store/reveal/hide/remove. Chromium smoke có thêm bước UI lưu/xóa, NOT_RUN do môi trường thiếu binary Chromium; Docker thật/full backend suite NOT_RUN. Không test DB sản phẩm.
+
+---
+
+# G8.2 — Launcher polish và Interaction Mode
+
+**HANDOFF_READY; self-test, chưa nghiệm thu độc lập.** Human duyệt Continuous phương án B, giữ Freeze mặc định. Baseline mirror `833ac6b` (G8.1 v2), bàn giao unified diff, không commit/push/deploy. Không nâng revision 0011, không đổi optimizer, station physics, Guard, consent hoặc Battle.
+
+| Hạng mục | Thay đổi |
+|---|---|
+| Kịch bản | Nhãn Kịch bản Mô phỏng, Optimizer Policy, Interaction Mode; Station ID + profile, số cổng AC/DC, giờ bắt đầu và thời lượng. |
+| AI | AI API Config, OpenAI/Custom endpoint, trạng thái kết nối kiểm chứng độc lập Chat/ASR; test ASR đích thực qua file nhỏ có xác nhận; Mock offline; AI-1 Auto Negotiation giữ luật consent. |
+| PostgreSQL | Danh sách Compose project khớp file/cổng loopback, tìm kiếm/làm mới. Khi cho phép và kết nối thất bại, thử khởi động đúng project; không recreate/xóa volume. DB riêng là tùy chọn nâng cao. |
+| Demo Accounts | Email/role và hiện/copy mật khẩu demo khi đã tự nguyện lưu, xác minh hash với DB; plaintext cục bộ quyền 0600, không dùng mật khẩu thật, không xuất vào log/preset/status. Hash cũ không thể đọc ngược. |
+| Dependency | Check Dependencies trước, xác nhận cài nhóm thiếu, hiển thị Python executable/Node; ưu tiên môi trường chỉ định rồi venv phù hợp, .venv, legacy g72; không tự cài vào simulator. |
+| Freeze/Continuous | Mode từ Launcher → env → runtime → capability/run_inputs → UI. Freeze giữ hold khi chat/booking/sửa/hủy/thương lượng/HITL. Continuous không hold ở cả hai vai trò, backend từ chối acquire; đồng hồ vẫn có thể dừng do safety hoặc hết run. Mode bất biến, Stop rồi Start để đổi. Kiểm lại deadline/trạng thái/approval/CAS tại commit, không bypass Guard. Tốc độ cao có thể cần quote lại hoặc giảm tốc. |
+
+## Kiểm chứng G8.2
+
+- **PASS** `make check-fast`: 52 tooling tests, lint/format, docs, OpenAPI, Node/Bash syntax.
+- **PASS** frontend lint, typecheck, 113 tests (24 files), production build.
+- **PASS** PostgreSQL 16 test fixture: 101 backend regression tập trung; 25 test clock/API mới và cũ, bao gồm book/change/cancel Continuous, thời gian tiến và từ chối hold hai vai trò. Không dùng DB sản phẩm.
+- **PASS** smoke HTTP trực tiếp trên PostgreSQL 16 riêng và Launcher thật (Mock): check dependency, inspect, migrate/seed, hiện mật khẩu opt-in, đăng nhập hai vai trò, xác minh frontend HTTP 200, Freeze hold giữ station time, Continuous không giữ hold và station time tiến, Restart đổi mode bị từ chối 409 không mất run, Stop/Start tạo run mới. DB/role fixture đã thu hồi. Không tương đương browser E2E.
+- **NOT_RUN/BLOCKED** Chromium thực tế: hệ thống thử thiếu Chromium executable bên dưới wrapper; frontend unit/integration đã chạy. Docker Compose thật, live AI/ASR và full backend suite chưa chạy. Cần tái lập smoke trên laptop với Docker và browser toolkit:
+  `python scripts/smoke_launcher.py --restart-only --playwright-dir /path/to/toolkit --out /tmp/g82-restart-repro`.
+- Human kiểm tra thực tế trước khi nghiệm thu, không suy diễn PASS cho flow chưa chạy.
+
+---
+
 # G8.1 — Demo Launcher cục bộ
 
 ## G8.1 v2 — Sửa theo review

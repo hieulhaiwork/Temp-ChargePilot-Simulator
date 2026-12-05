@@ -20,6 +20,7 @@ type ResidentTab = "chat" | "book" | "plan" | "notifications" | "profile";
 
 export interface ResidentPhonePanelProps {
   liveReady: boolean;
+  interactionMode?: "freeze" | "continuous";
   isLiveVerified?: () => boolean;
   snapshot: DemoWorldSnapshot | null;
   clockStatus?: DemoClockStatus | null;
@@ -37,6 +38,7 @@ export function ResidentPhonePanel(props: ResidentPhonePanelProps) {
 
 function ScopedResidentPhone({
   liveReady,
+  interactionMode = "freeze",
   isLiveVerified,
   snapshot,
   clockStatus,
@@ -74,7 +76,7 @@ function ScopedResidentPhone({
     tab === "book" ||
     (tab === "plan" && planNeedsFreeze) ||
     (tab === "notifications" && notifNeedsFreeze);
-  const needsLiveFreeze = residentSession !== null && (tabRequiresFreeze || interactionBusy);
+  const needsLiveFreeze = interactionMode === "freeze" && residentSession !== null && (tabRequiresFreeze || interactionBusy);
   // Giữ lease cho mutation đã gửi, kể cả khi kết nối trình chiếu bị gián đoạn.
   const holdActive = needsLiveFreeze && (liveReady || interactionBusy);
   const freeze = useDemoClockFreeze({
@@ -86,9 +88,10 @@ function ScopedResidentPhone({
     onClockRefresh,
   });
   const { isHeld } = freeze;
+  const continuousClockReady = interactionMode !== "continuous" || Boolean(clockStatus);
   const canWrite = useCallback((requiresHold = true) =>
-    liveReady && !loggingOut && isLiveVerified?.() !== false && (!requiresHold || isHeld()),
-  [liveReady, loggingOut, isLiveVerified, isHeld]);
+    liveReady && continuousClockReady && !loggingOut && isLiveVerified?.() !== false && (!requiresHold || interactionMode === "continuous" || isHeld()),
+  [liveReady, continuousClockReady, loggingOut, isLiveVerified, interactionMode, isHeld]);
 
   const handleLogout = async () => {
     if (exitBlocked || !residentSession) return;
@@ -121,8 +124,8 @@ function ScopedResidentPhone({
     ? "Đang kết thúc phiên tương tác…"
     : !liveReady
       ? "Chờ xác minh kết nối trạm LIVE để mở tương tác."
-      : null;
-  const freezeReady = !unavailableMessage && freeze.phase === "frozen";
+      : !continuousClockReady ? "Đang xác minh đồng hồ trạm Continuous…" : null;
+  const freezeReady = !unavailableMessage && (interactionMode === "continuous" || freeze.phase === "frozen");
   const freezeErrorText =
     unavailableMessage ?? (freeze.phase === "error" ? (freeze.error ?? "Không thể xác nhận tạm dừng đồng hồ trạm.") : null);
   const gatedTabReady = freezeReady;
@@ -184,7 +187,7 @@ function ScopedResidentPhone({
           }`}
         >
           <span>
-            {formatLiveClockStatus(verifiedClock, snapshot?.timezone)}
+            {interactionMode === "continuous" && "Continuous · "}{formatLiveClockStatus(verifiedClock, snapshot?.timezone)}
             {needsLiveFreeze && (unavailableMessage
               ? ` · ${unavailableMessage}`
               : freeze.phase === "error"

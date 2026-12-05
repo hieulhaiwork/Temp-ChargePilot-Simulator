@@ -24,7 +24,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from threading import RLock
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from zoneinfo import ZoneInfo
 
 from src.config import get_settings
@@ -109,6 +109,7 @@ class StationRuntime:
     rejected_booking_ids: set[str] = field(default_factory=set)  # AC4 — hard_consent_booking_ids
     recorder: SimRecorder = field(default_factory=SimRecorder)
     live: bool = True
+    interaction_mode: Literal["freeze", "continuous"] = "freeze"
     station_profile_id: str | None = None
     catalog_provenance: CatalogProvenance | None = None
     # Final Acceptance §1.2 — sự kiện trạm phát sinh khi tiến đồng hồ (bất kỳ consumer nào gọi sync_clock) nằm ở đây tới
@@ -166,6 +167,15 @@ class StationRuntime:
         with self._clock_lock:
             state = self.simulator.state()
             pending_safety = frozenset(self._pending_safety)
+            continuous_stamp = (
+                (
+                    state.timestamp,
+                    state.schedule_version,
+                    getattr(getattr(self.simulator, "kernel", None), "state_version", None),
+                )
+                if self.interaction_mode == "continuous"
+                else None
+            )
         faults = tuple(sorted(c.connector_id for c in state.connectors if c.status == ConnectorStatus.FAULT))
         policy = getattr(self.scheduler, "policy_id", None) or str(getattr(self.scheduler, "name", ""))
         return (
@@ -176,6 +186,7 @@ class StationRuntime:
             frozenset(self.rejected_booking_ids),
             frozenset(self.safety_hold_booking_ids),
             pending_safety,
+            continuous_stamp,
         )
 
     def is_interaction_frozen(self) -> bool:
@@ -256,6 +267,8 @@ class StationRuntime:
         """
         if not self.live or self.simulation_clock is None:
             raise DomainError(ErrorCode.COPILOT_NOT_READY, "Chỉ Primary Runtime mới hỗ trợ đóng băng tương tác")
+        if self.interaction_mode == "continuous":
+            raise DomainError(ErrorCode.COPILOT_NOT_READY, "Run Continuous không cho phép interaction hold")
         clock = self.simulation_clock
         deliver = False
         try:
@@ -444,6 +457,20 @@ class StationRuntime:
                 with self._clock_lock:
                     self._read_clock_paused = False
                     self._interactive_decision_time = None
+
+    @asynccontextmanager
+    async def booking_commit_boundary(self):
+        """Short commit only: no rollout/LLM/user wait under either lock.
+
+        Caller owns booking_lock. Serialize DB + simulator changes with the
+        control loop and read-driven clock. Never acquire an interaction hold.
+        """
+        async with self.lock:
+            with self._clock_lock:
+                if self.interaction_mode == "continuous":
+                    self.sync_clock()
+                self.check_authority()
+                yield
 
     def sync_clock(self) -> list[StationEvent]:
         """Đường dùng chung cho MỌI consumer (quote, book, change, session_view, queue_status, overview…): tiến simulator
@@ -661,6 +688,11 @@ def primary_station_profile_id() -> str:
     return catalog.station_profile_id()
 
 
+def primary_interaction_mode() -> Literal["freeze", "continuous"]:
+    """The immutable mode of the process-owned runtime, not a client preference."""
+    return _live.interaction_mode if _live is not None else get_settings().interaction_mode
+
+
 def primary_station_config() -> StationConfig:
     from src.services import catalog
 
@@ -806,6 +838,7 @@ def get_runtime(
         store=store,
         plan=repository.latest_plan(),
         station_profile_id=profile,
+        interaction_mode=get_settings().interaction_mode,
         catalog_provenance=_catalog_provenance(config),
         simulation_clock=sim_clock,
         interactive=interactive,

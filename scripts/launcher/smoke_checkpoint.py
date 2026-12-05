@@ -87,9 +87,8 @@ def fixtures(control, installation, results):
                     connection.execute(text("DELETE FROM runs WHERE run_id = 'fixture-history'"))
                     connection.commit()
                 results["operational_data_refusal"] = "PASS"
-            request = config.Start(
-                choices=choices, accounts=[value for role, value in accounts.items() if role not in roles]
-            )
+            missing = [value for role, value in accounts.items() if role not in roles]
+            request = config.Provision(choices=choices, accounts=missing) if missing else config.Start(choices=choices)
             log_offset = len(control.processes.recent_logs())
             control._prepare_db(request, url, env)
             log = control.processes.recent_logs()[log_offset:]

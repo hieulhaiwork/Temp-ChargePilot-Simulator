@@ -63,8 +63,11 @@ class Admission:
 
 async def evaluate(rt: StationRuntime, candidate: Booking, *, exclude: str | None = None) -> Admission:
     """Chạy bản fork tới deadline của `candidate`. `exclude` = booking cũ được thay (đổi yêu cầu)."""
-    others = [b for b in rt.store.active_bookings() if b.booking_id not in {candidate.booking_id, exclude}]
-    frt = fork_runtime(rt, [*others, candidate])
+    # A Continuous clock may progress on a read-side worker while a quote is captured.
+    # Serialize only the short fork capture, never the rollout.
+    with rt._clock_lock:
+        others = [b for b in rt.store.active_bookings() if b.booking_id not in {candidate.booking_id, exclude}]
+        frt = fork_runtime(rt, [*others, candidate])
     sim = frt.simulator
     cid = candidate.booking_id
     tz = ZoneInfo(rt.config.timezone)

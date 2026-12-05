@@ -172,23 +172,13 @@ def main():
     }
     marker = "fixture-only-" + secrets.token_urlsafe(32)
     env |= {"CP_LAUNCHER_MARKER": marker, "CP_LAUNCHER_PG_PORT": str(ephemeral_port())}
-    users = [
-        {
-            "role": role,
-            "email": f"{role}@launcher.example.invalid",
-            "name": f"G8.1 {role}",
-            "password": f"{role}-{secrets.token_urlsafe(20)}:/%?",
-        }
-        for role in ("resident", "operator")
-    ]
-    env["CP_LAUNCHER_USERS"] = json.dumps(users)
     port = ephemeral_port()
     url = f"http://127.0.0.1:{port}"
     fixture_dotenv = (
         f"LLM_PROVIDER=mock\nOPENAI_API_KEY={marker}\nGOOGLE_API_KEY={marker}\nJWT_SECRET={marker}\nASR_PROVIDER=mock\n"
     )
     owners = Processes()
-    owners.redact.protect([marker, *(user["password"] for user in users)])
+    owners.redact.protect([marker])
     results = {}
     with tempfile.TemporaryDirectory(prefix="g81-smoke-", dir=ROOT / ".local") as folder:
         root = Path(folder)

@@ -65,7 +65,7 @@ from src.models.charging import Booking, BookingStatus, SchedulePlan
 from src.models.control import Approval, ApprovalStatus, DecisionLogEntry
 from src.models.decision_trace import DecisionTraceSummary
 from src.models.events import EventType, StationEvent
-from src.models.identity import UserRecord
+from src.models.identity import UserRecord, demo_account_kind
 from src.models.negotiation import (
     NegotiationConsentRecord,
     ProposalRecord,
@@ -703,6 +703,49 @@ def unused_account_provisioning(url: str):
                 yield
             finally:
                 dispose()
+    finally:
+        engine.dispose()
+
+
+def reset_demo_password(url: str, role: str, email: str, password_hash: str) -> None:
+    """Local launcher only. Preserve identity and all history; serialize with runtime ownership."""
+    if not demo_account_kind(email, role) or not re.fullmatch(
+        r"scrypt[$]16384[$]8[$]1[$][A-Za-z0-9_-]{22}[$][A-Za-z0-9_-]{43}", password_hash
+    ):
+        raise ValueError("Not a demo credential")
+    parsed = db_session.checkpoint_url(url)
+    engine = db_session.make_engine(url, dedicated=True)
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL statement_timeout = '5s'")
+            _checkpoint_schema(conn, schema=None, url=url)
+            owner, privileged = conn.execute(
+                text("""
+                SELECT pg_get_userbyid((SELECT datdba FROM pg_database WHERE datname = current_database())),
+                       EXISTS (SELECT 1 FROM pg_roles WHERE pg_has_role(current_user, oid, 'MEMBER')
+                           AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls
+                           OR (rolname LIKE 'pg\\_%' AND rolname <> 'pg_database_owner')))
+            """)
+            ).one()
+            if owner != parsed.username or privileged:
+                raise ValueError("Not a dedicated application role")
+            if not conn.scalar(
+                text("SELECT pg_try_advisory_xact_lock(hashtextextended(current_schema()::text, 701019))")
+            ):
+                raise ValueError("Checkpoint already owned")
+            _require_migrated(conn)
+            result = conn.execute(
+                update(UserRow)
+                .where(
+                    UserRow.email == email.lower(),
+                    UserRow.role == role,
+                    UserRow.account_kind == "account",
+                    UserRow.deleted_at.is_(None),
+                )
+                .values(password_hash=password_hash)
+            )
+            if result.rowcount != 1:
+                raise ValueError("Demo account not found")
     finally:
         engine.dispose()
 

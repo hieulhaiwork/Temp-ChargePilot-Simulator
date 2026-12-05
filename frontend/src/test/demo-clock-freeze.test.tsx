@@ -171,6 +171,31 @@ describe("G2 Demo clock freeze & station time helpers", () => {
     });
   });
 
+  it("Continuous enables both AI drawers with verified clock and never acquires a user hold", async () => {
+    setDemoRoleSession({ role: "operator", userId: "op-1", displayName: "Operator", token: "op-cont" });
+    setDemoRoleSession({ role: "resident", userId: "res-1", displayName: "Resident", token: "res-cont" });
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (req) => {
+      const url = typeof req === "string" ? req : req instanceof Request ? req.url : String(req);
+      if (url.includes("/api/v1/demo/capability")) return makeJsonResponse({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port", interaction_mode: "continuous" });
+      if (url.includes("/api/v1/resident/session")) return makeJsonResponse({ booking: null });
+      if (url.includes("/api/v1/resident/queue")) return makeJsonResponse({ position: null, queue_length: 0 });
+      return makeJsonResponse([]);
+    });
+    const clock: DemoClockStatus = { ...CLOCK_FROZEN_RESPONSE.clock, state: "running", paused: false, pause_reason: null, active_hold_count: 0 };
+    const op = render(<OperatorControlPanel liveReady interactionMode="continuous" snapshot={BASE_SNAPSHOT} clockStatus={clock} canOpenBattle={false} onOpenBattle={vi.fn()} onClose={vi.fn()} onSwitchToResident={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: /AI Copilot/ }));
+    expect(await screen.findByTestId("mock-chat-operator")).toBeTruthy();
+    expect(screen.getByTestId("live-freeze-banner").textContent).toContain("Continuous");
+    op.unmount();
+    const residentProps = { liveReady: true, interactionMode: "continuous" as const, snapshot: BASE_SNAPSHOT, onClose: vi.fn(), onSwitchToOperator: vi.fn() };
+    const resident = render(<ResidentPhonePanel {...residentProps} clockStatus={null} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Trợ lý" }));
+    expect(screen.queryByTestId("mock-chat-resident")).toBeNull();
+    resident.rerender(<ResidentPhonePanel {...residentProps} clockStatus={clock} />);
+    expect(await screen.findByTestId("mock-chat-resident")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([req]) => String(req instanceof Request ? req.url : req).includes("/demo/clock/holds"))).toBe(false);
+  });
+
   it("R1: Read-only Operator/Resident views & Battle Mode do not hold clock; switching off active tabs releases hold", async () => {
     setDemoRoleSession({ role: "operator", userId: "op-1", displayName: "Operator", token: "op-jwt-r1" });
     setDemoRoleSession({ role: "resident", userId: "res-1", displayName: "Resident", token: "res-jwt-r1" });

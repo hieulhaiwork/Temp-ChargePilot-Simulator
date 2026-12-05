@@ -6,8 +6,9 @@ import { pathToFileURL } from "node:url";
 
 const [toolkit, launcher, output, mode, executablePath] = process.argv.slice(2);
 const { chromium } = await import(pathToFileURL(resolve(toolkit, "node_modules/playwright/index.mjs")).href);
-const users = JSON.parse(process.env.CP_LAUNCHER_USERS);
+const users = ["resident", "operator"].map(role => ({role, email: `${role}@example.demo.invalid`}));
 const marker = process.env.CP_LAUNCHER_MARKER;
+const retiredPasswords = [];
 const website = "http://localhost:3000";
 const api = "http://127.0.0.1:8000";
 const browser = await chromium.launch({headless: true, executablePath,
@@ -25,10 +26,10 @@ let result = "FAIL";
 let diagnostic;
 page.on("pageerror", () => errors.push("launcher"));
 page.on("response", async response => {
-  if (!response.url().startsWith(launcher) || !response.ok()) return;
+  if (!response.url().startsWith(launcher) || !response.ok() || response.url() === launcher + "/api/credential") return;
   try {
     const body = await response.text();
-    if ([marker, ...users.map(user => user.password)].some(value => body.includes(value) || body.includes(encodeURIComponent(value)))) {
+    if ([marker, ...users.map(user => user.password), ...retiredPasswords].filter(Boolean).some(value => body.includes(value) || body.includes(encodeURIComponent(value)))) {
       secretLeaked = true;
     }
   } catch { /* The page may close as a response finishes. */ }
@@ -48,7 +49,7 @@ async function waitForPhase(phase, timeout = 150000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     const state = await status();
-    if (secretLeaked || state.logs.some(line => [marker, ...users.map(user => user.password)].some(value => line.includes(value)))) {
+    if (secretLeaked || state.logs.some(line => [marker, ...users.map(user => user.password), ...retiredPasswords].filter(Boolean).some(value => line.includes(value)))) {
       throw new Error("Secret in Launcher response");
     }
     const protectedValues = [installation?.admin_password, installation?.app_password].filter(Boolean);
@@ -155,19 +156,22 @@ try {
   await page.locator("#speed").selectOption("60");
   if (mode !== "reuse") {
     stage = "create-dedicated";
-    await page.getByRole("button", {name: "Tạo checkpoint riêng", exact: true}).click();
+    await page.locator("#database").selectOption("dedicated");
+    assert.equal(await page.locator("#inspect").isVisible(), false);
+    assert.equal(await page.locator("#demo-panel").isVisible(), false);
+    await page.getByRole("button", {name: "Tạo Database", exact: true}).click();
     await page.locator("#port").fill(process.env.CP_LAUNCHER_PG_PORT);
     await submitAction(page.getByRole("button", {name: "Xác nhận", exact: true}), "create");
     await waitForPhase("idle", 180000);
     const selected = JSON.parse(await readFile(".local/launcher/dedicated.json", "utf8"));
     installation = JSON.parse(await readFile(`.local/launcher/${selected.project}.json`, "utf8"));
-    for (const user of users) {
-      await page.locator(`#${user.role}-enabled`).check();
-      for (const [field, value] of [["email", user.email], ["name", user.name], ["password", user.password], ["confirm", user.password]]) {
-        await page.locator(`#${user.role}-${field}`).fill(value);
-      }
-    }
-    await page.locator("#resident-model").selectOption("VINFAST_VF3_P001");
+    const prepared = await waitForPhase("idle");
+    assert.equal(prepared.effective, null);
+    assert.equal(prepared.database.used, false);
+    assert.equal(prepared.database.revision, "0011");
+    assert.equal(prepared.database.catalog, true);
+    assert.deepEqual(prepared.database.counts, {resident: 1, operator: 1});
+    await page.waitForFunction(() => !document.querySelector("#start").disabled && document.querySelector("#demo-panel").hidden);
   } else {
     stage = "inspect-existing";
     await page.locator("#database").selectOption("existing");
@@ -175,13 +179,33 @@ try {
     await page.waitForFunction(() => document.querySelector("#db-result").textContent.includes("Resident 1 · Operator 1"));
     await page.locator("#start-compose").check();
   }
+  stage = "demo-credentials";
+  await page.locator("#tab-accounts").click();
+  for (const user of users) {
+    const row = page.locator("#accounts tr").filter({hasText: user.email});
+    await row.getByText("Đã lưu cục bộ", {exact: true}).waitFor();
+    assert.equal(await row.locator("input").inputValue(), "");
+    await row.getByRole("button", {name: "Hiện", exact: true}).click();
+    await row.getByRole("button", {name: "Ẩn", exact: true}).waitFor();
+    user.password = await row.locator("input").inputValue();
+    assert.ok(user.password.length >= 16);
+    await row.getByRole("button", {name: "Ẩn", exact: true}).click();
+    assert.equal(await row.locator("input").inputValue(), "");
+  }
+  await page.locator("#account-search").fill("resident");
+  assert.equal(await page.locator("#accounts tr").count(), 1);
+  await page.locator("#account-search").fill("");
+  await page.locator("#tab-launch").click();
   stage = "start";
   await submitAction(page.getByRole("button", {name: "Start", exact: true}), "start");
   const first = await requireRun(60, "M3a");
+  await page.locator("#tab-accounts").click();
+  assert.equal(await page.getByRole("button", {name: "Reset Password", exact: true}).first().isDisabled(), true);
+  await page.locator("#tab-launch").click();
   if (mode === "restart-only") {
     stage = "reject-checkpoint-switch";
     await page.locator("#restart-database-note").waitFor({state: "visible"});
-    for (const id of ["database", "compose-project", "start-compose"]) {
+    for (const id of ["database", "compose-project", "start-compose", "interaction-mode"]) {
       assert.equal(await page.locator(`#${id}`).isDisabled(), true);
     }
     await checkRetainedAccounts(first);
@@ -195,6 +219,12 @@ try {
     assert.equal(unchanged.phase, "ready");
     assert.equal(unchanged.effective.run_id, first.run_id);
     assert.equal((await context.request.get(`${api}/ready`)).status(), 200);
+    const wrongMode = await context.request.post(`${launcher}/api/restart`, {
+      headers: {Origin: launcher, "X-Launcher-CSRF": meta.csrf},
+      data: {choices: {...meta.choices, interaction_mode: "continuous"}, confirm_new_run: true},
+    });
+    assert.equal(wrongMode.status(), 409);
+    assert.equal((await status()).effective.run_id, first.run_id);
     stage = "restart-same-checkpoint";
     await page.locator("#speed").selectOption("30");
     await page.getByRole("button", {name: "Restart", exact: true}).click();
@@ -202,15 +232,54 @@ try {
     await checkRetainedAccounts(await requireRun(30, "M3a"));
     await stop();
     await page.waitForFunction(() => !document.querySelector("#database").disabled);
+    stage = "continuous-start";
+    await page.locator("#interaction-mode").selectOption("continuous");
+    await submitAction(page.getByRole("button", {name: "Start", exact: true}), "start");
+    const continuous = await requireRun(30, "M3a");
+    assert.equal(continuous.interaction_mode, "continuous");
+    await checkRetainedAccounts(continuous);
+    const user = users.find(u => u.role === "resident");
+    const login = await (await context.request.post(`${api}/api/v1/auth/login`, {data: {email: user.email, password: user.password}})).json();
+    const headers = {Authorization: `Bearer ${login.access_token}`, "X-Expected-Run-ID": continuous.run_id};
+    const clock = () => context.request.get(`${api}/api/v1/demo/clock`, {headers}).then(r => r.json());
+    const before = await clock();
+    const forbiddenHold = await context.request.post(`${api}/api/v1/demo/clock/holds`, {headers, data: {reason: "resident_interaction"}});
+    assert.ok(!forbiddenHold.ok());
+    await page.waitForTimeout(2500);
+    const after = await clock();
+    assert.equal(after.active_hold_count, 0);
+    assert.ok(Date.parse(after.station_now) > Date.parse(before.station_now));
+    await stop();
   } else if (mode === "fresh") {
     stage = "login-both";
     await loginBoth(first);
-    stage = "stop-start";
+    stage = "stop-reset-start";
+    const resident = users.find(u => u.role === "resident");
+    const oldPassword = resident.password;
+    const oldLogin = await (await context.request.post(`${api}/api/v1/auth/login`, {data: {email: resident.email, password: oldPassword}})).json();
     await stop();
+    await page.locator("#tab-accounts").click();
+    const row = page.locator("#accounts tr").filter({hasText: resident.email});
+    await row.getByRole("button", {name: "Reset Password", exact: true}).click();
+    await Promise.all([
+      page.waitForResponse(response => response.url() === launcher + "/api/credential" && response.status() === 200),
+      page.getByRole("button", {name: "Xác nhận", exact: true}).click(),
+    ]);
+    await page.waitForFunction(() => document.querySelector("#account-notice").textContent.includes("Đã reset và lưu mật khẩu mới."));
+    await row.getByRole("button", {name: "Hiện", exact: true}).click();
+    await row.getByRole("button", {name: "Ẩn", exact: true}).waitFor();
+    resident.password = await row.locator("input").inputValue();
+    retiredPasswords.push(oldPassword);
+    assert.ok(resident.password !== oldPassword && resident.password.length >= 16);
+    await page.locator("#tab-launch").click();
     await page.locator("#speed").selectOption("30");
     await submitAction(page.getByRole("button", {name: "Start", exact: true}), "start");
     const second = await requireRun(30, "M3a");
     await checkRetainedAccounts(second);
+    assert.equal((await context.request.post(`${api}/api/v1/auth/login`, {data: {email: resident.email, password: oldPassword}})).status(), 401);
+    assert.equal((await context.request.get(`${api}/api/v1/demo/clock`, {
+      headers: {Authorization: `Bearer ${oldLogin.access_token}`, "X-Expected-Run-ID": second.run_id},
+    })).status(), 401);
     stage = "restart";
     await page.locator("#policy").selectOption("M3b");
     await page.getByRole("button", {name: "Restart", exact: true}).click();
@@ -231,7 +300,7 @@ try {
   diagnostic = {type: error.name, source: error.stack?.match(/smoke_launcher\.mjs:\d+:\d+/)?.[0]};
   try {
     const data = await status();
-    const values = [marker, ...users.map(user => user.password), installation?.admin_password, installation?.app_password].filter(Boolean);
+    const values = [marker, ...users.map(user => user.password), ...retiredPasswords, installation?.admin_password, installation?.app_password].filter(Boolean);
     log = data.logs.map(line => values.reduce((text, secret) => {
       for (const representation of [secret, encodeURIComponent(secret), JSON.stringify(secret).slice(1, -1)]) {
         if (text.includes(representation)) secretLeaked = true;

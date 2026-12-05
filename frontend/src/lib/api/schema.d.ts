@@ -2217,6 +2217,12 @@ export interface components {
         };
         /** DemoCapability */
         DemoCapability: {
+            /**
+             * Interaction Mode
+             * @default freeze
+             * @enum {string}
+             */
+            interaction_mode: "freeze" | "continuous";
             /** Live Profile */
             live_profile: string;
             /**

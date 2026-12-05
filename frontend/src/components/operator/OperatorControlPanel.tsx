@@ -19,6 +19,7 @@ type OperatorTab = "station" | "approvals" | "copilot";
 
 export interface OperatorControlPanelProps {
   liveReady: boolean;
+  interactionMode?: "freeze" | "continuous";
   isLiveVerified?: () => boolean;
   snapshot: DemoWorldSnapshot | null;
   clockStatus?: DemoClockStatus | null;
@@ -39,6 +40,7 @@ export function OperatorControlPanel(props: OperatorControlPanelProps) {
 
 function ScopedOperatorPanel({
   liveReady,
+  interactionMode = "freeze",
   isLiveVerified,
   snapshot,
   clockStatus,
@@ -65,7 +67,7 @@ function ScopedOperatorPanel({
   useLayoutEffect(() => () => onInteractionBusyChange?.(false), [onInteractionBusyChange]);
 
   const tabRequiresFreeze = tab === "copilot" || (tab === "approvals" && decisionNeedsFreeze);
-  const needsLiveFreeze = operatorSession !== null && (interactionBusy || (!battleOpen && tabRequiresFreeze));
+  const needsLiveFreeze = interactionMode === "freeze" && operatorSession !== null && (interactionBusy || (!battleOpen && tabRequiresFreeze));
   const holdActive = needsLiveFreeze && (liveReady || interactionBusy);
   const freeze = useDemoClockFreeze({
     active: holdActive,
@@ -76,9 +78,10 @@ function ScopedOperatorPanel({
     onClockRefresh,
   });
   const { isHeld } = freeze;
+  const continuousClockReady = interactionMode !== "continuous" || Boolean(clockStatus);
   const canWrite = useCallback((requiresHold = true) =>
-    liveReady && !loggingOut && isLiveVerified?.() !== false && (!requiresHold || isHeld()),
-  [liveReady, loggingOut, isLiveVerified, isHeld]);
+    liveReady && continuousClockReady && !loggingOut && isLiveVerified?.() !== false && (!requiresHold || interactionMode === "continuous" || isHeld()),
+  [liveReady, continuousClockReady, loggingOut, isLiveVerified, interactionMode, isHeld]);
 
   const handleLogout = async () => {
     if (exitBlocked || !operatorSession) return;
@@ -111,8 +114,8 @@ function ScopedOperatorPanel({
     ? "Đang kết thúc phiên tương tác…"
     : !liveReady
       ? "Chờ xác minh kết nối trạm LIVE để mở thao tác vận hành."
-      : null;
-  const freezeReady = !unavailableMessage && freeze.phase === "frozen";
+      : !continuousClockReady ? "Đang xác minh đồng hồ trạm Continuous…" : null;
+  const freezeReady = !unavailableMessage && (interactionMode === "continuous" || freeze.phase === "frozen");
   const copilotReady = freezeReady;
   const keepCopilotMounted = copilotReady || interactionBusy;
 
@@ -173,7 +176,7 @@ function ScopedOperatorPanel({
         >
           <span>
             {!needsLiveFreeze && "Quan sát trạm LIVE · "}
-            {formatLiveClockStatus(verifiedClock, snapshot?.timezone)}
+            {interactionMode === "continuous" && "Continuous · "}{formatLiveClockStatus(verifiedClock, snapshot?.timezone)}
             {needsLiveFreeze && (unavailableMessage
               ? ` · ${unavailableMessage}`
               : freeze.phase === "error"

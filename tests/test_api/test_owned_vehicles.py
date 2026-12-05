@@ -144,3 +144,23 @@ def test_seed_is_atomic_create_only_and_never_resurrects(product_vehicle_catalog
     assert repository.get_user(user.user_id).deleted_at is not None
     assert repository.get_user_by_email(record["email"]) is None
     assert repository.list_owned_vehicles(user.user_id) == []
+
+
+@pytest.mark.parametrize("strict", [True, False])
+def test_new_account_password_minimum_six(product_vehicle_catalog, monkeypatch, strict):
+    settings = get_settings()
+    resident = {"email": "six-resident@example.invalid", "password": "aBc123", "role": "resident"}
+    operator = {"email": "six-operator@example.invalid", "password": "123456", "role": "operator"}
+    monkeypatch.setattr(settings, "seed_users_json", json.dumps([resident, {**operator, "password": "12345"}]))
+    if strict:
+        with pytest.raises(ValueError):
+            auth.ensure_seed_users(strict=strict, require_catalog=True)
+    else:
+        assert auth.ensure_seed_users(strict=strict, require_catalog=True) == 0
+    assert repository.get_user_by_email(resident["email"]) is None
+    assert repository.get_user_by_email(operator["email"]) is None
+
+    monkeypatch.setattr(settings, "seed_users_json", json.dumps([resident, operator]))
+    assert auth.ensure_seed_users(strict=strict, require_catalog=True) == 2
+    assert auth.authenticate(resident["email"], resident["password"]).role.value == "resident"
+    assert auth.authenticate(operator["email"], operator["password"]).role.value == "operator"

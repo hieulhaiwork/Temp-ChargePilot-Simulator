@@ -28,7 +28,7 @@ import {
 import { LiveStationAdapter } from "@/lib/interactive/liveAdapter";
 import { clearDemoRoleIfCurrent, isDemoRoleSessionCurrent, useDemoRoleSession } from "@/lib/interactive/sessionStore";
 import { useLiveClockStatus } from "@/lib/interactive/useLiveClockStatus";
-import { getDemoRunId, useDemoRunEpoch, verifyDemoBackend } from "@/lib/interactive/connection";
+import { getDemoInteractionMode, getDemoRunId, useDemoRunEpoch, verifyDemoBackend } from "@/lib/interactive/connection";
 import type { SocketStatus } from "@/lib/ws/client";
 
 type WorkspaceRole = "resident" | "operator";
@@ -65,7 +65,7 @@ const TOUR_STEPS: readonly TourStep[] = [
     target: "role-tabs",
     title: "Chuyển đổi 2 vai trò trên cùng trạm LIVE",
     description:
-      "Cư dân có giao diện điện thoại (đặt lịch form, trợ lý AI, xem lịch, thông báo & thương lượng, hồ sơ) và đóng băng đồng hồ khi tương tác. Ban quản lý giám sát trạm, duyệt HITL, hỏi AI Copilot và mở Battle Mode.",
+      "Cư dân có giao diện điện thoại (đặt lịch form, trợ lý AI, xem lịch, thông báo & thương lượng, hồ sơ) và đồng hồ tuân theo chế độ Freeze/Continuous của run. Ban quản lý giám sát trạm, duyệt HITL, hỏi AI Copilot và mở Battle Mode.",
   },
   {
     id: "battle",
@@ -588,6 +588,7 @@ function RunWorkspace() {
           {role === "resident" ? (
             <ResidentPhonePanel
               liveReady={liveActionReady}
+              interactionMode={getDemoInteractionMode()}
               isLiveVerified={isLiveVerified}
               snapshot={displayLiveSnapshot}
               clockStatus={clockStatus}
@@ -602,6 +603,7 @@ function RunWorkspace() {
           ) : (
             <OperatorControlPanel
               liveReady={liveActionReady}
+              interactionMode={getDemoInteractionMode()}
               isLiveVerified={isLiveVerified}
               snapshot={displayLiveSnapshot}
               clockStatus={clockStatus}

@@ -90,7 +90,8 @@ afterEach(() => {
 });
 
 describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation)", () => {
-  it("renders Live-only Interactive Showcase at / without fetching static replay traces, preserves Live WS across role switches, enforces scoped auth for Resident form & Operator approvals, and preserves G2/G4 v2 lifecycles", async () => {
+  it.each(["freeze", "continuous"] as const)("renders Live-only Interactive Showcase with %s mode, role-scoped auth, booking & HITL, isolated Battle", async (interactionMode) => {
+    const freeze = interactionMode === "freeze";
     setDemoRoleSession({ token: "op-g5-jwt", role: "operator", userId: "op-g5", displayName: "Operator G5" });
     setDemoRoleSession({ token: "res-g5-jwt", role: "resident", userId: "res-g5", displayName: "Resident G5" });
 
@@ -144,7 +145,7 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
         fetchedUrls.push(url);
 
         if (url.endsWith("/api/v1/demo/capability")) {
-          return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port", local_operator_bootstrap: true });
+          return Response.json({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port", local_operator_bootstrap: true, interaction_mode: interactionMode });
         }
         if (url.endsWith("/api/v1/demo/operator/session")) {
           expect(JSON.parse(String(init?.body))).toEqual({});
@@ -319,7 +320,7 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
     fireEvent.click(await screen.findByRole("button", { name: "Mở quyết định" }));
     const approveBtn = await screen.findByRole<HTMLButtonElement>("button", { name: "Duyệt" });
     await waitFor(() => expect(approveBtn.disabled).toBe(false));
-    expect(clockHoldEvents).toEqual([{ method: "POST", auth: "Bearer op-g5-jwt" }]);
+    expect(clockHoldEvents).toEqual(freeze ? [{ method: "POST", auth: "Bearer op-g5-jwt" }] : []);
     fireEvent.click(approveBtn);
     await waitFor(() => expect(approvalAuthHeaders).toEqual(["Bearer op-g5-jwt"]));
 
@@ -328,13 +329,15 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
     fireEvent.click(screen.getByRole("tab", { name: /Trạm & Lịch/ }));
     fireEvent.click(screen.getByRole("button", { name: /1\. Cư dân/ }));
     expect(screen.getByRole("tab", { name: /Duyệt HITL/ }).getAttribute("aria-selected")).toBe("true");
-    expect(clockHoldEvents).toHaveLength(1);
+    expect(clockHoldEvents).toHaveLength(freeze ? 1 : 0);
 
     readClock.mockClear();
     await act(async () => settleApproval(Response.json({ approval_id: "ap-op-1", status: "approved", executed: true })));
     await screen.findByText(/Đã duyệt và thực thi thành công/);
-    await waitFor(() => expect(clockHoldEvents).toContainEqual({ method: "DELETE", auth: "Bearer op-g5-jwt" }));
-    await waitFor(() => expect(readClock).toHaveBeenCalled());
+    if (freeze) {
+      await waitFor(() => expect(clockHoldEvents).toContainEqual({ method: "DELETE", auth: "Bearer op-g5-jwt" }));
+      await waitFor(() => expect(readClock).toHaveBeenCalled());
+    } else expect(clockHoldEvents).toHaveLength(0);
     await waitFor(() => expect(screen.getByTestId("workspace-clock-status").textContent).toMatch(/Đã tạm dừng.*0 hold/));
 
     // 4. Switch to Resident -> keeps SAME Live WebSocket open, releases Operator hold, hides Battle button, stays read-only on "Lịch sạc" with NO Resident hold yet
@@ -342,19 +345,20 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
     expect(sockets).toHaveLength(1);
     expect(sockets[0].close).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /⚔️ Battle Mode/i })).toBeNull();
-    await waitFor(() => expect(clockHoldEvents).toContainEqual({ method: "DELETE", auth: "Bearer op-g5-jwt" }));
+    if (freeze) await waitFor(() => expect(clockHoldEvents).toContainEqual({ method: "DELETE", auth: "Bearer op-g5-jwt" }));
     expect(clockHoldEvents.some((e) => e.auth === "Bearer res-g5-jwt")).toBe(false);
 
     // 5. Opening "Đặt lịch" acquires Resident clock hold; confirming booking uses Resident JWT, switches back to "Lịch sạc" and releases Resident hold
     fireEvent.click(screen.getByRole("tab", { name: "Đặt lịch" }));
-    await waitFor(() => expect(clockHoldEvents).toContainEqual({ method: "POST", auth: "Bearer res-g5-jwt" }));
+    if (freeze) await waitFor(() => expect(clockHoldEvents).toContainEqual({ method: "POST", auth: "Bearer res-g5-jwt" }));
     const quoteBtn = await screen.findByRole("button", { name: "Xem phương án sạc" });
     await waitFor(() => expect((quoteBtn as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(quoteBtn);
     const confirmBtn = await screen.findByRole("button", { name: "Xác nhận đặt lịch" });
     fireEvent.click(confirmBtn);
     await waitFor(() => expect(bookingAuthHeaders).toEqual(["Bearer res-g5-jwt", "Bearer res-g5-jwt"]));
-    await waitFor(() => expect(clockHoldEvents).toContainEqual({ method: "DELETE", auth: "Bearer res-g5-jwt" }));
+    if (freeze) await waitFor(() => expect(clockHoldEvents).toContainEqual({ method: "DELETE", auth: "Bearer res-g5-jwt" }));
+    else expect(clockHoldEvents).toHaveLength(0);
 
     // 6. Close Resident phone
     fireEvent.click(screen.getByRole("button", { name: "Đóng bảng cư dân" }));

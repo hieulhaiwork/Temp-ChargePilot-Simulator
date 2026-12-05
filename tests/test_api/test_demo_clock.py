@@ -111,3 +111,18 @@ def test_turn_context_uses_authoritative_station_clock(clean_db):
     sim_clock.release_hold(hold.hold_id, owner_user_id="res-1", owner_role="resident")
     t[0] += 1.0  # +1 real sec * 60x = +1 sim min
     assert _turn_context(ctx)["now"] == (frozen_time + timedelta(minutes=1)).isoformat()
+
+
+async def test_continuous_capability_and_hold_rejected(client, monkeypatch, clean_db, as_role):
+    monkeypatch.setenv("CHARGEPILOT_DEMO_ENABLED", "1")
+    rt = runtime.get_runtime()
+    monkeypatch.setattr(rt, "interaction_mode", "continuous")
+    cap = await client.get("/api/v1/demo/capability")
+    assert cap.json()["interaction_mode"] == "continuous"
+    for role in (Role.RESIDENT, Role.OPERATOR):
+        as_role(role, user_id="fixture")
+        response = await client.post("/api/v1/demo/clock/holds", json={"reason": "interaction"})
+        assert response.status_code == 503
+        status = (await client.get("/api/v1/demo/clock")).json()
+        assert status["active_hold_count"] == 0
+        assert status["paused"] is False

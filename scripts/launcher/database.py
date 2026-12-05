@@ -15,10 +15,11 @@ from psycopg import sql
 from sqlalchemy import inspect, literal_column, select, text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
-from scripts.launcher.config import ROOT, LauncherError, atomic_json, host_env, local_url, target_summary
-from scripts.launcher.processes import free_port
+from scripts.launcher.config import PROJECT, ROOT, LauncherError, atomic_json, host_env, local_url, target_summary
+from scripts.launcher.processes import CancelledError, free_port
 from src.db.base import Base
 from src.db.session import make_engine
+from src.models.identity import demo_account_kind
 from src.services import repository
 
 ROLE_CHECK = text("""
@@ -46,6 +47,10 @@ TARIFF = text("""
 RUN_INPUTS = text("SELECT run_inputs FROM runs WHERE run_id = :run_id AND status = 'active'")
 
 
+class DatabaseUnavailableError(LauncherError):
+    """Connection failure, distinct from invalid/unsafe checkpoint."""
+
+
 @dataclass
 class Checkpoint:
     revision: str | None = None
@@ -56,6 +61,7 @@ class Checkpoint:
     models: list[str] = field(default_factory=list)
     accounts: list[dict] = field(default_factory=list)
     tariff: bool = False
+    demo_accounts: list[dict] | None = None
 
     def counts(self):
         return {role: sum(row["role"] == role for row in self.accounts) for role in ("resident", "operator")}
@@ -66,7 +72,11 @@ class Checkpoint:
             "used": self.used,
             "in_use": self.in_use,
             "catalog": self.catalog,
-            "accounts": self.accounts,
+            "accounts": [
+                {**row, "kind": kind}
+                for row in (self.accounts if self.demo_accounts is None else self.demo_accounts)
+                if (kind := demo_account_kind(row["email"], row["role"]))
+            ],
             "counts": self.counts(),
         }
 
@@ -118,11 +128,29 @@ def inspect_checkpoint(value, timezone):
             if tariffs:
                 repository._read_tariff_version(connection, tariffs[0]).pin(day, postgres=True)
             accounts = [dict(row) for row in connection.execute(CREDENTIAL_ACCOUNTS).mappings()]
+            demo_accounts = [
+                dict(row)
+                for row in connection.execute(
+                    text("""
+                    SELECT email, role FROM users WHERE account_kind = 'account' AND deleted_at IS NULL
+                    AND role IN ('resident', 'operator') ORDER BY role, email
+                """)
+                ).mappings()
+                if demo_account_kind(row["email"], row["role"])
+            ]
             return Checkpoint(
-                next(iter(versions)), migrate, used, in_use, bool(models and tariffs), models, accounts, bool(tariffs)
+                next(iter(versions)),
+                migrate,
+                used,
+                in_use,
+                bool(models and tariffs),
+                models,
+                accounts,
+                bool(tariffs),
+                demo_accounts,
             )
     except OperationalError:
-        raise LauncherError(
+        raise DatabaseUnavailableError(
             "Chưa kết nối được PostgreSQL bằng role ứng dụng. Kiểm tra host/cổng, dịch vụ và DATABASE_URL."
         ) from None
     except (SQLAlchemyError, ValueError):
@@ -223,6 +251,89 @@ def compose_command(project):
         "--profile",
         "showcase",
     ]
+
+
+def discover_projects(processes, port):
+    """Find only already-created Showcase postgres containers for this repo/port."""
+    env = host_env()
+    ids = processes.capture(
+        "Docker project discovery",
+        ["docker", "ps", "-a", "--filter", "label=com.docker.compose.service=postgres", "--format", "{{.ID}}"],
+        cwd=ROOT,
+        env=env,
+    ).splitlines()
+    matches = {}
+    duplicates = set()
+    for container in ids:
+        if not re.fullmatch(r"[a-f0-9]{12,64}", container):
+            continue
+        try:
+            raw = processes.capture(
+                "Docker project metadata",
+                [
+                    "docker",
+                    "inspect",
+                    "--format",
+                    '{{json (index .Config.Labels "com.docker.compose.project")}} {{json (index .Config.Labels "com.docker.compose.project.config_files")}} {{json .HostConfig.PortBindings}} {{json .State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}',
+                    container,
+                ],
+                cwd=ROOT,
+                env=env,
+            )
+            values = []
+            decoder = json.JSONDecoder()
+            for _ in range(4):
+                value, offset = decoder.raw_decode(raw.lstrip())
+                values.append(value)
+                raw = raw.lstrip()[offset:]
+            name, config_files, bindings, status = values
+        except CancelledError:
+            raise
+        except (LauncherError, ValueError, TypeError):
+            continue
+        if (
+            not isinstance(name, str)
+            or not PROJECT.fullmatch(name)
+            or not isinstance(config_files, str)
+            or Path(config_files).resolve() != ROOT / "docker-compose.yml"
+            or bindings != {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(port)}]}
+        ):
+            continue
+        if name in matches:
+            duplicates.add(name)
+        matches[name] = {
+            "name": name,
+            "status": "running" if status == "running" else "stopped",
+            "healthy": raw.strip() == "healthy",
+        }
+    return [matches[name] for name in sorted(matches) if name not in duplicates]
+
+
+def verify_demo_password(value, role, email, password):
+    """Verify a user-supplied secret against the exact local account; never return a hash."""
+    from src.services.auth import verify_password
+
+    url = local_url(value)
+    engine = make_engine(value, dedicated=True)
+    try:
+        with engine.connect() as connection:
+            connection.exec_driver_sql("SET TRANSACTION READ ONLY")
+            connection.exec_driver_sql("SET LOCAL statement_timeout = '5s'")
+            verify_identity(connection, url)
+            hashed = connection.scalar(
+                text("""
+                SELECT password_hash FROM users
+                WHERE account_kind = 'account' AND deleted_at IS NULL AND role = :role AND email = :email
+                  AND password_hash ~ '^scrypt[$]16384[$]8[$]1[$][A-Za-z0-9_-]{22}[$][A-Za-z0-9_-]{43}$'
+            """),
+                {"role": role, "email": email.lower()},
+            )
+            if not hashed or not verify_password(password, hashed):
+                raise LauncherError("Thông tin demo không khớp tài khoản trong database đã chọn.")
+    except SQLAlchemyError:
+        raise LauncherError("Không xác minh được tài khoản demo. Kiểm tra kết nối database.") from None
+    finally:
+        engine.dispose()
 
 
 def compose_up(processes, project, port, values, *, fresh=False):

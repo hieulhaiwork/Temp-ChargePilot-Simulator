@@ -318,6 +318,21 @@ def _own_active(booking_id: str, resident_id: str) -> Booking:
 # ---- API ---------------------------------------------------------------------------------
 
 
+def _continuous_request(rt: StationRuntime, request: ChargeRequest, *, booking_id: str | None = None) -> None:
+    """Reject expired input and physical departures before a Continuous write."""
+    if rt.interaction_mode != "continuous":
+        return
+    now = rt.simulator.now
+    if rt.horizon_reached() or rt.has_pending_safety():
+        raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Trạm đang kết thúc run hoặc xử lý an toàn. Hãy thử lại.")
+    if request.deadline <= now or (
+        booking_id is None and request.arrival_time is not None and request.arrival_time < now
+    ):
+        raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Giờ đến hoặc hạn sạc đã qua. Hãy cập nhật yêu cầu.")
+    if booking_id and any(e.booking_id == booking_id and e.type == EventType.VEHICLE_DEPARTED for e in rt.outbox):
+        raise DomainError(ErrorCode.BOOKING_CONFLICT, "Xe đã rời trạm. Hãy tải lại lịch sạc.")
+
+
 def quote(request: ChargeRequest, resident_id: str) -> ScheduleProposal:
     """What-if cho màn S3: hỏi bộ tối ưu phương án, KHÔNG giữ chỗ.
 
@@ -329,6 +344,7 @@ def quote(request: ChargeRequest, resident_id: str) -> ScheduleProposal:
     rt.sync_clock()
     # Final Acceptance §2.4: quote giữ consent mặc định như cũ (chưa có consent cuối) nhưng ghi rõ giả định đó.
     request = resolve_owned_request(request, resident_id)
+    _continuous_request(rt, request)
     candidate = _hypothetical(rt, request, resident_id, QUOTE_ID)
     return admission.run_sync(_what_if(rt, candidate, assume_consent=True))
 
@@ -339,6 +355,7 @@ def quote_change(booking_id: str, patch: BookingChangeRequest, resident_id: str)
     rt.sync_clock()
     booking = _own_active(booking_id, resident_id)
     new_req = resolve_owned_request(_changed_request(booking, patch), resident_id)
+    _continuous_request(rt, new_req, booking_id=booking_id)
     candidate = _hypothetical(rt, new_req, resident_id, booking.booking_id).model_copy(
         update={"consent": booking.consent}
     )
@@ -420,6 +437,9 @@ async def book(
     for _attempt in range(BOOKING_COMMIT_ATTEMPTS):
         rt.sync_clock()
         seen = rt.admission_fingerprint()  # Final Acceptance §2.3: booking + nguồn / cổng lỗi / policy
+        seen_minute = rt.simulator.now
+        if scheduled_at is None:
+            _continuous_request(rt, request)
         candidate = _hypothetical(rt, request, resident_id, booking_id).model_copy(update={"consent": chosen})
         proposal = await _what_if(rt, candidate)
         if not proposal.feasible:
@@ -427,12 +447,15 @@ async def book(
                 ErrorCode.PROPOSAL_EXPIRED,
                 "Phương án không còn kịp hạn — " + "; ".join(a.description for a in proposal.alternatives),
             )
-        async with rt.booking_lock:
-            rt.check_authority()
+        async with rt.booking_lock, rt.booking_commit_boundary():
             if idempotency_key:
                 existing = repository.find_idempotent(idempotency_key, resident_id, request_hash)
                 if existing is not None:
                     return existing
+            if scheduled_at is None:
+                _continuous_request(rt, request)
+                if rt.interaction_mode == "continuous" and rt.simulator.now != seen_minute:
+                    continue
             _ensure_no_active_booking(resident_id)
             # IDs are globally unique, including terminal runs. Concurrent
             # admissions must never merge into an existing booking.
@@ -456,14 +479,10 @@ async def book(
             )
             repository.save_booking(booking, idempotency_key=idempotency_key, request_hash=request_hash)
             rt.booking_version += 1
-            async with rt.lock:
-                rt.check_authority()
-                event = StationEvent(
-                    type=EventType.BOOKING_CREATED, occurred_at=rt.simulator.now, booking_id=booking_id
-                )
-                if scheduled_at is not None:
-                    event = event.model_copy(update={"event_id": idempotency_key})
-                rt.queue_events([*rt.simulator.upsert_vehicle(visit_of(booking, rt.simulator.now)), event])
+            event = StationEvent(type=EventType.BOOKING_CREATED, occurred_at=rt.simulator.now, booking_id=booking_id)
+            if scheduled_at is not None:
+                event = event.model_copy(update={"event_id": idempotency_key})
+            rt.queue_events([*rt.simulator.upsert_vehicle(visit_of(booking, rt.simulator.now)), event])
         break
     if booking is None or event is None:
         raise DomainError(
@@ -487,15 +506,15 @@ async def cancel(booking_id: str, resident_id: str) -> Booking:
     """
     _own_active(booking_id, resident_id)  # kiểm nhanh (NOT_FOUND / đã kết thúc) trước khi chờ khoá
     rt = get_runtime()
-    async with rt.booking_lock:  # Final Review §4.6: tập booking đổi ⇒ booking đang tính phải kiểm lại
+    async with rt.booking_lock, rt.booking_commit_boundary():
         booking = _own_active(booking_id, resident_id)
+        _continuous_request(rt, booking.request, booking_id=booking_id)
         cancelled = booking.model_copy(update={"status": BookingStatus.CANCELLED})
         repository.save_booking(cancelled)
         rt.booking_version += 1
-        async with rt.lock:
-            rt.sync_clock()
-            event = StationEvent(type=EventType.BOOKING_CANCELLED, occurred_at=rt.simulator.now, booking_id=booking_id)
-            rt.queue_events([*rt.simulator.remove_vehicle(booking_id), event])
+        rt.sync_clock()
+        event = StationEvent(type=EventType.BOOKING_CANCELLED, occurred_at=rt.simulator.now, booking_id=booking_id)
+        rt.queue_events([*rt.simulator.remove_vehicle(booking_id), event])
         repository.invalidate_open_negotiation_proposals(booking_id, now=rt.simulator.now, reason="booking_cancelled")
     await event_bus.publish(event)
     return cancelled
@@ -527,8 +546,10 @@ async def change(booking_id: str, patch: BookingChangeRequest, resident_id: str)
     for _attempt in range(BOOKING_COMMIT_ATTEMPTS):
         rt.sync_clock()
         seen = rt.admission_fingerprint()
+        seen_minute = rt.simulator.now
         current = _own_active(booking_id, resident_id)
         request = _changed_request(current, patch)
+        _continuous_request(rt, request, booking_id=booking_id)
         candidate = _hypothetical(rt, request, resident_id, booking_id).model_copy(update={"consent": current.consent})
         proposal = await _what_if(rt, candidate, exclude=booking_id)
         if not proposal.feasible:
@@ -536,8 +557,11 @@ async def change(booking_id: str, patch: BookingChangeRequest, resident_id: str)
                 ErrorCode.PROPOSAL_EXPIRED,
                 "Không đổi được — " + "; ".join(a.description for a in proposal.alternatives),
             )
-        async with rt.booking_lock:
+        async with rt.booking_lock, rt.booking_commit_boundary():
             latest = _own_active(booking_id, resident_id)
+            _continuous_request(rt, latest.request, booking_id=booking_id)
+            if rt.interaction_mode == "continuous" and rt.simulator.now != seen_minute:
+                continue
             if rt.admission_fingerprint() != seen or latest.request != current.request:
                 continue  # trạng thái admission dựa vào đã đổi trong lúc tính ⇒ tính lại trên trạng thái mới
             updated = latest.with_revised_commitment(request, candidate.energy).model_copy(
@@ -550,11 +574,8 @@ async def change(booking_id: str, patch: BookingChangeRequest, resident_id: str)
             )
             repository.save_booking(updated)
             rt.booking_version += 1
-            async with rt.lock:
-                event = StationEvent(
-                    type=EventType.BOOKING_CHANGED, occurred_at=rt.simulator.now, booking_id=booking_id
-                )
-                rt.queue_events([*rt.simulator.upsert_vehicle(visit_of(updated, rt.simulator.now)), event])
+            event = StationEvent(type=EventType.BOOKING_CHANGED, occurred_at=rt.simulator.now, booking_id=booking_id)
+            rt.queue_events([*rt.simulator.upsert_vehicle(visit_of(updated, rt.simulator.now)), event])
             repository.invalidate_open_negotiation_proposals(booking_id, now=rt.simulator.now, reason="booking_changed")
         break
     if updated is None or event is None:

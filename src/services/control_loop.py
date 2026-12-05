@@ -387,12 +387,15 @@ async def resolve_approval(
         actor_role = user.role
     if actor_role == Role.RESIDENT and pending.requested_from != actor_id:
         raise DomainError(ErrorCode.NOT_FOUND, "Không có yêu cầu phê duyệt này")  # không lộ approval của người khác
-    decided = approval_rules.decide(pending, decision, actor_id, actor_role, rt.clock())
-    repository.save_approval(decided)
-    if decided.status == ApprovalStatus.APPROVED:
-        async with rt.decision_lock():
-            rt.advance_clock()  # sự kiện ở lại outbox → on_event(REPLAN_REQUESTED) ngay dưới đây nhận
-            rt.check_authority()
+    async with rt.decision_lock():
+        rt.advance_clock()  # keep pending events in the outbox
+        rt.check_authority()
+        pending = repository.get_approval(approval_id)
+        if pending is None or (actor_role == Role.RESIDENT and pending.requested_from != actor_id):
+            raise DomainError(ErrorCode.NOT_FOUND, "Không có yêu cầu phê duyệt này")
+        decided = approval_rules.decide(pending, decision, actor_id, actor_role, rt.clock())
+        repository.save_approval(decided)
+        if decided.status == ApprovalStatus.APPROVED:
             entry = await dispatcher.execute_approved(
                 decided,
                 build_guard_context(rt, None),
@@ -401,24 +404,24 @@ async def resolve_approval(
                 safety_holds=frozenset(rt.safety_hold_booking_ids),
                 safety_pending=rt.has_pending_safety(),
             )
-        decided = decided.model_copy(update={"executed": bool(entry.executed)})
-        repository.save_approval(decided)
-    else:
-        repository.append_decision(
-            DecisionLogEntry(
-                timestamp=rt.clock(),
-                command=decided.command,
-                verdict=decided.verdict,
-                approval_id=decided.approval_id,
-                approved_by=actor_id,
-                executed=False,
-                note="Bị từ chối — không thực thi (AC4)",
+            decided = decided.model_copy(update={"executed": bool(entry.executed)})
+            repository.save_approval(decided)
+        else:
+            repository.append_decision(
+                DecisionLogEntry(
+                    timestamp=rt.clock(),
+                    command=decided.command,
+                    verdict=decided.verdict,
+                    approval_id=decided.approval_id,
+                    approved_by=actor_id,
+                    executed=False,
+                    note="Bị từ chối — không thực thi (AC4)",
+                )
             )
-        )
-        decided = decided.model_copy(update={"executed": False})
-        repository.save_approval(decided)
-        if decided.command.booking_id:
-            rt.rejected_booking_ids.add(decided.command.booking_id)
+            decided = decided.model_copy(update={"executed": False})
+            repository.save_approval(decided)
+            if decided.command.booking_id:
+                rt.rejected_booking_ids.add(decided.command.booking_id)
     await on_event(StationEvent(type=EventType.REPLAN_REQUESTED, occurred_at=rt.clock(), detail="Sau phê duyệt"), rt)
     return decided
 

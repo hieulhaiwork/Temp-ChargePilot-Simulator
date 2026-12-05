@@ -104,6 +104,7 @@ async def lifespan(app: FastAPI):
                     "config": inputs.config.model_dump(mode="json"),
                     "simulation_start": inputs.start.isoformat(),
                     "clock_scale": settings.sim_time_scale,
+                    "interaction_mode": settings.interaction_mode,
                     "policy_id": runtime.live_policy(inputs.config)[0],
                     "source_revision": revision.base_commit if revision else None,
                     "source_fingerprint": revision.working_tree_fingerprint if revision else None,

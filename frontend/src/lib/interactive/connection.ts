@@ -20,6 +20,10 @@ export function getDemoConnection(rest = API_URL, socket = WS_URL) {
 
 type RunStatus = "created" | "active" | "completed" | "stopped" | "failed";
 
+export type InteractionMode = NonNullable<import("@/lib/api/schema").components["schemas"]["DemoCapability"]["interaction_mode"]>;
+let interactionMode: InteractionMode = "freeze";
+export const getDemoInteractionMode = () => interactionMode;
+
 let currentRun: string | null = null;
 let currentStatus: RunStatus | null = null;
 let epoch = 0;
@@ -43,14 +47,17 @@ export function useDemoRunEpoch() {
   );
 }
 
-function adoptRun(runId: string | null, status: RunStatus | null, sequence: number) {
+function adoptRun(runId: string | null, status: RunStatus | null, sequence: number, mode: InteractionMode) {
   if (!runId) {
     if (currentRun) throw new Error("Máy chủ không cung cấp run hiện hành.");
+    interactionMode = mode;
     return;
   }
   if (retiredRuns.has(runId) || (sequence < appliedSequence && runId !== currentRun)) {
     throw new Error("Phản hồi capability đã cũ.");
   }
+  if (currentRun === runId && mode !== interactionMode) throw new Error("Mode tương tác của run đã thay đổi.");
+  interactionMode = mode;
   appliedSequence = Math.max(sequence, appliedSequence);
   if (currentRun !== null && runId !== currentRun) {
     retiredRuns.add(currentRun);
@@ -84,7 +91,9 @@ export async function verifyDemoBackend(signal?: AbortSignal) {
     ? data.run_status as RunStatus : null;
   if (runId && !runStatus) throw new Error("Trạng thái run không hợp lệ.");
   if (signal?.aborted) throw new DOMException("Đã hủy", "AbortError");
-  adoptRun(runId, runStatus, sequence);
+  const mode = data.interaction_mode ?? "freeze";
+  if (mode !== "freeze" && mode !== "continuous") throw new Error("Mode tương tác không hợp lệ.");
+  adoptRun(runId, runStatus, sequence, mode);
   return { ...connection, liveProfile: data.live_profile, localOperatorBootstrap: data.local_operator_bootstrap === true,
     runId, runStatus: currentStatus };
 }

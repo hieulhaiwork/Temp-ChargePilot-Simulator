@@ -12,6 +12,25 @@ from pydantic import AwareDatetime, BaseModel, Field
 from src.models.charging import ConsentScope
 from src.models.control import Role
 
+# Account creation only; login must still accept pre-existing credentials.
+MIN_ACCOUNT_PASSWORD_LENGTH = 6
+MAX_ACCOUNT_PASSWORD_LENGTH = 256
+
+
+DEMO_DOMAIN = "example.demo.invalid"
+
+
+def demo_account_kind(email: str, role: str) -> Literal["demo", "legacy"] | None:
+    """Only the reserved demo domain and two explicitly supported legacy identities."""
+    local, sep, domain = email.lower().rpartition("@")
+    if role not in ("resident", "operator") or not sep or not local or "@" in local:
+        return None
+    if domain == DEMO_DOMAIN:
+        return "demo"
+    if domain == "example.invalid" and local == role:
+        return "legacy"
+    return None
+
 
 class UserRecord(BaseModel):
     user_id: str = Field(min_length=1, description="Mã giả danh, vd res-1a2b3c4d — dùng ở mọi bảng nghiệp vụ")

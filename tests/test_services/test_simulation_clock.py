@@ -442,3 +442,79 @@ async def test_frozen_primary_runtime_processes_hard_safety_event(clean_db):
     assert rt.is_interaction_frozen() is True
     assert rt.clock_status().active_hold_count == 1
     rt.release_clock_hold(hold.hold_id, owner_user_id="op-1", owner_role="operator")
+
+
+async def test_continuous_no_holds_book_change_cancel_with_real_clock(clean_db):
+    from src.models.api import BookingChangeRequest
+    from src.models.charging import BookingStatus
+
+    repository.upsert_user(
+        repository.UserRecord(
+            user_id="res-1",
+            email="res-1@test.local",
+            password_hash="x",
+            role=Role.RESIDENT,
+            display_name="Res 1",
+            vehicle_model="VF8_NEW_2026",
+            created_at=datetime(2026, 12, 2, 18, 0, tzinfo=VN),
+        )
+    )
+    rt = runtime.get_runtime()
+    mono = FakeMonotonic()
+    rt.interaction_mode = "continuous"
+    origin = rt.simulator.now
+    rt.simulation_clock = SimulationClock(origin_station_time=origin, time_scale=60.0, monotonic=mono)
+    rt.clock = rt.simulation_clock.now
+    with pytest.raises(DomainError):
+        rt.acquire_clock_hold(owner_user_id="res-1", owner_role="resident")
+    mono.advance(2)
+    rt.sync_clock()
+    assert rt.simulator.now == origin + timedelta(minutes=2)
+    request = ChargeRequest(
+        mode="walk_in",
+        vehicle_model="VF8_NEW_2026",
+        zone="AC",
+        soc_now=30,
+        soc_target=40,
+        deadline=origin + timedelta(hours=5),
+    )
+    b = await charging_service.book(request, "res-1")
+    mono.advance(2)
+    rt.sync_clock()
+    changed = await charging_service.change(b.booking_id, BookingChangeRequest(soc_target=45), "res-1")
+    assert changed.request.soc_target == 45
+    mono.advance(2)
+    cancelled = await charging_service.cancel(b.booking_id, "res-1")
+    assert cancelled.status == BookingStatus.CANCELLED
+    assert rt.clock_status().active_hold_count == 0
+    assert rt.simulator.now == origin + timedelta(minutes=6)
+
+
+async def test_continuous_rejects_expired_booking_during_admission(clean_db, monkeypatch):
+    rt = runtime.get_runtime()
+    mono = FakeMonotonic()
+    rt.interaction_mode = "continuous"
+    origin = rt.simulator.now
+    rt.simulation_clock = SimulationClock(origin_station_time=origin, time_scale=60.0, monotonic=mono)
+    rt.clock = rt.simulation_clock.now
+    request = ChargeRequest(
+        mode="walk_in",
+        vehicle_model="VF8_NEW_2026",
+        zone="DC",
+        soc_now=30,
+        soc_target=40,
+        deadline=origin + timedelta(hours=1),
+    )
+    original = charging_service._what_if
+
+    async def delayed(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        mono.advance(61)
+        return result
+
+    monkeypatch.setattr(charging_service, "_what_if", delayed)
+    with pytest.raises(DomainError) as error:
+        await charging_service.book(request, "res-1")
+    assert error.value.code == ErrorCode.PROPOSAL_EXPIRED
+    assert repository.active_booking("res-1") is None
+    assert rt.clock_status().active_hold_count == 0

@@ -136,7 +136,7 @@ def test_registry_and_station_policy_precedence(settings):
 def account(role, **kwargs):
     return {
         "role": role,
-        "email": f"{role}@fixture.invalid",
+        "email": f"{role}@example.demo.invalid",
         "name": role,
         "password": "fixture-pass/1",
         "confirm": "fixture-pass/1",
@@ -157,6 +157,36 @@ def test_account_validation_before_start(invalid):
         config.Account.model_validate(account("resident") | invalid)
 
 
+@pytest.mark.parametrize("password", ["six123", "x" * 256, "ắ" * 6])
+def test_account_accepts_password_boundaries(password):
+    config.Account.model_validate(account("resident", password=password, confirm=password))
+
+
+def test_credential_status_scoped_and_legacy_password_accepted(control, monkeypatch):
+    from scripts.launcher import demo_credentials
+
+    choices = control.config.defaults()
+    url = control.config.base.database_url
+    row = {"email": "resident@example.demo.invalid", "role": "resident"}
+    monkeypatch.setattr(controller, "inspect_checkpoint", lambda *_: database.Checkpoint(accounts=[row]))
+    monkeypatch.setattr(demo_credentials, "verify_demo_password", lambda *_: None)
+    control._read_db(choices, url)
+    assert control.metadata()["password_policy"] == {"min": 6, "max": 256}
+    assert control.snapshot()["database"]["accounts"] == [{**row, "kind": "demo", "credential_saved": False}]
+    short_legacy = "qz!7x"
+    req = config.DemoCredentialRequest(choices=choices, **row, operation="store", password=short_legacy)
+    control.credential(req)
+    assert control.snapshot()["database"]["accounts"] == [{**row, "kind": "demo", "credential_saved": True}]
+    assert short_legacy not in json.dumps(control.snapshot())
+    control._read_db(choices, url.replace("other_checkpoint", "another_checkpoint"))
+    assert control.snapshot()["database"]["accounts"] == [{**row, "kind": "demo", "credential_saved": False}]
+    control._read_db(choices, url)
+    control.credential(req.model_copy(update={"operation": "remove", "password": None}))
+    assert control.snapshot()["database"]["accounts"] == [{**row, "kind": "demo", "credential_saved": False}]
+    control.credentials.path.chmod(0o644)
+    assert control.snapshot()["database"]["accounts"] == [{**row, "kind": "demo", "credential_saved": None}]
+
+
 @pytest.mark.parametrize(
     "url",
     [
@@ -173,10 +203,11 @@ def test_only_explicit_local_checkpoint_urls(url):
 
 def test_fresh_pipeline_migrate_catalog_accounts_and_recheck_in_order(control, monkeypatch):
     choices = control.config.defaults()
-    request = config.Start(
+    request = config.Provision(
         choices=choices, accounts=[config.Account.model_validate(account(role)) for role in ("resident", "operator")]
     )
-    users = [{"role": role, "email": f"{role}@fixture.invalid"} for role in ("resident", "operator")]
+    monkeypatch.setattr(controller, "verify_demo_password", lambda *_: None)
+    users = [{"role": role, "email": f"{role}@example.demo.invalid"} for role in ("resident", "operator")]
     snapshots = iter(
         [
             database.Checkpoint(migrate=True),
@@ -204,8 +235,8 @@ def test_fresh_pipeline_migrate_catalog_accounts_and_recheck_in_order(control, m
 def test_used_checkpoint_reuses_existing_accounts_or_refuses_missing_roles(control, monkeypatch):
     choices = control.config.defaults()
     rows = [
-        {"role": "resident", "email": "resident@fixture.invalid"},
-        {"role": "operator", "email": "operator@fixture.invalid"},
+        {"role": "resident", "email": "resident@example.demo.invalid"},
+        {"role": "operator", "email": "operator@example.demo.invalid"},
     ]
     db = database.Checkpoint("0011", used=True, catalog=True, accounts=rows)
     monkeypatch.setattr(control, "_read_db", lambda *_: db)
@@ -233,10 +264,13 @@ def test_0010_existence_checks_only_operational_tables():
 
 @pytest.mark.parametrize("missing", [None, "operator"])
 def test_0010_upgrade_provisions_only_missing_roles(control, monkeypatch, missing):
-    rows = [{"role": role, "email": f"{role}@fixture.invalid"} for role in ("resident", "operator")]
-    request = config.Start(
-        choices=control.config.defaults(), accounts=[config.Account.model_validate(account(missing))] if missing else []
+    rows = [{"role": role, "email": f"{role}@example.demo.invalid"} for role in ("resident", "operator")]
+    request = (
+        config.Provision(choices=control.config.defaults(), accounts=[config.Account.model_validate(account(missing))])
+        if missing
+        else config.Start(choices=control.config.defaults())
     )
+    monkeypatch.setattr(controller, "verify_demo_password", lambda *_: None)
     existing = [row for row in rows if row["role"] != missing]
     snapshots = iter(
         [
@@ -256,7 +290,7 @@ def test_0010_upgrade_provisions_only_missing_roles(control, monkeypatch, missin
 
 @pytest.mark.parametrize("existing, to_seed", [("vehicles", "tariff"), ("tariff", "vehicles")])
 def test_checkpoint_seeds_only_missing_catalog_component(control, monkeypatch, existing, to_seed):
-    rows = [{"role": role, "email": f"{role}@fixture.invalid"} for role in ("resident", "operator")]
+    rows = [{"role": role, "email": f"{role}@example.demo.invalid"} for role in ("resident", "operator")]
     before = database.Checkpoint(
         "0011",
         models=["VINFAST_VF3_P001"] if existing == "vehicles" else [],
@@ -504,6 +538,15 @@ def test_local_http_rejects_host_origin_csrf_commands_and_secrets(control):
             request("POST", "/api/restart", json.dumps({"choices": control.config.defaults().model_dump()}), **valid)[0]
             == 409
         )
+        assert request("POST", "/api/provision", "{}", **valid)[0] == 404
+        assert request("POST", "/api/initialize-demo", "{}", **valid)[0] == 400
+        provision = {"choices": control.config.defaults().model_dump(), "accounts": [account("resident")]}
+        payload = json.dumps(provision)
+        assert (
+            request("POST", "/api/initialize-demo", payload, Origin=origin, **{"Content-Type": "application/json"})[0]
+            == 403
+        )
+        assert request("POST", "/api/start", payload, **valid)[0] == 409
         assert request("POST", "/api/stop", "{}", **valid)[0] == 202
         control.processes.note("fixture", "stderr fixture-api-secret and fixture-db%3Apass")
         assert b"fixture-api-secret" not in request("GET", "/api/status")[2]
@@ -511,3 +554,327 @@ def test_local_http_rejects_host_origin_csrf_commands_and_secrets(control):
         server.shutdown()
         thread.join(3)
         server.server_close()
+
+
+def test_continuous_mode_is_explicit_and_restart_cannot_change_it(control, monkeypatch):
+    choices = control.config.defaults()
+    assert choices.interaction_mode == "freeze"
+    continuous = choices.model_copy(update={"interaction_mode": "continuous"})
+    assert config.backend_env(control.config.settings(continuous, ""))["INTERACTION_MODE"] == "continuous"
+    control.phase = "ready"
+    control.effective = {"run_id": "current", "interaction_mode": "freeze"}
+    monkeypatch.setattr(control, "_schedule", lambda *_: pytest.fail("Must reject before stopping"))
+    with pytest.raises(config.LauncherError, match="Stop trước"):
+        control.launch("restart", config.Start(choices=continuous, confirm_new_run=True))
+
+
+def test_discover_only_exact_local_repo_postgres(port=55433):
+    from unittest.mock import Mock
+
+    runner = Mock()
+    bindings = {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(port)}]}
+
+    def metadata(name, path, bound, state="exited"):
+        return " ".join(json.dumps(v) for v in [name, str(path), bound, state]) + " "
+
+    runner.capture.side_effect = [
+        "abcd1234ef56\nabcd1234ef57\nabcd1234ef58",
+        metadata("chargepilot-g8", config.ROOT / "docker-compose.yml", bindings),
+        metadata("foreign", config.ROOT.parent / "docker-compose.yml", bindings),
+        metadata(
+            "other-port",
+            config.ROOT / "docker-compose.yml",
+            {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": "9999"}]},
+        ),
+    ]
+    assert database.discover_projects(runner, port) == [
+        {"name": "chargepilot-g8", "status": "stopped", "healthy": False}
+    ]
+    runner.run.assert_not_called()
+
+
+def test_inspect_connects_first_and_starts_only_with_permission(control, monkeypatch):
+    choices = control.config.defaults()
+    calls = []
+    monkeypatch.setattr(control, "_choose_db", lambda *args, start=False: calls.append(start) or "db")
+    monkeypatch.setattr(
+        control, "_read_db", lambda *_: (_ for _ in ()).throw(database.DatabaseUnavailableError("down"))
+    )
+    with pytest.raises(database.DatabaseUnavailableError):
+        control._inspect(choices)
+    assert calls == [False]
+    calls.clear()
+    reads = iter([None, database.Checkpoint(revision="0011")])
+
+    def read(*_):
+        item = next(reads)
+        if item is None:
+            raise database.DatabaseUnavailableError("down")
+        return item
+
+    monkeypatch.setattr(control, "_read_db", read)
+    control._inspect(choices.model_copy(update={"start_compose": True}))
+    assert calls == [False, True]
+
+
+def test_check_dependencies_is_read_only_then_install_missing(control, monkeypatch):
+    calls = []
+    installed = {"backend": False, "frontend": False}
+
+    def run(label, args, **kwargs):
+        calls.append(label)
+        if label == "Cài dependency backend":
+            installed["backend"] = True
+        elif label == "npm ci":
+            installed["frontend"] = True
+        elif not installed["backend"]:
+            raise config.LauncherError("missing pin")
+
+    monkeypatch.setattr(control.processes, "run", run)
+    monkeypatch.setattr(
+        control.processes, "capture", lambda label, *_args, **kw: "v22.1.0" if label == "Node" else "10.0"
+    )
+    monkeypatch.setattr(controller, "check_lockfile", lambda: installed["frontend"])
+    control._check_dependencies(None)
+    assert calls == ["Dependency backend"]
+    assert control.snapshot()["dependency_report"]["missing"] == ["Backend dependencies", "Frontend dependencies"]
+    control._install(None)
+    assert calls == [
+        "Dependency backend",
+        "Dependency backend",
+        "Cài dependency backend",
+        "Dependency backend",
+        "npm ci",
+    ]
+    assert not control.snapshot()["dependency_report"]["missing"]
+
+
+def test_demo_credential_explicit_store_reveal_and_scope(control, monkeypatch):
+    from scripts.launcher import demo_credentials
+
+    password = "fixture-password-123"
+    verify = []
+    monkeypatch.setattr(demo_credentials, "verify_demo_password", lambda *args: verify.append(args))
+    choices = control.config.defaults()
+    req = config.DemoCredentialRequest(
+        choices=choices, role="resident", email="resident@example.demo.invalid", operation="store", password=password
+    )
+    monkeypatch.setattr(controller, "inspect_checkpoint", lambda *_: database.Checkpoint())
+    control._read_db(choices, control.config.base.database_url)
+    assert control.credential(req) == {"stored": True}
+    assert control.credentials.path.stat().st_mode & 0o777 == 0o600
+    reveal = req.model_copy(update={"operation": "reveal", "password": None})
+    assert control.credential(reveal) == {"password": password}
+    assert len(verify) == 2
+    assert password not in json.dumps(control.metadata())
+    assert password not in json.dumps(control.snapshot())
+    other = reveal.model_copy(update={"role": "operator"})
+    with pytest.raises(config.LauncherError, match="Chưa lưu"):
+        control.credential(other)
+    assert control.credential(reveal.model_copy(update={"operation": "remove"})) == {"removed": True}
+    with pytest.raises(config.LauncherError, match="Chưa lưu"):
+        control.credential(reveal)
+
+
+def test_provision_one_role_at_a_time_then_start_without_seeding(control, monkeypatch):
+    choices = control.config.defaults()
+    current = database.Checkpoint("0011", catalog=True)
+    monkeypatch.setattr(control, "_read_db", lambda *_: current)
+    commands, verified = [], []
+
+    def run(label, _args, **kwargs):
+        commands.append(label)
+        assert label == "Seed tài khoản"
+        for row in json.loads(kwargs["env"]["SEED_USERS_JSON"]):
+            current.accounts.append({"email": row["email"], "role": row["role"]})
+        assert kwargs["quiet"]
+
+    monkeypatch.setattr(control.processes, "run", run)
+    monkeypatch.setattr(controller, "verify_demo_password", lambda *args: verified.append(args))
+    for role in ("resident", "operator"):
+        req = config.Provision(choices=choices, accounts=[config.Account.model_validate(account(role))])
+        control._prepare_db(req, "fixture-url", {})
+        assert current.counts()[role] == 1
+        with pytest.raises(config.LauncherError, match="vai trò còn thiếu"):
+            control._prepare_db(req, "fixture-url", {})
+        if role == "resident":
+            with pytest.raises(config.LauncherError, match="Start không tạo"):
+                control._prepare_db(config.Start(choices=choices), "fixture-url", {})
+    assert len(verified) == 2 and commands == ["Seed tài khoản", "Seed tài khoản"]
+    control._prepare_db(config.Start(choices=choices), "fixture-url", {})
+    assert len(commands) == 2
+
+
+@pytest.mark.parametrize("used,in_use", [(True, False), (False, True)])
+def test_provision_rejects_used_or_owned_checkpoint(control, monkeypatch, used, in_use):
+    monkeypatch.setattr(control, "_read_db", lambda *_: database.Checkpoint("0011", used=used, in_use=in_use))
+    monkeypatch.setattr(control.processes, "run", lambda *_args, **_kwargs: pytest.fail("Unexpected write"))
+    request = config.Provision(
+        choices=control.config.defaults(), accounts=[config.Account.model_validate(account("resident"))]
+    )
+    with pytest.raises(config.LauncherError, match="DB đã có run|runtime sở hữu"):
+        control._prepare_db(request, "fixture-url", {})
+
+
+def test_initialize_demo_worker_never_opens_runtime_or_frontend(control, monkeypatch):
+    choices = control.config.defaults()
+    calls = []
+    monkeypatch.setattr(controller, "inspect_checkpoint", lambda *_: database.Checkpoint(migrate=True))
+    control._read_db(choices, control.config.base.database_url)
+    monkeypatch.setattr(control, "_prepare_db", lambda req, url, env: calls.append((req, url, env)))
+    monkeypatch.setattr(control, "_check_tools", lambda *_args, **_kwargs: pytest.fail("Unexpected dependency check"))
+    monkeypatch.setattr(control.processes, "spawn", lambda *_args, **_kwargs: pytest.fail("Unexpected spawn"))
+    control.launch("initialize-demo", choices)
+    control.worker.join(3)
+    assert control.phase == "idle" and control.effective is None
+    assert len(calls) == 1
+    accounts = calls[0][0].accounts
+    assert {a.email for a in accounts} == {"resident@example.demo.invalid", "operator@example.demo.invalid"}
+    assert all(a.remember and len(a.password.get_secret_value()) >= 16 for a in accounts)
+    assert accounts[0].password != accounts[1].password
+    assert all(not calls[0][2][key] for key in ("OPENAI_API_KEY", "GOOGLE_API_KEY", "LOCAL_LLM_API_KEY", "JWT_SECRET"))
+    control.phase = "ready"
+    with pytest.raises(config.LauncherError, match="Showcase đang chạy"):
+        control.launch("initialize-demo", choices)
+    control.phase = "idle"
+
+
+def test_provision_requires_nonempty_unique_roles(control):
+    choices = control.config.defaults()
+    resident = config.Account.model_validate(account("resident"))
+    with pytest.raises(ValidationError):
+        config.Provision(choices=choices, accounts=[])
+    with pytest.raises(ValidationError):
+        config.Provision(choices=choices, accounts=[resident, resident])
+
+
+def test_provision_rejects_stale_dedicated_project(control, monkeypatch):
+    choices = control.config.defaults().model_copy(
+        update={"database": "dedicated", "compose_project": "cp-g81-0123456789abcdef"}
+    )
+    monkeypatch.setattr(control.installations, "current", lambda: {"project": "cp-g81-fedcba9876543210"})
+    request = config.Provision(choices=choices, accounts=[config.Account.model_validate(account("resident"))])
+    monkeypatch.setattr(control.processes, "run", lambda *_args, **_kwargs: pytest.fail("Unexpected write"))
+    with pytest.raises(config.LauncherError, match="không khớp"):
+        control._initialize_demo(request.choices)
+
+
+def test_inspect_restarts_only_selected_dedicated_db_after_connection_failure(control, monkeypatch):
+    choices = control.config.defaults().model_copy(update={"database": "dedicated", "compose_project": ""})
+    monkeypatch.setattr(control, "_resolve_db", lambda *_: ("fixture-url", {"project": "fixture"}))
+    calls = []
+    monkeypatch.setattr(control, "_choose_db", lambda *args, start=False: calls.append(start) or "fixture-url")
+    db = database.Checkpoint("0011", catalog=True)
+
+    def read(*_):
+        if len(calls) == 1:
+            raise database.DatabaseUnavailableError("down")
+        return db
+
+    monkeypatch.setattr(control, "_read_db", read)
+    control._inspect(choices)
+    assert calls == [False, True]
+
+
+def test_demo_listing_excludes_real_and_lookalike_accounts():
+    candidates = [
+        ("resident", "a@example.demo.invalid"),
+        ("operator", "operator@example.invalid"),
+        ("resident", "resident@example.invalid"),
+        ("resident", "operator@example.invalid"),
+        ("operator", "person@example.invalid"),
+        ("resident", "a@example.demo.invalid.evil"),
+        ("resident", "normal@example.com"),
+        ("resident", "a@b@example.demo.invalid"),
+    ]
+    db = database.Checkpoint(accounts=[{"email": email, "role": role} for role, email in candidates])
+    summary = db.summary()
+    assert {a["email"]: a["kind"] for a in summary["accounts"]} == {
+        "a@example.demo.invalid": "demo",
+        "operator@example.invalid": "legacy",
+        "resident@example.invalid": "legacy",
+    }
+    assert sum(summary["counts"].values()) == len(candidates)
+
+
+def test_reset_requires_confirmation_and_refuses_normal_or_owned_identity(control, monkeypatch):
+    choices = control.config.defaults()
+    row = {"email": "resident@example.demo.invalid", "role": "resident"}
+    with pytest.raises(ValidationError):
+        config.DemoCredentialRequest(choices=choices, **row, operation="reset")
+    request = config.DemoCredentialRequest(choices=choices, **row, operation="reset", confirm_reset=True)
+    monkeypatch.setattr(controller, "inspect_checkpoint", lambda *_: database.Checkpoint("0011", in_use=True))
+    control._read_db(choices, control.config.base.database_url)
+    monkeypatch.setattr(controller.repository, "reset_demo_password", lambda *_: pytest.fail("Unexpected write"))
+    with pytest.raises(config.LauncherError, match="chỉ quản lý"):
+        control.credential(request.model_copy(update={"email": "resident@example.com"}))
+    with pytest.raises(config.LauncherError, match="runtime sở hữu"):
+        control.credential(request)
+    control.phase = "ready"
+    with pytest.raises(config.LauncherError, match="Stop"):
+        control.credential(request)
+    control.phase = "idle"
+
+
+def test_reset_returns_new_password_if_local_save_fails(control, monkeypatch):
+    choices = control.config.defaults()
+    row = {"email": "resident@example.invalid", "role": "resident"}
+    monkeypatch.setattr(controller, "inspect_checkpoint", lambda *_: database.Checkpoint("0011", accounts=[row]))
+    control._read_db(choices, control.config.base.database_url)
+    hashes = []
+    monkeypatch.setattr(controller.repository, "reset_demo_password", lambda *args: hashes.append(args[-1]))
+    monkeypatch.setattr(control.credentials, "store", lambda *_: (_ for _ in ()).throw(OSError()))
+    result = control.credential(
+        config.DemoCredentialRequest(choices=choices, **row, operation="reset", confirm_reset=True)
+    )
+    assert result["reset"] and not result["stored"]
+    assert controller.auth.verify_password(result["password"], hashes[0])
+    assert result["password"] not in json.dumps(control.snapshot())
+
+
+def test_create_initializes_two_roles_automatically(control, monkeypatch):
+    calls = []
+    installation = {"project": "cp-g81-fixture"}
+    monkeypatch.setattr(control.installations, "create", lambda _: installation)
+    monkeypatch.setattr(control.installations, "url", lambda _: control.config.base.database_url)
+    monkeypatch.setattr(controller, "ensure_dedicated", lambda *_: None)
+    monkeypatch.setattr(controller, "inspect_checkpoint", lambda *_: database.Checkpoint(migrate=True))
+    monkeypatch.setattr(control, "_prepare_db", lambda request, *_: calls.append(request))
+    control._create(55434)
+    assert len(calls) == 1 and calls[0].choices.database == "dedicated"
+    assert {a.role for a in calls[0].accounts} == {"resident", "operator"}
+    assert all(a.email.endswith("@example.demo.invalid") and a.remember for a in calls[0].accounts)
+
+
+def test_demo_jwt_revoked_on_hash_change_only_for_demo(monkeypatch):
+    from datetime import UTC, datetime
+
+    from src.models.identity import UserRecord
+    from src.services import auth
+    from src.services.errors import DomainError
+
+    monkeypatch.setattr(auth, "_secret", lambda: "test-jwt-key-" * 5)
+    monkeypatch.setattr(auth, "_default_vehicle", lambda _: (None, None))
+    for email, revoke in [
+        ("resident@example.demo.invalid", True),
+        ("resident@example.invalid", True),
+        ("real@example.invalid", False),
+    ]:
+        user = UserRecord(
+            user_id="fixture",
+            email=email,
+            role="resident",
+            display_name="Fixture",
+            created_at=datetime.now(UTC),
+            password_hash=auth.hash_password("fixture-old"),
+        )
+        monkeypatch.setattr(auth.repository, "get_user", lambda _: user)
+        token = auth._issue_token(user)
+        assert auth.decode_token(token).user_id == user.user_id
+        user.password_hash = auth.hash_password("fixture-new")
+        if revoke:
+            with pytest.raises(DomainError, match="Phiên demo"):
+                auth.decode_token(token)
+        else:
+            assert auth.decode_token(token).user_id == user.user_id
+        assert auth.decode_token(auth._issue_token(user)).user_id == user.user_id

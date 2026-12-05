@@ -15,6 +15,7 @@ from sqlalchemy.engine import URL
 from scripts.seed_catalog import load_manifest
 from src.config import Settings
 from src.db.session import SAFE_CONNECTION_OPTIONS, postgresql_url
+from src.models.identity import MAX_ACCOUNT_PASSWORD_LENGTH, MIN_ACCOUNT_PASSWORD_LENGTH
 from src.models.simulation import ScenarioPurpose
 from src.optimizer.registry import policy_specs
 from src.services import catalog
@@ -79,6 +80,7 @@ class Choices(StrictModel):
     scenario: str = Field(min_length=1, max_length=64)
     policy: str = Field(min_length=1, max_length=32)
     scale: float = Field(gt=0, le=3600)
+    interaction_mode: Literal["freeze", "continuous"] = "freeze"
     provider: Literal["gemini", "openai", "local", "mock"]
     negotiation: Literal["demo", "default"]
     database: Literal["existing", "dedicated"] = "existing"
@@ -106,12 +108,18 @@ class Account(StrictModel):
     model: str | None = Field(default=None, max_length=64)
     password: SecretStr
     confirm: SecretStr
+    remember: bool = False
 
     @model_validator(mode="after")
     def check_password(self):
         password = self.password.get_secret_value()
-        if not 12 <= len(password) <= 256 or password != self.confirm.get_secret_value():
-            raise ValueError("Password must match and contain 12–256 characters")
+        if (
+            not MIN_ACCOUNT_PASSWORD_LENGTH <= len(password) <= MAX_ACCOUNT_PASSWORD_LENGTH
+            or password != self.confirm.get_secret_value()
+        ):
+            raise ValueError(
+                f"Password must match and contain {MIN_ACCOUNT_PASSWORD_LENGTH}–{MAX_ACCOUNT_PASSWORD_LENGTH} characters"
+            )
         if any("\x00" in value for value in (self.email, self.name, password)):
             raise ValueError("Invalid account text")
         if self.role == "operator" and self.model is not None:
@@ -119,10 +127,36 @@ class Account(StrictModel):
         return self
 
 
-class Start(StrictModel):
+class DemoCredentialRequest(StrictModel):
+    choices: Choices
+    operation: Literal["store", "reveal", "remove", "reset"]
+    role: Literal["resident", "operator"]
+    email: str = Field(max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+    password: SecretStr | None = None
+    confirm_reset: bool = False
+
+    @model_validator(mode="after")
+    def check_secret(self):
+        if (self.operation == "reset") != self.confirm_reset:
+            raise ValueError("Explicit reset confirmation required")
+        if self.operation == "store":
+            # Verifying an existing password is not account creation (legacy passwords still work).
+            if self.password is None or not 1 <= len(self.password.get_secret_value()) <= MAX_ACCOUNT_PASSWORD_LENGTH:
+                raise ValueError("Invalid demo password")
+        elif self.password is not None:
+            raise ValueError("Unexpected password")
+        return self
+
+
+class ASRProbe(StrictModel):
+    choices: Choices
+    audio_base64: str = Field(min_length=4, max_length=350000)
+    mime_type: str = Field(min_length=1, max_length=80)
+
+
+class AccountSelection(StrictModel):
     choices: Choices
     accounts: Annotated[list[Account], Field(max_length=2)] = Field(default_factory=list)
-    confirm_new_run: bool = False
 
     @model_validator(mode="after")
     def unique_accounts(self):
@@ -131,6 +165,15 @@ class Start(StrictModel):
         ) != len(self.accounts):
             raise ValueError("Use separate email addresses for Resident and Operator")
         return self
+
+
+class Provision(AccountSelection):
+    accounts: Annotated[list[Account], Field(min_length=1, max_length=2)]
+
+
+class Start(AccountSelection):
+    # Legacy non-empty accounts are refused by the controller, not silently seeded.
+    confirm_new_run: bool = False
 
 
 class FileSettings(Settings):
@@ -233,6 +276,9 @@ class Configuration:
             scenarios = catalog.list_scenarios(profile, purpose=ScenarioPurpose.INTERACTIVE)
             self.profiles[profile] = {
                 "name": station.name,
+                "station_id": station.station_id,
+                "ac_ports": sum(c.zone == "AC" for c in station.connectors),
+                "dc_ports": sum(c.zone == "DC" for c in station.connectors),
                 "ports": len(station.connectors),
                 "timezone": station.timezone,
                 "policy": station.planning.policy_id if station.planning else None,
@@ -241,6 +287,9 @@ class Configuration:
                         "name": scenario.name,
                         "time": scenario.start_time.strftime("%H:%M"),
                         "hours": scenario.duration_hours,
+                        "description": scenario.description,
+                        "vehicles": scenario.n_vehicles,
+                        "incidents": len(scenario.incidents),
                     }
                     for scenario in scenarios
                 },
@@ -263,6 +312,7 @@ class Configuration:
             profile=profile,
             scenario=scenario,
             policy=policy if policy in self.policies else next(iter(self.policies)),
+            interaction_mode=self.base.interaction_mode,
             scale=self.base.sim_time_scale if "sim_time_scale" in self.dotenv else 60,
             provider=provider,
             negotiation=self.base.negotiation_profile,
@@ -322,6 +372,7 @@ class Configuration:
                 "interactive_scenario": choices.scenario,
                 "live_strategy": choices.policy,
                 "sim_time_scale": choices.scale,
+                "interaction_mode": choices.interaction_mode,
                 "llm_provider": "openai" if choices.provider == "gemini" else choices.provider,
                 "negotiation_profile": choices.negotiation,
                 "openai_base_url": self.base.openai_base_url if choices.provider in {"gemini", "openai"} else "",

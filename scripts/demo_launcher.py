@@ -21,7 +21,14 @@ MAX_BODY = 16 * 1024
 def serve(controller, port):
     from pydantic import Field, ValidationError
 
-    from scripts.launcher.config import Choices, LauncherError, Start, StrictModel
+    from scripts.launcher.config import (
+        ASRProbe,
+        Choices,
+        DemoCredentialRequest,
+        LauncherError,
+        Start,
+        StrictModel,
+    )
 
     class NewCheckpoint(StrictModel):
         port: int = Field(ge=1024, le=65535)
@@ -43,8 +50,14 @@ def serve(controller, port):
         "restart": Start,
         "inspect": Choices,
         "create": NewCheckpoint,
+        "initialize-demo": Choices,
+        "refresh-accounts": Choices,
         "preset": Choices,
         "install": Empty,
+        "check-dependencies": Empty,
+        "discover-projects": Empty,
+        "credential": DemoCredentialRequest,
+        "test-asr": ASRProbe,
         "test-ai": Choices,
     }
 
@@ -118,7 +131,7 @@ def serve(controller, port):
                     raise ValueError
                 length = int(lengths[0])
                 if (
-                    not 0 < length <= MAX_BODY
+                    not 0 < length <= (365000 if action == "test-asr" else MAX_BODY)
                     or self.headers.get_all("Content-Type") != ["application/json"]
                     or self.headers.get("Transfer-Encoding") is not None
                 ):
@@ -130,11 +143,17 @@ def serve(controller, port):
                 self.reply(
                     400,
                     {
-                        "error": "Cấu hình không hợp lệ. Kiểm tra mode, cổng, tốc độ (0 < x ≤ 3600), email, xe và mật khẩu (12–256 ký tự, trùng xác nhận)."
+                        "error": "Cấu hình không hợp lệ. Kiểm tra mode, cổng, tốc độ (0 < x ≤ 3600), email, xe và mật khẩu (6–256 ký tự, trùng xác nhận)."
                     },
                 )
                 return
             try:
+                if action == "credential":
+                    self.reply(200, controller.credential(body))
+                    return
+                if action == "refresh-accounts":
+                    self.reply(200, controller.refresh_accounts(body))
+                    return
                 controller.launch(action, body.port if action == "create" else body)
             except LauncherError as exc:
                 self.reply(409, {"error": str(exc)})

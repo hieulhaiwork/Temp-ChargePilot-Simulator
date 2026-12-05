@@ -21,53 +21,66 @@
         <a id="website" target="_blank" rel="noopener" hidden>Mở Showcase ↗</a>
         <span id="notice" role="status">Đang tải cấu hình…</span>
       </div>
-      <div class="layout">
+      <nav class="tabs" aria-label="Launcher">
+        <button type="button" id="tab-launch" aria-controls="launch-config" aria-pressed="true">Launch Config</button>
+        <button type="button" id="tab-accounts" aria-controls="demo-panel" aria-pressed="false">Demo Accounts</button>
+      </nav>
+      <div class="layout" id="launch-config">
         <div class="panels">
           <section class="panel">
             <h2>Chế độ &amp; kịch bản</h2>
             <div class="fields">
               <label>Chế độ<select id="mode"><option value="presentation">Presentation</option><option value="public">Public Live · Chưa hỗ trợ ở bản này</option></select></label>
               <label>Trạm<select id="profile"></select></label>
-              <label>Kịch bản Interactive<select id="scenario"></select></label>
-              <label>Policy hiệu lực<select id="policy" aria-describedby="policy-note"></select></label>
+              <label>Kịch bản Mô phỏng<select id="scenario"></select></label>
+              <label>Optimizer Policy<select id="policy" aria-describedby="policy-note"></select></label>
               <label>Tốc độ mô phỏng<select id="speed"><option value="1">1×</option><option value="30">30×</option><option value="60">60×</option><option value="120">120×</option><option value="custom">Tùy chỉnh</option></select></label>
+              <label>Interaction Mode<select id="interaction-mode"><option value="freeze">Freeze</option><option value="continuous">Continuous</option></select></label>
               <label id="custom-field" hidden>Hệ số tùy chỉnh<input type="number" id="scale" min="0" max="3600" step="any" inputmode="decimal"></label>
             </div>
-            <p id="mode-note" class="note">Presentation dùng một Shared Run hữu hạn. Hold khi tương tác đang bật theo yêu cầu của luồng ghi.</p>
+            <p id="scenario-detail" class="note"></p>
+            <label>AI-1 Auto Negotiation<select id="negotiation"><option value="demo">Enabled</option><option value="default">Disabled</option></select></label>
+            <p id="mode-note" class="note" hidden>Public Live chưa hỗ trợ ở bản này.</p>
             <p id="policy-note" class="note" hidden></p>
           </section>
           <section class="panel">
-            <h2>Chat AI &amp; thương lượng</h2>
+            <h2>AI API Config</h2>
             <div class="fields">
-              <label>Provider<select id="provider"><option value="gemini">Gemini</option><option value="openai">OpenAI-compatible</option><option value="local">Local</option><option value="mock">Mock offline</option></select></label>
-              <label>Hồ sơ thương lượng<select id="negotiation"><option value="demo">demo</option><option value="default">default</option></select></label>
+              <label>Provider<select id="provider"><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="local">Local</option><option value="mock">Mock offline</option></select></label>
+
             </div>
-            <p id="ai-note" class="note"></p>
-            <p id="asr" class="note"></p>
-            <button type="button" id="test-ai">Kiểm tra chat AI</button>
+            <div class="service-status">
+              <div><strong>Chat AI</strong><small id="ai-note"></small></div>
+              <span class="badge" id="ai-status"></span>
+              <button type="button" id="test-ai">Kiểm tra chat AI</button>
+              <div><strong>Speech-to-Text</strong><small id="asr"></small></div>
+              <span class="badge" id="asr-status"></span>
+              <button type="button" id="test-asr">Kiểm tra ASR</button>
+              <input type="file" id="asr-sample" accept="audio/*" hidden>
+            </div>
           </section>
           <section class="panel">
             <h2>PostgreSQL</h2>
             <div class="fields">
-              <label>Checkpoint<select id="database"><option value="existing">DB hiện có từ .env</option><option value="dedicated">Checkpoint riêng của Launcher</option></select></label>
-              <label>Compose project<input id="compose-project" maxlength="63" placeholder="Tên project khi dùng Compose"></label>
+              <label>Database<select id="database"><option value="existing">Existing Database</option><option value="dedicated">New Database</option></select></label>
+              <div><label for="compose-project">Compose project</label>
+                <select id="compose-project"><option value="">Đang tìm project…</option></select>
+                <div class="row compact"><input type="search" id="project-search" aria-label="Tìm Compose project" placeholder="Tìm project"><button type="button" id="refresh-projects">Refresh</button></div>
+              </div>
             </div>
-            <label class="check" id="compose-field"><input id="start-compose" type="checkbox">Cho phép bật service postgres của project đã chọn nếu đang dừng</label>
-            <p id="database-note" class="note"></p>
+            <label class="check" id="compose-field"><input id="start-compose" type="checkbox">Cho phép khởi động DB nếu đang tắt</label>
+            <p id="project-message" class="note" hidden></p>
+            <dl id="database-note" class="info-grid"></dl>
             <p id="restart-database-note" class="note" hidden>Muốn đổi database, Stop trước rồi chọn checkpoint mới.</p>
-            <div class="row"><button type="button" id="inspect">Kiểm tra DB</button><button type="button" id="create">Tạo checkpoint riêng</button></div>
-            <p id="db-result" class="note" hidden></p>
-            <ul id="accounts" class="accounts" hidden></ul>
-            <details id="provision">
-              <summary>Provision tài khoản trên checkpoint chưa dùng</summary>
-              <p class="note">Chọn các vai trò còn thiếu. Launcher kiểm tra credential trong DB trước khi mở run.</p>
-              <div id="account-forms"></div>
-            </details>
+            <div class="row"><button type="button" id="inspect">Kiểm tra DB</button><button type="button" id="create" hidden>Tạo Database</button></div>
+            <p id="db-workflow-note" class="note"></p>
+            <dl id="db-result" class="info-grid" hidden></dl>
           </section>
         </div>
         <aside class="panels" aria-label="Trạng thái Launcher">
           <section class="panel">
-            <div class="section-title"><h2>Kiểm tra khởi chạy</h2><button type="button" id="install">Cài dependency</button></div>
+            <div class="section-title"><h2>Kiểm tra khởi chạy</h2><button type="button" id="install">Check Dependencies</button></div>
+            <dl id="environment" class="info-grid"></dl>
             <ol id="checklist" class="checklist"></ol>
             <dl id="effective" hidden></dl>
           </section>
@@ -77,6 +90,26 @@
           </section>
         </aside>
       </div>
+      <section class="panel" id="demo-panel" hidden>
+        <div class="section-title"><h2>Demo Accounts</h2><button type="button" id="refresh-accounts">Refresh</button></div>
+        <dl class="info-grid" id="demo-db"></dl>
+        <p class="note" id="demo-note">Kiểm tra DB trong Launch Config trước.</p>
+        <div class="row">
+          <button type="button" id="initialize-demo" class="primary" hidden>Khởi tạo Demo Accounts</button>
+        </div>
+        <div class="account-filters">
+          <label>Tìm tài khoản<input type="search" id="account-search" placeholder="Tìm email"></label>
+          <label>Vai trò<select id="account-role"><option value="">Tất cả</option><option value="resident">Resident</option><option value="operator">Operator</option></select></label>
+        </div>
+        <p id="account-notice" role="status" class="account-notice" hidden></p>
+        <div class="table-scroll">
+          <table class="account-table">
+            <thead><tr><th scope="col">Role</th><th scope="col">Email</th><th scope="col">Password</th><th scope="col">Actions</th></tr></thead>
+            <tbody id="accounts"></tbody>
+          </table>
+        </div>
+        <p class="note">Chỉ hiển thị tài khoản demo (@example.demo.invalid) và hai tài khoản demo legacy. Mật khẩu mới do Launcher sinh, lưu cục bộ quyền 0600; DB chỉ lưu hash. Reset Password cần Stop và không đổi lịch sử.</p>
+      </section>
     </form>
   </main>
   <dialog id="dialog">
@@ -84,7 +117,16 @@
       <h2 id="dialog-title"></h2>
       <p id="dialog-message" class="note"></p>
       <label id="port-field" hidden>Cổng PostgreSQL mới<input id="port" type="number" min="1024" max="65535" step="1" value="55434"></label>
+      <label id="secret-field" hidden>Mật khẩu hiện tại<input id="known-password" type="password" autocomplete="off"></label>
       <div class="row dialog-actions"><button value="cancel">Hủy</button><button class="primary" value="accept" id="confirm-action">Xác nhận</button></div>
+    </form>
+  </dialog>
+  <dialog id="recovery-dialog">
+    <form method="dialog" autocomplete="off">
+      <h2>Mật khẩu mới — chưa lưu được</h2>
+      <p>Reset trong DB đã thành công. Copy mật khẩu này trước khi đóng; có thể lưu lại bằng mật khẩu hiện tại hoặc reset lại sau.</p>
+      <input id="recovery-password" readonly aria-label="Mật khẩu vừa cấp">
+      <div class="row"><button type="button" id="recovery-copy">Copy password</button><button class="primary">Đóng</button></div>
     </form>
   </dialog>
 </body>

@@ -1,6 +1,6 @@
 # HANDOFF — ChargePilot
 
-**G8.1 v2 · HANDOFF_READY** · Lock RELEASED (Codex). Human đã duyệt bốn work item v2 sau review v1 `CONDITIONAL_PASS / NO-GO G8.2`. Cả bốn work item PASS ở kiểm thử cục bộ. Chờ Human mirror và reviewer độc lập nghiệm thu v2.
+**G8.2 v4 · HANDOFF_READY** · Lock RELEASED (ChatGPT patch). Human duyệt tab Demo Accounts, tự tạo demo trên New Database và reset mật khẩu demo có owner guard. Baseline v3 reverse-check PASS trên mirror `833ac6b`; giữ toàn bộ dữ liệu và runtime. Chờ Human áp patch và nghiệm thu độc lập.
 
 ## 0. Giao thức tiếp nhận
 
@@ -8,7 +8,29 @@ Theo [AGENTS](../../AGENTS.md): đọc checkpoint, chạy `git status --short`, 
 MINOR: lệch tham chiếu nhỏ; RECOVERABLE: checkpoint cũ hoặc ref khác nhưng nội dung xác minh được; BLOCKING: xung đột quyền hoặc nguy cơ ghi đè. Repository thắng checkpoint.
 Ghi approval, phạm vi, khoá chỉnh sửa trước khi sửa; giữ work của agent khác, ghi PASS/FAIL/NOT_RUN và nhả khoá khi bàn giao. Human duyệt gate/ADR/Git/deploy/dữ liệu lịch sử; reviewer độc lập xác minh.
 
-## 1. Checkpoint hiện hành
+## 1. Checkpoint hiện hành — G8.2 v4
+
+- Human duyệt tách Launch Config / Demo Accounts, chỉ nhận `@example.demo.invalid` và đúng 2 legacy identity khớp role, tạo 2 demo trên New Database; Existing DB check chỉ đọc, có khởi tạo tường minh vai trò thiếu trên DB chưa dùng.
+- Reset demo/legacy chỉ tại DB local đúng schema, Stop và ownership lock 701019; tạo hash scrypt mới, không sửa identity/role/xe/booking/lịch sử. JWT demo cũ mất hiệu lực do hash binding; token tài khoản khác giữ nguyên. Không endpoint public, không đổi migration hay run mode.
+- **PASS** make check-fast (68 tooling tests), 82 backend regression trên PostgreSQL thật, DOM jsdom và HTTP/PG16 (reset demo + legacy sau run, owner guard, JWT cũ từ chối, token khác còn hợp lệ); **NOT_RUN** Docker/Chromium thật, full backend, live AI. Xem [báo cáo](CURRENT_REPORT.md). Không mở gate G8.3.
+
+### G8.2 v3 — Bằng chứng giữ lại
+
+- Human duyệt New Database và Create Accounts tách khỏi Start. Patch incremental trên G8.2 v2; giữ DB, schema 0011, seed CLI create-only, ownership guard, password 6–256 và runtime. Start không nhận account chưa provision; có thể chuẩn bị phần schema/catalog còn thiếu trên checkpoint hợp lệ chưa dùng và đã đủ hai vai trò.
+- **PASS** check-fast (63 tooling tests), DOM jsdom kiểm nút và payload, HTTP Launcher với PostgreSQL 16 riêng: provision lần lượt hai vai trò không tạo run/không mở app, thiếu một role chặn Start, đủ hai role khởi chạy Freeze và Continuous, sau run chặn provision. Docker thật/Chromium E2E/full backend **NOT_RUN**. Xem [báo cáo](CURRENT_REPORT.md). Chờ Human áp patch và nghiệm thu độc lập.
+
+### G8.2 v2 — Bằng chứng giữ lại
+
+- Patch bổ sung áp trên G8.2, không áp trực tiếp lên G8.1. Đổi nhãn New Database, hiển thị trạng thái lưu mật khẩu demo/ô nhập mật khẩu hiện có, quy tắc tạo tài khoản 6–256 ký tự dùng chung tại backend/Launcher. Giữ login, hashing, create-only, run mode và DB schema. Chưa triển khai Sign up.
+- **PASS** check-fast (56 tooling tests), 42 test backend trên PostgreSQL 16 riêng (gồm strict/nonstrict tạo mật khẩu 6, từ chối 5, login), DOM jsdom kiểm giao diện và thao tác lưu/hiện/ẩn/xóa mock. **NOT_RUN** browser thật/Docker thật, full backend. Chi tiết [báo cáo](CURRENT_REPORT.md). Chờ Human áp patch và nghiệm thu.
+
+### G8.2 — Bằng chứng giữ lại
+
+- Human duyệt Continuous phương án B và polish Launcher. Patch trên mirror `833ac6b` (main); không commit/push, không đổi migration 0011 hoặc xóa DB. Freeze giữ mặc định; mode bất biến theo run; Continuous không tạo lease tương tác cho cả hai vai trò, vẫn giữ safety, Guard, consent và run fence.
+- G8.2 đã tự kiểm `make check-fast`, 52 tooling tests, 101 backend regression và 25 test tập trung với PostgreSQL 16, frontend lint/typecheck/113 tests/build. [Báo cáo G8.2](CURRENT_REPORT.md).
+- Chờ Human áp patch, kiểm tra Docker/Chromium và live AI bằng cấu hình laptop, rồi review độc lập. Chưa nghiệm thu gate, không mở G8.3.
+
+### Bằng chứng giữ lại từ G8.1 v2
 
 - Git local `feature/demo-showcase` tại `79742d5`, index trống, `git diff --check` PASS. Ba file governance đã chuyển trong working tree trước khi tiếp nhận v2. Sai lệch `RECOVERABLE`, giữ các bản đã chuyển. Diff v2 tập trung vào Launcher, seed catalog, kiểm thử, wiring CI/Makefile và governance. [Prompt v2](../product_finalization/ChargePilot-G8.1-v2-Codex-prompt.md).
 - **PASS** P1-01 trên PostgreSQL 16 riêng, gồm ba trường hợp nâng `0010` → `0011`, bảo toàn dữ liệu hiện có, từ chối DB có run hoặc owner lock, dùng lại `0011` và teardown. **PASS** P1-02 thu đủ 47 pytest. **PASS** P2-01 trên Chromium, trả 409 khi đổi checkpoint, giữ run cũ và tạo UUID mới khi Restart cùng checkpoint. Teardown riêng PASS. **PASS** Cleanup đúng ba file với owner assignments cũ.

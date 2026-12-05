@@ -20,7 +20,7 @@ from src.models.station import ResidentSiteMap
 from src.services import auth, catalog
 from src.services.battle_service import BattleRequest, BattleValidationError, run_battle
 from src.services.demo_trace_service import trace_revision
-from src.services.runtime import get_runtime, primary_station_profile_id
+from src.services.runtime import get_runtime, primary_interaction_mode, primary_station_profile_id
 from src.services.simulation_clock import MAX_HOLD_TTL_SECONDS, MIN_HOLD_TTL_SECONDS, ClockStatus
 from src.services.simulation_service import InvalidIncidentError
 
@@ -196,6 +196,7 @@ def require_demo_backend() -> None:
 class DemoCapability(BaseModel):
     protocol: Literal["chargepilot-demo-v1"] = "chargepilot-demo-v1"
     live_profile: str
+    interaction_mode: Literal["freeze", "continuous"] = "freeze"
     local_operator_bootstrap: bool = False
     run_id: str | None = None
     run_status: str | None = None
@@ -260,6 +261,7 @@ def capability(response: Response, request: Request) -> DemoCapability:
     authority = getattr(request.app.state, "run_authority", None)
     return DemoCapability(
         live_profile=primary_station_profile_id(),
+        interaction_mode=primary_interaction_mode(),
         local_operator_bootstrap=local_operator_available(),
         run_id=authority.run_id if authority else None,
         run_status=authority.status if authority else None,

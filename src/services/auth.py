@@ -29,7 +29,7 @@ import jwt
 from src.config import get_settings
 from src.models.api import ErrorCode, ProfileUpdateRequest, ResidentProfile, TokenResponse, UserProfile
 from src.models.control import Role
-from src.models.identity import UserRecord
+from src.models.identity import MAX_ACCOUNT_PASSWORD_LENGTH, MIN_ACCOUNT_PASSWORD_LENGTH, UserRecord, demo_account_kind
 from src.services import catalog, repository
 from src.services.errors import DomainError
 
@@ -84,6 +84,13 @@ def _secret() -> str:
     return get_settings().jwt_secret or _ephemeral_secret()
 
 
+def _credential_stamp(user: UserRecord) -> str:
+    # Bind demo JWTs to their current credential without disclosing the password hash.
+    return hmac.new(
+        _secret().encode(), f"demo-credential:{user.user_id}:{user.password_hash}".encode(), hashlib.sha256
+    ).hexdigest()
+
+
 def _issue_token(user: UserRecord, *, local_operator: bool = False) -> str:
     now = datetime.now(UTC)
     claims = {
@@ -98,6 +105,8 @@ def _issue_token(user: UserRecord, *, local_operator: bool = False) -> str:
         ),
         "local_operator": local_operator,
     }
+    if user.account_kind == "account" and demo_account_kind(user.email, user.role.value):
+        claims["credential_stamp"] = _credential_stamp(user)
     return jwt.encode(claims, _secret(), algorithm=_ALGORITHM)
 
 
@@ -166,6 +175,10 @@ def decode_token(token: str, *, local_operator_allowed: bool = False) -> UserPro
             raise DomainError(ErrorCode.UNAUTHENTICATED, "Phiên đăng nhập cục bộ không hợp lệ")
     elif user.account_kind != "account":
         raise DomainError(ErrorCode.UNAUTHENTICATED, "Phiên đăng nhập không hợp lệ")
+    elif demo_account_kind(user.email, user.role.value):
+        stamp = claims.get("credential_stamp")
+        if not isinstance(stamp, str) or not stamp.isascii() or not hmac.compare_digest(stamp, _credential_stamp(user)):
+            raise DomainError(ErrorCode.UNAUTHENTICATED, "Phiên demo đã hết hiệu lực; vui lòng đăng nhập lại")
     model, default_vehicle_id = _default_vehicle(user)
     return UserProfile(
         user_id=user.user_id,
@@ -191,10 +204,13 @@ def ensure_seed_users(*, strict: bool = False, require_catalog: bool = False) ->
         for item in items:
             email = str(item["email"]).strip().lower()
             password = item["password"]
-            if "@" not in email or not isinstance(password, str) or not 1 <= len(password) <= 256:
+            if (
+                "@" not in email
+                or not isinstance(password, str)
+                or not MIN_ACCOUNT_PASSWORD_LENGTH <= len(password) <= MAX_ACCOUNT_PASSWORD_LENGTH
+                or "\x00" in password
+            ):
                 raise ValueError("Invalid seed account")
-            if strict and len(password) < 12:
-                raise ValueError("Seed password must contain at least 12 characters")
             role = Role(item.get("role", "resident"))
             # Stable seed identity survives account anonymization; rerunning seed cannot resurrect it.
             seed_id = item.get("seed_id", email)

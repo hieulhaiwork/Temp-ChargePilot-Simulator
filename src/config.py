@@ -96,6 +96,7 @@ class Settings(BaseSettings):
     interactive_run_id: str = ""
     # Tra ID trong registry khi resolve cấu hình runtime.
     live_strategy: str = Field(default="M3a", min_length=1)
+    interaction_mode: Literal["freeze", "continuous"] = "freeze"
     sim_time_scale: float = Field(default=1.0, gt=0, le=3600)  # 1 = thời gian thật; 60 = 1 phút thật = 1 giờ mô phỏng
     # DecisionTrace backend (ADR-019 Phase 4, quyết định 6): tóm tắt vận hành luôn vào DB (bảng decision_traces);
     # trace chi tiết (JSONL, một file / ngày) chỉ ghi khi đặt thư mục này — artifact có kiểm soát, không commit.
