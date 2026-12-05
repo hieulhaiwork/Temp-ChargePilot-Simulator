@@ -1,10 +1,13 @@
 "use client";
 
 import type { BattleKpiBundle } from "@/lib/interactive/contract";
+import { policyNameOf } from "@/lib/policies";
 
 interface BattleKpiModalProps {
   bundle: BattleKpiBundle;
   onClose: () => void;
+  /** Product Polish: tên hiển thị theo mã policy; mã nội bộ không hiển thị (provenance giữ run id). */
+  policyName?: (policyId: string) => string;
 }
 
 const fmtVnd = (n: number) => `${Math.round(n).toLocaleString("vi-VN")} ₫`;
@@ -21,7 +24,7 @@ function compareLowerBetterPair(leftA: number, leftB: number, rightA: number, ri
   return "neutral";
 }
 
-export function BattleKpiModal({ bundle, onClose }: BattleKpiModalProps) {
+export function BattleKpiModal({ bundle, onClose, policyName = policyNameOf }: BattleKpiModalProps) {
   const L = bundle.left.finalKpis;
   const R = bundle.right.finalKpis;
   const lp = bundle.left.provenance;
@@ -131,7 +134,7 @@ export function BattleKpiModal({ bundle, onClose }: BattleKpiModalProps) {
               )}
             </div>
             <h2 className="mt-1 text-lg font-bold">
-              {bundle.scenarioName} — {lp.policyId} vs {rp.policyId}
+              {bundle.scenarioName} — {policyName(lp.policyId)} vs {policyName(rp.policyId)}
             </h2>
             <p className="text-xs text-slate-400">
               Profile {lp.profileId} · seed {bundle.seed} · workloadHash{" "}
@@ -157,11 +160,11 @@ export function BattleKpiModal({ bundle, onClose }: BattleKpiModalProps) {
               <tr className="border-b border-white/15 text-[11px] text-slate-400 uppercase">
                 <th className="py-2 pr-2">Mã</th>
                 <th className="py-2 pr-3">Chỉ số đánh giá</th>
-                <th className="py-2 pr-3 text-amber-300" title={lp.policyDescription}>
-                  {lp.policyId} (v{lp.policyVersion})
+                <th className="py-2 pr-3 text-amber-300">
+                  {policyName(lp.policyId)}
                 </th>
-                <th className="py-2 text-emerald-300" title={rp.policyDescription}>
-                  {rp.policyId} (v{rp.policyVersion})
+                <th className="py-2 text-emerald-300">
+                  {policyName(rp.policyId)}
                 </th>
               </tr>
             </thead>
@@ -199,13 +202,13 @@ export function BattleKpiModal({ bundle, onClose }: BattleKpiModalProps) {
             <b>Nhận xét trade-off thật từ Python runner:</b>{" "}
             {costDiff > 0 ? (
               <>
-                <b>{rp.policyId}</b> tiết kiệm <b>{fmtVnd(costDiff)}</b>
-                {costSavePct !== null ? ` (${costSavePct.toFixed(2)}%)` : ""} so với <b>{lp.policyId}</b>
+                <b>{policyName(rp.policyId)}</b> tiết kiệm <b>{fmtVnd(costDiff)}</b>
+                {costSavePct !== null ? ` (${costSavePct.toFixed(2)}%)` : ""} so với <b>{policyName(lp.policyId)}</b>
               </>
             ) : costDiff < 0 ? (
               <>
-                <b>{rp.policyId}</b> có chi phí cao hơn <b>{fmtVnd(-costDiff)}</b>
-                {costSavePct !== null ? ` (+${Math.abs(costSavePct).toFixed(2)}%)` : ""} so với <b>{lp.policyId}</b>
+                <b>{policyName(rp.policyId)}</b> có chi phí cao hơn <b>{fmtVnd(-costDiff)}</b>
+                {costSavePct !== null ? ` (+${Math.abs(costSavePct).toFixed(2)}%)` : ""} so với <b>{policyName(lp.policyId)}</b>
               </>
             ) : (
               <>Chi phí điện của hai policy bằng nhau ({fmtVnd(R.energyCostVnd)})</>
@@ -234,7 +237,7 @@ export function BattleKpiModal({ bundle, onClose }: BattleKpiModalProps) {
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-black/30 px-5 py-3 font-mono text-[10px] text-slate-400">
           <span>
-            {commitTag} · {lp.policyId}:{lp.runId} · {rp.policyId}:{rp.runId}
+            {commitTag} · Trái:{lp.runId} · Phải:{rp.runId}
           </span>
           <span>
             {bundle.left.frames.length} frames (step {lp.stepMinutes} phút) · strict_incidents=True

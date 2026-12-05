@@ -73,6 +73,12 @@ describe("thông điệp lỗi cho người dùng", () => {
     expect(errorMessage(toApiError(503, { detail: "x", code: "llm_unavailable" }))).toContain("form");
   });
 
+  it("admission_indeterminate: chưa có kết luận, không nói là hết chỗ (RT3-CONTRACT 1.2 §5.5)", () => {
+    const msg = errorMessage(toApiError(503, { detail: "x", code: "admission_indeterminate" }));
+    expect(msg).toContain("chưa có kết luận");
+    expect(msg).not.toContain("không còn khả thi");
+  });
+
   it("mã không có trong bảng thì dùng detail của backend", () => {
     expect(errorMessage(toApiError(404, { detail: "Không có kịch bản 'x'", code: "not_found" }))).toBe(
       "Không có kịch bản 'x'",

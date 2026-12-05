@@ -3593,6 +3593,7 @@
           "stale_run",
           "run_not_ready",
           "database_unavailable",
+          "admission_indeterminate",
           "internal_error",
           "http_error"
         ],
@@ -3836,6 +3837,57 @@
         "title": "FieldProvenance",
         "type": "object"
       },
+      "GraceKind": {
+        "enum": [
+          "FIXED",
+          "BY_PRESSURE"
+        ],
+        "title": "GraceKind",
+        "type": "string"
+      },
+      "GraceRule": {
+        "additionalProperties": false,
+        "description": "Quy tắc arrival grace. Phân giải thành MỘT Duration tại confirm rồi đóng băng (X-7).",
+        "properties": {
+          "by_state_minutes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "propertyNames": {
+                  "$ref": "#/components/schemas/PressureState"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "By State Minutes"
+          },
+          "fixed_minutes": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed Minutes"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/GraceKind"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "GraceRule",
+        "type": "object"
+      },
       "GroundedClaim": {
         "additionalProperties": false,
         "properties": {
@@ -4011,6 +4063,7 @@
         "type": "string"
       },
       "GuardSettings": {
+        "additionalProperties": false,
         "description": "Ngưỡng của Safety Guard (FR12) — nạp từ khối `guard:` của station.yaml.",
         "properties": {
           "after_apply_failsafe": {
@@ -5123,6 +5176,7 @@
         "type": "object"
       },
       "OptimizerSettings": {
+        "additionalProperties": false,
         "description": "Hệ số hàm mục tiêu của bài LP (FR6) — nạp từ khối `optimizer:` của station.yaml.\n\nCông thức đầy đủ: docs/plan/30-ai.md §5.2. Đặt ở config (ADR-003) để phân tích độ nhạy\nkhông phải sửa code.",
         "properties": {
           "dc_turnover_factor": {
@@ -5412,9 +5466,33 @@
             "title": "Description",
             "type": "string"
           },
+          "dispatch_ac": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "AC dispatch của registry (PolicySpec.dispatch_ac)",
+            "title": "Dispatch Ac"
+          },
           "dispatch_dc": {
             "title": "Dispatch Dc",
             "type": "string"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Product Polish: tên hiển thị cho người dùng; policy_id vẫn là định danh nội bộ",
+            "title": "Display Name"
           },
           "frozen": {
             "description": "B0 / M2b / M3a / M3b đóng băng để tái lập số MVP-2/3",
@@ -5487,6 +5565,17 @@
         ],
         "title": "PowerSlot",
         "type": "object"
+      },
+      "PressureState": {
+        "description": "Trạng thái áp lực (F07). INSUFFICIENT_DATA = grace cố định cơ sở. F07 chỉ được thêm giá trị.",
+        "enum": [
+          "INSUFFICIENT_DATA",
+          "LOW",
+          "MODERATE",
+          "HIGH"
+        ],
+        "title": "PressureState",
+        "type": "string"
       },
       "ProfileUpdateRequest": {
         "description": "PUT /resident/profile — field None = giữ nguyên (NFR: cho phép sửa thông tin).",
@@ -6091,6 +6180,116 @@
           "elapsed_ms"
         ],
         "title": "RecommendationResult",
+        "type": "object"
+      },
+      "ReservationPolicy": {
+        "additionalProperties": false,
+        "description": "Giá trị chính sách đặt chỗ. Mọi trường bắt buộc, không mặc định (P1).",
+        "properties": {
+          "admission_budget_ms": {
+            "exclusiveMinimum": 0.0,
+            "title": "Admission Budget Ms",
+            "type": "integer"
+          },
+          "admission_max_retries": {
+            "minimum": 0.0,
+            "title": "Admission Max Retries",
+            "type": "integer"
+          },
+          "admission_total_budget_ms": {
+            "exclusiveMinimum": 0.0,
+            "title": "Admission Total Budget Ms",
+            "type": "integer"
+          },
+          "arrival_grace": {
+            "$ref": "#/components/schemas/GraceRule"
+          },
+          "booking_horizon_minutes": {
+            "description": "0 < x <= 720; KHÔNG liên quan MPC horizon_hours",
+            "exclusiveMinimum": 0.0,
+            "maximum": 720.0,
+            "title": "Booking Horizon Minutes",
+            "type": "integer"
+          },
+          "departure_grace_minutes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Departure Grace Minutes",
+            "type": "object"
+          },
+          "effective_from": {
+            "format": "date-time",
+            "title": "Effective From",
+            "type": "string"
+          },
+          "fee_policy": {
+            "const": "NO_FEE",
+            "title": "Fee Policy",
+            "type": "string"
+          },
+          "max_active_per_resident": {
+            "const": 1,
+            "title": "Max Active Per Resident",
+            "type": "integer"
+          },
+          "max_dwell_minutes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Max Dwell Minutes",
+            "type": "object"
+          },
+          "min_lead_minutes": {
+            "minimum": 0.0,
+            "title": "Min Lead Minutes",
+            "type": "integer"
+          },
+          "noshow_watermark_lag_minutes": {
+            "minimum": 0.0,
+            "title": "Noshow Watermark Lag Minutes",
+            "type": "integer"
+          },
+          "policy_id": {
+            "minLength": 1,
+            "title": "Policy Id",
+            "type": "string"
+          },
+          "quote_ttl_seconds": {
+            "exclusiveMinimum": 0.0,
+            "title": "Quote Ttl Seconds",
+            "type": "integer"
+          },
+          "schema_version": {
+            "minLength": 1,
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "schema_version",
+          "policy_id",
+          "version",
+          "effective_from",
+          "booking_horizon_minutes",
+          "min_lead_minutes",
+          "max_dwell_minutes",
+          "arrival_grace",
+          "departure_grace_minutes",
+          "max_active_per_resident",
+          "fee_policy",
+          "quote_ttl_seconds",
+          "admission_budget_ms",
+          "admission_max_retries",
+          "admission_total_budget_ms",
+          "noshow_watermark_lag_minutes"
+        ],
+        "title": "ReservationPolicy",
         "type": "object"
       },
       "ResidentCounterOffer": {
@@ -7424,6 +7623,26 @@
         "title": "SessionSource",
         "type": "string"
       },
+      "SimulationResetAccepted": {
+        "description": "PR-C1 (D-02 step 1): operator reset accepted — the current run is closed (history kept) and a fresh run starts;\nclients see RUN_NOT_READY meanwhile, then STALE_RUN with the new run id (reload).",
+        "properties": {
+          "previous_run_id": {
+            "title": "Previous Run Id",
+            "type": "string"
+          },
+          "status": {
+            "const": "resetting",
+            "default": "resetting",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "previous_run_id"
+        ],
+        "title": "SimulationResetAccepted",
+        "type": "object"
+      },
       "SimulationRunResult": {
         "properties": {
           "experiment": {
@@ -7663,7 +7882,8 @@
         "type": "string"
       },
       "StationConfig": {
-        "description": "Cấu hình bãi sạc mô phỏng — topology hybrid AC/DC của ADR-010 (fixture nền `mvp1`).\n\nRàng buộc ba tầng (ADR-010), cùng nghĩa với `EffectiveLimits` của HybridSimulator (ADR-017):\ncổng ≤ max_power_kw; Σ cổng của tủ ≤ output_limit_kw; Σ vùng ≤ trần vùng (physical_zone_cap_kw, vắng thì\nzone_budgets_kw); nguồn chung: Σ cổng / η ≤ grid_input_limit_kw, nguồn độc lập: Σ vùng / η ≤\nindependent_grid_input_limit_kw[vùng]. Các field mới đều có default để config / client cũ vẫn nạp được.",
+        "additionalProperties": false,
+        "description": "Cấu hình bãi sạc mô phỏng — topology hybrid AC/DC của ADR-010 (fixture nền `mvp1`).\n\nRàng buộc ba tầng (ADR-010), cùng nghĩa với `EffectiveLimits` của HybridSimulator (ADR-017):\ncổng ≤ max_power_kw; Σ cổng của tủ ≤ output_limit_kw; Σ vùng ≤ trần vùng (physical_zone_cap_kw, vắng thì\nzone_budgets_kw); nguồn chung: Σ cổng / η ≤ grid_input_limit_kw, nguồn độc lập: Σ vùng / η ≤\nindependent_grid_input_limit_kw[vùng]. Các field mới đều có default để config / client cũ vẫn nạp được.\n\n`extra=\"forbid\"` (V-8): khoá / khối lạ hoặc gõ sai tên (vd cờ reservation) làm hỏng việc nạp thay vì bị bỏ qua.",
         "properties": {
           "cabinets": {
             "description": "Tủ sạc; rỗng = config cũ không khai tủ",
@@ -7796,6 +8016,23 @@
             "exclusiveMinimum": 0.0,
             "title": "Power Limit Kw",
             "type": "number"
+          },
+          "reservation_enabled": {
+            "default": false,
+            "description": "ARDM F01: bật chính sách đặt chỗ; khi bật, khối reservation_policy là bắt buộc",
+            "title": "Reservation Enabled",
+            "type": "boolean"
+          },
+          "reservation_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReservationPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ARDM F01 (V-8): khối extra=forbid; không tái dùng PlanningPolicyConfig"
           },
           "station_id": {
             "title": "Station Id",
@@ -15226,6 +15463,93 @@
         ]
       }
     },
+    "/api/v1/operator/simulation/resets": {
+      "post": {
+        "description": "PR-C1 (D-02 step 1): close the current simulation run (history kept) and start a fresh one, no service restart.\nOff unless SIMULATION_RESET_ENABLED (R&D environment).",
+        "operationId": "reset_simulation_api_v1_operator_simulation_resets_post",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulationResetAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset Simulation",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
     "/api/v1/operator/station": {
       "get": {
         "description": "S5 — thanh KPI, lưới 8 cột, cảnh báo, phiên có nguy cơ trễ hạn (US5).",
@@ -18378,7 +18702,7 @@
     },
     "/api/v1/simulation/policies": {
       "get": {
-        "description": "Policy hợp lệ của Planning Core — đọc từ registry (cùng nguồn với runtime / benchmark), không chép tay.",
+        "description": "Policy hợp lệ của Planning Core — đọc từ registry (cùng nguồn với runtime / benchmark), không chép tay.\nProduct Polish: lọc theo BATTLE_POLICY_IDS (rỗng = tất cả) và gắn display_name; policy Live luôn có mặt.",
         "operationId": "policies_api_v1_simulation_policies_get",
         "responses": {
           "200": {

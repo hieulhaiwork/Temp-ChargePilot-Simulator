@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -29,6 +30,16 @@ logger = logging.getLogger(__name__)
 _RUN_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}")
 
 
+INDETERMINATE_RETRY_MAX = 5  # PR-R4 (QA-R3-01): bounded retries of one background request
+INDETERMINATE_RETRY_DELAY_S = 2.0  # used when the error carries no Retry-After
+
+
+class _RetryLaterError(Exception):
+    def __init__(self, delay_s: float) -> None:
+        super().__init__(f"retry in {delay_s} s")
+        self.delay_s = delay_s
+
+
 @dataclass(frozen=True)
 class ScenarioInput:
     at: datetime
@@ -46,6 +57,11 @@ class InteractiveScenario:
         self._cursor = 0
         self._settlement = asyncio.Lock()
         self.failed = False
+        # PR-R4 (QA-R3-01): bounded retry of the CURRENT input after an INDETERMINATE admission (no verdict, nothing
+        # written). The cursor — and so physics — stays at this boundary until it succeeds or the retries run out.
+        self._retries = 0
+        self._retry_not_before = 0.0
+        self._inserted_residents: set[str] = set()  # a retried request must not insert its identity twice
 
         # Benchmark order at the same minute: booking creation first, then incidents in YAML order.
         bookings = sorted(
@@ -97,17 +113,49 @@ class InteractiveScenario:
                 item = self._inputs[self._cursor]
                 if rt.is_interaction_frozen():
                     return
+                if time.monotonic() < self._retry_not_before:
+                    return  # waiting before retrying an INDETERMINATE admission (physics held at this boundary)
                 try:
                     if isinstance(item.payload, Booking):
                         await self._release_request(rt, item, item.payload)
                     else:
                         await simulation_service.apply_live_incident(rt, item.payload, scenario_event_id=item.event_id)
+                except _RetryLaterError as later:
+                    self._retries += 1
+                    if self._retries > INDETERMINATE_RETRY_MAX:
+                        self.failed = True  # fail closed, as before, once the bounded retries are used up
+                        logger.error(
+                            "Interactive run %s stopped at %s (event %s): admission still INDETERMINATE after %d tries",
+                            self.run_id, item.at, item.event_id, self._retries,
+                        )  # fmt: skip
+                        return
+                    self._retry_not_before = time.monotonic() + later.delay_s
+                    logger.warning(
+                        "Interactive run %s: admission INDETERMINATE at %s (event %s), retry %d/%d in %.0f s",
+                        self.run_id, item.at, item.event_id, self._retries, INDETERMINATE_RETRY_MAX, later.delay_s,
+                    )  # fmt: skip
+                    return
                 except Exception:
                     # No automatic retry after an ambiguous write or failed safety readback.
                     self.failed = True
                     logger.exception("Interactive run %s stopped at %s (event %s)", self.run_id, item.at, item.event_id)
                     return
+                self._retries = 0
                 self._cursor += 1
+
+    @property
+    def retry_pending(self) -> bool:
+        """An INDETERMINATE admission at the current boundary waits for a bounded retry (PR-R4, QA-R3-01)."""
+        return self._retries > 0 and not self.failed
+
+    async def settle_startup(self, rt: StationRuntime) -> None:
+        """Startup boundary: like `settle_due`, but waits out bounded INDETERMINATE retries instead of failing boot."""
+        await self.settle_due(rt)
+        for _ in range(INDETERMINATE_RETRY_MAX + 1):  # bounded: settle_due may also return without progress
+            if not (self.retry_pending and self.due(rt.simulator.now)):
+                return
+            await asyncio.sleep(max(0.0, self._retry_not_before - time.monotonic()))
+            await self.settle_due(rt)
 
     async def _release_request(self, rt: StationRuntime, item: ScenarioInput, booking: Booking) -> None:
         resident_id = self._id("resident", booking.resident_id)
@@ -139,9 +187,15 @@ class InteractiveScenario:
                     departure_at=request.deadline,
                 )
             else:
-                repository.insert_background_resident(identity)
+                if resident_id not in self._inserted_residents:  # PR-R4: retried requests never duplicate the account
+                    repository.insert_background_resident(identity)
+                    self._inserted_residents.add(resident_id)
                 await charging_service.book(request, resident_id, booking.consent, item.event_id, scheduled_at=item.at)
         except DomainError as exc:
+            if exc.code == ErrorCode.ADMISSION_INDETERMINATE:
+                # No verdict and nothing persisted (PR-R3): retry the same request later — same event id, so the
+                # booking idempotency key makes the retry safe. Never recorded as a rejection.
+                raise _RetryLaterError(float(exc.retry_after or INDETERMINATE_RETRY_DELAY_S)) from exc
             if exc.code != ErrorCode.PROPOSAL_EXPIRED:
                 raise
             rt.store.record_event(

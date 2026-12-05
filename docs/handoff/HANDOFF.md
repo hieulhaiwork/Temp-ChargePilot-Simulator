@@ -1,6 +1,6 @@
 # HANDOFF — ChargePilot
 
-**G8.4 · IN_PROGRESS** · Lock HELD (Codex). Human đã nghiệm thu G8.3 v2 và duyệt G8.4 theo [prompt](../product_finalization/ChargePilot-G8.4-Codex-prompt.md). Baseline mirror theo phê duyệt `81401d2`, Git local `feature/demo-showcase` tại `6bb2d85`. Sai lệch tham chiếu checkpoint `MINOR`: các chức năng G8.3 v2 có trong checkout; tracked diff và index trống, prompt có sẵn chưa theo dõi. Phạm vi: metadata, admission best effort, Kiosk local, Resident/Operator UI và kiểm chứng.
+**G8.4 v2 · HANDOFF_READY** · Lock RELEASED (review patch). Human yêu cầu patch sau review G8.4 v1 CONDITIONAL_PASS / NO-GO. Baseline mirror `4f77848`; detached reviewer tại đúng commit, index trống; local ref gốc của Codex `6bb2d85` có thể khác mirror; sai lệch RECOVERABLE. Patch chỉ sửa các item review, không stage/commit/push. Chờ reviewer độc lập và Human nghiệm thu; chưa mở gate tiếp theo.
 
 ## 0. Giao thức tiếp nhận
 
@@ -8,7 +8,13 @@ Theo [AGENTS](../../AGENTS.md): đọc checkpoint, chạy `git status --short`, 
 MINOR: lệch tham chiếu nhỏ; RECOVERABLE: checkpoint cũ hoặc ref khác nhưng nội dung xác minh được; BLOCKING: xung đột quyền hoặc nguy cơ ghi đè. Repository thắng checkpoint.
 Ghi approval, phạm vi, khoá chỉnh sửa trước khi sửa; giữ work của agent khác, ghi PASS/FAIL/NOT_RUN và nhả khoá khi bàn giao. Human duyệt gate/ADR/Git/deploy/dữ liệu lịch sử; reviewer độc lập xác minh.
 
-## 1. Bằng chứng giữ lại — G8.3 v2
+## 1. G8.4 v2 — Bằng chứng bàn giao
+
+- Continuous Kiosk: dự báo lại phút commit xác định, chờ ranh giới quyết định thật nếu cần, kiểm lại toàn bộ trạng thái và cam kết; không tạo hold, không bỏ Guard hoặc safety. Probe booking Resident 12 giờ PASS 3/3 ở 30× và 3/3 ở 120×; vẫn từ chối trạng thái không xác minh được.
+- Smoke Chromium + PostgreSQL fixture thật PASS (Existing DB thay bước Docker); full backend 1.235 PASS trước bổ sung xử lý ranh giới cuối; focused regression code cuối 18/18 PASS và hash tương thích lịch sử; check-fast 73 tooling tests PASS. Docker thật/live AI/public NOT_RUN.
+- Giữ schema 0011, UI, RBAC, Resident admission, physics/optimizer và các gate khác. [Báo cáo](CURRENT_REPORT.md). Human chạy kiểm tra trên laptop, review độc lập và quyết định gate.
+
+## 1a. Bằng chứng giữ lại — G8.3 v2
 
 - Patch incremental trên đúng nội dung G8.3 (mirror nền `29c2cd7` + patch G8.3). Human báo lỗi hai vùng giao diện: dùng grid hai hàng để các camera preset có vùng riêng dưới panel (login, Operator thu gọn/mở rộng, Resident, đóng panel). Renderer giữ nguyên theo chữ ký topology; snapshot polling không còn tái khởi tạo WebGL/OrbitControls chỉ vì Map mới; khi topology thật đổi vẫn dựng lại.
 - **PASS** frontend lint/typecheck/116 Vitest tests/production build. Regression kiểm polling ẩn danh cập nhật telemetry và giữ renderer/camera, topology thật đổi thì dựng lại, camera row độc lập với panel ở cả Freeze/Continuous. **NOT_RUN** Chromium thật (không có executable khả dụng), Docker/live AI/full backend; không sửa backend, optimizer, Guard, schema hay admission. Chờ Human nghiệm thu trực quan.

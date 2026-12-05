@@ -537,12 +537,15 @@ async def test_e2e_counter_offer_infeasible_then_feasible_then_explicit_g2_appro
         )
     assert exc_unauth.value.code == ErrorCode.NOT_FOUND
 
-    # 2. Infeasible counter-offer (79% still exceeds AC physical energy bound at fixed deadline) -> truthful INFEASIBLE, <=1 rollout, zero peer leak.
+    # 2. Infeasible counter-offer -> truthful INFEASIBLE, <=1 rollout, zero peer leak. The physical bound at the fixed
+    # deadline is 20 % + 11 kW x 0.98 x 200 min / 60.13 kWh ≈ 79.76 %, so 79.9 % is infeasible. (A0 used 79 %, which is
+    # below that bound: A0 reported it INFEASIBLE only because the rounded-down completing setpoint stranded the
+    # remainder; with PR-SAFE-1b 79 % verifies at 15:20.)
     res_inf = await submit_counter_offer(
         prop.proposal_id,
         NegotiationCounterOfferRequest(
             proposal_version=prop.version,
-            message=f"{dl_hhmm} không đổi, giảm còn 79% được",
+            message=f"{dl_hhmm} không đổi, giảm còn 79,9% được",
         ),
         resident_id=b_sub.resident_id,
         rt=rt,
@@ -1084,7 +1087,13 @@ async def test_counter_offer_service_fail_closed_and_invalidation_security(clean
     tighter_hhmm = (cur_dl + timedelta(minutes=1)).strftime("%H:%M")
     first_opt_id = prop.options[0].option_id
     ext_opt = next(o for o in prop.options if o.deadline_extension_minutes > 0)
-    initial_deadline_opt_ids = {o.option_id for o in prop.options if o.deadline_extension_minutes > 0}
+    # Deadline-ONLY options: a SOC refusal must keep them. A COMBINED option (extension + SOC reduction) is a SOC option
+    # and is invalidated by a SOC refusal. A0 offered no combined option here; with completing setpoints sent exactly
+    # (PR-SAFE-1b) the SOC and COMBINED concessions also verify, so the two sets now differ.
+    initial_deadline_opt_ids = {
+        o.option_id for o in prop.options if o.deadline_extension_minutes > 0 and o.target_reduction_pp == 0
+    }
+    assert initial_deadline_opt_ids  # the SOC-refusal check below must keep at least one deadline-only option
     initial_soc_opt_ids = {o.option_id for o in prop.options if o.target_reduction_pp > 0}
 
     # --- Phase A: Non-mutating fail-closed checks (status != APPLIED, 0 rollouts, version unchanged) ---

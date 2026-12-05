@@ -38,6 +38,22 @@ class RunFenceMiddleware:
     async def __call__(self, scope, receive, send):
         authority = getattr(scope["app"].state, "run_authority", None)
         path = scope.get("path", "")
+        supervisor = getattr(scope["app"].state, "run_supervisor", None)
+        if (
+            supervisor is not None
+            and (supervisor.resetting or supervisor.failed is not None)
+            and scope["type"] == "http"
+            and path.startswith("/api/v1/")
+            and path not in _GLOBAL_PATHS
+            and scope.get("method") != "OPTIONS"
+        ):
+            # PR-C1: between two runs (operator reset) no request may reach a runtime / store of either run.
+            await JSONResponse(
+                status_code=503,
+                content={"code": ErrorCode.RUN_NOT_READY.value, "detail": "Đang reset mô phỏng — thử lại sau ít giây."},
+                headers={"Retry-After": "2", "Cache-Control": "no-store"},
+            )(scope, receive, send)
+            return
         if (
             authority is None
             or scope["type"] != "http"
@@ -61,6 +77,14 @@ class RunFenceMiddleware:
         final = scope["method"] == "GET" and (
             path in ("/api/v1/demo/final-station", "/api/v1/demo/final-site-map")
             or (path == "/api/v1/demo/observation" and authority.status == "completed")
+        )
+        # PR-C1 (QA-C1-02): a finished run can be reset — the reset request is fenced like the final-state reads. The
+        # reset itself runs as a BackgroundTask after this 202 is delivered (QA-C1-01), so delivery is still verified
+        # against the run that received the request.
+        final = final or (
+            path == "/api/v1/operator/simulation/resets"
+            and scope["method"] == "POST"
+            and authority.status == "completed"
         )
         if not final and authority.status != "active":
             await refuse(ErrorCode.RUN_NOT_READY, "Run không còn nhận thao tác.")

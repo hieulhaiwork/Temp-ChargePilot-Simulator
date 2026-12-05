@@ -27,6 +27,8 @@ type Alternative = components["schemas"]["Alternative"];
 type Booking = components["schemas"]["Booking"];
 
 const MIN_WINDOW_MINUTES = 15;
+const MAX_HORIZON_HOURS = 12;
+const MAX_HORIZON_NOTICE = "Chỉ hỗ trợ đặt lịch trong vòng 12 giờ kể từ hiện tại.";
 
 function defaultDurationForZone(zone: "AC" | "DC"): number {
   return zone === "DC" ? 30 : 60;
@@ -67,14 +69,16 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
     : vehicles.data?.find((car) => car.is_default) ?? (vehicles.data?.length === 1 ? vehicles.data[0] : undefined);
   const model = selectedCar?.vehicle_model ?? "";
   const minTarget = Math.min(100, socNow + 5);
-  const minArrivalTotal = clockRef
-    ? Math.ceil((getStationLocalParts(clockRef).totalMinutesInDay + Number(Date.parse(clockRef) % 60_000 !== 0)) / 5) * 5
-    : nowRoundedMinutes();
-  const maxHorizonTotal = minArrivalTotal + 24 * 60;
+  // Keep G8.4's live earliest-arrival default, now at the remote picker's one-minute precision.
+  const nowMs = clockRef ? Date.parse(clockRef) : Number.NaN;
+  const nowTotal = clockRef ? getStationLocalParts(clockRef).totalMinutesInDay : nowRoundedMinutes();
+  const minArrivalTotal = nowTotal + Number(Number.isFinite(nowMs) && nowMs % 60_000 !== 0);
+  const maxHorizonTotal = nowTotal + MAX_HORIZON_HOURS * 60;
+  const maxArrivalTotal = maxHorizonTotal - MIN_WINDOW_MINUTES;
   const arrivalSlot = selectedArrival ?? slotFromTotal(minArrivalTotal);
   const startTotal = Math.max(minArrivalTotal, slotToTotal(arrivalSlot));
   const minDeadlineTotal = startTotal + MIN_WINDOW_MINUTES;
-  const deadlineSlot = selectedDeadline ?? slotFromTotal(startTotal + defaultDurationForZone(zone));
+  const deadlineSlot = selectedDeadline ?? slotFromTotal(Math.min(maxHorizonTotal, startTotal + defaultDurationForZone(zone)));
   const arrivalTariffAt = clockRef ? slotToIso(arrivalSlot, clockRef) : null;
   const deadlineTariffAt = clockRef ? slotToIso(deadlineSlot, clockRef) : null;
   const arrivalTariff = useQuery({
@@ -94,12 +98,11 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
   const deadlineIso = slotToIso(deadlineSlot, clockRef);
 
   // R2: Kiểm tra ràng buộc thời gian theo giờ trạm trước khi cho phép gửi quote.
-  const nowMs = clockRef ? Date.parse(clockRef) : Number.NaN;
   const arrivalMs = Date.parse(arrivalIso);
   const deadlineMs = Date.parse(deadlineIso);
 
   let timeValidationError: string | null = null;
-  if (!clockRef || !Number.isFinite(deadlineMs) || !Number.isFinite(arrivalMs)) {
+  if (!Number.isFinite(nowMs) || !Number.isFinite(deadlineMs) || !Number.isFinite(arrivalMs)) {
     timeValidationError = "Mốc thời gian không hợp lệ.";
   } else if (Number.isFinite(nowMs) && arrivalMs < nowMs) {
     timeValidationError = "Giờ dự kiến đến bãi phải sau thời điểm hiện tại của trạm.";
@@ -107,6 +110,11 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
     timeValidationError = "Giờ lấy xe (hạn) phải sau giờ dự kiến đến bãi.";
   } else if (deadlineMs - arrivalMs < MIN_WINDOW_MINUTES * 60_000) {
     timeValidationError = `Khoảng thời gian sạc tối thiểu là ${MIN_WINDOW_MINUTES} phút tính từ giờ dự kiến đến bãi.`;
+  } else if (
+    Number.isFinite(nowMs) &&
+    (deadlineMs - nowMs > MAX_HORIZON_HOURS * 3600_000 || arrivalMs - nowMs > MAX_HORIZON_HOURS * 3600_000)
+  ) {
+    timeValidationError = MAX_HORIZON_NOTICE;
   }
 
   const request: ChargeRequest = {
@@ -159,12 +167,13 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
   useReportInteractionBusy(busy);
 
   const handleArrivalChange = (next: ClockSlot) => {
-    const normalized = slotToTotal(next) < minArrivalTotal ? slotFromTotal(minArrivalTotal) : next;
+    const clampedTotal = Math.max(minArrivalTotal, Math.min(maxArrivalTotal, slotToTotal(next)));
+    const normalized = slotFromTotal(clampedTotal);
     const nextArrivalTotal = slotToTotal(normalized);
     setArrivalSlot(normalized);
     if (slotToTotal(deadlineSlot) < nextArrivalTotal + MIN_WINDOW_MINUTES) {
-      const adjusted = slotFromTotal(nextArrivalTotal + Math.max(MIN_WINDOW_MINUTES, defaultDurationForZone(zone)));
-      setDeadlineSlot(adjusted);
+      const targetTotal = Math.min(maxHorizonTotal, nextArrivalTotal + Math.max(MIN_WINDOW_MINUTES, defaultDurationForZone(zone)));
+      setDeadlineSlot(slotFromTotal(targetTotal));
       setTimeAdjustNotice("Đã tự động lùi giờ lấy xe sau giờ dự kiến đến bãi.");
     } else {
       setTimeAdjustNotice(null);
@@ -173,13 +182,13 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
 
   const handleDeadlineChange = (next: ClockSlot) => {
     setTimeAdjustNotice(null);
-    setDeadlineSlot(next);
+    setDeadlineSlot(slotFromTotal(Math.min(maxHorizonTotal, slotToTotal(next))));
   };
 
   const handleZoneChange = (nextZone: "AC" | "DC") => {
     setZone(nextZone);
     if (slotToTotal(deadlineSlot) < minDeadlineTotal) {
-      setDeadlineSlot(slotFromTotal(startTotal + Math.max(MIN_WINDOW_MINUTES, defaultDurationForZone(nextZone))));
+      setDeadlineSlot(slotFromTotal(Math.min(maxHorizonTotal, startTotal + Math.max(MIN_WINDOW_MINUTES, defaultDurationForZone(nextZone)))));
       setTimeAdjustNotice("Đã điều chỉnh giờ lấy xe phù hợp với vùng sạc đã chọn.");
     }
   };
@@ -285,11 +294,11 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
             </div>
           )}
 
-          {/* R4: Reasons */}
-          {reasons.length > 0 && (
-            <div className="rounded-lg border border-white/10 bg-black/25 p-2.5 text-[11px]">
-              <div className="font-semibold text-slate-200">Lý do từ bộ lập lịch</div>
-              <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-300">
+          {/* R4: Reasons khi không khả thi; gom gọn chi tiết kỹ thuật & giả định vào mục gập mở */}
+          {!activeProposal.feasible && reasons.length > 0 && (
+            <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 p-2.5 text-[11px]">
+              <div className="font-semibold text-amber-200">Lý do chưa kịp giờ lấy xe</div>
+              <ul className="mt-1 list-disc space-y-0.5 pl-4 text-amber-50/90">
                 {reasons.map((r) => (
                   <li key={r}>{r}</li>
                 ))}
@@ -297,16 +306,28 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
             </div>
           )}
 
-          {/* R4: Assumptions */}
-          {assumptions.length > 0 && (
-            <div className="rounded-lg border border-white/10 bg-black/20 p-2.5 text-[10.5px] text-slate-300">
-              <div className="font-semibold text-slate-200">Giả định tính toán (ước tính, không phải SLA)</div>
-              <ul className="mt-1 list-disc space-y-0.5 pl-4">
-                {assumptions.map((a) => (
-                  <li key={a}>{a}</li>
-                ))}
-              </ul>
-            </div>
+          {((activeProposal.feasible && reasons.length > 0) || assumptions.length > 0) && (
+            <details className="rounded-lg border border-white/10 bg-black/20 px-2.5 py-2 text-[10.5px] text-slate-300">
+              <summary className="cursor-pointer font-semibold text-slate-300 hover:text-white">
+                Chi tiết tính toán & giả định (tùy chọn)
+              </summary>
+              <div className="mt-2 flex flex-col gap-2">
+                {activeProposal.feasible && reasons.length > 0 && (
+                  <ul className="list-disc space-y-0.5 pl-4">
+                    {reasons.map((r) => (
+                      <li key={r}>{r}</li>
+                    ))}
+                  </ul>
+                )}
+                {assumptions.length > 0 && (
+                  <ul className="list-disc space-y-0.5 pl-4 text-slate-400">
+                    {assumptions.map((a) => (
+                      <li key={a}>{a}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </details>
           )}
 
           {/* R4: Alternatives when infeasible or provided */}
@@ -395,23 +416,23 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
           </label>
 
           <div className="flex flex-col gap-1">
-              <span className="font-semibold text-slate-300">Vùng sạc</span>
-              <div className="grid grid-cols-2 gap-1">
-                {(["AC", "DC"] as const).map((z) => (
-                  <button
-                    key={z}
-                    type="button"
-                    disabled={busy}
-                    aria-pressed={zone === z}
-                    onClick={() => handleZoneChange(z)}
-                    className={`rounded-lg py-1.5 font-bold disabled:opacity-50 ${
-                      zone === z ? "bg-emerald-500 text-slate-950" : "bg-white/10 text-slate-200"
-                    }`}
-                  >
-                    {z}
-                  </button>
-                ))}
-              </div>
+            <span className="font-semibold text-slate-300">Vùng sạc</span>
+            <div className="grid grid-cols-2 gap-1.5">
+              {([["AC", "AC · 11 kW"], ["DC", "DC · 60 kW"]] as const).map(([z, label]) => (
+                <button
+                  key={z}
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={zone === z}
+                  onClick={() => handleZoneChange(z)}
+                  className={`rounded-lg py-1.5 font-bold disabled:opacity-50 ${
+                    zone === z ? "bg-emerald-500 text-slate-950" : "bg-white/10 text-slate-200 hover:bg-white/15"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="w-full max-w-full overflow-hidden rounded-xl border border-white/15 bg-white/5 p-2 text-slate-100">
@@ -441,7 +462,8 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
                 label="Giờ dự kiến đến bãi"
                 value={arrivalSlot}
                 minAllowedTotal={minArrivalTotal}
-                maxAllowedTotal={maxHorizonTotal}
+                maxAllowedTotal={maxArrivalTotal}
+                maxLimitNotice={MAX_HORIZON_NOTICE}
                 stationNowIso={clockRef}
                 tariffQuote={arrivalTariff.data}
                 theme="dark"
@@ -459,6 +481,7 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
               value={deadlineSlot}
               minAllowedTotal={minDeadlineTotal}
               maxAllowedTotal={maxHorizonTotal}
+              maxLimitNotice={MAX_HORIZON_NOTICE}
               stationNowIso={clockRef}
               tariffQuote={deadlineTariff.data}
               theme="dark"

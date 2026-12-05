@@ -88,4 +88,4 @@ Chạy fixture PostgreSQL 16 cô lập theo harness hiện có. Không chạy de
 - Bằng chứng không chứa secret/credential/signed ticket/raw PII; báo số test, tên test suite, lệnh, PASS/FAIL/NOT_RUN, giới hạn. Không sửa file benchmark lịch sử hoặc tạo log lớn trong Git.
 - Cập nhật README (luồng Guest Kiosk local, no SLA, horizon kỹ thuật, capacity và best effort), docs/handoff/CURRENT_REPORT.md và HANDOFF.md (approval G8.3, baseline mirror, phạm vi, kết quả và lock RELEASED). Trạng thái chỉ `G8.4 · HANDOFF_READY` khi kiểm chứng đủ; nếu blocker thật thì bàn giao checkpoint có mục pending, không giả PASS. Không tự mở G9, không commit/push.
 
-**Kết quả phải bàn giao:** Code thực chạy được, không chỉ đề xuất; danh sách file chính với lý do; test evidence có tiêu chí A1–A10; những giới hạn còn lại. Human sẽ trực tiếp nghiệm thu và quyết định gate. 
+**Kết quả phải bàn giao:** Code thực chạy được, không chỉ đề xuất; danh sách file chính với lý do; test evidence có tiêu chí A1–A10; những giới hạn còn lại. Human sẽ trực tiếp nghiệm thu và quyết định gate.

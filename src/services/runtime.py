@@ -49,6 +49,7 @@ logger = logging.getLogger(__name__)
 ACTIVE = (BookingStatus.CONFIRMED, BookingStatus.QUEUED, BookingStatus.CHARGING)
 RECENT_COMMANDS = 200  # đủ cho cửa sổ anti_flapping (10 phút × 4 cổng)
 SAFETY_ATTEMPT_LIMIT = 3
+DECISION_LATENCY_KEEP = 100_000  # PR-R1: số bản ghi latency theo chặng giữ lại (SimRecorder.decision_latency)
 OUTBOX_MAX = 10_000  # sự kiện chưa giao tối đa (chặn tràn bộ nhớ nếu không vòng nào nhận)
 _APP_LOOP: asyncio.AbstractEventLoop | None = None  # vòng sự kiện của app (lifespan) — giao outbox khi rt.loop chưa có
 
@@ -84,6 +85,9 @@ class SimRecorder:
     blocked_commands: int = 0
     load_trace: list[LoadPoint] = field(default_factory=list)
     decision_traces: list[dict] = field(default_factory=list)  # DecisionTrace đã đóng (benchmark / admission / test)
+    # PR-R1 (RT3 remediation DEADLINE_SEMANTICS.md): latency theo chặng của mỗi lần on_event (ms, perf_counter) + outcome.
+    # Có giới hạn để process live không phình bộ nhớ. Chỉ quan sát: không đổi quyết định.
+    decision_latency: deque = field(default_factory=lambda: deque(maxlen=DECISION_LATENCY_KEEP))
 
 
 @dataclass
@@ -116,6 +120,12 @@ class StationRuntime:
     # khi control_loop nhận (on_event / run_forever / deliver_pending) — không consumer nào được bỏ sự kiện.
     _outbox: deque[StationEvent] = field(default_factory=lambda: deque(maxlen=OUTBOX_MAX))
     _delivered_mutation_events: deque[str] = field(default_factory=lambda: deque(maxlen=OUTBOX_MAX), repr=False)
+    # PR-R1 Track C coalescing (control_loop._lead_coalesced): on_event calls waiting for decision_lock, in arrival order;
+    # and the event ids a coalesced replan already processed (idempotent re-delivery).
+    _replan_waiters: list = field(default_factory=list, repr=False)
+    _processed_event_ids: deque[str] = field(default_factory=lambda: deque(maxlen=OUTBOX_MAX), repr=False)
+    # D-19 (RT3 coalescing scope): events whose business record is done; a coalesced replan never records them twice.
+    _ingested_event_ids: deque[str] = field(default_factory=lambda: deque(maxlen=OUTBOX_MAX), repr=False)
     _clock_lock: RLock = field(default_factory=RLock, repr=False)
     _read_clock_paused: bool = False
     _pending_safety: dict[str, StationEvent] = field(default_factory=dict, repr=False)
@@ -574,12 +584,16 @@ def live_policy(config: StationConfig, policy_id: str | None = None) -> tuple[st
     from src.optimizer import registry
 
     planning = config.planning
-    configured_id = (planning and planning.policy_id) or get_settings().live_strategy
+    settings = get_settings()
+    # PR-L1 (f6c109d): planning.policy_id > LIVE_POLICY_ID (R&D opt-in, never production, needs POLICY_PACKS) > LIVE_STRATEGY
+    configured_id = (planning and planning.policy_id) or settings.live_policy_id or settings.live_strategy
     selected = configured_id if policy_id is None else policy_id
     try:
         spec = registry.policy_spec(selected)
     except registry.UnknownPolicyError as exc:
-        raise ValueError(f"Policy {selected!r} không có trong registry") from exc
+        raise ValueError(
+            f"Policy {selected!r} không có trong registry (POLICY_PACKS={settings.policy_packs!r})"
+        ) from exc
     if planning is None or selected != configured_id:
         return selected, {}
     if planning.version is not None and planning.version != spec.version:
@@ -710,6 +724,28 @@ def primary_policy_id() -> str:
     if _live is not None and hasattr(_live.scheduler, "policy_id"):
         return _live.scheduler.policy_id
     return live_policy(primary_station_config())[0]
+
+
+def enable_policy_packs(packs: str | None = None) -> list[str]:
+    """PR-O4 (f6c109d D-21): register the opt-in policy packs of `POLICY_PACKS` (idempotent). Returns the ids they provide.
+
+    Packs register on demand only (never at import), so an empty setting keeps the default registry unchanged."""
+    from src.optimizer.operational_v2 import register_operational_v2_policies
+    from src.optimizer.realtime_v3 import register_realtime_v3_policies
+    from src.optimizer.showcase_rnd_policies import register_showcase_rnd_policies
+
+    names = [n for n in (get_settings().policy_packs if packs is None else packs).split(",") if n]
+    ids: list[str] = []
+    for name in names:
+        ids += register_operational_v2_policies()  # realtime_v3 builds on operational_v2 components
+        ids += register_showcase_rnd_policies()  # PR-L1: M3a-RCL (O4 roadmap item), with operational_v2
+        if name in ("realtime_v3", "bbf"):
+            ids += register_realtime_v3_policies()
+        if name == "bbf":
+            from src.optimizer.bbf import register_bbf_policies  # ADR-023 controlled integration (opt-in)
+
+            ids += register_bbf_policies()
+    return ids
 
 
 def get_runtime(
@@ -932,6 +968,11 @@ def fork_runtime(rt: StationRuntime, bookings: list[Booking]) -> StationRuntime:
     )
     # Provenance (Final Acceptance §3.2): bản fork chạy CÙNG thành phần đã resolve của live ⇒ cùng metadata.
     scheduler.metadata = deepcopy(getattr(rt.scheduler, "metadata", None) or {})
+    if hasattr(scheduler, "deadline_mode"):
+        # Cycle 3 (D-15, nguồn f6c109d): a what-if is a simulation — no wall-clock decision deadline in the fork
+        # (deterministic answer independent of the shared solver queue); time-dependent solver caps are reported, not
+        # hidden. Only DEADLINE_POLICIES read the deadline ⇒ B0–M3b / OV2 forks unchanged.
+        scheduler.deadline_mode = "simulation"
     config = fork.config if getattr(rt.simulator, "config", None) is rt.config else rt.config.model_copy(deep=True)
     frt = _memory_runtime(
         fork,

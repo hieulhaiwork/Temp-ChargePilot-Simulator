@@ -8,6 +8,7 @@ chi tiết chỉ nằm trong log kèm request_id.
 import asyncio
 import logging
 import re
+import time
 from contextlib import asynccontextmanager, nullcontext
 from subprocess import SubprocessError
 from uuid import uuid4
@@ -73,12 +74,178 @@ async def lifespan(app: FastAPI):
     logger.info("Starting %s in %s mode", settings.app_name, settings.app_env)
     if settings.app_env == "production":
         raise ValueError("G7.1 là checkpoint cô lập, không cho phép production/public startup.")
+    if settings.policy_packs:
+        # PR-O4: opt-in R&D packs — fail fast at startup on an invalid pack; no packs = default registry unchanged.
+        logger.info("Policy packs: %s", runtime.enable_policy_packs() or "-")
     _load_config()
+    # PR-C1 (D-02 step 1): one supervisor task owns every run cycle (claim → runtime → workers → close), so an operator
+    # reset can close the current run and claim a fresh one without restarting the service. Startup errors of the
+    # first cycle propagate exactly as before; shutdown closes the current run as before ("graceful_shutdown").
+    supervisor = RunSupervisor(app, settings)
+    app.state.run_supervisor = supervisor
+    try:
+        await supervisor.start()
+        yield
+    finally:
+        try:
+            await supervisor.stop()
+        finally:
+            app.state.run_supervisor = None
+
+
+class RunSupervisor:
+    """Owns the run cycles of this process (PR-C1). Entering and leaving a cycle happen in ONE task (the cycle binds
+    context variables). A reset closes the current run (status stopped, finish_reason "operator_reset"; its history —
+    bookings, events, decisions, ledger rows — stays in the run-scoped storage, never resumed or deleted) and claims a
+    fresh run. While it runs, /api/v1 answers RUN_NOT_READY (run fence)."""
+
+    RESET_ACCEPT_TIMEOUT_S = 10.0  # an accepted reset whose trigger never ran (response refused) stops blocking resets
+
+    def __init__(self, app: FastAPI, settings) -> None:
+        self.app = app
+        self.settings = settings
+        self.cycles = 0
+        self.resetting = False
+        self.failed: BaseException | None = None
+        self._task: asyncio.Task | None = None
+        self._ready: asyncio.Future | None = None
+        self._cycle_ready = asyncio.Event()
+        self._stop = asyncio.Event()
+        self._reset = asyncio.Event()
+        self._outer_bind = None
+        self._reset_pending = False
+        self._pending_at = 0.0
+        self.last_reset_summary: dict | None = None
+        self._exit_error: BaseException | None = None
+
+    async def start(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        self._ready = self._loop.create_future()
+        self._task = asyncio.create_task(self._supervise(), name="run-supervisor")
+        await self._ready  # first cycle up, or its startup error
+        # Same visibility as before PR-C1: code running in the lifespan task's context sees the first run's scope
+        # (requests / WebSocket bind their own run per call — run_fence, ws). Entered and left in the lifespan task.
+        authority = getattr(self.app.state, "run_authority", None)
+        if authority is not None:
+            self._outer_bind = authority.bind()
+            self._outer_bind.__enter__()
+
+    async def stop(self) -> None:
+        self._stop.set()
+        try:
+            if self._task is not None:
+                await self._task
+        finally:
+            outer, self._outer_bind = self._outer_bind, None
+            if outer is not None:
+                outer.__exit__(None, None, None)
+        if self._exit_error is not None:
+            raise self._exit_error  # QA-C1-05: errors while closing the run at shutdown propagate, as before PR-C1
+
+    def request_reset(self) -> str:
+        """Accept an operator reset of the CURRENT run; returns its run id. Raises DomainError when not possible."""
+        authority = getattr(self.app.state, "run_authority", None)
+        if not self.settings.simulation_reset_enabled:
+            raise DomainError(ErrorCode.FORBIDDEN, "Reset mô phỏng chưa được bật (SIMULATION_RESET_ENABLED)")
+        stale_pending = (
+            self._reset_pending
+            and not self._reset.is_set()
+            and (time.monotonic() - self._pending_at > self.RESET_ACCEPT_TIMEOUT_S)
+        )
+        if (
+            (self._reset_pending and not stale_pending)
+            or self.resetting
+            or authority is None
+            # QA-C1-02: a finished scenario ("completed") can be reset too; a failed run still needs a restart.
+            or authority.status not in ("active", "completed")
+        ):
+            raise DomainError(ErrorCode.RUN_NOT_READY, "Run hiện hành chưa sẵn sàng để reset")
+        self._reset_pending, self._pending_at = True, time.monotonic()  # one reset at a time
+        return authority.run_id
+
+    def trigger_reset(self) -> None:
+        """Start an accepted reset. QA-C1-01: called AFTER the 202 response was sent (background task), so the
+        accepting request never races the close of its own run. Safe from the event loop or a worker thread; on the
+        loop it takes effect immediately (QA-C1-08: a following wait_cycle() never sees the previous cycle)."""
+
+        def go() -> None:
+            self._cycle_ready.clear()
+            self._reset.set()
+
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is self._loop:
+            go()
+        else:
+            self._loop.call_soon_threadsafe(go)
+
+    async def wait_cycle(self, timeout: float | None = None) -> None:
+        """Test / tooling helper: wait until the next cycle after a reset is up."""
+        await asyncio.wait_for(self._cycle_ready.wait(), timeout)
+
+    async def _supervise(self) -> None:
+        close = {"reason": "graceful_shutdown"}
+        while True:
+            reset = False
+            try:
+                async with _run_cycle(self.app, self.settings, close):
+                    self.cycles += 1
+                    self.resetting = False
+                    self._reset_pending = False
+                    if not self._ready.done():
+                        self._ready.set_result(None)
+                    self._cycle_ready.set()
+                    waiters = [asyncio.ensure_future(self._stop.wait()), asyncio.ensure_future(self._reset.wait())]
+                    try:
+                        await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+                    finally:
+                        for waiter in waiters:
+                            waiter.cancel()
+                    reset = self._reset.is_set() and not self._stop.is_set()
+                    if reset:
+                        self.resetting = True  # fence: RUN_NOT_READY from now until the next cycle is active
+                        close["reason"] = "operator_reset"
+                        # PR-C1b (QA-C1-03): end the closed run's bookings / proposals / approvals with a reason,
+                        # still bound to that run; a failure here fails the reset closed (no half-closed run).
+                        from src.services.run_reset import close_run_for_reset
+
+                        authority = self.app.state.run_authority
+                        self.last_reset_summary = await close_run_for_reset(
+                            runtime._live, run_status=authority.status, status_now=lambda: authority.status
+                        )
+                        logger.info("Operator reset: closing run %s", self.app.state.run_authority.run_id)
+            except BaseException as exc:
+                if not self._ready.done():
+                    self._ready.set_exception(exc)
+                    return
+                if self._stop.is_set() and not reset:
+                    self._exit_error = exc  # QA-C1-05: shutdown errors propagate from stop()
+                    return
+                # A failed reset never leaves a half-open run: the service keeps answering RUN_NOT_READY.
+                self.failed = exc
+                self.app.state.g7_checkpoint_local = self.settings.app_env != "test"  # QA-C1-04: loopback guard kept
+                logger.exception("Run cycle failed after a reset; the service needs a restart")
+                return
+            if not reset:
+                return
+            self._reset.clear()
+            close["reason"] = "graceful_shutdown"
+            if self._stop.is_set():
+                return  # QA-C1-06: shutdown requested during the reset — do not claim a new run
+
+
+@asynccontextmanager
+async def _run_cycle(app: FastAPI, settings, close: dict):
+    """One run: claim → runtime / workers → (yield while active) → close. Body moved unchanged from `lifespan`
+    (PR-C1); the only addition is the finish reason of the closed run."""
     inputs = resolve_interactive_inputs(settings)
     scenario = None
     claim = None
     authority = None
     app.state.run_authority = None
+    app.state.guest_kiosk = None
     catalog_attached = False
     tariff_attached = False
     failed = True
@@ -142,11 +309,12 @@ async def lifespan(app: FastAPI):
                 yield
         failed = authority is not None and authority.status == "failed"
     finally:
-        app.state.g7_checkpoint_local = False
+        if close.get("reason") != "operator_reset":  # PR-C1 (QA-C1-04): the guard stays on between two runs
+            app.state.g7_checkpoint_local = False
         try:
             if claim is not None:
                 try:
-                    claim.close(failed=failed)
+                    claim.close(failed=failed, reason=None if failed else close["reason"])
                 except Exception:
                     # If the connection has died, the next successful owner
                     # will terminalize the abandoned row. Never reconnect.
@@ -158,6 +326,7 @@ async def lifespan(app: FastAPI):
                 catalog_service.detach_run_catalog(claim.snapshot)
             repository.dispose()
             app.state.run_authority = None
+            app.state.guest_kiosk = None
 
 
 @asynccontextmanager
@@ -200,7 +369,7 @@ async def _running_lifespan(app, settings, scenario, authority=None):
             )
             await _initialize_negotiation_startup(live_rt, negotiation)
             if scenario is not None:
-                await scenario.settle_due(live_rt)
+                await scenario.settle_startup(live_rt)  # PR-R4: bounded INDETERMINATE retries before giving up
                 if scenario.failed or scenario.due(live_rt.simulator.now) or live_rt.has_pending_safety():
                     raise RuntimeError("Interactive Scenario không thể hoàn tất mốc khởi động. Hãy kiểm tra log.")
                 if live_rt.plan is None:
@@ -389,6 +558,9 @@ async def not_implemented_handler(request: Request, exc: NotImplementedError) ->
     return _error(request, 501, ErrorCode.NOT_IMPLEMENTED, detail, task_id=match.group(1) if match else None)
 
 
+DB_BUSY_RETRY_AFTER_S = 2  # PR-R4 (D-22)
+
+
 @app.exception_handler(DomainError)
 async def domain_error_handler(request: Request, exc: DomainError) -> JSONResponse:
     headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after is not None else None
@@ -406,6 +578,17 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException) 
 async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResponse:
     """Lỗi không lường trước: log đầy đủ kèm request_id, trả thông điệp chung (không lộ nội bộ)."""
     request_id = getattr(request.state, "request_id", None)
+    if repository.is_transient_db_error(exc):
+        # PR-R4 (D-22): DB contention / connection drop / timeout is "busy, retry", not an internal fault. The write may
+        # not have happened: the client checks and retries (idempotency keys make a retried booking safe).
+        logger.warning("DB busy %s %s request_id=%s: %s", request.method, request.url.path, request_id, exc)
+        return _error(
+            request,
+            503,
+            ErrorCode.DATABASE_UNAVAILABLE,
+            "Cơ sở dữ liệu đang bận; thao tác có thể chưa được ghi. Vui lòng kiểm tra lại và thử lại sau ít giây.",
+            headers={"Retry-After": str(DB_BUSY_RETRY_AFTER_S)},
+        )
     logger.exception("FAILED %s %s request_id=%s", request.method, request.url.path, request_id)
     return _error(
         request, 500, ErrorCode.INTERNAL_ERROR, "Lỗi máy chủ. Vui lòng thử lại; nếu còn lỗi, báo kèm request_id."

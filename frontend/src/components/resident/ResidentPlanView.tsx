@@ -31,6 +31,7 @@ export interface ResidentPlanViewProps {
   onRetryFreeze?: () => void;
   onNeedsFreezeChange?: (needed: boolean) => void;
   onGoBook?: () => void;
+  onActiveBookingChange?: (hero: { bookingId: string; connectorId: string | null } | null) => void;
 }
 
 export function ResidentPlanView({
@@ -40,6 +41,7 @@ export function ResidentPlanView({
   onRetryFreeze,
   onNeedsFreezeChange,
   onGoBook,
+  onActiveBookingChange,
 }: ResidentPlanViewProps) {
   const api = useApiClient();
   const canWrite = useCanWrite();
@@ -89,6 +91,21 @@ export function ResidentPlanView({
   });
 
   useReportInteractionBusy(cancelMutation.isPending);
+
+  const sessionBooking = sessionQuery.data?.booking ?? null;
+  const sessionProgress = sessionQuery.data?.progress ?? null;
+  const activeHeroBookingId =
+    sessionBooking && !["completed", "cancelled"].includes(sessionBooking.status) ? sessionBooking.booking_id : null;
+  const activeHeroConnectorId = activeHeroBookingId
+    ? (sessionProgress?.connector_id ?? sessionBooking?.connector_id ?? null)
+    : null;
+
+  useEffect(() => {
+    if (!onActiveBookingChange || sessionQuery.isPending || sessionQuery.isError) return;
+    onActiveBookingChange(
+      activeHeroBookingId ? { bookingId: activeHeroBookingId, connectorId: activeHeroConnectorId } : null,
+    );
+  }, [onActiveBookingChange, sessionQuery.isPending, sessionQuery.isError, activeHeroBookingId, activeHeroConnectorId]);
 
   if (sessionQuery.isPending) {
     return <p role="status" className="p-4 text-xs text-slate-300">Đang tải kế hoạch sạc…</p>;

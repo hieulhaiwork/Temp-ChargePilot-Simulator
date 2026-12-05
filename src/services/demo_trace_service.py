@@ -13,7 +13,7 @@ from src.models.simulation import Scenario, SessionOutcome, SimulationRunResult
 from src.models.station import ConnectorStatus, StationConfig, TariffSnapshot
 from src.services.build_provenance import read_manifest
 from src.services.experiment import canonical_sha256
-from src.services.simulation_service import ON_TIME_TOL_KWH, ScenarioTraceFrame, list_policies
+from src.services.simulation_service import ON_TIME_TOL_KWH, ScenarioTraceFrame, list_policies, logical_workload_sha256
 from src.services.station_service import AT_RISK_KWH, AT_RISK_SLACK_MINUTES
 
 SCHEMA_VERSION = "2"
@@ -108,9 +108,7 @@ class DemoTraceCollector:
             raise ValueError(f"Frame không liên tiếp: {frame.minute}")
         if frame.minute == 0:
             self._vehicle_ordinals = {booking_id: i for i, booking_id in enumerate(sorted(frame.bookings))}
-            self._workload_hash = canonical_sha256(
-                [frame.bookings[booking_id].model_dump(mode="json") for booking_id in self._vehicle_ordinals]
-            )
+            self._workload_hash = logical_workload_sha256(list(frame.bookings.values()))
 
         station = frame.station
         now = station.timestamp.astimezone(self._timezone)

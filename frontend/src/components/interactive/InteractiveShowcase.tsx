@@ -33,6 +33,7 @@ import { usePublicObservation } from "@/lib/interactive/usePublicObservation";
 import { useLiveClockStatus } from "@/lib/interactive/useLiveClockStatus";
 import { getDemoGuestKiosk, getDemoInteractionMode, getDemoRunId, useDemoRunEpoch, verifyDemoBackend } from "@/lib/interactive/connection";
 import type { SocketStatus } from "@/lib/ws/client";
+import { policyNameOf } from "@/lib/policies";
 
 type WorkspaceRole = "resident" | "operator";
 
@@ -125,6 +126,7 @@ function RunWorkspace() {
     kind: "vehicle" | "charger";
     id: string;
   } | null>(null);
+  const [residentHero, setResidentHero] = useState<{ bookingId: string; connectorId: string | null } | null>(null);
 
   const engineRef = useRef<DualCanvasRenderer | null>(null);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
@@ -156,6 +158,17 @@ function RunWorkspace() {
   // always uses the privacy-safe projection, even if this browser has an Operator session.
   const detailed = role === "operator" && operatorSession !== null && currentLive?.snapshot !== null && currentLive?.snapshot !== undefined;
   const displayLiveSnapshot = detailed ? currentLive!.snapshot : observer.frame?.snapshot ?? null;
+  const sceneSnapshot = useMemo(() => {
+    if (!displayLiveSnapshot || role !== "resident" || !residentHero) return displayLiveSnapshot;
+    const { bookingId, connectorId } = residentHero;
+    let matched = false;
+    const vehicles = displayLiveSnapshot.vehicles.map((v) => {
+      const isHero = v.bookingId === bookingId || (connectorId !== null && v.connectorId === connectorId);
+      if (isHero) matched = true;
+      return isHero === v.isHero ? v : { ...v, isHero };
+    });
+    return matched ? { ...displayLiveSnapshot, vehicles } : displayLiveSnapshot;
+  }, [displayLiveSnapshot, role, residentHero]);
 
   const verification = currentLive?.verification ?? null;
   const liveActionReady = verification !== null;
@@ -345,7 +358,7 @@ function RunWorkspace() {
     if (bays.length === 0) return null;
     return {
       title: `Trụ sạc ${pickedTarget.id}`,
-      subtitle: `${snap.policyId} · Profile ${snap.profileId}`,
+      subtitle: `${policyNameOf(snap.policyId)} · Profile ${snap.profileId}`,
       details: bays.map(
         (b) => `${b.connectorId}: ${({idle:"Trống",charging:"Đang sạc",throttled:"Giảm tải",paused:"Tạm dừng",finished:"Sạc xong",fault:"Sự cố"})[b.status]} (${b.powerKw.toFixed(1)}/${b.maxPowerKw} kW) · Xe: ${b.occupiedBookingId ?? "Trống"}`,
       ),
@@ -375,7 +388,7 @@ function RunWorkspace() {
       <div className="absolute inset-0" data-tour="scene">
         <StationSceneViewport
           layout={activeLayout}
-          left={showBattleModal ? null : displayLiveSnapshot}
+          left={showBattleModal ? null : sceneSnapshot}
           mode="single"
           graphics={presetMode}
           labelsVisible={labelsOn}
@@ -556,7 +569,7 @@ function RunWorkspace() {
         <div className="flex flex-wrap items-center gap-2">
           {displayLiveSnapshot && (
             <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-emerald-400/30 bg-[#10171dd9] px-3 py-1.5 text-xs backdrop-blur-md">
-              <span className="font-bold text-emerald-300">{displayLiveSnapshot.policyId}</span>
+              <span className="font-bold text-emerald-300">{policyNameOf(displayLiveSnapshot.policyId)}</span>
               <span className="text-slate-200">
                 Lưới: <b>{displayLiveSnapshot.gridInputKw.toFixed(1)}</b> / {displayLiveSnapshot.gridInputLimitKw.toFixed(1)} kW
               </span>
@@ -647,6 +660,7 @@ function RunWorkspace() {
               onClockStatusChange={observer.apply}
               onClockRefresh={observer.refresh}
               onInteractionBusyChange={setInteractionBusy}
+              onHeroBookingChange={setResidentHero}
             />
           ) : (
             <OperatorControlPanel

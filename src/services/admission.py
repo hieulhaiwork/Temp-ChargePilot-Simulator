@@ -18,6 +18,7 @@ mọi phê duyệt HITL còn chờ trong lúc chạy bản fork (kế thừa t�
 
 import asyncio
 import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -26,8 +27,10 @@ from src.guard.approval import expire_overdue
 from src.models.charging import Booking
 from src.models.decisions import ReasonCode
 from src.models.events import EventType, StationEvent
+from src.models.scheduling import deadline as decision_deadline
 from src.models.station import WeeklyTariff
-from src.services import control_loop
+from src.optimizer import registry
+from src.services import control_loop, solver
 from src.services.runtime import StationRuntime, fork_runtime, visit_of
 
 EPS_KWH = 1e-9
@@ -36,6 +39,18 @@ ASSUMPTIONS = (
     "Chỉ tính các xe đã đặt lịch / đang ở bãi; xe đến sau mà chưa đặt lịch không được biết trước",
     "Không tính sự cố tương lai (đầu nối lỗi, nguồn giảm); có sự cố thì lịch được tính lại",
     "Lệnh cần phê duyệt (HITL) mà chưa được duyệt được coi là chưa thực thi",
+)
+# PR-R3 (RT3-CONTRACT 1.2, cycle 3 D-15; D-04 one INDETERMINATE contract with ARDM F03-DESIGN): result validity.
+# DETERMINISTIC = the answer depends only on the snapshot, the request, the policy and its configuration (never on how many
+# what-ifs share the solver). INDETERMINATE = a wall-clock solver cap was hit in some simulated decision, or the rollout
+# exceeded its computation budget ⇒ the answer must not be used as a feasibility verdict (F03: never feasible=True).
+VALIDITY_DETERMINISTIC = "DETERMINISTIC"
+VALIDITY_INDETERMINATE = "INDETERMINATE"
+ADMISSION_COMPUTE_SCALE = 10.0  # solver caps x10 in what-ifs (AC LP v2 0.5 -> 5 s); live keeps 1.0
+ADMISSION_ROLLOUT_BUDGET_S = 120.0  # wall budget of ONE rollout (queue wait included); exceeded ⇒ INDETERMINATE
+ADMISSION_RETRY_AFTER_S = 5  # RT3-CONTRACT 1.2 §5.5: client waits at least this before retrying an indeterminate quote
+SIMULATION_ASSUMPTION = (
+    "Mỗi quyết định trong mô phỏng được coi là tính xong đúng hạn (không mô phỏng trễ hạn / fallback do tải máy)"
 )
 
 
@@ -57,6 +72,8 @@ class Admission:
     approvals_for_candidate: int = 0  # phê duyệt HITL chờ trong lúc mô phỏng, lệnh của chính xe này
     approvals_for_others: int = 0  # ... lệnh của xe khác (có thể đổi kết quả của xe này khi được duyệt)
     safety_interrupted: bool = False
+    validity: str = VALIDITY_DETERMINISTIC
+    indeterminate_reasons: tuple[str, ...] = ()
 
     @property
     def depends_on_approval(self) -> bool:
@@ -65,6 +82,13 @@ class Admission:
 
 async def evaluate(rt: StationRuntime, candidate: Booking, *, exclude: str | None = None) -> Admission:
     """Chạy bản fork tới deadline của `candidate`. `exclude` = booking cũ được thay (đổi yêu cầu)."""
+    # PR-R2 (ab4b16d): what-if solves queue behind live decisions (same single solver thread).
+    # PR-R3 (ccc1bc7, D-15): separate computation budget for what-ifs (deadline-policy solver caps x ADMISSION_COMPUTE_SCALE).
+    with solver.background(), decision_deadline.scaled_compute(ADMISSION_COMPUTE_SCALE):
+        return await _evaluate(rt, candidate, exclude=exclude)
+
+
+async def _evaluate(rt: StationRuntime, candidate: Booking, *, exclude: str | None = None) -> Admission:
     # A Continuous clock may progress on a read-side worker while a quote is captured.
     # Serialize only the short fork capture, never the rollout.
     with rt._clock_lock:
@@ -83,7 +107,12 @@ async def evaluate(rt: StationRuntime, candidate: Booking, *, exclude: str | Non
     decisions = 0
     first = True
     pending: dict[str, str | None] = {}  # approval_id → booking_id, mọi phê duyệt chờ thấy trong lúc chạy
+    started = time.perf_counter()
+    budget_exhausted = False
     while sim.minute < deadline:
+        if time.perf_counter() - started > ADMISSION_ROLLOUT_BUDGET_S:
+            budget_exhausted = True  # stop: a partial rollout is never reported as a verdict
+            break
         if await control_loop.on_minute(frt, events) is not None:
             decisions += 1
         await control_loop.settle_rollout_safety(frt)
@@ -117,6 +146,9 @@ async def evaluate(rt: StationRuntime, candidate: Booking, *, exclude: str | Non
             break
     await control_loop.settle_rollout_safety(frt)
     safety_interrupted = frt.has_pending_safety()
+    reasons = tuple(sorted(k for k in getattr(frt.scheduler, "simulation_degraded", {}) if k != "decisions"))
+    if budget_exhausted:
+        reasons = ("rollout_budget_exhausted", *reasons)
     outcome = next((o for o in sim.outcomes() if o.booking_id == cid), None)
     delivered_kwh = outcome.delivered_kwh_by_deadline if outcome else 0.0
     need = candidate.energy.grid_energy_kwh
@@ -137,7 +169,15 @@ async def evaluate(rt: StationRuntime, candidate: Booking, *, exclude: str | Non
         approvals_for_candidate=sum(1 for b in pending.values() if b == cid),
         approvals_for_others=sum(1 for b in pending.values() if b != cid),
         safety_interrupted=safety_interrupted,
+        validity=VALIDITY_INDETERMINATE if reasons else VALIDITY_DETERMINISTIC,
+        indeterminate_reasons=reasons,
     )
+
+
+def assumes_on_time_decisions(policy_id: str | None) -> bool:
+    """PR-R3 adapter: the what-if of a decision-deadline policy (RT3 / BBF) assumes every simulated decision finishes in
+    time (simulation mode: no wall-clock deadline, no Fallback E). B0–M3b / OV2 have no deadline path ⇒ nothing to state."""
+    return policy_id in registry.DEADLINE_POLICIES
 
 
 async def guest_rollout(

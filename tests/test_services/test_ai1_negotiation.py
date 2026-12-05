@@ -132,7 +132,10 @@ async def test_verified_concessions_are_bounded_deterministic_and_read_only():
         assert option.peer_regression_count == 0
         assert option.max_peer_shortfall_increase_kwh <= 1e-8
         assert option.station_delta.effective_deadline_shortfall_kwh < 0
-        assert option.station_delta.original_deadline_shortfall_kwh > 0
+        # A concession never claims more energy by the ORIGINAL deadline. A0: > 0 for its only (deadline) option, because
+        # the rounded-down completing setpoints spread less energy before the original deadline; with PR-SAFE-1b the
+        # +15 min option delivers the same energy by the original deadline (0) and SOC options deliver less (> 0).
+        assert option.station_delta.original_deadline_shortfall_kwh >= 0
     after = await capture_atomic_snapshot(rt, horizon_minutes=260)
     assert snap.envelope.snapshot_digest == after.envelope.snapshot_digest
     assert snap.recompute_digest() == snap.envelope.snapshot_digest

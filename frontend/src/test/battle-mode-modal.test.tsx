@@ -290,6 +290,82 @@ describe("G4 BattleModeModal", () => {
     expect(kpiDialog.querySelector('tr[data-kpi-code="MT3"]')?.getAttribute("data-highlight")).toBe("right");
   });
 
+  it("Product Polish: shows display names in the selectors, sends internal ids, labels results by name and keeps ids for provenance", async () => {
+    setDemoRoleSession({ role: "operator", userId: "op-1", displayName: "Op", token: "op-jwt-polish" });
+    const polished = [
+      { policy_id: "B0", version: "1", description: "FCFS", primary: false, display_name: "FCFS + Equal Share",
+        dispatch_ac: "fifo", dispatch_dc: "fcfs", optimizer_ac: "equal_share", optimizer_dc: "equal_share", coordinator: "fixed_share" },
+      { policy_id: "M3a", version: "1", description: "LP", primary: false, display_name: "FIFO/LLF + Rolling LP",
+        dispatch_ac: "fifo", dispatch_dc: "llf", optimizer_ac: "ac_rolling_lp", optimizer_dc: "rolling_lp", coordinator: "fixed_share" },
+      { policy_id: "RT3-C2", version: "1", description: "RT3", primary: true, display_name: "Lookahead/LLF + LP V2",
+        dispatch_ac: "ac_lookahead_fast", dispatch_dc: "llf", optimizer_ac: "ac_rolling_lp_v2", optimizer_dc: "rolling_lp_rt",
+        coordinator: "reclaim_share" },
+    ];
+    let posted: Record<string, unknown> | null = null;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+      if (url.includes("/api/v1/demo/capability")) {
+        return makeJson({ protocol: "chargepilot-demo-v1", live_profile: "hybrid_9port" });
+      }
+      if (url.includes("/api/v1/simulation/scenarios")) return makeJson(MOCK_SCENARIOS);
+      if (url.includes("/api/v1/simulation/policies")) return makeJson(polished);
+      if (url.includes("/api/v1/demo/battle") && method === "POST") {
+        const body = input instanceof Request ? await input.clone().text() : String(init?.body ?? "");
+        posted = JSON.parse(body) as Record<string, unknown>;
+        return makeJson(makeBattleResponse("B0", "RT3-C2", 120));
+      }
+      return makeJson({ detail: "not found" }, 404);
+    });
+
+    render(<BattleModeModal stationProfileId="hybrid_9port" onClose={vi.fn()} />);
+    const runBtn = (await screen.findByRole("button", { name: /Bắt đầu Battle/i })) as HTMLButtonElement;
+    await waitFor(() => expect(runBtn.disabled).toBe(false));
+
+    const leftSelect = screen.getByLabelText("Policy bên trái") as HTMLSelectElement;
+    const rightSelect = screen.getByLabelText("Policy bên phải") as HTMLSelectElement;
+    // option text = display name · id (· Live); option value = internal id; default B0 (left) vs Live (right)
+    expect(Array.from(leftSelect.options).map((o) => [o.value, o.textContent])).toEqual([
+      ["B0", "FCFS + Equal Share"],
+      ["M3a", "FIFO/LLF + Rolling LP"],
+      ["RT3-C2", "Lookahead/LLF + LP V2 · Live"],
+    ]);
+    expect([leftSelect.value, rightSelect.value]).toEqual(["B0", "RT3-C2"]);
+    // component panels show the registry values of the selected policy and follow the selection
+    expect(screen.getByTestId("battle-left-components").textContent).toBe(
+      "AC DispatchfifoDC DispatchfcfsAC Power Allocationequal_shareDC Power Allocationequal_shareAC/DC Power Coordinatorfixed_share",
+    );
+    expect(screen.getByTestId("battle-right-components").textContent).toBe(
+      "AC Dispatchac_lookahead_fastDC DispatchllfAC Power Allocationac_rolling_lp_v2DC Power Allocationrolling_lp_rtAC/DC Power Coordinatorreclaim_share",
+    );
+    fireEvent.change(leftSelect, { target: { value: "M3a" } });
+    expect(screen.getByTestId("battle-left-components").textContent).toContain("AC Power Allocationac_rolling_lp");
+    fireEvent.change(leftSelect, { target: { value: "B0" } });
+
+    fireEvent.click(runBtn);
+    await waitFor(() => expect(posted).not.toBeNull());
+    expect(posted).toMatchObject({ left_policy_id: "B0", right_policy_id: "RT3-C2" });
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 2 }).textContent).toContain(
+        "FCFS + Equal Share vs Lookahead/LLF + LP V2",
+      ),
+    );
+    expect(document.body.textContent).toContain("Phải: Lookahead/LLF + LP V2");
+    // internal ids are never displayed (they stay the option values / API payload)
+    // (the mocked 3D viewport prints its own "battle:<id>@<min>" probe; the real overlay uses policyNameOf)
+    const visible = (document.body.textContent ?? "").replace(/battle:[^▶]*/, "");
+    expect(visible).not.toMatch(/B0|RT3-C2|M3a/);
+  });
+
+  it("Product Polish: BattleKpiModal names policies (default table) and never shows internal ids", () => {
+    const bundle = makeBattleResponse("B0", "RT3-C2", 10) as unknown as BattleKpiBundle;
+    render(<BattleKpiModal bundle={bundle} onClose={vi.fn()} />);
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("FCFS + Equal Share vs Lookahead/LLF + LP V2");
+    expect(text).toMatch(/Trái:[^·]+· Phải:/); // provenance keeps run ids, by side
+    expect(text).not.toMatch(/B0|RT3-C2/);
+  });
+
   it("C & D: ignores late response after close, prevents double-click, and shows backend error without static fallback", async () => {
     setDemoRoleSession({ role: "operator", userId: "op-1", displayName: "Op", token: "op-jwt-battle" });
     let resolvePending!: (res: Response) => void;

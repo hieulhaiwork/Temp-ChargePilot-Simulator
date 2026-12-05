@@ -73,9 +73,10 @@ async def test_target_soc_oracle_compares_original_and_revised_sla():
     (row,) = res.affected_vehicles
     cap = catalog.get_vehicle("VF8_NEW_2026").usable_capacity_kwh
     required = cap / 100
-    # AC acceptance spreads this headroom over the first 15 minutes.
-    # The 0.001 kW command quantum rounds down, so the next minute supplies the remainder.
-    expected_minute = 16
+    # AC acceptance spreads this headroom over the first 15 minutes. The setpoint completes the vehicle within the
+    # interval, so it is sent exactly as approved (PR-SAFE-1b): target at minute 15. A0 needed minute 16 only because the
+    # 0.001 kW quantum rounded it down and a stale setpoint above the plan supplied the remainder (SAFE-A-01).
+    expected_minute = 15
     assert row.baseline_original.target_soc == row.patched_original.target_soc == 80
     assert row.patched_revised.target_soc == 21
     assert row.patched_revised.target_reached_at == at + timedelta(minutes=expected_minute)
@@ -125,7 +126,8 @@ async def test_target_increase_tracks_original_crossing_before_revised_target():
     assert row.patched_original.met_deadline and row.patched_revised.met_deadline
     assert row.patched_original.target_reached_at < row.patched_revised.target_reached_at
     assert row.patched_original.target_reached_at == snap.envelope.as_of + timedelta(minutes=8)
-    assert row.baseline_original.target_reached_at == snap.envelope.as_of + timedelta(minutes=16)
+    # PR-SAFE-1b: the completing setpoint is sent exactly ⇒ minute 15 (A0: 16 through the rounding remainder).
+    assert row.baseline_original.target_reached_at == snap.envelope.as_of + timedelta(minutes=15)
 
 
 @pytest.mark.parametrize("deadline_minutes", [7, 23])

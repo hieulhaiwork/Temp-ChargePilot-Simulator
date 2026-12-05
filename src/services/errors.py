@@ -28,6 +28,7 @@ HTTP_STATUS: dict[ErrorCode, int] = {
     ErrorCode.STALE_RUN: 409,
     ErrorCode.RUN_NOT_READY: 503,
     ErrorCode.DATABASE_UNAVAILABLE: 503,
+    ErrorCode.ADMISSION_INDETERMINATE: 503,
     ErrorCode.INTERNAL_ERROR: 500,
     ErrorCode.HTTP_ERROR: 400,
 }

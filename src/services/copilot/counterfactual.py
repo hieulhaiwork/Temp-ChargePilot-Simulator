@@ -22,7 +22,7 @@ from typing import Protocol
 from src.models.control import DecisionLogEntry
 from src.models.copilot import PairedNoOpResult, SandboxBranchResult
 from src.models.events import StationEvent
-from src.services import control_loop
+from src.services import control_loop, solver
 from src.services.copilot.outcome_ledger import OutcomeTracker, PhysicsObserver
 from src.services.copilot.snapshot import CapturedSnapshot, build_sandbox_runtime, canonical_sha256
 from src.services.runtime import StationRuntime
@@ -236,16 +236,19 @@ async def run_sandbox_branch(
         raise RuntimeError("Counterfactual sandbox branch capacity exhausted")
     _LOOP_ACTIVE_BRANCHES[loop] = active + 1
     try:
-        async with asyncio.timeout(timeout_s):
-            return await _execute_branch(
-                snapshot,
-                branch_label=branch_label,
-                cancel_event=cancel_event,
-                step_hook=step_hook,
-                live_busy_probe=live_busy_probe,
-                intervention=intervention,
-                physics_observer=physics_observer,
-            )
+        # PR-R2 adapter: AI-4 sandbox solves are BACKGROUND work — a live decision runs before every queued what-if
+        # solve (no preemption: it waits for at most the one in flight). Order only; no decision changes.
+        with solver.background():
+            async with asyncio.timeout(timeout_s):
+                return await _execute_branch(
+                    snapshot,
+                    branch_label=branch_label,
+                    cancel_event=cancel_event,
+                    step_hook=step_hook,
+                    live_busy_probe=live_busy_probe,
+                    intervention=intervention,
+                    physics_observer=physics_observer,
+                )
     finally:
         _LOOP_ACTIVE_BRANCHES[loop] -= 1
 

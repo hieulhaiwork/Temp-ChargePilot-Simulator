@@ -8,6 +8,7 @@ import { unwrap } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
 import type { ConnectorStatus, DemoWorldSnapshot } from "@/lib/interactive/contract";
 import { bookingSourceLabel, formatStationDateTime } from "@/lib/interactive/formatters";
+import { policyNameOf } from "@/lib/policies";
 
 const POLL_MS = 3000;
 const panel = "rounded-xl border border-slate-700/80 bg-[#141f29] p-4";
@@ -107,7 +108,7 @@ export function OperatorStationView({
     </div>}
     {snapshot && <>
       <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-400">
-        <span>Trạm <b className="text-white">{snapshot.stationId ?? snapshot.profileId}</b> · Optimizer <b className="text-sky-200">{snapshot.policyId}</b></span>
+        <span>Trạm <b className="text-white">{snapshot.stationId ?? snapshot.profileId}</b> · Optimizer <b className="text-sky-200">{policyNameOf(snapshot.policyId)}</b></span>
         <span>Snapshot lúc {dateTime(snapshot.stationNowIso, tz)}</span>
       </div>
       <section className={panel} aria-label="Tổng quan công suất">

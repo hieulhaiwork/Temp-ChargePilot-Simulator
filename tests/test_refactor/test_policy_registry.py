@@ -244,6 +244,7 @@ async def test_policies_endpoint_reads_the_registry(client, as_role, new_policy)
     assert rows["M3a"] == {
         "policy_id": "M3a",
         "version": "1",
+        "dispatch_ac": "fifo",
         "dispatch_dc": "llf",
         "optimizer_ac": "ac_rolling_lp",
         "optimizer_dc": "rolling_lp",
@@ -252,6 +253,7 @@ async def test_policies_endpoint_reads_the_registry(client, as_role, new_policy)
         "frozen": True,
         "primary": True,
         "legacy_strategy": "M3a",
+        "display_name": "FIFO/LLF + Rolling LP",  # Product Polish: label only; policy_id unchanged
     }
     assert rows[NEW_ID]["version"] == NEW_VERSION
     assert rows[NEW_ID]["frozen"] is False

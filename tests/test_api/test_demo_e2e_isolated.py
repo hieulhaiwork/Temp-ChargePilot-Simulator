@@ -68,6 +68,8 @@ async def test_e2e_dual_role_booking_battle_and_ai4_why(client, product_vehicle_
                 "protocol": "chargepilot-demo-v1",
                 "live_profile": "hybrid_9port",
                 "local_operator_bootstrap": False,
+                "interaction_mode": "freeze",
+                "guest_kiosk": False,
             }
             assert cap.headers.get("cache-control") == "no-store"
 

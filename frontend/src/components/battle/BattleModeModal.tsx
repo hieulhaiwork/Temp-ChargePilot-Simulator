@@ -20,6 +20,33 @@ import {
   useDemoRoleSession,
 } from "@/lib/interactive/sessionStore";
 import { formatStationClock, formatTariffBand } from "@/lib/interactive/formatters";
+import { policyDisplayName, policyNameLookup } from "@/lib/policies";
+
+/** Product Polish: thành phần của policy đang chọn — giá trị nguyên văn từ registry (GET /simulation/policies). */
+const POLICY_COMPONENT_ROWS = [
+  ["AC Dispatch", "dispatch_ac"],
+  ["DC Dispatch", "dispatch_dc"],
+  ["AC Power Allocation", "optimizer_ac"],
+  ["DC Power Allocation", "optimizer_dc"],
+  ["AC/DC Power Coordinator", "coordinator"],
+] as const;
+
+function PolicyComponents({ policy, testId }: { policy: BattlePolicyItem | undefined; testId: string }) {
+  if (!policy) return null;
+  return (
+    <dl
+      data-testid={testId}
+      className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-[11px]"
+    >
+      {POLICY_COMPONENT_ROWS.map(([label, key]) => (
+        <div key={key} className="contents">
+          <dt className="text-slate-400">{label}</dt>
+          <dd className="font-mono text-slate-100">{policy[key] ?? "—"}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 export interface BattleModeModalProps {
   stationProfileId: string;
@@ -51,6 +78,7 @@ export function BattleModeModal({ stationProfileId, sessionGeneration, onClose }
 
   const [scenarios, setScenarios] = useState<readonly BattleScenarioItem[]>([]);
   const [policies, setPolicies] = useState<readonly BattlePolicyItem[]>([]);
+  const nameOf = policyNameLookup(policies);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
@@ -292,13 +320,13 @@ export function BattleModeModal({ stationProfileId, sessionGeneration, onClose }
               </span>
               {result && (
                 <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-emerald-200">
-                  {result.bundle.left.provenance.policyId} vs {result.bundle.right.provenance.policyId}
+                  {nameOf(result.bundle.left.provenance.policyId)} vs {nameOf(result.bundle.right.provenance.policyId)}
                 </span>
               )}
             </div>
             <h2 className="mt-0.5 text-base font-bold text-white">
               {result
-                ? `${result.bundle.scenarioName} — ${result.bundle.left.provenance.policyId} vs ${result.bundle.right.provenance.policyId}`
+                ? `${result.bundle.scenarioName} — ${nameOf(result.bundle.left.provenance.policyId)} vs ${nameOf(result.bundle.right.provenance.policyId)}`
                 : "Battle Mode — Chọn kịch bản & 2 Policy đối chứng"}
             </h2>
           </div>
@@ -375,10 +403,11 @@ export function BattleModeModal({ stationProfileId, sessionGeneration, onClose }
                 >
                   {policies.map((p) => (
                     <option key={p.policy_id} value={p.policy_id}>
-                      {p.policy_id} (v{p.version}){p.primary ? " · Live" : ""}
+                      {policyDisplayName(p)}{p.primary ? " · Live" : ""}
                     </option>
                   ))}
                 </select>
+                <PolicyComponents policy={policies.find((p) => p.policy_id === leftPolicyId)} testId="battle-left-components" />
               </label>
 
               <label className="flex flex-col gap-1.5 text-xs">
@@ -392,10 +421,11 @@ export function BattleModeModal({ stationProfileId, sessionGeneration, onClose }
                 >
                   {policies.map((p) => (
                     <option key={p.policy_id} value={p.policy_id}>
-                      {p.policy_id} (v{p.version}){p.primary ? " · Live" : ""}
+                      {policyDisplayName(p)}{p.primary ? " · Live" : ""}
                     </option>
                   ))}
                 </select>
+                <PolicyComponents policy={policies.find((p) => p.policy_id === rightPolicyId)} testId="battle-right-components" />
               </label>
             </div>
 
@@ -421,7 +451,7 @@ export function BattleModeModal({ stationProfileId, sessionGeneration, onClose }
 
             {running && (
               <div role="status" className="rounded-xl border border-emerald-400/35 bg-emerald-500/10 p-4 text-xs text-emerald-100">
-                ⏳ Đang thực thi hai lượt mô phỏng mới ({leftPolicyId} vs {rightPolicyId}) trên cùng kịch bản và workload… Bạn có thể đóng popup nếu không muốn chờ (lưu ý: tác vụ backend đã nhận vẫn sẽ tự hoàn tất an toàn mà không làm thay đổi Primary Live).
+                ⏳ Đang thực thi hai lượt mô phỏng mới ({nameOf(leftPolicyId)} vs {nameOf(rightPolicyId)}) trên cùng kịch bản và workload… Bạn có thể đóng popup nếu không muốn chờ (lưu ý: tác vụ backend đã nhận vẫn sẽ tự hoàn tất an toàn mà không làm thay đổi Primary Live).
               </div>
             )}
 
@@ -457,9 +487,8 @@ export function BattleModeModal({ stationProfileId, sessionGeneration, onClose }
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-1.5">
                 <div>
                   <span className="font-bold text-amber-300">
-                    Trái: {result.bundle.left.provenance.policyId} (v{result.bundle.left.provenance.policyVersion})
+                    Trái: {nameOf(result.bundle.left.provenance.policyId)}
                   </span>
-                  <span className="ml-2 text-[11px] text-slate-300">{result.bundle.left.provenance.policyDescription}</span>
                 </div>
                 {leftFrame && (
                   <div data-testid="battle-left-metrics" className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-slate-100">
@@ -477,9 +506,8 @@ export function BattleModeModal({ stationProfileId, sessionGeneration, onClose }
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-3 py-1.5">
                 <div>
                   <span className="font-bold text-emerald-300">
-                    Phải: {result.bundle.right.provenance.policyId} (v{result.bundle.right.provenance.policyVersion})
+                    Phải: {nameOf(result.bundle.right.provenance.policyId)}
                   </span>
-                  <span className="ml-2 text-[11px] text-slate-300">{result.bundle.right.provenance.policyDescription}</span>
                 </div>
                 {rightFrame && (
                   <div data-testid="battle-right-metrics" className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-slate-100">
@@ -601,7 +629,7 @@ export function BattleModeModal({ stationProfileId, sessionGeneration, onClose }
       </div>
 
       {showKpiModal && result && sessionValid && (
-        <BattleKpiModal bundle={result.bundle} onClose={() => setShowKpiModal(false)} />
+        <BattleKpiModal bundle={result.bundle} policyName={nameOf} onClose={() => setShowKpiModal(false)} />
       )}
     </div>
   );

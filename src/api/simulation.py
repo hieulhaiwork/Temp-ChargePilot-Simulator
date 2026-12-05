@@ -3,8 +3,10 @@
 from fastapi import APIRouter
 
 from src.api.deps import OperatorUser
+from src.config import get_settings
 from src.models.simulation import BenchmarkReport, PolicyInfo, Scenario, ScenarioPurpose
 from src.services import catalog, simulation_service
+from src.services.policy_display import battle_catalog, parse_allowlist
 from src.services.runtime import primary_policy_id, primary_station_profile_id
 
 router = APIRouter(prefix="/simulation", tags=["simulation"])
@@ -18,8 +20,10 @@ async def scenarios(user: OperatorUser) -> list[Scenario]:
 
 @router.get("/policies", response_model=list[PolicyInfo])
 async def policies(user: OperatorUser) -> list[PolicyInfo]:
-    """Policy hợp lệ của Planning Core — đọc từ registry (cùng nguồn với runtime / benchmark), không chép tay."""
-    return simulation_service.list_policies(primary_policy_id())
+    """Policy hợp lệ của Planning Core — đọc từ registry (cùng nguồn với runtime / benchmark), không chép tay.
+    Product Polish: lọc theo BATTLE_POLICY_IDS (rỗng = tất cả) và gắn display_name; policy Live luôn có mặt."""
+    allowlist = parse_allowlist(get_settings().battle_policy_ids)
+    return battle_catalog(simulation_service.list_policies(primary_policy_id()), allowlist)
 
 
 @router.get("/benchmark", response_model=BenchmarkReport)

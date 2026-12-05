@@ -96,6 +96,12 @@ def open_trace(
     time = getattr(station, "time", None)
     time_at = getattr(station, "time_at", None)
     labels = station.decision_labels() if approved is not None and hasattr(station, "decision_labels") else None
+    # PR-A1 (QA-A1-01): an RT3 deadline fallback (Fallback E) applies a plan that the live components did NOT produce.
+    # Record it, and label the plan with what really ran: B0 components for a B0 incumbent / rebuilt plan; a held
+    # tier-1 plan re-validated on the B0 proposal is marked so no component-specific cause is inferred from it.
+    deadline_fallback = _deadline_fallback(diagnostics)
+    if deadline_fallback is not None and labels is not None:
+        labels = _fallback_labels(scheduler, labels, deadline_fallback["kind"])
     planned = None
     if approved is not None and labels is not None and hasattr(station, "planned_decision_facts"):
         try:
@@ -122,6 +128,7 @@ def open_trace(
         }
     )
     trace = {
+        **({"deadline_fallback": deadline_fallback} if deadline_fallback is not None else {}),
         "trace_schema": TRACE_SCHEMA,
         "correlation_id": correlation_id,
         "station_id": rt.config.station_id,
@@ -561,3 +568,35 @@ def replay_commands(trace: dict) -> list[str]:
             if row["power_kw"] > approved[row["booking_id"]] + 1e-9:
                 problems.append(f"{row['command_id']}: {row['power_kw']} > approved {approved[row['booking_id']]}")
     return problems
+
+
+def _deadline_fallback(diagnostics: Mapping) -> dict | None:
+    deadline = diagnostics.get("deadline")
+    if not isinstance(deadline, Mapping) or not deadline.get("fallback"):
+        return None
+    return {
+        "kind": deadline.get("fallback_kind"),
+        "stage": deadline.get("fallback_stage"),
+        "decision_class": deadline.get("decision_class"),
+        "late": bool(deadline.get("fallback_late")),
+        "service": deadline.get("service"),
+        "deadline_ms": deadline.get("deadline_ms"),
+        "elapsed_ms": deadline.get("elapsed_ms"),
+    }
+
+
+def _fallback_labels(scheduler, labels: dict, kind: str | None) -> dict:
+    """Labels of the components that really produced a Fallback E plan (see services/hybrid_planner._fallback_e)."""
+    b0 = scheduler.fallback_labels() if hasattr(scheduler, "fallback_labels") else None
+    if kind in ("b0_incumbent", "b0_rebuilt") and b0 is not None:
+        return b0
+    mark = f"fallback_e_{kind or 'unknown'}"
+    # QA-A1-11: a held plan re-validated on the B0 proposal takes its port assignments from B0 dispatch.
+    dispatch = (b0 or {}).get("dispatch") if kind == "held_optimized" and b0 is not None else None
+    return {
+        "dispatch": dispatch
+        if dispatch is not None
+        else {zone: f"{mark}:{name}" for zone, name in (labels.get("dispatch") or {}).items()},
+        "optimizers": {zone: f"{mark}:{name}" for zone, name in (labels.get("optimizers") or {}).items()},
+        "coordinator": f"{mark}:{labels.get('coordinator')}",
+    }

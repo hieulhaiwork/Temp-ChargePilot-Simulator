@@ -99,6 +99,16 @@ _KNOWN_COORDINATOR_REASONS: dict[tuple[str, str], tuple[str, str]] = {
         "COORDINATOR_EFFECTIVE_CAPACITY_BOUND",
         "Công suất khả dụng của vùng {zone} bị chặn bởi trần tủ/vùng hiệu lực.",
     ),
+    # PR-A1: src/optimizer/coordination/reclaim.py — ReclaimShareCoordinator calls FixedShareCoordinator first and keeps
+    # its reason codes; the share it then moves is explained separately (COORDINATOR_RECLAIM_MOVED, from diagnostics).
+    ("reclaim_share", "fixed_share"): (
+        "COORDINATOR_FIXED_SHARE",
+        "Bộ điều phối reclaim_share xuất phát từ ngân sách vùng cố định {zone} (bước fixed_share kế thừa).",
+    ),
+    ("reclaim_share", "source_limited"): (
+        "COORDINATOR_SOURCE_LIMITED",
+        "Ngân sách vùng {zone} bị giảm tỷ lệ do giới hạn nguồn điện hiệu lực (bước fixed_share kế thừa của reclaim_share).",
+    ),
 }
 
 
@@ -1440,8 +1450,94 @@ def _add_limits_and_policy_power_evidence(
             )
 
     if zone:
+        _add_deadline_fallback_evidence(resolved, subject=booking_id, collector=collector)
         _add_coordinator_evidence(resolved, planned, zone, subject=booking_id, collector=collector)
         _add_optimizer_evidence(resolved, planned, zone, subject=booking_id, collector=collector)
+
+
+_FALLBACK_KIND_TEXT = {
+    "b0_incumbent": "kế hoạch B0 dựng sẵn ở đầu quyết định (FIFO + chia đều + ngân sách cố định)",
+    "b0_rebuilt": "kế hoạch B0 dựng lại trên trạng thái hiện tại (FIFO + chia đều + ngân sách cố định)",
+    "held_optimized": "giữ kế hoạch tối ưu trước đó, kiểm tra lại trên trạng thái hiện tại",
+    "safe_zero": "lịch an toàn 0 kW (không có kế hoạch an toàn nào khác)",
+}
+
+
+_FALLBACK_STAGE_TEXT = {  # services/hybrid_planner.py DeadlineExceededError.stage (QA-A1-09: cause per stage)
+    "before_plan": "Thời gian chờ (hàng đợi / khoá) đã dùng hết hạn quyết định trước khi tối ưu",
+    "before_approve": "Bộ tối ưu trả kết quả quá sát hạn quyết định",
+    "exception": "Bộ tối ưu gặp lỗi",
+}
+
+
+def _add_deadline_fallback_evidence(resolved: ResolvedTrace, *, subject: str, collector: EvidenceCollector) -> None:
+    """PR-A1 (QA-A1-01): a decision made by the RT3 deadline fallback (Fallback E) is explained as such, from the
+    trace's `deadline_fallback` block (services/decision_trace.py) — never as a normal decision of the live components."""
+    fallback = resolved.payload.get("deadline_fallback")
+    if not isinstance(fallback, dict) or not fallback.get("kind"):
+        return
+    kind = str(fallback["kind"])
+    f_kind = collector.add_fact(
+        resolved,
+        name="decision.deadline_fallback_kind",
+        subject=subject,
+        stage=FactStage.PLANNED,
+        value=kind,
+        unit=None,
+        source_path="/deadline_fallback/kind",
+        time_scope=TemporalBasis.DECISION_SNAPSHOT,
+    )
+    f_class = collector.add_fact(
+        resolved,
+        name="decision.deadline_class",
+        subject=subject,
+        stage=FactStage.PLANNED,
+        value=fallback.get("decision_class"),
+        unit=None,
+        source_path="/deadline_fallback/decision_class",
+        time_scope=TemporalBasis.DECISION_SNAPSHOT,
+    )
+    stage = fallback.get("stage")
+    f_stage = (
+        collector.add_fact(
+            resolved,
+            name="decision.deadline_fallback_stage",
+            subject=subject,
+            stage=FactStage.PLANNED,
+            value=stage,
+            unit=None,
+            source_path="/deadline_fallback/stage",
+            time_scope=TemporalBasis.DECISION_SNAPSHOT,
+        )
+        if stage is not None
+        else None
+    )
+    facts = [f for f in (f_kind, f_class, f_stage) if f is not None]
+    if not facts:
+        return
+    deadline_ms = fallback.get("deadline_ms")
+    budget = f"{deadline_ms:.0f} ms" if isinstance(deadline_ms, (int, float)) else "hạn quyết định"
+    late = f" (đã quá hạn {budget} khi áp dụng)" if fallback.get("late") else ""
+    cause = _FALLBACK_STAGE_TEXT.get(str(stage), "quyết định tối ưu không dùng được")
+    collector.add_reason(
+        resolved,
+        code="DEADLINE_FALLBACK_E",
+        category=EvidenceCategory.POLICY_REASON,
+        subject=subject,
+        fact_refs=[f.fact_id for f in facts],
+        evidence_refs=[f.evidence_ref for f in facts],
+        template_key="decision.deadline_fallback",
+        params={
+            "kind": kind,
+            "stage": stage,
+            "decision_class": fallback.get("decision_class"),
+            "late": bool(fallback.get("late")),
+        },
+        summary=(
+            f"{cause} nên hệ thống dùng phương án dự phòng (Fallback E): "
+            f"{_FALLBACK_KIND_TEXT.get(kind, kind)}{late}; vẫn qua Physical Guard như mọi quyết định."
+        ),
+    )
 
 
 def _add_coordinator_evidence(
@@ -1496,7 +1592,11 @@ def _add_coordinator_evidence(
                 fact_refs=f_refs,
                 evidence_refs=e_refs,
                 template_key=f"coordinator.{code}",
-                params={"zone": zone, "coordinator_policy": coord_policy, "budget_kw": assigned},
+                params={
+                    "zone": zone,
+                    "coordinator_policy": coord_policy,
+                    "budget_kw": _step_budget(coord, zone, assigned),
+                },
                 summary=template.format(zone=zone),
             )
         else:
@@ -1511,6 +1611,79 @@ def _add_coordinator_evidence(
                 params={"zone": zone, "coordinator_policy": coord_policy, "raw_code": str(code)},
                 summary=f"Mã lý do điều phối '{code}' của policy '{coord_policy}' chưa có ánh xạ xác định; không suy diễn nhân quả.",
             )
+    if coord_policy == "reclaim_share":
+        _add_reclaim_evidence(resolved, coord, zone, subject=subject, collector=collector, f_budget=f_budget)
+
+
+def _step_budget(coord: dict, zone: str, assigned):
+    """QA-A1-03: for reclaim_share the inherited reason codes describe the Fixed Share step ⇒ that step's budget."""
+    if coord.get("policy") == "reclaim_share":
+        fixed = (((coord.get("diagnostics") or {}).get("reclaim") or {}).get("fixed_share_kw") or {}).get(zone)
+        if isinstance(fixed, (int, float)):
+            return fixed
+    return assigned
+
+
+def _add_reclaim_evidence(
+    resolved: ResolvedTrace,
+    coord: dict,
+    zone: str,
+    *,
+    subject: str,
+    collector: EvidenceCollector,
+    f_budget,
+) -> None:
+    """PR-A1: reclaim_share moves the unusable part of other zones' fixed shares (bounded by the power their plugged
+    vehicles can draw) and free site output to zones that can use it, never above cabinet / zone / site limits
+    (src/optimizer/coordination/reclaim.py). Explained only from the recorded diagnostics."""
+    reclaim = ((coord.get("diagnostics") or {}).get("reclaim")) or {}
+    moved = (reclaim.get("moved_kw") or {}).get(zone)
+    if not isinstance(moved, (int, float)) or moved <= 0:
+        return
+    f_moved = collector.add_fact(
+        resolved,
+        name="coordinator.reclaim_moved_kw",
+        subject=zone,
+        stage=FactStage.PLANNED,
+        value=moved,
+        unit="kW",
+        source_path=f"/planned/coordinator/diagnostics/reclaim/moved_kw/{_seg(zone)}",
+        time_scope=TemporalBasis.PLANNED_INTERVAL,
+        interval_start=resolved.planned_start,
+        interval_end=resolved.planned_end,
+    )
+    f_fixed = None
+    fixed = (reclaim.get("fixed_share_kw") or {}).get(zone)
+    if isinstance(fixed, (int, float)):
+        f_fixed = collector.add_fact(
+            resolved,
+            name="coordinator.reclaim_fixed_share_kw",
+            subject=zone,
+            stage=FactStage.PLANNED,
+            value=fixed,
+            unit="kW",
+            source_path=f"/planned/coordinator/diagnostics/reclaim/fixed_share_kw/{_seg(zone)}",
+            time_scope=TemporalBasis.PLANNED_INTERVAL,
+            interval_start=resolved.planned_start,
+            interval_end=resolved.planned_end,
+        )
+    if f_moved is None:
+        return
+    facts = [f for f in (f_budget, f_fixed, f_moved) if f is not None]
+    collector.add_reason(
+        resolved,
+        code="COORDINATOR_RECLAIM_MOVED",
+        category=EvidenceCategory.POLICY_REASON,
+        subject=subject,
+        fact_refs=[f.fact_id for f in facts],
+        evidence_refs=[f.evidence_ref for f in facts],
+        template_key="coordinator.reclaim_moved",
+        params={"zone": zone, "moved_kw": moved, "fixed_share_kw": fixed},
+        summary=(
+            f"Bộ điều phối reclaim_share cấp thêm {moved:.2f} kW cho vùng {zone}: phần ngân sách vùng khác mà xe đang "
+            "cắm không dùng hết và/hoặc công suất trạm còn dư, không vượt trần tủ/vùng/trạm."
+        ),
+    )
 
 
 def _add_optimizer_evidence(
@@ -1561,7 +1734,7 @@ def _add_optimizer_evidence(
                 summary=f"Bộ tối ưu vùng {zone} ({opt_policy}) chuyển sang fallback equal_share do '{fallback_reason}'.",
             )
     elif (
-        opt_policy == "ac_rolling_lp"
+        opt_policy in ("ac_rolling_lp", "ac_rolling_lp_v2")  # PR-A1: v2 keeps the same two lexicographic objectives
         and isinstance(opt.get("stage_status"), dict)
         and opt["stage_status"].get("tou") == "optimal"
         and planned.get("tariff") is not None
@@ -1586,7 +1759,50 @@ def _add_optimizer_evidence(
                 evidence_refs=[f.evidence_ref for f in (f_pol, f_tou) if f is not None],
                 template_key="optimizer.ac_tou",
                 params={"zone": zone, "optimizer_policy": opt_policy},
-                summary="Bộ tối ưu AC (ac_rolling_lp) giải tối ưu bậc hai theo biểu giá TOU sau khi tối thiểu hóa thiếu điện.",
+                summary=f"Bộ tối ưu AC ({opt_policy}) giải tối ưu bậc hai theo biểu giá TOU sau khi tối thiểu hóa thiếu điện.",
+            )
+    elif opt_policy == "ac_rolling_lp_v2" and opt.get("solver_status") == "stage1_only":
+        # PR-A1: src/optimizer/zones/ac_lp_v2.py change 6 — a stage-2 (TOU) failure keeps the verified stage-1 plan
+        # (minimum shortfall) instead of falling back to Equal Share.
+        stages = opt.get("stage_status") if isinstance(opt.get("stage_status"), dict) else {}
+        f_stage = collector.add_fact(
+            resolved,
+            name="optimizer.solver_status",
+            subject=zone,
+            stage=FactStage.PLANNED,
+            value="stage1_only",
+            unit=None,
+            source_path=f"/planned/optimizers/{_seg(zone)}/solver_status",
+            time_scope=TemporalBasis.DECISION_SNAPSHOT,
+        )
+        f_tou = (
+            collector.add_fact(
+                resolved,
+                name="optimizer.tou_stage_status",
+                subject=zone,
+                stage=FactStage.PLANNED,
+                value=stages.get("tou"),
+                unit=None,
+                source_path=f"/planned/optimizers/{_seg(zone)}/stage_status/tou",
+                time_scope=TemporalBasis.DECISION_SNAPSHOT,
+            )
+            if stages.get("tou") is not None
+            else None
+        )  # QA-A1-04: the TOU stage status quoted in the text is a recorded fact
+        if f_stage is not None:
+            collector.add_reason(
+                resolved,
+                code="AC_LP_STAGE1_ONLY",
+                category=EvidenceCategory.POLICY_REASON,
+                subject=subject,
+                fact_refs=[f.fact_id for f in (f_pol, f_stage, f_tou) if f is not None],
+                evidence_refs=[f.evidence_ref for f in (f_pol, f_stage, f_tou) if f is not None],
+                template_key="optimizer.ac_stage1_only",
+                params={"zone": zone, "optimizer_policy": opt_policy, "tou_status": stages.get("tou")},
+                summary=(
+                    "Bộ tối ưu AC (ac_rolling_lp_v2) giữ kế hoạch tối thiểu thiếu điện (giai đoạn 1); giai đoạn tối ưu "
+                    f"theo giá TOU không hoàn tất ({stages.get('tou')}), không chuyển sang Equal Share."
+                ),
             )
 
 
@@ -2818,6 +3034,7 @@ def _explain_station_power(
                 time_scope=TemporalBasis.DECISION_SNAPSHOT,
             )
         for zone in (planned.get("coordinator") or {}).get("assigned_output_kw") or {}:
+            _add_deadline_fallback_evidence(resolved, subject=zone, collector=collector)
             _add_coordinator_evidence(resolved, planned, zone, subject=zone, collector=collector)
             _add_optimizer_evidence(resolved, planned, zone, subject=zone, collector=collector)
         for idx, binding in enumerate(planned.get("binding_constraints") or []):
@@ -3235,5 +3452,6 @@ def _explain_policy(
             else ([vrow["zone"]] if vrow else ([str(booking.request.zone)] if booking else []))
         )
         for zone in zones:
+            _add_deadline_fallback_evidence(resolved, subject=subject, collector=collector)
             _add_coordinator_evidence(resolved, planned, zone, subject=subject, collector=collector)
             _add_optimizer_evidence(resolved, planned, zone, subject=subject, collector=collector)

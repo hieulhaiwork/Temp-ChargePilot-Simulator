@@ -440,3 +440,99 @@ async def test_kiosk_release_preserves_safety_hold(kiosk, shared_checkpoint):
             assert repository.list_bookings() == []
         finally:
             rt.acknowledge_safety([safety])
+
+
+@pytest.mark.parametrize("invalidate,near_boundary", [(False, False), (True, False), (False, True)])
+async def test_continuous_stale_forecast_requires_exact_projected_readback(
+    kiosk, shared_checkpoint, scenario_time, monkeypatch, invalidate, near_boundary
+):
+    """Force a clock race at 120x with a real committed reservation and no holds."""
+    settings, _ = shared_checkpoint
+    monkeypatch.setattr(settings, "live_strategy", "M3b")
+    monkeypatch.setattr(settings, "sim_time_scale", 120)
+    monkeypatch.setattr(guest_service, "CONTINUOUS_KIOSK_ATTEMPTS", 5 if near_boundary else 2)
+    async with lifespan(app), browser() as http:
+        rt = runtime._live
+        auth = await sign_in(http, "resident")
+        [car] = (await http.get("/api/v1/resident/vehicles", headers=auth)).json()
+        resident = repository.get_user_by_email("a@example.invalid")
+        start = rt.simulator.now + timedelta(minutes=15)
+        reservation = await charging_service.book(
+            ChargeRequest(
+                vehicle_model=car["vehicle_model"],
+                owned_vehicle_id=car["vehicle_id"],
+                zone="AC",
+                soc_now=30,
+                soc_target=80,
+                mode="reservation",
+                arrival_time=start,
+                deadline=start + timedelta(hours=12),
+            ),
+            resident.user_id,
+            consent=ConsentScope(max_start_delay_minutes=720),
+        )
+        if near_boundary:
+            scenario_time.advance(6)  # start at minute 12, just before the reserved arrival
+            await test_interactive_scenario._reach(rt, 12)
+        original = admission.guest_rollout
+        raced = False
+
+        async def race(*args, **kwargs):
+            nonlocal raced
+            result = await original(*args, **kwargs)
+            if kwargs.get("guest_id") and not raced:
+                raced = True
+                scenario_time.advance(0.5)  # one simulated minute
+            return result
+
+        targets = []
+
+        async def reach(rt, at):
+            targets.append(at)
+            clock = rt.simulation_clock
+            scenario_time.advance((at - clock.now()).total_seconds() / clock.time_scale)
+            if near_boundary and at == start:
+                # Run the real decision loop at the boundary, without a fake plan.
+                await control_loop.advance_live(rt)
+            if invalidate:
+                rt.booking_version += 1
+            return True
+
+        monkeypatch.setattr(admission, "guest_rollout", race)
+        monkeypatch.setattr(guest_service, "_wait_for_projection", reach)
+        response = await http.post(
+            f"{KIOSK}/arrivals", headers=attempt(), json={**BODY, "stay_minutes": 30, "soc_target": 40}
+        )
+        assert raced and (len(targets) >= 2 if near_boundary else len(targets) == 1)
+        assert rt.clock_status().active_hold_count == 0
+        saved_reservation = repository.get_booking(reservation.booking_id)
+        assert saved_reservation.request == reservation.request
+        assert saved_reservation.consent == reservation.consent
+        assert saved_reservation.service_class == ServiceClass.COMMITTED
+        if near_boundary:
+            assert targets[0] == start
+        else:
+            assert saved_reservation == reservation
+        guests = [b for b in repository.list_bookings() if b.source == BookingSource.KIOSK_WALK_IN]
+        if invalidate:
+            assert response.status_code == 409 and guests == []
+        else:
+            assert response.status_code == 200 and response.json()["visit"] is not None
+            [guest] = guests
+            assert guest.request.arrival_time == targets[-1] == rt.simulator.now
+            assert guest.declared_departure_at == targets[-1] + timedelta(minutes=30)
+            events = [e for e in repository.list_events() if e.booking_id == guest.booking_id]
+            assert sum(e.type == EventType.VEHICLE_ARRIVED for e in events) == 1
+
+
+async def test_kiosk_cache_is_scoped_to_lifespan(kiosk):
+    from src.api.guest import KioskRun
+
+    old = KioskRun("fence-a")
+    app.state.guest_kiosk = old
+    async with lifespan(app), browser() as http:
+        assert app.state.guest_kiosk is None
+        response = await http.post(f"{KIOSK}/arrivals", headers=attempt(), json=BODY)
+        assert response.status_code == 200
+        assert isinstance(app.state.guest_kiosk, KioskRun) and app.state.guest_kiosk is not old
+    assert app.state.guest_kiosk is None

@@ -31,6 +31,17 @@ def quantize_kw(kw: float) -> float:
     return max(0.0, round(steps * COMMAND_QUANTUM_KW, 9))
 
 
+def encode_setpoint_kw(kw: float) -> float:
+    """Setpoint đã duyệt → giá trị trong lịch / lệnh: `quantize_kw`, trừ giá trị DƯƠNG nhỏ hơn một lượng tử được giữ
+    nguyên (vẫn ≤ giá trị đã qua Physical Guard).
+
+    SAFE-A-01: làm tròn xuống biến phần dư cuối (vd. 0,000286 kW) thành 0 kW, xe không bao giờ đạt đích; trước đây
+    phần dư chỉ được cấp nhờ setpoint cũ cao hơn lịch tiếp tục chạy — đúng loại công suất ngoài lịch gây vượt trần.
+    """
+    quantized = quantize_kw(kw)
+    return kw if quantized == 0.0 and kw > 0 else quantized
+
+
 class Role(StrEnum):
     """FR1 — hai vai trò đăng nhập."""
 

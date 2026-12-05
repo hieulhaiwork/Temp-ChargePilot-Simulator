@@ -154,9 +154,11 @@ async def test_earliest_completion_uses_actual_crossing_and_stable_tie(record_pr
         await capture_atomic_snapshot(rt, horizon_minutes=35), _actor(rt), _earliest(rt, 19, 23)
     )
     _record(result, record_property)
-    # B0 spreads 0.6013/0.98 kWh across the initial 15-minute slot, rounded down at the command quantum.
-    # A further step supplies the remainder at T+16. All five departures tie; T+23 is closest to T+30.
-    expected = rt.clock() + timedelta(minutes=16)
+    # B0 spreads 0.6013/0.98 kWh across the initial 15-minute slot. That setpoint completes the vehicle within the slot,
+    # so it is sent exactly as approved (PR-SAFE-1b) and the target is reached at T+15. A0 reached it at T+16 only
+    # because the command quantum rounded the setpoint down and a stale setpoint above the plan supplied the remainder
+    # (SAFE-A-01). All five departures tie; T+23 is closest to T+30.
+    expected = rt.clock() + timedelta(minutes=15)
     assert {c.evidence.subject_revised.target_reached_at for c in result.candidates} == {expected}
     assert {c.evidence.subject_revised.target_soc for c in result.candidates} == {21}
     assert [c.value for c in result.options] == [rt.clock() + timedelta(minutes=n) for n in (23, 22, 21)]

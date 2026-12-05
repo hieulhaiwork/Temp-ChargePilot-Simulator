@@ -343,6 +343,9 @@ SIMULATOR_INTERNAL_CONSUMERS = {
     "tests/test_architecture.py",
     # DecisionTrace backend phải có ĐÚNG schema của DecisionTrace HybridSimulator (dựng bản offline để so)
     "tests/test_services/test_decision_trace.py",
+    # Showcase R&D measurement only (contract SRC-1.0): SAFE-A-01 forensics records the exact inputs of the kernel
+    # post-apply Physical Guard check. Never imported by src/ (eval/rnd/README.md).
+    "eval/rnd/safe_a01_forensics.py",
 }
 SIMULATOR_INTERNALS = ("src.simulator.core", "src.simulator.hybrid", "src.simulator.evaluation")
 # Stack backend: simulator standalone không được kéo theo

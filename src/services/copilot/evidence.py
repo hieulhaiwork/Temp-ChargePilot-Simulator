@@ -247,6 +247,10 @@ def is_pointer_authorized_for_resident(pointer: str, trace: dict, own_booking_id
             return True
         return False
 
+    # PR-A1: deadline fallback (Fallback E) kind / class of the decision — no other vehicle's data
+    if len(tokens) == 2 and tokens[0] == "deadline_fallback" and tokens[1] in ("kind", "decision_class", "stage"):
+        return True
+
     # Zone-level coordinator budget / reason code leaves
     if len(tokens) == 4 and tokens[:2] == ["planned", "coordinator"]:
         if tokens[2] in ("assigned_output_kw", "default_zone_budget_kw"):

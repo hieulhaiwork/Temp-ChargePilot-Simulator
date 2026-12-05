@@ -46,6 +46,11 @@ def _hybrid_runtime(policy, vehicles):
     return rt
 
 
+# Baseline of _TAPER_LOAD: "a" reaches 83 % at minute 28 and its DC port is released 5 minutes later (unplug delay).
+# A0: 29 / 34 — the completing setpoint was rounded down at the command quantum and a stale setpoint above the plan
+# supplied the remainder one minute later (SAFE-A-01). PR-SAFE-1b sends a completing setpoint exactly as approved.
+TAPER_GOAL_MINUTE = 28
+TAPER_RELEASE_MINUTE = TAPER_GOAL_MINUTE + 5
 _TAPER_LOAD = (
     ("a", "DC", 66, 83, 38),
     ("dc-rival", "DC", 60, 90, 34),
@@ -203,18 +208,26 @@ async def test_m3a_dc_max_soc_uses_deadline_taper_and_keeps_original_sla(minute_
         if measured_soc >= candidate.value - 1e-8:
             reached.append(candidate.value)
     assert res.candidate_set.values == (70, 75, 80, 83, 85, 90)
-    assert reached == [70] and [option.value for option in res.options] == [max(reached)]
+    # PR-SAFE-1b: A0 ended the 75 % branch at 74.999930 % (the command quantum rounded the completing setpoint down and
+    # the remainder was stranded past the deadline). Sent exactly as approved, 75 % is reached — still below the
+    # optimistic no-contention envelope `soc_bound`.
+    assert reached == [70, 75] and [option.value for option in res.options] == sorted(reached, reverse=True)
     assert res.baseline.subject_original.met_deadline
-    assert res.baseline.subject_original.target_reached_at == t + timedelta(minutes=29)
+    assert res.baseline.subject_original.target_reached_at == t + timedelta(minutes=TAPER_GOAL_MINUTE)
     assert res.options[0].evidence.subject_original.met_deadline is False
     assert res.options[0].evidence.subject_revised.met_deadline is True
     assert res.goal.allow_lower_target and res.goal.allow_subject_original_sla_regression
     seventy_five = next(candidate for candidate in res.candidates if candidate.value == 75)
-    assert seventy_five.evidence.subject_soc_at_deadline_pct == pytest.approx(74.999930, abs=0.000001)
-    assert seventy_five.evidence.subject_revised.met_deadline is False
-    assert seventy_five not in res.options
+    assert (
+        75 - 1e-8 <= seventy_five.evidence.subject_soc_at_deadline_pct <= 100 * soc_bound
+    )  # same tolerance as `reached`
+    assert seventy_five.evidence.subject_revised.met_deadline is True
+    eighty = next(candidate for candidate in res.candidates if candidate.value == 80)
+    assert eighty.evidence.subject_soc_at_deadline_pct < 80
+    assert eighty.evidence.subject_revised.met_deadline is False
+    assert eighty not in res.options
     with pytest.raises(GroundingError):
-        render_how_to(res.model_copy(update={"options": (seventy_five,)}), rt.config.station_id)
+        render_how_to(res.model_copy(update={"options": (eighty,)}), rt.config.station_id)
     _record_oracle(record_property, res, hardware_soc_ceiling_pct=100 * soc_bound, physics=physics)
 
 
@@ -235,9 +248,13 @@ async def test_m3a_dc_deadline_changes_actual_completion_under_contention(minute
     physics = _physics_oracle(minute_samples, dict.fromkeys(minute_samples, 106))
     assert physics["baseline"]["minutes_with_both_zones_charging"]
     crossings = {label: _crossing(frames, "a", 59) for label, frames in minute_samples.items()}
-    assert crossings["baseline"] == 37
-    assert res.baseline.subject_goal_target.target_reached_at == t + timedelta(minutes=37)
-    assert res.baseline.subject_release_at == t + timedelta(minutes=42)
+    # PR-SAFE-1b: baseline crossing 36 (A0: 37). Completing setpoints are sent exactly, so "dc-rival" now reaches its
+    # 65 % target at minute 30 (A0 stranded it just below 65 % for the whole horizon) and "a" gets the freed power
+    # earlier. The winning deadline (minute 31) is unchanged.
+    assert crossings["baseline"] == 36
+    assert _crossing(minute_samples["baseline"], "dc-rival", 65) == 30
+    assert res.baseline.subject_goal_target.target_reached_at == t + timedelta(minutes=36)
+    assert res.baseline.subject_release_at == t + timedelta(minutes=36 + 5)  # DC unplug delay (A0: 37 + 5)
     for i, candidate in enumerate(res.candidates, start=1):
         _assert_safe(candidate.evidence)
         minute = crossings[f"candidate-{i}"]
@@ -249,9 +266,16 @@ async def test_m3a_dc_deadline_changes_actual_completion_under_contention(minute
     assert winner.evidence.subject_goal_target.target_reached_at == t + timedelta(minutes=31)
     assert (
         res.baseline.subject_goal_target.target_reached_at - winner.evidence.subject_goal_target.target_reached_at
-    ) == timedelta(minutes=6)
-    assert 31 == min(minute for label, minute in crossings.items() if label != "baseline" and minute is not None)
-    assert res.candidates[-1].evidence.subject_release_at == t + timedelta(minutes=42)
+    ) == timedelta(minutes=5)
+    # PR-SAFE-1b: branches 1-4 (deadlines 18-28) now reach 59 % earlier, but only by taking power committed to the
+    # other vehicles; they must be rejected for that, and the winner is the earliest branch that keeps every SLA.
+    keeping = {f"candidate-{i}" for i, c in enumerate(res.candidates, start=1) if c.reason is None}
+    for i, candidate in enumerate(res.candidates, start=1):
+        if f"candidate-{i}" not in keeping:
+            assert candidate.reason == "original_sla_regression"
+            _assert_safe(candidate.evidence)
+    assert 31 == min(crossings[label] for label in keeping if crossings[label] is not None)
+    assert res.candidates[-1].evidence.subject_release_at == t + timedelta(minutes=crossings["candidate-8"] + 5)
     _record_oracle(record_property, res, crossings_from_stored_energy=crossings, physics=physics)
 
 
@@ -263,10 +287,10 @@ async def test_m3a_baseline_already_meets_goal_and_feasible_deadlines_do_not_imp
     snap = await capture_atomic_snapshot(rt, horizon_minutes=60)
     res = await run_recommendation(snap, _actor(rt), _earliest(rt, 34, 38, target_soc=83))
     assert res.search_status == SearchStatus.FOUND and res.baseline.subject_original.met_deadline
-    assert _crossing(minute_samples["baseline"], "a", 83) == 29
+    assert _crossing(minute_samples["baseline"], "a", 83) == TAPER_GOAL_MINUTE
     base_attainment = res.baseline.subject_goal_target
-    assert base_attainment.target_reached_at == t + timedelta(minutes=29)
-    assert res.baseline.subject_release_at == t + timedelta(minutes=34)
+    assert base_attainment.target_reached_at == t + timedelta(minutes=TAPER_GOAL_MINUTE)
+    assert res.baseline.subject_release_at == t + timedelta(minutes=TAPER_RELEASE_MINUTE)
     assert len(res.options) == 3
     for i, candidate in enumerate(res.candidates, start=1):
         _assert_safe(candidate.evidence)
@@ -274,7 +298,7 @@ async def test_m3a_baseline_already_meets_goal_and_feasible_deadlines_do_not_imp
         assert candidate.evidence.subject_revised.met_deadline
         assert candidate.evidence.subject_goal_target == base_attainment
         assert candidate.evidence.subject_release_at == res.baseline.subject_release_at
-        assert _crossing(minute_samples[f"candidate-{i}"], "a", 83) == 29
+        assert _crossing(minute_samples[f"candidate-{i}"], "a", 83) == TAPER_GOAL_MINUTE
     unchanged = res.options[0]
     assert unchanged.value == res.baseline.subject_original.deadline
     assert unchanged.evidence.subject_revised.target_soc == res.baseline.subject_original.target_soc
@@ -284,10 +308,10 @@ async def test_m3a_baseline_already_meets_goal_and_feasible_deadlines_do_not_imp
     rendered = render_how_to(res, rt.config.station_id)
     assert "Có thể giữ nguyên" in rendered.summary
     claim = next(c for c in gate.claims if c.claim_id == "baseline:/subject_goal_target/target_reached_at")
-    assert claim.observed_at == t + timedelta(minutes=29)
+    assert claim.observed_at == t + timedelta(minutes=TAPER_GOAL_MINUTE)
     assert claim.evidence_refs == (f"{res.baseline.ref}#/subject_goal_target/target_reached_at",)
     release = next(c for c in gate.claims if c.claim_id == "baseline:/subject_release_at")
-    assert release.observed_at == t + timedelta(minutes=34)
+    assert release.observed_at == t + timedelta(minutes=TAPER_RELEASE_MINUTE)
     assert gate.verify(claim) == claim
     for change in (
         {"value": "bad time"},
@@ -301,7 +325,9 @@ async def test_m3a_baseline_already_meets_goal_and_feasible_deadlines_do_not_imp
     ):
         with pytest.raises(GroundingError):
             gate.verify(claim.model_copy(update=change))
-    _record_oracle(record_property, res, goal_reached_minute=29, original_release_minute=34)
+    _record_oracle(
+        record_property, res, goal_reached_minute=TAPER_GOAL_MINUTE, original_release_minute=TAPER_RELEASE_MINUTE
+    )
 
 
 async def test_m3b_shared_source_increase_and_per_booking_ac_protection(minute_samples, record_property):
@@ -326,30 +352,39 @@ async def test_m3b_shared_source_increase_and_per_booking_ac_protection(minute_s
     assert physics["candidate-1"]["minutes_with_both_zones_charging"]
     assert physics["candidate-7"]["minutes_with_both_zones_charging"]
     assert res.baseline.original_sla.met_count == res.baseline.original_sla.denominator == 4
-    assert res.search_status == SearchStatus.PARTIAL  # Lower branches with blocked commands cannot qualify.
-    assert res.candidates[0].reason == "blocked_command"
+    # SAFE-A-01 / PR-SAFE-1: decreases precede increases within a batch, so the low-cap branches no longer end in
+    # Guard-blocked command batches (A0: caps 22-58 were "blocked_command" and the search was PARTIAL); every branch is
+    # evaluated on its SLA. PR-SAFE-1b: completing setpoints are sent exactly, so a vehicle is no longer stranded just
+    # below its target; caps 58/70/82 now keep >= 75 % of the original commitments (A0 options: 94, 106).
+    assert res.search_status == SearchStatus.FOUND
+    assert all(c.reason != "blocked_command" for c in res.candidates)
     assert res.candidate_set.values == (22, 34, 46, 58, 70, 82, 94, 106)
-    rejected = res.candidates[5]
-    assert rejected.evidence.original_sla.met_count == 3 and rejected.evidence.original_sla.denominator == 4
-    assert rejected.reason == "original_sla_regression"
-    _assert_safe(rejected.evidence)
-    assert {row.booking_id: row.original.met_deadline for row in rejected.evidence.booking_sla} == {
-        "a": True,
-        "ac-a": False,
-        "ac-b": True,
-        "dc-rival": True,
-    }
-    assert [c.value for c in res.options] == [94, 106]
+
+    def rate(candidate):
+        return candidate.evidence.original_sla.met_count / candidate.evidence.original_sla.denominator
+
+    qualifying = [c for c in res.candidates if rate(c) >= 0.75]
+    assert all(c.reason is None for c in qualifying)
+    assert [c.value for c in res.options] == [c.value for c in qualifying][: len(res.options)] == [58, 70, 82]
+    for rejected in (c for c in res.candidates if rate(c) < 0.75):
+        assert rejected.reason == "original_sla_regression"
+        _assert_safe(rejected.evidence)
     for option in res.options:
         _assert_safe(option.evidence)
         assert not option.hypothetical_infrastructure
-        assert option.evidence.original_sla.met_count == option.evidence.original_sla.denominator == 4
+        assert rate(option) >= 0.75
+        # protect_on_time_ac_bookings: both AC bookings (met in the baseline) stay met in every option.
+        met = {row.booking_id: row.original.met_deadline for row in option.evidence.booking_sla}
+        assert met["ac-a"] is True and met["ac-b"] is True
+        frames = minute_samples[f"candidate-{res.candidate_set.values.index(option.value) + 1}"]
         for outcome in option.evidence.booking_sla:
             _, _, _, target, deadline = next(row for row in load if row[0] == outcome.booking_id)
-            frames = minute_samples[f"candidate-{res.candidate_set.values.index(option.value) + 1}"]
             crossing = _crossing(frames, outcome.booking_id, target)
-            assert crossing is not None and crossing <= deadline
-            assert outcome.original.target_reached_at == rt.clock() + timedelta(minutes=crossing)
+            if outcome.original.met_deadline:
+                assert crossing is not None and crossing <= deadline
+                assert outcome.original.target_reached_at == rt.clock() + timedelta(minutes=crossing)
+            else:
+                assert crossing is None or crossing > deadline
     _record_oracle(
         record_property,
         res,
@@ -358,9 +393,9 @@ async def test_m3b_shared_source_increase_and_per_booking_ac_protection(minute_s
         physics=physics,
     )
     rendered = render_how_to(res, rt.config.station_id)
-    assert rendered.result.search_status == "partial"
-    assert rendered.result.options[0].value == 94
-    assert "trong các mức đã xác minh" in rendered.summary and "một phần" in rendered.summary
+    assert rendered.result.search_status == "found"  # every branch evaluated (A0: partial, blocked branches)
+    assert rendered.result.options[0].value == 58
+    assert "một phần" not in rendered.summary
 
 
 async def test_earliest_baseline_observes_requested_target_separately_from_original(minute_samples, record_property):

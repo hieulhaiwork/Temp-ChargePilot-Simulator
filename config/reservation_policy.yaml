@@ -1,0 +1,26 @@
+# ARDM F01 — chính sách đặt chỗ (G1 contract 1.0-g1). Chỉ chứa giá trị đã duyệt.
+# Đổi bất kỳ giá trị nào = policy version mới (tăng `version`); booking cũ giữ snapshot đã đóng băng.
+# booking_horizon_minutes KHÔNG liên quan MPC `horizon_hours` của station.yaml.
+reservation_policy:
+  schema_version: "1"
+  policy_id: "CP-01-pilot"
+  version: 1
+  effective_from: "2026-12-01T00:00:00+00:00"
+  booking_horizon_minutes: 720        # DEC-HORIZON, trần cứng 720
+  min_lead_minutes: 15                # DEC-LEAD: arrival == now+15 hợp lệ
+  max_dwell_minutes:                  # DEC-DWELL: dwell dự kiến, không bao giờ ép rút
+    AC: 840
+    DC: 180
+  arrival_grace:                      # DEC-GRACE: cố định, đóng băng tại confirm
+    kind: FIXED
+    fixed_minutes: 15
+  departure_grace_minutes:            # B-13: chỉ dùng tính reserved_interval
+    AC: 15
+    DC: 10
+  max_active_per_resident: 1          # DEC-VEHICLE
+  fee_policy: NO_FEE                  # DEC-FEE: pilot không phí
+  quote_ttl_seconds: 300              # B-14
+  admission_budget_ms: 800            # B-15 (tham số thử nghiệm, không phải SLA)
+  admission_max_retries: 2
+  admission_total_budget_ms: 2400
+  noshow_watermark_lag_minutes: 5     # B-18: chờ tối thiểu, không phải bằng chứng

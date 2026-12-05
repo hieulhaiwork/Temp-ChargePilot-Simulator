@@ -758,6 +758,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/simulation/resets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Simulation
+         * @description PR-C1 (D-02 step 1): close the current simulation run (history kept) and start a fresh one, no service restart.
+         *     Off unless SIMULATION_RESET_ENABLED (R&D environment).
+         */
+        post: operations["reset_simulation_api_v1_operator_simulation_resets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/station": {
         parameters: {
             query?: never;
@@ -1234,6 +1255,7 @@ export interface paths {
         /**
          * Policies
          * @description Policy hợp lệ của Planning Core — đọc từ registry (cùng nguồn với runtime / benchmark), không chép tay.
+         *     Product Polish: lọc theo BATTLE_POLICY_IDS (rỗng = tất cả) và gắn display_name; policy Live luôn có mặt.
          */
         get: operations["policies_api_v1_simulation_policies_get"];
         put?: never;
@@ -2799,7 +2821,7 @@ export interface components {
          * @description Mã lỗi ổn định cho frontend switch (ADR-008) — không dò chuỗi `detail`.
          * @enum {string}
          */
-        ErrorCode: "unauthenticated" | "forbidden" | "not_found" | "booking_conflict" | "idempotency_mismatch" | "approval_already_decided" | "proposal_expired" | "no_pending_confirmation" | "not_implemented" | "llm_unavailable" | "copilot_invalid_patch" | "copilot_capacity" | "copilot_not_ready" | "stale_run" | "run_not_ready" | "database_unavailable" | "internal_error" | "http_error";
+        ErrorCode: "unauthenticated" | "forbidden" | "not_found" | "booking_conflict" | "idempotency_mismatch" | "approval_already_decided" | "proposal_expired" | "no_pending_confirmation" | "not_implemented" | "llm_unavailable" | "copilot_invalid_patch" | "copilot_capacity" | "copilot_not_ready" | "stale_run" | "run_not_ready" | "database_unavailable" | "admission_indeterminate" | "internal_error" | "http_error";
         /**
          * ErrorResponse
          * @description Envelope lỗi chung (ADR-008). 422 giữ nguyên dạng mặc định của FastAPI.
@@ -2895,6 +2917,24 @@ export interface components {
              * @enum {string}
              */
             status: "verified" | "oem_claim" | "proxy" | "assumed" | "synthetic" | "unverified";
+        };
+        /**
+         * GraceKind
+         * @enum {string}
+         */
+        GraceKind: "FIXED" | "BY_PRESSURE";
+        /**
+         * GraceRule
+         * @description Quy tắc arrival grace. Phân giải thành MỘT Duration tại confirm rồi đóng băng (X-7).
+         */
+        GraceRule: {
+            /** By State Minutes */
+            by_state_minutes?: {
+                [key: string]: number;
+            } | null;
+            /** Fixed Minutes */
+            fixed_minutes?: number | null;
+            kind: components["schemas"]["GraceKind"];
         };
         /** GroundedClaim */
         GroundedClaim: {
@@ -3556,8 +3596,18 @@ export interface components {
              * @default
              */
             description: string;
+            /**
+             * Dispatch Ac
+             * @description AC dispatch của registry (PolicySpec.dispatch_ac)
+             */
+            dispatch_ac?: string | null;
             /** Dispatch Dc */
             dispatch_dc: string;
+            /**
+             * Display Name
+             * @description Product Polish: tên hiển thị cho người dùng; policy_id vẫn là định danh nội bộ
+             */
+            display_name?: string | null;
             /**
              * Frozen
              * @description B0 / M2b / M3a / M3b đóng băng để tái lập số MVP-2/3
@@ -3593,6 +3643,12 @@ export interface components {
              */
             start: string;
         };
+        /**
+         * PressureState
+         * @description Trạng thái áp lực (F07). INSUFFICIENT_DATA = grace cố định cơ sở. F07 chỉ được thêm giá trị.
+         * @enum {string}
+         */
+        PressureState: "INSUFFICIENT_DATA" | "LOW" | "MODERATE" | "HIGH";
         /**
          * ProfileUpdateRequest
          * @description PUT /resident/profile — field None = giữ nguyên (NFR: cho phép sửa thông tin).
@@ -3800,6 +3856,59 @@ export interface components {
             snapshot_sha256: string;
             /** Unsupported Reason */
             unsupported_reason?: "independent_supply" | null;
+        };
+        /**
+         * ReservationPolicy
+         * @description Giá trị chính sách đặt chỗ. Mọi trường bắt buộc, không mặc định (P1).
+         */
+        ReservationPolicy: {
+            /** Admission Budget Ms */
+            admission_budget_ms: number;
+            /** Admission Max Retries */
+            admission_max_retries: number;
+            /** Admission Total Budget Ms */
+            admission_total_budget_ms: number;
+            arrival_grace: components["schemas"]["GraceRule"];
+            /**
+             * Booking Horizon Minutes
+             * @description 0 < x <= 720; KHÔNG liên quan MPC horizon_hours
+             */
+            booking_horizon_minutes: number;
+            /** Departure Grace Minutes */
+            departure_grace_minutes: {
+                [key: string]: number;
+            };
+            /**
+             * Effective From
+             * Format: date-time
+             */
+            effective_from: string;
+            /**
+             * Fee Policy
+             * @constant
+             */
+            fee_policy: "NO_FEE";
+            /**
+             * Max Active Per Resident
+             * @constant
+             */
+            max_active_per_resident: 1;
+            /** Max Dwell Minutes */
+            max_dwell_minutes: {
+                [key: string]: number;
+            };
+            /** Min Lead Minutes */
+            min_lead_minutes: number;
+            /** Noshow Watermark Lag Minutes */
+            noshow_watermark_lag_minutes: number;
+            /** Policy Id */
+            policy_id: string;
+            /** Quote Ttl Seconds */
+            quote_ttl_seconds: number;
+            /** Schema Version */
+            schema_version: string;
+            /** Version */
+            version: number;
         };
         /** ResidentCounterOffer */
         ResidentCounterOffer: {
@@ -4324,6 +4433,21 @@ export interface components {
          * @enum {string}
          */
         SessionSource: "synthetic" | "norway_2024" | "norway_2021" | "acn";
+        /**
+         * SimulationResetAccepted
+         * @description PR-C1 (D-02 step 1): operator reset accepted — the current run is closed (history kept) and a fresh run starts;
+         *     clients see RUN_NOT_READY meanwhile, then STALE_RUN with the new run id (reload).
+         */
+        SimulationResetAccepted: {
+            /** Previous Run Id */
+            previous_run_id: string;
+            /**
+             * Status
+             * @default resetting
+             * @constant
+             */
+            status: "resetting";
+        };
         /** SimulationRunResult */
         SimulationRunResult: {
             /** @description Cấu hình thí nghiệm đã resolve + fingerprint (Final Acceptance §3.2) */
@@ -4436,6 +4560,8 @@ export interface components {
          *     cổng ≤ max_power_kw; Σ cổng của tủ ≤ output_limit_kw; Σ vùng ≤ trần vùng (physical_zone_cap_kw, vắng thì
          *     zone_budgets_kw); nguồn chung: Σ cổng / η ≤ grid_input_limit_kw, nguồn độc lập: Σ vùng / η ≤
          *     independent_grid_input_limit_kw[vùng]. Các field mới đều có default để config / client cũ vẫn nạp được.
+         *
+         *     `extra="forbid"` (V-8): khoá / khối lạ hoặc gõ sai tên (vd cờ reservation) làm hỏng việc nạp thay vì bị bỏ qua.
          */
         StationConfig: {
             /**
@@ -4499,6 +4625,14 @@ export interface components {
              * @description ALIAS một vòng của grid_input_limit_kw (ADR-010). Giữ cho client cũ; code mới đọc grid_input_limit_kw
              */
             power_limit_kw: number;
+            /**
+             * Reservation Enabled
+             * @description ARDM F01: bật chính sách đặt chỗ; khi bật, khối reservation_policy là bắt buộc
+             * @default false
+             */
+            reservation_enabled: boolean;
+            /** @description ARDM F01 (V-8): khối extra=forbid; không tái dùng PlanningPolicyConfig */
+            reservation_policy?: components["schemas"]["ReservationPolicy"] | null;
             /** Station Id */
             station_id: string;
             /**
@@ -9221,6 +9355,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SchedulePlan"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    reset_simulation_api_v1_operator_simulation_resets_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimulationResetAccepted"];
                 };
             };
             /** @description Unauthorized */

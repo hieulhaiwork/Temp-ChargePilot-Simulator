@@ -18,6 +18,7 @@ Owner: TV3. Task: T2.2 (gán đầu nối, hàng đợi, idempotency), T2.5 (Age
 """
 
 import hashlib
+import logging
 import math
 import secrets
 import time
@@ -53,6 +54,8 @@ from src.services import admission, catalog, event_bus, repository
 from src.services.energy import estimate_energy
 from src.services.errors import DomainError
 from src.services.runtime import StationRuntime, get_runtime, visit_of
+
+logger = logging.getLogger(__name__)
 
 QUOTE_ID = "quote-what-if"
 _BOOKING_ID_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
@@ -219,6 +222,16 @@ async def _what_if(
     chạy trên consent thật của booking nên không thêm.
     """
     result = await admission.evaluate(rt, candidate, exclude=exclude)
+    if result.validity != admission.VALIDITY_DETERMINISTIC:
+        # RT3-CONTRACT 1.2 §5.5 / D-04 (F03-DESIGN: INDETERMINATE never maps to feasible=True nor to an HTTP success that
+        # commits): never turn an unreliable rollout into a feasibility verdict — 503 + Retry-After, nothing persisted.
+        logger.warning("admission INDETERMINATE for %s: %s", candidate.booking_id, result.indeterminate_reasons)
+        raise DomainError(
+            ErrorCode.ADMISSION_INDETERMINATE,
+            "Hệ thống chưa tính xong lịch sạc một cách tin cậy (đang tải cao); chưa có kết luận khả thi hay không — "
+            "vui lòng thử lại sau ít giây",
+            retry_after=admission.ADMISSION_RETRY_AFTER_S,
+        )
     energy = candidate.energy
     need = energy.grid_energy_kwh
     unmet = result.unmet_kwh
@@ -276,7 +289,11 @@ async def _what_if(
         certainty=ProposalCertainty.CONDITIONAL if result.depends_on_approval else ProposalCertainty.ESTIMATE,
         approvals_pending_for_booking=result.approvals_for_candidate,
         approvals_pending_for_others=result.approvals_for_others,
-        assumptions=[*admission.ASSUMPTIONS, *([_consent_assumption(candidate.consent)] if assume_consent else [])],
+        assumptions=[
+            *admission.ASSUMPTIONS,
+            *([admission.SIMULATION_ASSUMPTION] if admission.assumes_on_time_decisions(result.policy) else []),
+            *([_consent_assumption(candidate.consent)] if assume_consent else []),
+        ],
     )
 
 

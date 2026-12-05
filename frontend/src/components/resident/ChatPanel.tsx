@@ -878,7 +878,7 @@ export function MissingSlotsQuickFill({
   const stationClock = useStationClock();
   const clockRef = stationClock?.stationNowIso ?? null;
   const nowTotal = nowRoundedMinutes(clockRef);
-  const maxHorizonTotal = nowTotal + 24 * 60;
+  const maxHorizonTotal = nowTotal + 12 * 60;
 
   const [pickedSocNow, setPickedSocNow] = useState(false);
   const [socTarget, setSocTarget] = useState<number>(() => draft.soc_target ?? Math.max(80, Math.min(100, sliderSoc + 20)));
@@ -1017,14 +1017,15 @@ export function MissingSlotsQuickFill({
             label="Giờ dự kiến đến bãi"
             value={arrivalSlot}
             minAllowedTotal={minArrivalTotal}
-            maxAllowedTotal={maxHorizonTotal}
+            maxAllowedTotal={Math.max(minArrivalTotal, maxHorizonTotal - 15)}
+            maxLimitNotice="Chỉ hỗ trợ đặt lịch trong vòng 12 giờ kể từ hiện tại."
             stationNowIso={clockRef}
             showTariff={false}
             theme={theme}
             onChange={(next) => {
               setArrivalSlot(next);
               if (slotToTotal(deadlineSlot) < slotToTotal(next) + 15) {
-                setDeadlineSlot(slotFromTotal(slotToTotal(next) + 30));
+                setDeadlineSlot(slotFromTotal(Math.min(maxHorizonTotal, slotToTotal(next) + 30)));
               }
             }}
           />
@@ -1045,6 +1046,7 @@ export function MissingSlotsQuickFill({
             value={deadlineSlot}
             minAllowedTotal={minDeadlineTotal}
             maxAllowedTotal={maxHorizonTotal}
+            maxLimitNotice="Chỉ hỗ trợ đặt lịch trong vòng 12 giờ kể từ hiện tại."
             stationNowIso={clockRef}
             showTariff={false}
             theme={theme}

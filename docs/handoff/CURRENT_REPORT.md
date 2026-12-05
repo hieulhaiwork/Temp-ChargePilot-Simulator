@@ -1,6 +1,30 @@
+# G8.4 v2 — Review fixes cho Charging Kiosk
+
+**HANDOFF_READY (self-test, chưa Human nghiệm thu).** Patch incremental trên mirror `4f77848` (G8.4 v1); checkout reviewer detached tại đúng commit, index trống. Human yêu cầu patch sau review CONDITIONAL_PASS / NO-GO. Không stage/commit/push, không migration mới, không đổi UI, Guard, optimizer, giới hạn S9, admission Resident hoặc research physics.
+
+| Review item | Sửa và phạm vi |
+|---|---|
+| P1-01 · Stale forecast Continuous 120× | Khi forecast Kiosk tức thời bị cũ, dựa trên thời gian tính thực để dự báo một phút commit cụ thể trong tối đa 15 phút mô phỏng, không vượt ranh giới quyết định/sự kiện/horizon/approval expiry. Nếu sát ranh giới, chờ control loop thật xử lý (có giới hạn) rồi chụp lại. Hai forecast bảo vệ từng cam kết vẫn chạy trên cùng trạng thái và policy/Guard. Tại commit phải khớp chính xác phút mô phỏng, physics/observation, booking/approval/plan/commands/catalog và không có outbox hoặc pending safety. Hoạt động Continuous tối đa 5 lượt forecast/commit, không tạo hold, không tiến đồng hồ live thủ công, không giữ lock trong forecast/wait. Vẫn có thể trả 409 an toàn khi trạng thái liên tục đổi. Thời điểm đến ghi nhận là phút tiếp nhận được xác minh, không phải phút bấm nút. |
+| P1-02 · Chromium smoke | Restart-only dùng M3b cho fixture VF3 DC ngắn đã kiểm chứng khả thi; M3a không đạt fixture ở cả baseline G8.3. Giữ các mode smoke khác, thêm retry Freeze lease thực có giới hạn ở ranh giới; vẫn kiểm quote feasible và booking reservation thật, không fake response. |
+| P1-03 · Capability contract | Cập nhật assert E2E contract chính xác cho `interaction_mode=freeze`, `guest_kiosk=false` khi không có run Kiosk active. |
+| P2-01 · Research provenance | Dùng chung hàm hash workload logic cho runner và trace; bỏ ba metadata mới chỉ với booking legacy/committed không khai báo giờ rời, khôi phục hash lịch sử và giữ phân biệt workload có semantics mới tường minh. Không đổi hash vật lý. |
+| P2-02 · Vòng đời Kiosk | Xóa state/ticket cache trong entry và cleanup lifespan, kể cả fixture tái dùng run ID. |
+
+## Kiểm chứng
+
+- **PASS** probe PostgreSQL thật, policy M3b, reservation AC 12 giờ đã xác nhận: 3/3 Kiosk được tiếp nhận ở 30×, 3/3 ở 120× (v1: 0/3 ở 120×). Lượt thứ ba 120× qua ranh giới Resident đến, vào hàng chờ, khoảng 6,5 giây thực. Đồng hồ fake chỉ dùng để seed fixture trước khi bật thời gian wall-clock thật; không có interaction hold.
+- **PASS** full backend 1.235 tests trên PostgreSQL riêng ở bản v2 trước bổ sung xử lý ranh giới cuối cùng; focused suite trên code cuối **18/18 PASS**, gồm stale forecast, ranh giới quyết định, invalidation fail-closed, lifecycle, API capability và trace/hash.
+- **PASS** hash so sánh G8.3 v2 với v2 dùng cùng fixture historical catalog, `hybrid_evening` 16 booking, SIM_DATE: logical `1c654803b1f7bf1c93f7bc59ebfe91ef7b71904d8ec9001343710881ac1e22c2`, physical `5b6ed8f12cfd663aef5abad001a5d41a0e3d9527abe3c266c3e84604d5290421`; đều trùng hai baseline.
+- **PASS** Chromium thật + backend/Next thật + PostgreSQL riêng, Mock AI: Freeze, queue đầy, Operator/Resident login, reservation, Restart giữ DB, ticket cũ bị từ chối, Continuous không hold, stop. Harness thay bước tạo dedicated qua Docker bằng Existing DB fixture đã chuẩn bị riêng, không sửa code sản phẩm.
+- **PASS** `make check-fast` (73 tooling tests, lint/format/docs/OpenAPI/JS/Bash), kiểm tra diff. Docker Compose thật, live AI và public deployment **NOT_RUN**. Không thay đổi cấu hình máy Human.
+
+Chờ Human áp patch lên đúng nội dung G8.4 v1, chạy Launcher và kiểm nghiệm trực quan; reviewer độc lập đánh giá lại trước khi mở gate tiếp theo. Xem [HANDOFF](HANDOFF.md).
+
+---
+
 # G8.4 — Charging Kiosk và xe đến trực tiếp
 
-**IN_PROGRESS.** Human đã nghiệm thu G8.3 v2 và phê duyệt G8.4. Baseline mirror theo phê duyệt `81401d2`, checkout làm việc `feature/demo-showcase` tại `6bb2d85`. Khi tiếp nhận, index và diff tracked trống. [Phạm vi đã duyệt](../product_finalization/ChargePilot-G8.4-Codex-prompt.md).
+**Checkpoint v1 (lịch sử; đã được review).** Human đã nghiệm thu G8.3 v2 và phê duyệt G8.4. Baseline mirror theo phê duyệt `81401d2`, checkout làm việc `feature/demo-showcase` tại `6bb2d85`. Khi tiếp nhận, index và diff tracked trống. [Phạm vi đã duyệt](../product_finalization/ChargePilot-G8.4-Codex-prompt.md).
 
 ## Thay đổi
 
@@ -15,7 +39,7 @@ Forecast dùng giới hạn 12 giây mỗi lượt tính, tối đa ba lần ki�
 
 ## Nghiệm thu A1–A10
 
-Đang tổng hợp kết quả cuối từ PostgreSQL 16 fixture, browser smoke với AI mock và build.
+Codex hết quota trước khi cập nhật kết quả. Review v1 phát hiện các item P1/P2 đã xử lý ở v2 phía trên.
 
 ---
 

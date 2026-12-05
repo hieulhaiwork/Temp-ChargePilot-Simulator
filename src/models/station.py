@@ -17,7 +17,30 @@ from math import isfinite
 from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, computed_field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, computed_field, model_serializer, model_validator
+
+from src.models.reservation_policy import RESERVATION_POLICY_KEYS, ReservationPolicy
+
+_RESERVATION_TOP_LEVEL_KEYS = frozenset({"reservation_enabled", "reservation_policy"})
+_ALL_RESERVATION_KEYS = RESERVATION_POLICY_KEYS | _RESERVATION_TOP_LEVEL_KEYS
+
+
+def _find_reservation_key(node: object, path: str) -> str | None:
+    """Đường dẫn tới khoá đặt chỗ lồng nhau đầu tiên trong dict / list thô, hoặc None."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            here = f"{path}.{key}"
+            if key in _ALL_RESERVATION_KEYS:
+                return here
+            found = _find_reservation_key(value, here)
+            if found:
+                return found
+    elif isinstance(node, list):
+        for i, item in enumerate(node):
+            found = _find_reservation_key(item, f"{path}[{i}]")
+            if found:
+                return found
+    return None
 
 
 class ChargerZone(StrEnum):
@@ -55,6 +78,8 @@ class ConnectorSpec(BaseModel):
 class GuardSettings(BaseModel):
     """Ngưỡng của Safety Guard (FR12) — nạp từ khối `guard:` của station.yaml."""
 
+    model_config = ConfigDict(extra="forbid")  # V-8: khoá đặt nhầm chỗ (vd booking_horizon_minutes) làm hỏng việc nạp
+
     max_state_age_seconds: float = Field(gt=0, description="Luật stale_state")
     flap_window_minutes: int = Field(gt=0, description="Cửa sổ đếm bật/tắt — luật anti_flapping")
     flap_max_toggles: int = Field(gt=0, description="Số lần bật/tắt tối đa trong cửa sổ")
@@ -90,6 +115,16 @@ class PlanningPolicyConfig(BaseModel):
     dc_charging_model: str | None = Field(default=None, min_length=1)
     parameters: dict[str, dict] = Field(default_factory=dict)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_reservation_keys(cls, data: object) -> object:
+        """V-8: khoá chính sách đặt chỗ đặt nhầm vào `planning:` phải làm hỏng việc nạp (không bị bỏ qua)."""
+        if isinstance(data, dict):
+            misplaced = sorted(RESERVATION_POLICY_KEYS & set(data))
+            if misplaced:
+                raise ValueError(f"{misplaced} thuộc khối reservation_policy, không thuộc planning")
+        return data
+
     @model_validator(mode="after")
     def _known_components(self) -> "PlanningPolicyConfig":
         unknown = set(self.parameters) - set(POLICY_COMPONENTS)
@@ -104,6 +139,8 @@ class OptimizerSettings(BaseModel):
     Công thức đầy đủ: docs/plan/30-ai.md §5.2. Đặt ở config (ADR-003) để phân tích độ nhạy
     không phải sửa code.
     """
+
+    model_config = ConfigDict(extra="forbid")  # V-8
 
     unmet_penalty_factor: float = Field(gt=0, description="λ_u = hệ số × giá cao nhất — điện thiếu trội tuyệt đối")
     early_charge_factor: float = Field(ge=0, description="ε = hệ số × giá thấp nhất — cùng giá thì sạc sớm hơn")
@@ -149,7 +186,11 @@ class StationConfig(BaseModel):
     cổng ≤ max_power_kw; Σ cổng của tủ ≤ output_limit_kw; Σ vùng ≤ trần vùng (physical_zone_cap_kw, vắng thì
     zone_budgets_kw); nguồn chung: Σ cổng / η ≤ grid_input_limit_kw, nguồn độc lập: Σ vùng / η ≤
     independent_grid_input_limit_kw[vùng]. Các field mới đều có default để config / client cũ vẫn nạp được.
+
+    `extra="forbid"` (V-8): khoá / khối lạ hoặc gõ sai tên (vd cờ reservation) làm hỏng việc nạp thay vì bị bỏ qua.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     station_id: str
     name: str
@@ -193,6 +234,48 @@ class StationConfig(BaseModel):
         default=None, description="Chọn policy / DC model / tham số (tuỳ chọn; None = LIVE_STRATEGY + synthetic DC)"
     )
     layout: SiteLayout | None = Field(default=None, description="Mặt bằng ô đỗ trên sơ đồ bãi (G22)")
+    reservation_enabled: bool = Field(
+        default=False, description="ARDM F01: bật chính sách đặt chỗ; khi bật, khối reservation_policy là bắt buộc"
+    )
+    reservation_policy: ReservationPolicy | None = Field(
+        default=None, description="ARDM F01 (V-8): khối extra=forbid; không tái dùng PlanningPolicyConfig"
+    )
+
+    @model_serializer(mode="wrap")
+    def _omit_reservation_when_off(self, handler):
+        """PR-C0 adapter (feature-off parity, G0): while reservation is OFF (flag false, no block) the two F01 fields are
+        not serialized, so config hashes / experiment fingerprints / stored snapshots stay byte-identical to B-safe.
+        Re-validation restores the defaults. When ON, both are serialized as usual."""
+        data = handler(self)
+        if isinstance(data, dict) and not self.reservation_enabled and self.reservation_policy is None:
+            data.pop("reservation_enabled", None)
+            data.pop("reservation_policy", None)
+        return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_misplaced_reservation_keys(cls, data: object) -> object:
+        """V-8: tham số đặt chỗ phải nằm trong khối `reservation_policy`, không ở cấp trên."""
+        if isinstance(data, dict):
+            misplaced = sorted(RESERVATION_POLICY_KEYS & set(data))
+            if misplaced:
+                raise ValueError(f"{misplaced} phải nằm trong khối reservation_policy, không ở cấp StationConfig")
+            # Đệ quy: cấm mọi khoá đặt chỗ ở bất kỳ vị trí lồng nhau nào (planning, cabinets[], connectors[],
+            # layout, layout.bays[], ...). Hai vị trí hợp lệ duy nhất: khoá cấp trên reservation_enabled /
+            # reservation_policy (nội dung khối được ReservationPolicy extra=forbid kiểm).
+            for key, value in data.items():
+                if key in _RESERVATION_TOP_LEVEL_KEYS:
+                    continue
+                path = _find_reservation_key(value, str(key))
+                if path:
+                    raise ValueError(f"khoá đặt chỗ ở vị trí không hợp lệ: {path} (chỉ cho phép ở cấp trên cùng)")
+        return data
+
+    @model_validator(mode="after")
+    def _reservation_policy_required_when_enabled(self) -> "StationConfig":
+        if self.reservation_enabled and self.reservation_policy is None:
+            raise ValueError("reservation_enabled=true cần khối reservation_policy")
+        return self
 
     @model_validator(mode="after")
     def _unique_connector_ids(self) -> "StationConfig":

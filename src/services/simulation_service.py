@@ -31,7 +31,16 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from src.models.api import ErrorCode
-from src.models.charging import Booking, BookingStatus, ChargeMode, ChargeRequest, ConsentScope, StrategyName
+from src.models.charging import (
+    Booking,
+    BookingSource,
+    BookingStatus,
+    ChargeMode,
+    ChargeRequest,
+    ConsentScope,
+    ServiceClass,
+    StrategyName,
+)
 from src.models.events import EventType, StationEvent
 from src.models.simulation import (
     BenchmarkReport,
@@ -270,6 +279,22 @@ def physical_workload_sha256(bookings: list[Booking], config: StationConfig) -> 
     return canonical_sha256(rows)
 
 
+def logical_workload_sha256(bookings: list[Booking]) -> str:
+    """Keep the pre-G8.4 hash for legacy inputs; retain explicit new semantics."""
+    rows = []
+    for booking in sorted(bookings, key=lambda row: row.booking_id):
+        payload = booking.model_dump(mode="json")
+        if (
+            booking.source == BookingSource.LEGACY
+            and booking.service_class == ServiceClass.COMMITTED
+            and booking.declared_departure_at is None
+        ):
+            for field in ("source", "service_class", "declared_departure_at"):
+                del payload[field]
+        rows.append(payload)
+    return canonical_sha256(rows)
+
+
 async def _run(
     scenario: Scenario,
     strategy: StrategyName | str,
@@ -325,7 +350,7 @@ async def _run(
         station_profile_id=station_profile_id,
         scenario_purpose=scenario_purpose,
         scenario_sha256=canonical_sha256(scenario.model_dump(mode="json")),
-        workload_sha256=canonical_sha256([by_id[key].model_dump(mode="json") for key in sorted(by_id)]),
+        workload_sha256=logical_workload_sha256(list(by_id.values())),
         seed=scenario.seed,
         physical_workload_sha256=physical_workload_sha256(bookings, config),
         catalog_run_id=catalog.current_vehicle_catalog().run_id,
@@ -470,6 +495,7 @@ def list_policies(primary_policy_id: str | None = None) -> list[PolicyInfo]:
             PolicyInfo(
                 policy_id=spec.id,
                 version=spec.version,
+                dispatch_ac=spec.dispatch_ac,
                 dispatch_dc=spec.dispatch_dc,
                 optimizer_ac=spec.optimizer_ac,
                 optimizer_dc=spec.optimizer_dc,

@@ -5,7 +5,7 @@ Mỗi quyết định kiến trúc lớn có một file `ADR-XXX-<tên>.md` theo
 
 ---
 
-## 1. Bảng phân loại toàn bộ ADR (ADR-001 … ADR-023)
+## 1. Bảng phân loại toàn bộ ADR (ADR-001 … ADR-024)
 
 | ADR | Quyết định | Phân loại hiện hành | Trạng thái duyệt & Ghi chú |
 |---|---|---|---|
@@ -32,6 +32,7 @@ Mỗi quyết định kiến trúc lớn có một file `ADR-XXX-<tên>.md` theo
 | [ADR-021](ADR-021-interactive-showcase-runtime.md) | Interactive Showcase thống nhất trên `/`, 1 worker, clock hold leases & Battle Mode cô lập | **Current** | Proposed · ghi nhận quyết định đã triển khai ở G2–G5, G6-B |
 | [ADR-022](ADR-022-sqlite-local-persona.md) | Persistence SQLite và persona cục bộ của G6-A | **Historical implementation** | Proposed · Hồ sơ giai đoạn G6-A. Runtime chuyển sang PostgreSQL/credential qua G7.1–G7.4B2 |
 | [ADR-023](ADR-023-postgresql-data-foundation.md) | PostgreSQL, run isolation, versioned catalogs, persistent auth | **Proposed** | Hồ sơ thiết kế G7.0. Human đã duyệt checkpoint cục bộ G7.4B2. Phê duyệt ADR và public deployment là quyết định riêng |
+| [ADR-024](ADR-024-simulation-reset-without-restart.md) | Simulation reset without service restart (R&D, opt-in) | **Proposed** | Showcase R&D PR-C1 (D-02 bước 1), tắt mặc định (`SIMULATION_RESET_ENABLED`) |
 
 ---
 

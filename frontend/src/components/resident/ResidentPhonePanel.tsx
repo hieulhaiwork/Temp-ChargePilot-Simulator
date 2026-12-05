@@ -29,6 +29,7 @@ export interface ResidentPhonePanelProps {
   onClockStatusChange?: (status: DemoClockStatus) => void;
   onClockRefresh?: () => void;
   onInteractionBusyChange?: (busy: boolean) => void;
+  onHeroBookingChange?: (hero: { bookingId: string; connectorId: string | null } | null) => void;
 }
 
 export function ResidentPhonePanel(props: ResidentPhonePanelProps) {
@@ -47,6 +48,7 @@ function ScopedResidentPhone({
   onClockStatusChange,
   onClockRefresh,
   onInteractionBusyChange,
+  onHeroBookingChange,
 }: ResidentPhonePanelProps) {
   const residentSession = useDemoRoleSession("resident");
   const [tab, setTab] = useState<ResidentTab>("plan");
@@ -93,12 +95,17 @@ function ScopedResidentPhone({
     liveReady && continuousClockReady && !loggingOut && isLiveVerified?.() !== false && (!requiresHold || interactionMode === "continuous" || isHeld()),
   [liveReady, continuousClockReady, loggingOut, isLiveVerified, interactionMode, isHeld]);
 
+  useLayoutEffect(() => {
+    if (!residentSession) onHeroBookingChange?.(null);
+  }, [residentSession, onHeroBookingChange]);
+
   const handleLogout = async () => {
     if (exitBlocked || !residentSession) return;
     flushSync(() => setLoggingOut(true));
     try {
       if (holdActive) await freeze.release();
     } finally {
+      onHeroBookingChange?.(null);
       clearDemoRoleIfCurrent("resident", residentSession.generation);
       setLoggingOut(false);
     }
@@ -272,7 +279,11 @@ function ScopedResidentPhone({
                         )}
                         {tab === "book" && (
                           <ResidentBookingForm
-                            onBooked={() => {
+                            onBooked={(booking) => {
+                              onHeroBookingChange?.({
+                                bookingId: booking.booking_id,
+                                connectorId: booking.connector_id ?? null,
+                              });
                               setPlanNeedsFreeze(false);
                               setTab("plan");
                             }}
@@ -290,6 +301,7 @@ function ScopedResidentPhone({
                     onRetryFreeze={exitBlocked ? undefined : freeze.retry}
                     onNeedsFreezeChange={setPlanNeedsFreeze}
                     onGoBook={() => handleSelectTab("book")}
+                    onActiveBookingChange={onHeroBookingChange}
                   />
                 )}
                 {tab === "notifications" && (

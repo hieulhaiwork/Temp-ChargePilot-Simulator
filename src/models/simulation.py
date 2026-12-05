@@ -239,6 +239,7 @@ class PolicyInfo(BaseModel):
 
     policy_id: str
     version: str
+    dispatch_ac: str | None = Field(default=None, description="AC dispatch của registry (PolicySpec.dispatch_ac)")
     dispatch_dc: str
     optimizer_ac: str
     optimizer_dc: str
@@ -248,6 +249,9 @@ class PolicyInfo(BaseModel):
     primary: bool = Field(default=False, description="Policy đã chọn cho Primary Runtime")
     legacy_strategy: StrategyName | None = Field(
         default=None, description="Giá trị enum StrategyName tương ứng (nếu có) — client cũ gửi giá trị này"
+    )
+    display_name: str | None = Field(
+        default=None, description="Product Polish: tên hiển thị cho người dùng; policy_id vẫn là định danh nội bộ"
     )
 
 

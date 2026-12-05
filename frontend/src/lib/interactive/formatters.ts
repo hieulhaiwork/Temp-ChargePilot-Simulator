@@ -4,6 +4,7 @@ import type {
   DemoWorldSnapshot,
   ThoughtBubble,
 } from "@/lib/interactive/contract";
+import { policyNameOf } from "@/lib/policies";
 import type { components } from "@/lib/api/schema";
 
 const bookingSourceLabels: Record<components["schemas"]["BookingSource"], string> = {
@@ -155,14 +156,14 @@ export function eventToToast(ev: DemoEventRecord, policyId: string, timezone = "
         id: `${policyId}-${ev.eventId}`,
         tone: "warn",
         title: `⚡ Trần nguồn lưới đổi thành ${ev.newPowerLimitKw ?? "?"} kW`,
-        detail: `${policyId} ghi nhận lúc ${at}.`,
+        detail: `${policyNameOf(policyId)} ghi nhận lúc ${at}.`,
       };
     case "connector_fault":
       return {
         id: `${policyId}-${ev.eventId}`,
         tone: "fault",
         title: `🚨 Đầu nối ${ev.connectorId ?? ""} báo lỗi`,
-        detail: `${policyId} lập lịch lại cho các cổng còn hoạt động (${at}).`,
+        detail: `${policyNameOf(policyId)} lập lịch lại cho các cổng còn hoạt động (${at}).`,
       };
     case "connector_restored":
       return {
@@ -183,7 +184,7 @@ export function eventToToast(ev: DemoEventRecord, policyId: string, timezone = "
         id: `${policyId}-${ev.eventId}`,
         tone: "success",
         title: `🔋 ${ev.bookingId ?? "Xe"} đạt pin mục tiêu`,
-        detail: `Tại ${ev.connectorId ?? "cổng"} (${policyId}, ${at}) — giữ cổng tới khi rời.`,
+        detail: `Tại ${ev.connectorId ?? "cổng"} (${policyNameOf(policyId)}, ${at}) — giữ cổng tới khi rời.`,
       };
     default:
       return null;

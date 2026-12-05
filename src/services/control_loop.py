@@ -46,11 +46,12 @@ from src.models.control import (
     CommandType,
     DecisionLogEntry,
     Role,
-    quantize_kw,
+    encode_setpoint_kw,
 )
 from src.models.events import EventType, StationEvent, ViolationKind, WsMessage, WsMessageType
 from src.models.physical_constraints import TOL
 from src.models.planning import PlanningContext
+from src.models.scheduling import deadline as decision_deadline
 from src.models.station import LoadPoint, StationState
 from src.services import decision_trace, solver
 from src.services.errors import DomainError
@@ -78,10 +79,41 @@ async def _on_event(event: StationEvent, rt: StationRuntime, *, batch: tuple[Sta
     (services/solver.py) để không chặn WebSocket.
     """
     rt.retain_safety_events((*batch, event))
-    async with rt.decision_lock():
-        if rt.plan is not None and not batch and event.event_id in rt._delivered_mutation_events:
-            return rt.plan
-        plan = await _on_event_locked(event, rt, batch)
+    # RT3 deadline t0 (realtime-v3 contract §5.3; remediation D-02): stamped per event in THIS task's context before
+    # waiting for the decision lock — concurrent events no longer share / overwrite one scheduler field. PR-R1 adapter:
+    # Showcase's negotiation_hook still runs after the lock is released, exactly as before.
+    with decision_deadline.receiving() as received:
+        coalescing = rt.scheduler is not None and getattr(rt.scheduler, "coalesces_replans", _never)()
+        waiter = _Waiter(event, batch, received) if coalescing else None
+        if waiter is not None:
+            rt._replan_waiters.append(waiter)
+        try:
+            async with rt.decision_lock():
+                if waiter is not None:
+                    if waiter.covered_by is not None:
+                        _record_latency(
+                            rt,
+                            event,
+                            received,
+                            decision_deadline.clock(),
+                            outcome="coalesced",
+                            covered_by=waiter.covered_by,
+                        )
+                        _classify_e2e(rt, (getattr(rt.scheduler, "last_diagnostics", None) or {}).get("deadline") or {})
+                        # PR-L1 (QA-R1-04): no early return — a covered event still reaches the negotiation hook below,
+                        # with its own HARD_LIMIT / pending-safety exclusions (a re-delivered covered event may fire the
+                        # hook again, like a leader does; the hook filters trigger events and merges scans per booking).
+                        plan = rt.plan
+                    else:
+                        plan = await _lead_coalesced(waiter, rt)
+                elif rt.plan is not None and not batch and event.event_id in rt._delivered_mutation_events:
+                    _record_latency(rt, event, received, decision_deadline.clock(), outcome="already_delivered")
+                    return rt.plan
+                else:
+                    plan = await _on_event_locked(event, rt, batch)
+        finally:
+            if waiter is not None and waiter in rt._replan_waiters:  # cancelled while waiting: never left behind
+                rt._replan_waiters.remove(waiter)
     if (
         rt.negotiation_hook is not None
         and event.type != EventType.HARD_LIMIT_VIOLATED
@@ -95,8 +127,98 @@ async def _on_event(event: StationEvent, rt: StationRuntime, *, batch: tuple[Sta
     return plan
 
 
+def _never() -> bool:
+    return False
+
+
+@dataclasses.dataclass(eq=False)
+class _Waiter:
+    """One on_event call waiting for the decision lock (Track C coalescing, autonomous optimization)."""
+
+    event: StationEvent
+    batch: tuple[StationEvent, ...]
+    received: float
+    covered_by: str | None = None  # event_id of the leader whose single replan processed this event
+
+
+async def _lead_coalesced(leader: _Waiter, rt: StationRuntime) -> SchedulePlan:
+    """Leader-takes-all coalescing (under decision_lock; only when the scheduler opts in — RT3 policies).
+
+    Every event waiting for the lock at this moment is processed by ONE replan, in arrival order, through the existing
+    `batch` path of `_on_event_locked` (each event is still recorded, broadcast, power-limit curtailed and booking-synced
+    — nothing is dropped); only the redundant optimisations are merged. Waiters then return the covering plan with
+    their own true latency (`outcome="coalesced"`). The deadline anchor is the leader's t0 = the earliest t0 of the
+    group (asyncio.Lock is FIFO), so the merged decision is held to the strictest deadline. On failure the waiters are
+    released uncovered and process themselves (at-least-once: an event recorded before the failure may be recorded
+    again — never lost).
+    """
+    rt._replan_waiters.remove(leader)
+    taken = [w for w in rt._replan_waiters if w.covered_by is None]
+    events: list[StationEvent] = []
+    seen: set[str] = set()
+    done = set(rt._processed_event_ids) if rt.plan is not None else set()
+    for w in (leader, *taken):
+        delivered = not w.batch and w.event.event_id in rt._delivered_mutation_events and rt.plan is not None
+        for e in () if delivered else (*w.batch, w.event):  # outbox-delivered: covered, not re-processed (as solo)
+            if e.event_id in done:
+                continue  # same event delivered again (retry / double publish): idempotent, processed once
+            if e.event_id not in seen:
+                seen.add(e.event_id)
+                events.append(e)
+    for w in taken:
+        w.covered_by = leader.event.event_id
+    if not events:
+        _record_latency(rt, leader.event, leader.received, decision_deadline.clock(), outcome="already_delivered")
+        return rt.plan
+    try:
+        plan = await _on_event_locked(events[-1], rt, tuple(events[:-1]))
+    except BaseException:
+        for w in taken:
+            w.covered_by = None
+        raise
+    rt._processed_event_ids.extend(e.event_id for e in events)
+    rows = rt.recorder.decision_latency
+    if rows and rows[-1].get("event_id") == events[-1].event_id:
+        # that row was timed from the leader's t0 (contextvar) => it is the leader's own latency; the processed last
+        # event records its own row ("coalesced") when it wakes up.
+        rows[-1].update(event_type=str(leader.event.type), event_id=leader.event.event_id, merged=len(events))
+    return plan
+
+
+def _classify_e2e(rt: StationRuntime, deadline: dict) -> None:
+    """Contract 1.1 §5.3: an event's decision is "met" only if a tier-1 plan was ready within the deadline end-to-end
+    (from t0, incl. lock wait and post-plan work). A fallback is never counted as met; a late one is labelled late."""
+    row = rt.recorder.decision_latency[-1]
+    if not deadline.get("enforced") and not deadline.get("fallback"):
+        return
+    within = row["e2e_ms"] <= float(deadline.get("deadline_ms") or 1000.0)
+    cls = row.get("decision_class") or deadline.get("decision_class")
+    row["decision_class"] = cls
+    if cls in ("optimized_on_time", "optimized_late"):
+        row["decision_class"] = "optimized_on_time" if within else "optimized_late"
+    elif cls == "fallback_on_time" and not within:
+        row["decision_class"] = "fallback_late"
+    row["deadline_met"] = row["decision_class"] == "optimized_on_time"
+
+
+def _record_latency(rt: StationRuntime, event: StationEvent, received: float, acquired: float, **stages) -> None:
+    """Latency theo chặng của một sự kiện (ms, perf_counter) — chỉ quan sát (DEADLINE_SEMANTICS.md §2)."""
+    done = decision_deadline.clock()
+    row = {
+        "event_type": str(event.type),
+        "event_id": event.event_id,
+        "queue_wait_ms": round((acquired - received) * 1000, 3),
+        "e2e_ms": round((done - received) * 1000, 3),
+    }
+    for key, value in stages.items():
+        row[key] = round(value * 1000, 3) if isinstance(value, float) else value
+    rt.recorder.decision_latency.append(row)
+
+
 async def _on_event_locked(event: StationEvent, rt: StationRuntime, batch: tuple[StationEvent, ...]) -> SchedulePlan:
     started = time.perf_counter()
+    acquired = decision_deadline.clock()  # gọi ngay sau khi lấy decision_lock
+    received = decision_deadline.received_at() or acquired  # t0 của sự kiện (contextvar), không có ⇒ lúc lấy khoá
     _remember_loop(rt)
     correlation_id = uuid4().hex  # DecisionTrace của lần tính lại này; gắn vào mọi Command nó sinh ra
     emergency_entries: list[DecisionLogEntry] = []
@@ -115,28 +237,37 @@ async def _on_event_locked(event: StationEvent, rt: StationRuntime, batch: tuple
         emergency_entries.extend(delivery.entries)
     side_events = (*[e for e in incoming if e.event_id != event.event_id], *fresh)
     decision_trace.close_open_safely(rt)
+    dedupe = getattr(rt.scheduler, "coalesces_replans", _never)()  # RT3 scope; B0–M3b / OV2 unchanged
     for e in (*side_events, event):
+        if dedupe and e.event_id in rt._ingested_event_ids:
+            continue  # D-19: business record already done; the replan below still covers the event
         rt.store.record_event(e)
         await rt.sinks.notify(_ws(WsMessageType.EVENT, e, rt), None)
+        if dedupe:
+            rt._ingested_event_ids.append(e.event_id)  # marked only AFTER its effects, so a failure re-does them
     for e in (*side_events, event):
         if e.type == EventType.POWER_LIMIT_CHANGED and e.new_power_limit_kw is not None:
             emergency_entries += await _emergency(rt, e.new_power_limit_kw, correlation_id)
     _sync_booking_status(rt, (*side_events, event))
 
     ctx = build_planning_context(rt)
-    plan = await solver.run_async(rt.scheduler.plan, ctx)
+    plan_called = decision_deadline.clock()
+    try:
+        plan = await solver.run_async(rt.scheduler.plan, ctx)
+    except Exception as exc:  # quan sát rồi ném lại nguyên vẹn (không đổi hành vi)
+        _record_latency(
+            rt, event, received, acquired, pre_plan_ms=plan_called - acquired, outcome="error", error=repr(exc)
+        )
+        raise
+    plan_returned = decision_deadline.clock()
     rt.check_authority()
     version = max(rt.plan.version if rt.plan else 0, ctx.state.schedule_version) + 1
     plan = plan.model_copy(update={"version": version})
     terminal_setpoints = getattr(rt.scheduler, "last_terminal_setpoints", None)
-    held_dc_power = {}
-    if getattr(rt.simulator, "dc_model_name", None) == "vinfast_profiles_v0_1":
-        dc_ports = {c.connector_id for c in ctx.config.connectors if c.zone == "DC"}
-        held_dc_power = {
-            c.connector_id: c.power_kw
-            for c in rt.simulator.safety_state().connectors
-            if c.connector_id in dc_ports and c.booking_id
-        }
+    # SAFE-A-01: the reference for every port is the setpoint the station HOLDS now (read after the solve, before
+    # dispatch), not the acceptance-clipped readback in the planning snapshot. All zones, all DC models.
+    safety_state = getattr(rt.simulator, "safety_state", None)
+    held_state = safety_state() if callable(safety_state) else None
     wanted = [
         c.model_copy(update={"correlation_id": correlation_id})
         for c in diff_commands(
@@ -144,11 +275,12 @@ async def _on_event_locked(event: StationEvent, rt: StationRuntime, batch: tuple
             plan,
             ctx.state,
             terminal_setpoints=terminal_setpoints,
-            held_dc_power=held_dc_power,
+            held_state=held_state,
         )
     ]
     exclusions: list[dict] = []
     commands = _filter_held(rt, wanted, exclusions) if not rt.has_pending_safety() else []
+    commands_built = decision_deadline.clock()
     entries = []
     if commands:
         rt.check_authority()
@@ -159,6 +291,7 @@ async def _on_event_locked(event: StationEvent, rt: StationRuntime, batch: tuple
             rt.sinks,
             approval_ttl_minutes=rt.config.guard.approval_ttl_minutes,
         )
+    guard_done = decision_deadline.clock()
     decision_trace.open_trace_safely(
         rt,
         correlation_id=correlation_id,
@@ -173,6 +306,7 @@ async def _on_event_locked(event: StationEvent, rt: StationRuntime, batch: tuple
     )
     rt.plan = plan
     rt.store.save_plan(plan)
+    persisted = decision_deadline.clock()
     if rt.live:
         rt._delivered_mutation_events.extend(
             item.event_id
@@ -195,6 +329,37 @@ async def _on_event_locked(event: StationEvent, rt: StationRuntime, batch: tuple
         from src.services import station_service  # tránh vòng import lúc nạp module
 
         await rt.sinks.notify(_ws(WsMessageType.STATION_SNAPSHOT, station_service.build_overview(rt), rt), None)
+    diagnostics = getattr(rt.scheduler, "last_diagnostics", None) or {}
+    deadline = diagnostics.get("deadline") or {}
+    if deadline.get("fallback"):
+        outcome = "deadline_fallback"
+    elif "REJECTED_BEFORE_APPLY" in {str(code) for code in diagnostics.get("reason_codes", ())}:
+        outcome = "rejected_before_apply"
+    else:
+        outcome = "decided"
+    decision_class = deadline.get("decision_class")  # RT3-CONTRACT 1.1 §5.3 (scheduler view)
+    _record_latency(
+        rt,
+        event,
+        received,
+        acquired,
+        pre_plan_ms=plan_called - acquired,
+        plan_ms=plan_returned - plan_called,
+        guard_ms=guard_done - plan_returned,
+        post_ms=decision_deadline.clock() - guard_done,
+        # Cycle 3 (D-18) stage split, observation only: command construction · Business Guard + delivery (dispatcher) ·
+        # trace + plan persistence · rest (booking sync, WS notify). Physical Guard (approve) is in deadline.approve_ms.
+        command_build_ms=commands_built - plan_returned,
+        dispatch_ms=guard_done - commands_built,
+        persist_ms=persisted - guard_done,
+        notify_ms=decision_deadline.clock() - persisted,
+        approve_ms=(deadline["approve_ms"] / 1000) if deadline.get("approve_ms") is not None else None,
+        commands=len(commands),
+        outcome=outcome,
+        deadline_enforced=bool(deadline.get("enforced") or deadline.get("fallback")),
+        decision_class=decision_class,
+    )
+    _classify_e2e(rt, deadline)
     return plan
 
 
@@ -457,12 +622,25 @@ def diff_commands(
     *,
     terminal_setpoints: dict[str, float] | None = None,
     held_dc_power: dict[str, float] | None = None,
+    held_state: StationState | None = None,
 ) -> list[Command]:
     """So lịch mới với trạng thái trạm → lệnh cho bước ĐẦU: ASSIGN_CONNECTOR rồi SET_POWER.
 
     Chỉ áp bước t=0 (receding horizon). Xe đang chờ chỉ được gán khi lịch cho nó cổng NGAY (không còn trong
     new.queue) và cổng đó đang trống. Công suất 0 = dừng (SET_POWER 0), nên luật anti_flapping vẫn áp.
     `previous` không dùng để quyết lệnh — trạng thái thật của trạm mới là gốc so sánh.
+
+    SAFE-A-01 (setpoint safety; Guard và mô hình vật lý không đổi):
+      - Gốc so sánh là setpoint trạm ĐANG GIỮ (`held_state` = `safety_state()` đọc lúc dispatch, hoặc
+        `held_dc_power`), không phải công suất đo đã bị pin giới hạn: đo ≈ lịch nhưng setpoint giữ cao hơn thì khi pin
+        nhận nhiều hơn công suất thực vượt lịch. Không có setpoint giữ mới dùng công suất đo.
+      - Lệnh GIẢM không có deadband: setpoint giữ > lịch (bất kỳ mức nào) ⇒ luôn gửi; phần dư nhỏ trên nhiều cổng
+        không cộng dồn thành vượt trần. Deadband `POWER_TOL_KW` chỉ còn cho lệnh TĂNG (thiếu nhẹ là an toàn).
+      - Giá trị gửi làm tròn XUỐNG (`encode_setpoint_kw`) nên không bao giờ vượt lịch, và giá trị dương dưới một lượng
+        tử không bị làm tròn thành 0; so sánh dùng lịch gốc nên setpoint đã làm tròn không bị gửi lại (không chatter).
+      - Trong lô, mọi lệnh giảm/dừng đứng trước lệnh tăng: nhả công suất trước khi lấy.
+      - State cũ: cổng có người chiếm trong `held_state` khác snapshot lập lịch ⇒ lịch không còn khớp trạm; lô chỉ còn
+        lệnh giảm/dừng cho các cổng còn khớp, không gán / không tăng; quyết định kế tiếp lập lại từ state mới.
     """
     first_power = {
         s.booking_id: next((slot.power_kw for slot in s.slots if slot.start == new.horizon_start), 0.0)
@@ -471,6 +649,22 @@ def diff_commands(
     planned_connector = {s.booking_id: s.connector_id for s in new.sessions if s.connector_id}
     occupant = {c.connector_id: c.booking_id for c in state.connectors}
     waiting = set(state.queue) - set(new.queue)
+
+    held: dict[str, float] = dict(held_dc_power or {})
+    mismatched: set[str] = set()
+    if held_state is not None:
+        for c in held_state.connectors:
+            if c.booking_id != occupant.get(c.connector_id):
+                mismatched.add(c.connector_id)
+            elif c.booking_id:
+                held[c.connector_id] = c.power_kw
+    stale = bool(mismatched)
+    if stale:
+        logger.warning(
+            "diff_commands: planning snapshot v%s is stale for %s; only decreases are sent",
+            state.schedule_version,
+            sorted(mismatched),
+        )
 
     def command(ctype: CommandType, connector_id: str, booking_id: str | None, power: float | None = None) -> Command:
         return Command(
@@ -486,27 +680,40 @@ def diff_commands(
             reason=f"Lịch v{new.version} ({new.policy_id})",
         )
 
-    commands: list[Command] = []
-    for booking_id in sorted(waiting):
-        connector_id = planned_connector.get(booking_id)
-        if connector_id and occupant.get(connector_id) is None:
-            commands.append(command(CommandType.ASSIGN_CONNECTOR, connector_id, booking_id))
-            occupant[connector_id] = booking_id
+    assigns: list[Command] = []
+    if not stale:
+        for booking_id in sorted(waiting):
+            connector_id = planned_connector.get(booking_id)
+            if connector_id and occupant.get(connector_id) is None:
+                assigns.append(command(CommandType.ASSIGN_CONNECTOR, connector_id, booking_id))
+                occupant[connector_id] = booking_id
+    decreases: list[Command] = []
+    increases: list[Command] = []
     for conn in state.connectors:
+        if conn.connector_id in mismatched:
+            continue
         booking_id = occupant.get(conn.connector_id)
         desired = first_power.get(booking_id, 0.0) if booking_id else 0.0
         current = conn.power_kw if conn.booking_id == booking_id else 0.0
+        reference = held.get(conn.connector_id, current) if conn.booking_id == booking_id else current
         terminal = (terminal_setpoints or {}).get(booking_id)
-        held = (held_dc_power or {}).get(conn.connector_id, current)
         if terminal is not None and 0 < desired == terminal:
             # Compare to exact held command, not clipped/rounded display readback.
-            if desired != held:
-                commands.append(command(CommandType.SET_POWER, conn.connector_id, booking_id, desired))
-        elif abs(desired - current) > POWER_TOL_KW or (
-            desired == 0 and conn.connector_id in (held_dc_power or {}) and held > 0
-        ):
-            commands.append(command(CommandType.SET_POWER, conn.connector_id, booking_id, quantize_kw(desired)))
-    return commands
+            if desired != reference:
+                (decreases if desired < reference else increases).append(
+                    command(CommandType.SET_POWER, conn.connector_id, booking_id, desired)
+                )
+        elif reference > desired + _SETPOINT_EPS_KW:
+            decreases.append(command(CommandType.SET_POWER, conn.connector_id, booking_id, encode_setpoint_kw(desired)))
+        elif desired - reference > POWER_TOL_KW:
+            increases.append(command(CommandType.SET_POWER, conn.connector_id, booking_id, encode_setpoint_kw(desired)))
+    if stale:
+        return decreases
+    return [*decreases, *assigns, *increases]
+
+
+# Float noise only (far below COMMAND_QUANTUM_KW): a held setpoint equal to the plan is not re-sent.
+_SETPOINT_EPS_KW = 1e-9
 
 
 # ---- nội bộ ------------------------------------------------------------------------------
@@ -541,15 +748,16 @@ async def _deliver_pending(rt: StationRuntime) -> SchedulePlan | None:
     """Final Acceptance §1.2: giao sự kiện còn trong `rt.outbox` (do consumer bất kỳ gọi `sync_clock`) cho control_loop —
     MỘT lần tính lại như `on_minute` (fail-safe chạy trước khi tiến đồng hồ). Outbox rỗng (đã có người nhận) ⇒ không làm gì.
     """
-    async with rt.decision_lock():
-        events = rt.take_events()
-        if not events:
-            return None
-        try:
-            return await _on_event_locked(events[-1], rt, tuple(events[:-1]))
-        except Exception:
-            logger.exception("control_loop.deliver_pending: lỗi khi giao %d sự kiện trạm", len(events))
-            return None
+    with decision_deadline.receiving():  # RT3 t0 của đường giao này cũng tính thời gian chờ khoá (remediation D-02)
+        async with rt.decision_lock():
+            events = rt.take_events()
+            if not events:
+                return None
+            try:
+                return await _on_event_locked(events[-1], rt, tuple(events[:-1]))
+            except Exception:
+                logger.exception("control_loop.deliver_pending: lỗi khi giao %d sự kiện trạm", len(events))
+                return None
 
 
 def _remember_loop(rt: StationRuntime) -> None:

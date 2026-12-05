@@ -18,8 +18,10 @@ import yaml
 from src.config import get_settings
 from src.models.charging import VehicleSpec
 from src.models.negotiation import NegotiationConfig
+from src.models.reservation_policy import ReservationPolicy
 from src.models.simulation import IncidentType, Scenario, ScenarioPurpose, SessionSource
 from src.models.station import StationConfig, SupplyMode, TariffSnapshot, WeeklyTariff
+from src.services.reservation_policy import load_reservation_policy_from
 from src.services.vehicle_catalog import CatalogSnapshot
 
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
@@ -88,7 +90,7 @@ def load_station_config(profile_id: str | None = None) -> StationConfig:
 @lru_cache(maxsize=32)
 def _load_station_profile(path: Path) -> StationConfig:
     try:
-        config = StationConfig.model_validate(_read_yaml(path), extra="forbid")
+        config = build_station_config(_read_yaml(path))  # PR-C0: + ARDM F01 reservation policy block
         _validate_station_topology(config)
     except (ValueError, yaml.YAMLError, ZoneInfoNotFoundError) as exc:
         raise ValueError(f"Station profile {path.stem!r}: {exc}") from exc
@@ -195,6 +197,38 @@ def current_vehicle_catalog() -> CatalogSnapshot:
     if snapshot is None:
         raise RuntimeError("Vehicle catalog unavailable: migrate, explicitly seed and claim the checkpoint")
     return snapshot
+
+
+# PR-C0 (ARDM F01 77227af, D-03 / amendment 7): reservation policy contract, OFF by default.
+RESERVATION_POLICY_FILE = "reservation_policy.yaml"
+
+
+def build_station_config(raw: dict, *, policy_path: Path | None = None) -> StationConfig:
+    """Dựng StationConfig với MỘT nguồn chính sách đặt chỗ: `config/reservation_policy.yaml` (DEC-POLVER).
+
+    - `reservation_enabled` bật và station.yaml không khai khối ⇒ khối được nạp từ file chính sách.
+    - station.yaml có khai khối ⇒ phải trùng hash nội dung với file, lệch ⇒ raise (không để hai bản cùng
+      policy_id/version nhưng khác giá trị).
+    - Không bật và không khai khối ⇒ khối không được gắn vào StationConfig; PR-C0: khi tắt, hai trường F01 không được
+      serialize (GET /station/config không có hai khoá này — coi vắng mặt = tắt), để hash cấu hình giữ nguyên (G0).
+      File chính sách vẫn được đọc và kiểm tra, nên file hỏng làm khởi động thất bại dù F01 tắt (fail loudly).
+    """
+    raw = dict(raw)
+    # PR-C0 adapter: one policy file per product config dir (CONFIG_DIR resolved at call time, like station profiles).
+    file_policy = load_reservation_policy_from(policy_path or _product_path(RESERVATION_POLICY_FILE))
+    inline = raw.get("reservation_policy")
+    if inline is not None:
+        inline_policy = ReservationPolicy.model_validate(inline)
+        if file_policy is None or inline_policy.content_hash() != file_policy.content_hash():
+            raise ValueError(
+                "station.yaml: khối reservation_policy khác config/reservation_policy.yaml — "
+                "chỉ giữ một nguồn (bỏ khối khỏi station.yaml)"
+            )
+    elif raw.get("reservation_enabled") is True:
+        if file_policy is None:
+            raise ValueError("reservation_enabled=true nhưng không có config/reservation_policy.yaml")
+        raw["reservation_policy"] = file_policy.model_dump(mode="python")
+    return StationConfig.model_validate(raw, extra="forbid")  # Showcase: unknown keys fail the load
 
 
 def load_vehicle_catalog() -> dict[str, VehicleSpec]:

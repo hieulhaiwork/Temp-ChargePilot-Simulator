@@ -1,10 +1,13 @@
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
+from src.models.charging import BookingSource, ServiceClass
 from src.services import catalog, repository, runtime, simulation_service
 from src.services.battle_service import BattleRequest, run_battle
 from src.services.demo_trace_service import DemoTraceCollector, TraceRevision
+from src.services.experiment import canonical_sha256
 
 
 @pytest.mark.parametrize("scenario_id", ["hybrid_evening", "hybrid_power_drop"])
@@ -34,6 +37,7 @@ def test_collector_preserves_runner_cost_events_and_workload(scenario_id):
         assert bundle["provenance"]["workingTreeDirty"] is True
         assert bundle["provenance"]["runId"] == result.run_id
         assert bundle["provenance"]["experimentFingerprint"] == result.experiment.fingerprint
+        assert bundle["provenance"]["workloadHash"] == result.inputs.workload_sha256
         assert bundle["provenance"]["incidents"] == {
             "planned": len(scenario.incidents),
             "applied": len(scenario.incidents),
@@ -108,3 +112,30 @@ def test_s9_battle_matches_incident_schedule_and_preserves_live(clean_db):
     assert dc012_at_600["status"] != "fault"
     assert right["keyEventMinutes"] == sorted(set(right["keyEventMinutes"]))
     assert {420, 480} <= set(right["keyEventMinutes"])
+
+
+def test_logical_workload_hash_preserves_pre_g84_format():
+    scenario = catalog.load_scenario("hybrid_evening")
+    config = catalog.load_station_config()
+    start = datetime.combine(simulation_service.SIM_DATE, scenario.start_time, tzinfo=ZoneInfo(config.timezone))
+    bookings = simulation_service.generate_bookings(scenario, config, start)
+    # Reconstruct the pre-G8.4 offline schema exactly for legacy/default inputs.
+    legacy = [row.model_dump(mode="json") for row in sorted(bookings, key=lambda row: row.booking_id)]
+    for payload in legacy:
+        for field in ("source", "service_class", "declared_departure_at"):
+            del payload[field]
+    expected = canonical_sha256(legacy)
+    assert simulation_service.logical_workload_sha256(bookings) == expected
+    enriched = [
+        b.model_copy(
+            update={
+                "source": BookingSource.KIOSK_WALK_IN,
+                "service_class": ServiceClass.BEST_EFFORT,
+                "declared_departure_at": b.request.deadline,
+            }
+        )
+        for b in reversed(bookings)
+    ]
+    assert simulation_service.logical_workload_sha256(list(reversed(bookings))) == expected
+    # A deliberately enriched workload must retain its distinct provenance.
+    assert simulation_service.logical_workload_sha256(enriched) != expected

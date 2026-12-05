@@ -260,7 +260,15 @@ async function exerciseKiosk(run, {queue = false} = {}) {
           assert.equal((await observation()).scenario.status, "running");
         } else {
           await product.getByRole("tab", {name: "Đặt lịch"}).click();
-          await product.getByRole("button", {name: "Chọn giờ sớm nhất"}).click();
+          // A decision boundary can temporarily reject a Freeze lease. Retry the
+          // actual UI action, never bypass the gate or fake the clock.
+          const earliest = product.getByRole("button", {name: "Chọn giờ sớm nhất"});
+          const retryFreeze = product.getByTestId("live-freeze-banner").getByRole("button", {name: "Thử lại", exact: true});
+          for (let i = 0; i < 80 && !(await earliest.isVisible()); i++) {
+            if (await retryFreeze.isVisible() && await retryFreeze.isEnabled()) await retryFreeze.click();
+            await product.waitForTimeout(250);
+          }
+          await earliest.click();
           assert.equal(await product.getByRole("button", {name: "Tại bãi", exact: true}).count(), 0);
           for (let i = 0; i < 6; i++) await product.getByRole("button", {name: "Giảm Pin mục tiêu"}).click();
           const [quote] = await Promise.all([
@@ -297,7 +305,10 @@ try {
   await page.locator("#mode").selectOption("presentation");
   stage = "choose-presentation";
   await page.locator("#provider").selectOption("mock");
-  await page.locator("#policy").selectOption("M3a");
+  // M3a cannot meet the VF3 short DC reservation fixture even on the
+  // unchanged G8.3 baseline. Use M3b for the Kiosk + reservation smoke.
+  const initialPolicy = mode === "restart-only" ? "M3b" : "M3a";
+  await page.locator("#policy").selectOption(initialPolicy);
   await page.locator("#speed").selectOption("60");
   if (mode !== "reuse") {
     stage = "create-dedicated";
@@ -343,7 +354,7 @@ try {
   await page.locator("#tab-launch").click();
   stage = "start";
   await submitAction(page.getByRole("button", {name: "Start", exact: true}), "start");
-  const first = await requireRun(60, "M3a");
+  const first = await requireRun(60, initialPolicy);
   await page.locator("#tab-accounts").click();
   assert.equal(await page.getByRole("button", {name: "Reset Password", exact: true}).first().isDisabled(), true);
   await page.locator("#tab-launch").click();
@@ -379,7 +390,7 @@ try {
     await page.locator("#speed").selectOption("30");
     await page.getByRole("button", {name: "Restart", exact: true}).click();
     await submitAction(page.getByRole("button", {name: "Xác nhận", exact: true}), "restart");
-    const restarted = await requireRun(30, "M3a");
+    const restarted = await requireRun(30, initialPolicy);
     await checkRetainedAccounts(restarted);
     const oldTicket = await context.request.get(`${api}/api/v1/demo/guest/status`, {headers: {
       Origin: website, "X-Expected-Run-ID": restarted.run_id, "X-Guest-Ticket": formerGuest,
@@ -390,7 +401,7 @@ try {
     stage = "continuous-start";
     await page.locator("#interaction-mode").selectOption("continuous");
     await submitAction(page.getByRole("button", {name: "Start", exact: true}), "start");
-    const continuous = await requireRun(30, "M3a");
+    const continuous = await requireRun(30, initialPolicy);
     assert.equal(continuous.interaction_mode, "continuous");
     await checkRetainedAccounts(continuous);
     const user = users.find(u => u.role === "resident");

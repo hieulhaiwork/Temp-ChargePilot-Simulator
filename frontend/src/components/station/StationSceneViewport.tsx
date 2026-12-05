@@ -13,6 +13,7 @@ import type {
 } from "./engine/DualCanvasRenderer";
 import type { GraphicsConfig, GraphicsTier, PickedObjectInfo } from "./engine/StationScene3D";
 import { sceneLayoutSignature, type SceneLayout } from "./engine/sceneLayout";
+import { policyNameOf } from "@/lib/policies";
 
 const cameraOptions: readonly { value: CameraPresetKey; label: string }[] = [
   { value: "aerial", label: "Toàn cảnh" },
@@ -232,7 +233,7 @@ export function StationSceneViewport({
             {[left, ...(mode === "battle" && right ? [right] : [])].map((snapshot) => (
               <div key={snapshot.policyId} className="flex-1 p-3">
                 <p className="inline-flex rounded-md bg-[#102320]/95 px-3 py-2 text-sm font-semibold">
-                  {snapshot.policyId}
+                  {policyNameOf(snapshot.policyId)}
                 </p>
               </div>
             ))}

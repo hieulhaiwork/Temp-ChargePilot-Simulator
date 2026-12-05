@@ -467,6 +467,10 @@ def build_sandbox_runtime(snapshot: CapturedSnapshot) -> StationRuntime:
         parameters=deepcopy(params),
     )
     scheduler.metadata = deepcopy(_thaw_json_tree(snapshot.scheduler_metadata))
+    if hasattr(scheduler, "deadline_mode"):
+        # PR-R3 (QA-R2-01, D-15): an AI-4 sandbox branch is a simulation — no wall-clock decision deadline, so its answer
+        # does not depend on live load / solver queue. Only DEADLINE_POLICIES read it ⇒ B0–M3b / OV2 unchanged.
+        scheduler.deadline_mode = "simulation"
 
     frt = _memory_runtime(
         fork_station,

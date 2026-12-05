@@ -2,11 +2,24 @@ from functools import lru_cache
 from os import getenv
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_DATABASE_URL = ""
 DEMO_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+# PR-O4 (f6c109d D-21): opt-in R&D policy packs (services/runtime.enable_policy_packs), never in production.
+POLICY_PACK_NAMES = ("operational_v2", "realtime_v3", "bbf")
+FROZEN_LIVE_STRATEGIES = (
+    "B0",
+    "M2b",
+    "M3a",
+    "M3b",
+)  # registry.FROZEN_POLICY_IDS — the only live policies in production
+# PR-L1 (D-05): R&D policies allowed as LIVE policy (env B only) — those that passed AB-1/AB-1b (T1) and AB-3 (T2 + T3).
+# Battle-only policies (LAB2-BBF, OV2-ACLA, RT3 ablations) are refused. Adding an id here needs its AB-3 evidence.
+RND_LIVE_POLICY_IDS = ("RT3-C2", "M3a-RCL")
 
 
 class Settings(BaseSettings):
@@ -101,8 +114,48 @@ class Settings(BaseSettings):
     # DecisionTrace backend (ADR-019 Phase 4, quyết định 6): tóm tắt vận hành luôn vào DB (bảng decision_traces);
     # trace chi tiết (JSONL, một file / ngày) chỉ ghi khi đặt thư mục này — artifact có kiểm soát, không commit.
     decision_trace_dir: str = ""
+    # PR-O4: comma list of `operational_v2`, `realtime_v3`, `bbf` (realtime_v3 also enables operational_v2; bbf also
+    # enables realtime_v3). Registered at startup for Battle / T1 comparison in the R&D environment only. Empty = default
+    # registry (B0 / M2b / M3a / M3b), behaviour unchanged. Rollback = unset.
+    policy_packs: str = ""
+    # PR-L1 (f6c109d): registry id of the LIVE policy in the R&D environment (e.g. RT3-C2, M3a-RCL; needs POLICY_PACKS);
+    # `planning.policy_id` of station.yaml wins if set; empty ⇒ LIVE_STRATEGY. Never in production. Rollback = unset.
+    live_policy_id: str = ""
+    # PR-C1 (D-02 step 1): operator reset of the simulation run without a service restart (old run closed with history,
+    # fresh run claimed). R&D environment only; default off ⇒ behaviour unchanged.
+    simulation_reset_enabled: bool = False
+    # Product Polish: comma list of policy ids offered in the Operator Battle catalog (presentation only; registry, Live
+    # runtime and benchmarks unchanged; the Live policy is always offered). Empty = every registered policy (unchanged).
+    battle_policy_ids: str = ""
     # ADR-008: chỉ đặt ở backend TEST để nhận URL preview của Vercel; production dùng cors_origins chính xác.
     cors_origin_regex: str = ""
+
+    @field_validator("policy_packs")
+    @classmethod
+    def _known_policy_packs(cls, value: str) -> str:
+        names = [n.strip() for n in value.split(",") if n.strip()]
+        unknown = sorted(set(names) - set(POLICY_PACK_NAMES))
+        if unknown:
+            raise ValueError(f"POLICY_PACKS chỉ nhận {', '.join(POLICY_PACK_NAMES)}: {unknown}")
+        return ",".join(names)
+
+    @field_validator("live_policy_id")
+    @classmethod
+    def _live_eligible_policy(cls, value: str) -> str:
+        if value and value not in RND_LIVE_POLICY_IDS:
+            raise ValueError(
+                f"LIVE_POLICY_ID chỉ nhận policy đã qua AB-3: {', '.join(RND_LIVE_POLICY_IDS)} (nhận {value!r})"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _no_policy_packs_in_production(self) -> "Settings":
+        if self.app_env == "production" and (self.policy_packs or self.live_policy_id):
+            raise ValueError("POLICY_PACKS / LIVE_POLICY_ID chỉ dùng cho test / dev (chưa duyệt cho production)")
+        if self.app_env == "production" and self.live_strategy not in FROZEN_LIVE_STRATEGIES:
+            # PR-L1 (QA-L1-04): defence in depth — production runs a frozen policy only, whatever the registry holds.
+            raise ValueError(f"LIVE_STRATEGY ở production chỉ nhận {', '.join(FROZEN_LIVE_STRATEGIES)}")
+        return self
 
     @model_validator(mode="after")
     def _require_secrets_in_production(self) -> "Settings":

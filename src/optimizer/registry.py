@@ -16,14 +16,24 @@ from src.models.scheduling.dispatch import DispatchPolicy
 from src.models.simulation_core import Scenario
 from src.optimizer.coordination.dynamic_slack import DynamicSlackCoordinator
 from src.optimizer.coordination.fixed_budget import FixedBudgetCoordinator, FixedShareCoordinator
+from src.optimizer.coordination.reclaim import ReclaimShareCoordinator
 from src.optimizer.dispatch.arrival_order import arrival_order
+from src.optimizer.dispatch.dc_match import CabinetAwareDispatch
+from src.optimizer.dispatch.dc_match import describe as describe_dc_match
 from src.optimizer.dispatch.edf import earliest_deadline
+from src.optimizer.dispatch.feasibility import FeasibleDispatch, LookaheadDispatch, describe
 from src.optimizer.dispatch.least_laxity import least_laxity
+from src.optimizer.dispatch.lookahead_rt import RealtimeLookahead
+from src.optimizer.dispatch.lookahead_rt import describe as describe_rt_lookahead
 from src.optimizer.zones.ac_lp import FORECAST as AC_FORECAST
 from src.optimizer.zones.ac_lp import ACConfig, ACRollingLP
+from src.optimizer.zones.ac_lp_consent import VERSION as AC_CI_VERSION
+from src.optimizer.zones.ac_lp_consent import ACRollingLPConsent
+from src.optimizer.zones.ac_lp_v2 import ACConfigV2, ACRollingLPV2
 from src.optimizer.zones.deadline_first import deadline_first
 from src.optimizer.zones.equal_share import zone_equal_share
 from src.optimizer.zones.rolling_lp import FORECAST, SAMPLE_COUNT, LPConfig, RollingHorizonLP
+from src.optimizer.zones.rolling_lp_rt import DeadlineRollingLP
 
 
 @dataclass(frozen=True)
@@ -88,22 +98,154 @@ def _ac_rolling_lp(params: dict, scenario: Scenario) -> tuple[ACRollingLP, dict]
     }
 
 
+def _feasible(order: str, *, zone: str, match_power: bool):
+    def configure(params: dict, scenario: Scenario) -> tuple[FeasibleDispatch, dict]:
+        budget = params.get("zone_budget_kw", scenario.default_zone_budget_kw.get(zone) if zone == "DC" else None)
+        dispatch = FeasibleDispatch(order=order, zone_budget_kw=budget, match_power=match_power)
+        return dispatch, {**describe(dispatch), "zone": zone}
+
+    return configure
+
+
+def _lookahead(params: dict, scenario: Scenario) -> tuple[LookaheadDispatch, dict]:
+    dispatch = LookaheadDispatch(candidates=int(params.get("candidates", 6)))
+    return dispatch, {
+        "parameters": {"candidates": dispatch.candidates, "objective": list(dispatch.objective)},
+        "version": dispatch.version,
+        "lookahead": "greedy_port_timeline_over_present_vehicles_only",
+    }
+
+
+def _ac_rolling_lp_ci(params: dict, scenario: Scenario) -> tuple[ACRollingLPConsent, dict]:
+    config = ACConfig(**params)
+    return ACRollingLPConsent(config), {
+        "parameters": asdict(config),
+        "solver": "scipy.optimize.linprog(method=highs)",
+        "objectives": ["minimum_total_shortfall_kwh", "minimum_tou_grid_cost"],
+        "consent": "first_block_lower_bounds_integrated",
+        "forecast": AC_FORECAST,
+        "nonoptimal_result": "fallback_equal_share",
+    }
+
+
+def _rt_lookahead(mode: str, power_aware: bool):
+    """RT3 look-ahead (realtime-v3 PUBLIC_CONTRACT §3). Parameters: candidates, max_candidates, time_cap_s, deadline_share."""
+
+    def configure(params: dict, scenario: Scenario) -> tuple[RealtimeLookahead, dict]:
+        budget = params.get("zone_budget_kw", scenario.default_zone_budget_kw.get("AC")) if power_aware else None
+        dispatch = RealtimeLookahead(
+            candidates=int(params.get("candidates", 6)),
+            mode=mode,
+            power_aware=power_aware,
+            max_candidates=int(params.get("max_candidates", 12)),
+            time_cap_s=float(params.get("time_cap_s", 0.15)),
+            deadline_share=float(params.get("deadline_share", 0.25)),
+            zone_budget_kw=budget,
+        )
+        return dispatch, describe_rt_lookahead(dispatch)
+
+    return configure
+
+
+def _dc_match(params: dict, scenario: Scenario) -> tuple[CabinetAwareDispatch, dict]:
+    budget = params.get("zone_budget_kw", scenario.default_zone_budget_kw.get("DC"))
+    cabinets = {cab.id: cab.output_kw for cab in scenario.cabinets if cab.zone == "DC"}
+    dispatch = CabinetAwareDispatch(zone_budget_kw=budget, cabinet_kw=cabinets)
+    return dispatch, describe_dc_match(dispatch)
+
+
+def _ac_rolling_lp_v2(params: dict, scenario: Scenario) -> tuple[ACRollingLPV2, dict]:
+    config = ACConfigV2(**params)
+    return ACRollingLPV2(config), {
+        "parameters": asdict(config),
+        "solver": "scipy.optimize.linprog(method=highs)",
+        "objectives": ["minimum_total_shortfall_kwh", "minimum_tou_grid_cost"],
+        "formulation": "cumulative_energy_sparse_taper",
+        "forecast": AC_FORECAST,
+        "nonoptimal_result": "stage1_plan_if_verified_else_equal_share",
+    }
+
+
+def _rolling_lp_rt(params: dict, scenario: Scenario) -> tuple[DeadlineRollingLP, dict]:
+    share = float(params.get("deadline_share", 0.8))
+    config = LPConfig(**{k: v for k, v in params.items() if k != "deadline_share"})
+    return DeadlineRollingLP(config, share), {
+        "parameters": {**asdict(config), "deadline_share": share},
+        "solver": "scipy.optimize.linprog(method=highs)",
+        "forecast": {**FORECAST, "acceptance_samples": SAMPLE_COUNT},
+        "nonoptimal_result": "fallback_equal_share",
+        "time_limit": "min(time_limit_s, deadline_share x remaining decision budget)",
+    }
+
+
+def _reclaim_share(params: dict, scenario: Scenario) -> tuple[FixedBudgetCoordinator, dict]:
+    coordinator, details = _fixed_budget(params, scenario, ReclaimShareCoordinator)
+    return coordinator, {**details, "reclaim": "unused_share_to_other_zone_shared_supply_only"}
+
+
 DISPATCH = {
     "fifo": Registration(arrival_order),
     "fcfs": Registration(arrival_order),
     "edf": Registration(earliest_deadline),
     "llf": Registration(least_laxity, configure=_llf),
+    # Operational Optimizer v2 (OV2-CONTRACT 1.0 §2.2) — experimental, not used by any frozen policy.
+    "ac_fedf": Registration(FeasibleDispatch, version="0.1", configure=_feasible("edf", zone="AC", match_power=False)),
+    "ac_fllf": Registration(FeasibleDispatch, version="0.1", configure=_feasible("llf", zone="AC", match_power=False)),
+    "ac_lookahead": Registration(LookaheadDispatch, version="0.1", parameters=("candidates",), configure=_lookahead),
+    "dc_elf": Registration(
+        FeasibleDispatch,
+        version="0.1",
+        parameters=("zone_budget_kw",),
+        configure=_feasible("llf", zone="DC", match_power=True),
+    ),
+    # Real-time optimizer v3 (realtime-v3 PUBLIC_CONTRACT) — experimental, not used by any frozen policy.
+    "ac_lookahead_fast": Registration(
+        RealtimeLookahead, version="0.1", parameters=("candidates",), configure=_rt_lookahead("exact", False)
+    ),
+    "ac_lookahead_adaptive": Registration(
+        RealtimeLookahead,
+        version="0.1",
+        parameters=("max_candidates", "time_cap_s", "deadline_share"),
+        configure=_rt_lookahead("adaptive", False),
+    ),
+    "ac_lookahead_power": Registration(
+        RealtimeLookahead, version="0.1", parameters=("candidates",), configure=_rt_lookahead("exact", True)
+    ),
+    "ac_lookahead_power_adaptive": Registration(
+        RealtimeLookahead,
+        version="0.1",
+        parameters=("max_candidates", "time_cap_s", "deadline_share"),
+        configure=_rt_lookahead("adaptive", True),
+    ),
+    "dc_cabinet_match": Registration(
+        CabinetAwareDispatch, version="0.1", parameters=("zone_budget_kw",), configure=_dc_match
+    ),
 }
 OPTIMIZERS = {
     "equal_share": Registration(zone_equal_share),
     "deadline_first": Registration(deadline_first),
     "rolling_lp": Registration(RollingHorizonLP, parameters=tuple(asdict(LPConfig())), configure=_rolling_lp),
     "ac_rolling_lp": Registration(ACRollingLP, parameters=tuple(asdict(ACConfig())), configure=_ac_rolling_lp),
+    "ac_rolling_lp_ci": Registration(
+        ACRollingLPConsent, version=AC_CI_VERSION, parameters=tuple(asdict(ACConfig())), configure=_ac_rolling_lp_ci
+    ),
+    "ac_rolling_lp_v2": Registration(
+        ACRollingLPV2, version="0.1", parameters=tuple(asdict(ACConfigV2())), configure=_ac_rolling_lp_v2
+    ),
+    "rolling_lp_rt": Registration(
+        DeadlineRollingLP,
+        version="0.1",
+        parameters=(*asdict(LPConfig()), "deadline_share"),
+        configure=_rolling_lp_rt,
+    ),
 }
 COORDINATORS = {
     "fixed_budget": Registration(FixedBudgetCoordinator, parameters=("output_kw",), configure=_fixed_budget),
     "fixed_share": Registration(FixedShareCoordinator, parameters=("output_kw",), configure=_fixed_share),
     "dynamic_slack": Registration(DynamicSlackCoordinator, configure=_dynamic_slack),
+    "reclaim_share": Registration(
+        ReclaimShareCoordinator, version="0.1", parameters=("output_kw",), configure=_reclaim_share
+    ),
 }
 
 # Policy bundles: (dispatch DC, optimizer AC, optimizer DC, coordinator). Frozen for MVP-2/3 reproducibility.
@@ -119,6 +261,12 @@ POLICIES = {
 # (hybrid_planner / runtime / simulation_service / API) tra policy từ đây thay vì danh sách cứng.
 FROZEN_POLICY_IDS = ("B0", "M2b", "M3a", "M3b")  # đóng băng MVP-2/3: không ghi đè, không gỡ, version "1"
 POLICY_VERSIONS: dict[str, str] = dict.fromkeys(FROZEN_POLICY_IDS, "1")
+# Dispatch vùng AC theo policy (OV2-CONTRACT 1.0 §2.1; nguồn 3668231). Thiếu khoá = "fifo" — B0–M3b không có khoá
+# ⇒ không đổi nghĩa.
+POLICY_AC_DISPATCH: dict[str, str] = {}
+# Policies that ENFORCE the decision deadline (realtime-v3 PUBLIC_CONTRACT §5; nguồn 8cf95f7). Empty by default ⇒ no
+# behaviour change; only consumed by the decision-deadline path (PR-R1).
+DEADLINE_POLICIES: set[str] = set()
 POLICY_DESCRIPTIONS: dict[str, str] = {
     "B0": "FCFS + Equal Share AC/DC + Fixed Share",
     "M2b": "LLF + DC rolling LP + Fixed Share",
@@ -138,6 +286,7 @@ class PolicySpec:
     optimizer_dc: str
     coordinator: str
     description: str = ""
+    dispatch_ac: str = "fifo"  # đặt cuối, có mặc định ⇒ gọi theo vị trí như cũ vẫn hợp lệ
 
     @property
     def components(self) -> tuple[str, str, str, str]:
@@ -161,6 +310,7 @@ def policy_spec(policy_id: str) -> PolicySpec:
         POLICY_VERSIONS.get(policy_id, "1"),
         *POLICIES[policy_id],
         description=POLICY_DESCRIPTIONS.get(policy_id, ""),
+        dispatch_ac=POLICY_AC_DISPATCH.get(policy_id, "fifo"),
     )
 
 
@@ -178,6 +328,7 @@ def register_policy(spec: PolicySpec) -> PolicySpec:
     if not spec.version:
         raise ValueError("policy version phải khác rỗng")
     for name, table, field in (
+        (spec.dispatch_ac, DISPATCH, "dispatch_ac"),
         (spec.dispatch_dc, DISPATCH, "dispatch_dc"),
         (spec.optimizer_ac, OPTIMIZERS, "optimizer_ac"),
         (spec.optimizer_dc, OPTIMIZERS, "optimizer_dc"),
@@ -188,6 +339,8 @@ def register_policy(spec: PolicySpec) -> PolicySpec:
     POLICIES[spec.id] = spec.components
     POLICY_VERSIONS[spec.id] = spec.version
     POLICY_DESCRIPTIONS[spec.id] = spec.description
+    if spec.dispatch_ac != "fifo":
+        POLICY_AC_DISPATCH[spec.id] = spec.dispatch_ac
     return policy_spec(spec.id)
 
 
@@ -198,3 +351,5 @@ def unregister_policy(policy_id: str) -> None:
     POLICIES.pop(policy_id, None)
     POLICY_VERSIONS.pop(policy_id, None)
     POLICY_DESCRIPTIONS.pop(policy_id, None)
+    POLICY_AC_DISPATCH.pop(policy_id, None)
+    DEADLINE_POLICIES.discard(policy_id)

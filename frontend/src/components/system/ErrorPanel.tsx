@@ -12,6 +12,8 @@ const MESSAGES: Partial<Record<ApiErrorCode, string>> = {
   no_pending_confirmation: "Phiên chat không còn chờ xác nhận. Bạn có thể đặt lịch bằng form.",
   llm_unavailable: "Trợ lý tạm thời không dùng được. Bạn có thể đặt lịch bằng form.",
   database_unavailable: "Cơ sở dữ liệu tạm thời không truy cập được. Thử lại sau ít phút.",
+  // RT3-CONTRACT 1.2 §5.5 / D-04: chưa có kết luận khả thi hay không — không phải "hết chỗ"; thử lại cùng yêu cầu sau Retry-After.
+  admission_indeterminate: "Hệ thống đang bận tính lịch sạc, chưa có kết luận — vui lòng thử lại sau ít giây.",
   internal_error: "Máy chủ gặp lỗi. Vui lòng thử lại.",
 };
 

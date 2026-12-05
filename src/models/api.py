@@ -36,6 +36,9 @@ class ErrorCode(StrEnum):
     STALE_RUN = "stale_run"
     RUN_NOT_READY = "run_not_ready"
     DATABASE_UNAVAILABLE = "database_unavailable"  # 503
+    # 503 + Retry-After — admission what-if chưa cho kết quả tin cậy trong ngân sách tính toán (RT3-CONTRACT 1.2 §5.5,
+    # D-04: một hợp đồng INDETERMINATE với ARDM F03); KHÔNG phải "không khả thi": thử lại cùng yêu cầu sau Retry-After.
+    ADMISSION_INDETERMINATE = "admission_indeterminate"
     INTERNAL_ERROR = "internal_error"  # 500
     HTTP_ERROR = "http_error"  # mã HTTP khác do framework sinh (405, 413…) — không có nghĩa nghiệp vụ riêng
 
@@ -279,3 +282,11 @@ class OwnedVehicleUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     nickname: str | None = Field(default=None, min_length=1, max_length=80)
     is_default: bool | None = None
+
+
+class SimulationResetAccepted(BaseModel):
+    """PR-C1 (D-02 step 1): operator reset accepted — the current run is closed (history kept) and a fresh run starts;
+    clients see RUN_NOT_READY meanwhile, then STALE_RUN with the new run id (reload)."""
+
+    previous_run_id: str
+    status: Literal["resetting"] = "resetting"

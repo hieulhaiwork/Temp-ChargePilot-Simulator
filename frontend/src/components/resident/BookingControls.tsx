@@ -18,8 +18,8 @@ export type ClockSlot = {
 };
 
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
-const MINUTES = Array.from({ length: 12 }, (_, i) => i * 5); // 00, 05, ..., 55
-const MAX_TOTAL_MINUTES = 47 * 60 + 55; // 23:55 ngày mai
+const MINUTES = Array.from({ length: 60 }, (_, i) => i); // 00..59 (chính xác từng phút)
+const MAX_TOTAL_MINUTES = 47 * 60 + 59; // 23:59 ngày mai
 
 export function nowRoundedMinutes(stationNowIso?: string | null): number {
   if (stationNowIso) {
@@ -36,7 +36,7 @@ export function slotToTotal(slot: ClockSlot): number {
 }
 
 export function slotFromTotal(total: number): ClockSlot {
-  const clamped = Math.max(0, Math.min(MAX_TOTAL_MINUTES, Math.round(total / 5) * 5));
+  const clamped = Math.max(0, Math.min(MAX_TOTAL_MINUTES, Math.round(total)));
   const dayOffset: 0 | 1 = clamped >= 24 * 60 ? 1 : 0;
   const rem = clamped - dayOffset * 24 * 60;
   return {
@@ -975,6 +975,7 @@ export function AndroidTimePicker({
   value,
   minAllowedTotal,
   maxAllowedTotal,
+  maxLimitNotice = "Chỉ hỗ trợ đặt trước trong vòng 24 giờ tới.",
   stationNowIso,
   onChange,
   onQuickAdd,
@@ -987,6 +988,7 @@ export function AndroidTimePicker({
   value: ClockSlot;
   minAllowedTotal: number;
   maxAllowedTotal?: number;
+  maxLimitNotice?: string;
   stationNowIso?: string | null;
   onChange: (next: ClockSlot) => void;
   onQuickAdd?: (deltaMinutes: number) => void;
@@ -1053,7 +1055,7 @@ export function AndroidTimePicker({
       return;
     }
     if (candidate > effectiveMaxTotal) {
-      commitTotal(effectiveMaxTotal, "Chỉ hỗ trợ đặt trước trong vòng 24 giờ tới.");
+      commitTotal(effectiveMaxTotal, maxLimitNotice);
       return;
     }
     commitTotal(candidate, null);
@@ -1062,15 +1064,15 @@ export function AndroidTimePicker({
   function handleMinuteSelect(nextMinute: number) {
     const curTotal = value.dayOffset * 24 * 60 + value.hour * 60 + value.minute;
     let delta = nextMinute - value.minute;
-    if (value.minute === 55 && nextMinute === 0) delta = 5;
-    else if (value.minute === 0 && nextMinute === 55) delta = -5;
+    if (value.minute === 59 && nextMinute === 0) delta = 1;
+    else if (value.minute === 0 && nextMinute === 59) delta = -1;
     const candidate = curTotal + delta;
     if (candidate < minAllowedTotal) {
       commitTotal(minAllowedTotal, "Không thể chọn sớm hơn mốc bắt đầu.");
       return;
     }
     if (candidate > effectiveMaxTotal) {
-      commitTotal(effectiveMaxTotal, "Chỉ hỗ trợ đặt trước trong vòng 24 giờ tới.");
+      commitTotal(effectiveMaxTotal, maxLimitNotice);
       return;
     }
     commitTotal(candidate, null);

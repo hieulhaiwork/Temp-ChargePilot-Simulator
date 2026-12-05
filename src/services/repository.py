@@ -423,6 +423,21 @@ def _select_tariff(connection: Connection, day: date, timezone: str) -> WeeklyTa
     return _read_tariff_version(connection, rows[0]).pin(day, postgres=True)
 
 
+# PR-R4 (D-22, source ccc1bc7 as in f6c109d): transient DB contention / connectivity is "busy, retry" (503), not an internal
+# fault (500). Adapter: SQLAlchemy pool checkout timeout counts as transient too (already "unavailable" for run ownership).
+_TRANSIENT_DB = ("database is locked", "database is busy", "could not connect", "connection refused", "timeout",
+                 "server closed the connection", "too many connections")  # fmt: skip
+
+
+def is_transient_db_error(exc: BaseException) -> bool:
+    if isinstance(exc, PoolTimeoutError):
+        return True
+    if not isinstance(exc, OperationalError):
+        return False
+    message = str(getattr(exc, "orig", exc)).lower()
+    return any(marker in message for marker in _TRANSIENT_DB)
+
+
 @contextmanager
 def _ownership_probe():
     try:
@@ -486,13 +501,14 @@ class RunClaim:
     def activate(self) -> None:
         self._set_status("active")
 
-    def close(self, *, failed: bool) -> None:
+    def close(self, *, failed: bool, reason: str | None = None) -> None:
+        """`reason` (PR-C1): finish reason of a non-failed close — "graceful_shutdown" (default) or "operator_reset"."""
         try:
             if not self._terminal:
                 self._set_status(
                     "failed" if failed else "stopped",
                     finished=True,
-                    reason="runtime_failure" if failed else "graceful_shutdown",
+                    reason="runtime_failure" if failed else (reason or "graceful_shutdown"),
                 )
         finally:
             # NullPool physically closes the connection and releases the session lock.
