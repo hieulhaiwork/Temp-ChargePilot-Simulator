@@ -13,7 +13,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 from src.models.charging import Booking, ConsentScope, SessionPlan
 from src.models.control import DecisionLogEntry, Role
-from src.models.identity import DEMO_DOMAIN, MAX_ACCOUNT_PASSWORD_LENGTH, MIN_ACCOUNT_PASSWORD_LENGTH
+from src.models.identity import DEMO_DOMAIN, MAX_ACCOUNT_PASSWORD_LENGTH, MIN_ACCOUNT_PASSWORD_LENGTH, SCENARIO_DOMAIN
 from src.models.station import ConnectorState, SessionProgress, StationState, ZoneUsage
 
 
@@ -81,7 +81,7 @@ class ResidentRegistrationRequest(BaseModel):
             not self.display_name
             or self.password != self.confirm_password
             or any("\x00" in value for value in (self.email, self.display_name, self.password))
-            or self.email.rsplit("@", 1)[1] in {DEMO_DOMAIN, "example.invalid", "persona.invalid"}
+            or self.email.rsplit("@", 1)[1] in {DEMO_DOMAIN, SCENARIO_DOMAIN, "example.invalid", "persona.invalid"}
         ):
             raise ValueError("Thông tin đăng ký không hợp lệ hoặc email dành riêng cho demo.")
         return self

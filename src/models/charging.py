@@ -146,6 +146,19 @@ class BookingStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class BookingSource(StrEnum):
+    LEGACY = "legacy"
+    RESIDENT_APP = "resident_app"
+    SCENARIO_RESERVATION = "scenario_reservation"
+    SCENARIO_WALK_IN = "scenario_walk_in"
+    KIOSK_WALK_IN = "kiosk_walk_in"
+
+
+class ServiceClass(StrEnum):
+    COMMITTED = "committed"
+    BEST_EFFORT = "best_effort"
+
+
 class Booking(BaseModel):
     """Lịch sạc đã chốt của một cư dân."""
 
@@ -167,6 +180,9 @@ class Booking(BaseModel):
     original_request: ChargeRequest | None = None
     original_energy: EnergyEstimate | None = None
     vehicle_pin: VehiclePin | None = Field(default=None, exclude_if=lambda value: value is None)
+    source: BookingSource = BookingSource.LEGACY
+    service_class: ServiceClass = ServiceClass.COMMITTED
+    declared_departure_at: AwareDatetime | None = None
 
     @model_validator(mode="after")
     def _original_commitment_is_complete(self) -> "Booking":
@@ -189,6 +205,8 @@ class Booking(BaseModel):
                 revised.original_energy = revised.energy
             revised.request = request.model_copy(deep=True)
             revised.energy = energy.model_copy(deep=True)
+            if revised.service_class == ServiceClass.COMMITTED and revised.declared_departure_at is not None:
+                revised.declared_departure_at = request.deadline
         return revised
 
 

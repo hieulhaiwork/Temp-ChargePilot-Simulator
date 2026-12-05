@@ -7,7 +7,7 @@ import { useApiClient } from "@/lib/api/apiScope";
 import { unwrap } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
 import type { ConnectorStatus, DemoWorldSnapshot } from "@/lib/interactive/contract";
-import { formatStationDateTime } from "@/lib/interactive/formatters";
+import { bookingSourceLabel, formatStationDateTime } from "@/lib/interactive/formatters";
 
 const POLL_MS = 3000;
 const panel = "rounded-xl border border-slate-700/80 bg-[#141f29] p-4";
@@ -21,8 +21,9 @@ const statusInfo: Record<ConnectorStatus, [string, string]> = {
 };
 const eventLabels: Record<string, string> = {
   vehicle_arrived: "Xe đến trạm", vehicle_departed: "Xe rời trạm",
-  booking_created: "Booking mới", booking_changed: "Booking thay đổi", booking_cancelled: "Hủy booking",
-  background_request_rejected: "Yêu cầu không khả thi", connector_fault: "Đầu nối lỗi",
+  booking_created: "Đã tiếp nhận", background_request_rejected: "Không tiếp nhận xe nền",
+  booking_changed: "Booking thay đổi", booking_cancelled: "Hủy booking",
+  connector_fault: "Đầu nối lỗi",
   connector_restored: "Đầu nối khôi phục", power_limit_changed: "Thay đổi giới hạn nguồn",
   charge_completed: "Hoàn thành sạc", replan_requested: "Yêu cầu lập lại lịch",
   hard_limit_violated: "Cảnh báo giới hạn cứng",
@@ -207,14 +208,15 @@ function BookingTable({title, rows, order, risk, timezone, snapshot, selectedBoo
       <table className="w-full min-w-[570px] text-left text-[11px]"><thead className="text-slate-400"><tr>{(order ? ["#","Xe / Booking","Pin","Đến / hạn","Dự kiến","SLA"] : ["Xe / Booking","Pin","Cổng","Đến / hạn","Dự kiến","SLA"]).map(h => <th key={h} className="p-2 font-semibold">{h}</th>)}</tr></thead>
       <tbody>{rows.map(b => {
         const v = snapshot?.vehicles.find(v => v.bookingId === b.booking_id);
+        const guest = b.service_class === "best_effort";
         return <tr key={b.booking_id} className={`border-t border-slate-700/70 align-top ${selectedBooking === b.booking_id ? "bg-sky-500/15" : ""}`}>
           {order && <td className="p-2 font-bold">{order.indexOf(b.booking_id)+1}</td>}
-          <td className="p-2"><button type="button" onClick={() => onSelect?.(b.booking_id)} className="text-left font-semibold text-sky-200 hover:underline">{modelLabel(b)}<br/><span className="font-normal text-slate-400">{b.booking_id}</span></button><p className="text-slate-400">{b.request.mode === "reservation" ? "Đặt trước" : "Đến trực tiếp"} · {b.request.zone}</p></td>
+          <td className="p-2"><button type="button" onClick={() => onSelect?.(b.booking_id)} className="text-left font-semibold text-sky-200 hover:underline">{modelLabel(b)}<br/><span className="font-normal text-slate-400">{b.booking_id}</span></button><p className="text-slate-400">{bookingSourceLabel(b.source)} · {b.request.zone}</p></td>
           <td className="p-2 whitespace-nowrap">{v?.socNowPct != null ? `≈${v.socNowPct.toFixed(1)}` : b.request.soc_now}% → {b.request.soc_target}%</td>
           {!order && <td className="p-2">{v?.connectorId ?? b.connector_id ?? "—"}</td>}
-          <td className="p-2 whitespace-nowrap">{dateTime(b.request.arrival_time,timezone)}<br/><span className="text-slate-300">Hạn {dateTime(b.request.deadline,timezone)}</span></td>
+          <td className="p-2 whitespace-nowrap">{dateTime(b.request.arrival_time,timezone)}<br/><span className="text-slate-300">{guest ? b.declared_departure_at ? `Rời ${dateTime(b.declared_departure_at,timezone)}` : "Không khai báo giờ rời" : `Hạn ${dateTime(b.request.deadline,timezone)}`}</span></td>
           <td className="p-2 whitespace-nowrap">{dateTime(b.planned_start,timezone)}<br/>{dateTime(b.planned_end,timezone)}</td>
-          <td className="p-2">{risk.has(b.booking_id) ? <span className="font-semibold text-amber-200">Nguy cơ</span> : <span className="text-slate-400">{snapshot ? "Chưa báo nguy cơ" : "Chưa có snapshot"}</span>}</td>
+          <td className="p-2">{guest ? <span className="text-violet-200">Best effort – không cam kết</span> : risk.has(b.booking_id) ? <span className="font-semibold text-amber-200">Nguy cơ</span> : <span className="text-slate-400">{snapshot ? "Chưa báo nguy cơ" : "Chưa có snapshot"}</span>}</td>
         </tr>;
       })}</tbody></table>
     </div>}</section>;

@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { BattleModeModal } from "@/components/battle/BattleModeModal";
+import { ChargingKiosk, newKioskAttempt } from "@/components/interactive/ChargingKiosk";
 import { SpotlightTour, type TourStep } from "@/components/interactive/SpotlightTour";
 import { OperatorControlPanel } from "@/components/operator/OperatorControlPanel";
 import { ResidentPhonePanel } from "@/components/resident/ResidentPhonePanel";
@@ -19,6 +20,7 @@ import { ApiError } from "@/lib/api/errors";
 import { formatLiveClockStatus } from "@/lib/interactive/clockClient";
 import type { DemoWorldSnapshot } from "@/lib/interactive/contract";
 import {
+  bookingSourceLabel,
   describeStationSituation,
   eventToToast,
   formatStationDateTime,
@@ -29,12 +31,19 @@ import { LiveStationAdapter } from "@/lib/interactive/liveAdapter";
 import { clearDemoRoleIfCurrent, isDemoRoleSessionCurrent, useDemoRoleSession } from "@/lib/interactive/sessionStore";
 import { usePublicObservation } from "@/lib/interactive/usePublicObservation";
 import { useLiveClockStatus } from "@/lib/interactive/useLiveClockStatus";
-import { getDemoInteractionMode, getDemoRunId, useDemoRunEpoch, verifyDemoBackend } from "@/lib/interactive/connection";
+import { getDemoGuestKiosk, getDemoInteractionMode, getDemoRunId, useDemoRunEpoch, verifyDemoBackend } from "@/lib/interactive/connection";
 import type { SocketStatus } from "@/lib/ws/client";
 
 type WorkspaceRole = "resident" | "operator";
 
 const EMPTY_LAYOUT: SceneLayout = resolveSceneLayout([]);
+const WIDE_WORKSPACE = "(min-width: 1440px)";
+
+function subscribeWidth(callback: () => void) {
+  const query = window.matchMedia?.(WIDE_WORKSPACE);
+  query?.addEventListener("change", callback);
+  return () => query?.removeEventListener("change", callback);
+}
 
 interface LiveConnectionState {
   attemptId: number;
@@ -91,6 +100,11 @@ function RunWorkspace() {
   const [role, setRole] = useState<WorkspaceRole>("operator");
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [interactionBusy, setInteractionBusy] = useState(false);
+  const [kioskBusy, setKioskBusy] = useState(false);
+  const [kioskOpen, setKioskOpen] = useState(false);
+  const [kioskFirstAttempt, setKioskFirstAttempt] = useState<string | null>(null);
+  const wideWorkspace = useSyncExternalStore(subscribeWidth, () => window.matchMedia?.(WIDE_WORKSPACE)?.matches ?? false, () => false);
+  const showRoleDrawer = drawerOpen && (!kioskOpen || wideWorkspace || interactionBusy);
 
   const [liveAttemptId, setLiveAttemptId] = useState(1);
   const [liveState, setLiveState] = useState<LiveConnectionState | null>(null);
@@ -113,8 +127,21 @@ function RunWorkspace() {
   } | null>(null);
 
   const engineRef = useRef<DualCanvasRenderer | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const hudRef = useRef<HTMLDivElement | null>(null);
   const seenEventIdsRef = useRef<Set<string>>(new Set());
   const activeVerification = useRef<symbol | null>(null);
+
+  useEffect(() => {
+    const workspace = workspaceRef.current;
+    const hud = hudRef.current;
+    if (!workspace || !hud || typeof ResizeObserver === "undefined") return;
+    const measure = () => workspace.style.setProperty("--workspace-hud-clearance", `${hud.offsetHeight + 20}px`);
+    const resize = new ResizeObserver(measure);
+    resize.observe(hud);
+    measure();
+    return () => resize.disconnect();
+  }, []);
 
   const currentLive =
     operatorGeneration !== undefined &&
@@ -139,7 +166,7 @@ function RunWorkspace() {
   const liveClock = useLiveClockStatus(liveActionReady, operatorGeneration, isLiveVerified);
 
   const canOpenBattle =
-    role === "operator" && operatorGeneration !== undefined && liveActionReady && !interactionBusy;
+    role === "operator" && operatorGeneration !== undefined && liveActionReady && !interactionBusy && !kioskBusy && !kioskOpen;
   const showBattleModal =
     battleModalOwner !== null &&
     role === "operator" &&
@@ -255,7 +282,7 @@ function RunWorkspace() {
   }, [operatorGeneration, liveAttemptId]);
 
   const handleSwitchRole = (nextRole: WorkspaceRole) => {
-    if (interactionBusy) return;
+    if (interactionBusy || kioskBusy) return;
     if (nextRole !== "operator") setBattleModalOwner(null);
     setRole(nextRole);
   };
@@ -302,8 +329,9 @@ function RunWorkspace() {
       if (!v) return null;
       return {
         title: v.displayName,
-        subtitle: `${v.vehicleModelLabel ?? v.vehicleModel} · ${snap.policyId} · Hạn ${formatStationDateTime(v.deadlineIso, snap.timezone)}`,
+        subtitle: `${v.vehicleModelLabel ?? v.vehicleModel} · ${bookingSourceLabel(v.bookingSource)}`,
         details: [
+          v.bestEffort ? `Best effort · ${v.deadlineIso ? `Giờ rời ${formatStationDateTime(v.deadlineIso, snap.timezone)}` : "Không khai báo giờ rời"}` : `Hạn ${formatStationDateTime(v.deadlineIso, snap.timezone)}`,
           `Trạng thái: ${v.physicalState}${v.atRisk ? " (nguy cơ trễ hạn)" : ""}`,
           v.socNowPct === null
             ? "Pin: chưa có dữ liệu"
@@ -333,9 +361,16 @@ function RunWorkspace() {
         : false;
   const interactiveScenario = displayLiveSnapshot?.interactiveScenario;
   const clockStatus = detailed ? liveClock.status : observer.clock;
+  const kioskAvailable = getDemoGuestKiosk() && !completed;
+  const applyPublicClock = observer.apply;
+  const applyOperatorClock = liveClock.apply;
+  const applyKioskClock = useCallback((status: NonNullable<typeof clockStatus>) => {
+    applyPublicClock(status);
+    applyOperatorClock(status);
+  }, [applyPublicClock, applyOperatorClock]);
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#0d1318] text-[#eef3f5] select-none">
+    <div ref={workspaceRef} className="relative h-screen w-screen overflow-hidden bg-[#0d1318] text-[#eef3f5] select-none">
       {/* Fullscreen 3D Live Station Scene */}
       <div className="absolute inset-0" data-tour="scene">
         <StationSceneViewport
@@ -356,7 +391,8 @@ function RunWorkspace() {
       </div>
 
       {/* Top HUD */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col gap-2 p-3">
+      <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[84px] z-40 flex flex-col gap-2 p-3 sm:bottom-[58px]">
+        <div ref={hudRef} className="flex shrink-0 flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           {/* Station identity & Live scenario status */}
           <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-white/15 bg-[#10171de0] px-3 py-2 backdrop-blur-md">
@@ -393,7 +429,7 @@ function RunWorkspace() {
           >
             <button
               type="button"
-              disabled={interactionBusy}
+              disabled={interactionBusy || kioskBusy}
               onClick={() => handleSwitchRole("resident")}
               className={`rounded-lg px-2.5 py-1.5 font-semibold disabled:opacity-50 ${
                 role === "resident" ? "bg-emerald-500 text-slate-950" : "text-slate-200 hover:bg-white/15"
@@ -403,7 +439,7 @@ function RunWorkspace() {
             </button>
             <button
               type="button"
-              disabled={interactionBusy}
+              disabled={interactionBusy || kioskBusy}
               onClick={() => handleSwitchRole("operator")}
               className={`rounded-lg px-2.5 py-1.5 font-semibold disabled:opacity-50 ${
                 role === "operator" ? "bg-sky-400 text-slate-950" : "text-slate-200 hover:bg-white/15"
@@ -442,7 +478,7 @@ function RunWorkspace() {
 
             <button
               type="button"
-              disabled={interactionBusy && drawerOpen}
+              disabled={kioskBusy || interactionBusy && drawerOpen || kioskOpen && !wideWorkspace}
               onClick={() => {
                 if (!interactionBusy || !drawerOpen) setDrawerOpen((o) => !o);
               }}
@@ -549,6 +585,30 @@ function RunWorkspace() {
             {liveError}
           </div>
         )}
+          {!kioskOpen && (
+            <button type="button" aria-label="Đến trực tiếp" aria-expanded={kioskOpen}
+              disabled={interactionBusy || kioskBusy || showBattleModal}
+              onClick={() => {
+                if (kioskFirstAttempt === null) setKioskFirstAttempt(newKioskAttempt());
+                setKioskOpen(true);
+              }}
+              className="pointer-events-auto flex shrink-0 items-center gap-2 self-start rounded-xl border border-violet-400/50 bg-[#25213be8] px-3 py-2 text-xs font-bold text-violet-100 hover:bg-[#362952] disabled:opacity-50">
+              <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M5 17H3v-5l3-2 2-5h8l2 5 3 2v5h-2M8 17h8M6 10h12" />
+                <circle cx="6.5" cy="17" r="1.5"/><circle cx="17.5" cy="17" r="1.5"/>
+              </svg>
+              Đến trực tiếp
+            </button>
+          )}
+        </div>
+        <div className="flex min-h-0 flex-col items-start">
+          {kioskFirstAttempt !== null && <ChargingKiosk initialAttempt={kioskFirstAttempt}
+            open={kioskOpen && (wideWorkspace || !interactionBusy)} onClose={() => setKioskOpen(false)}
+            available={kioskAvailable} runId={getDemoRunId()} mode={getDemoInteractionMode()}
+            clock={clockStatus} timezone={displayLiveSnapshot?.timezone}
+            remainingMinutes={interactiveScenario && interactiveScenario.duration_minutes - interactiveScenario.elapsed_minutes}
+            onClock={applyKioskClock} onRefresh={observer.refresh} onBusy={setKioskBusy} />}
+        </div>
       </div>
 
       {/* Unverified / Disconnected Live Overlay (when no snapshot yet) */}
@@ -571,9 +631,9 @@ function RunWorkspace() {
       )}
 
       {/* Right Role Panel Host (Resident Phone OR Operator Control Panel) */}
-      <div data-testid="workspace-right-controls" className="pointer-events-none fixed top-[84px] right-3 bottom-3 z-30 grid max-w-[calc(100vw-24px)] grid-rows-[minmax(0,1fr)_auto] gap-3">
+      <div data-testid="workspace-right-controls" className="pointer-events-none fixed top-[max(84px,var(--workspace-hud-clearance,84px))] right-3 bottom-3 z-30 grid max-w-[calc(100vw-24px)] grid-rows-[minmax(0,1fr)_auto] gap-3 min-[1440px]:top-[84px]">
         <div className="flex min-h-0 justify-end">
-          {drawerOpen && (role === "resident" ? (
+          {showRoleDrawer && (role === "resident" ? (
             <ResidentPhonePanel
               liveReady={observer.ready}
               interactionMode={getDemoInteractionMode()}
@@ -635,7 +695,7 @@ function RunWorkspace() {
       </div>
 
       {/* Live event toasts */}
-      {role === "operator" && operatorSession !== null && toasts.length > 0 && (
+      {!kioskOpen && role === "operator" && operatorSession !== null && toasts.length > 0 && (
         <div className="pointer-events-none fixed bottom-16 left-3 z-20 flex w-80 flex-col gap-1.5">
           {toasts.map((t) => (
             <div
@@ -650,7 +710,7 @@ function RunWorkspace() {
       )}
 
       {/* Inspected 3D vehicle / charger card */}
-      {inspectedDetail && (
+      {inspectedDetail && (!kioskOpen || wideWorkspace) && (
         <div className="pointer-events-auto fixed bottom-16 left-1/2 z-20 w-80 -translate-x-1/2 rounded-xl border border-white/20 bg-[#0f171ef0] p-3 text-xs shadow-2xl backdrop-blur-md">
           <div className="flex items-start justify-between gap-2">
             <div>

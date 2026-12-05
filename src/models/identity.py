@@ -18,6 +18,7 @@ MAX_ACCOUNT_PASSWORD_LENGTH = 256
 
 
 DEMO_DOMAIN = "example.demo.invalid"
+SCENARIO_DOMAIN = "scenario.invalid"
 
 
 def demo_account_kind(email: str, role: str) -> Literal["demo", "legacy"] | None:

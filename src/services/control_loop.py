@@ -37,7 +37,7 @@ from src.guard import dispatcher, emergency
 from src.guard.physical import adapter as physical
 from src.guard.rules import GuardContext
 from src.models.api import ErrorCode, Notification, NotificationKind
-from src.models.charging import BookingStatus, SchedulePlan
+from src.models.charging import BookingStatus, SchedulePlan, ServiceClass
 from src.models.control import (
     Approval,
     ApprovalStatus,
@@ -725,7 +725,7 @@ async def _notify_curtailed(
     bookings = {b.booking_id: b for b in rt.store.active_bookings()}
     for entry in entries:
         booking = bookings.get(entry.command.booking_id or "")
-        if not entry.executed or booking is None:
+        if not entry.executed or booking is None or booking.service_class == ServiceClass.BEST_EFFORT:
             continue
         note = Notification(
             notification_id=entry.entry_id,
@@ -788,16 +788,19 @@ def _sync_booking_status(rt: StationRuntime, events) -> None:
     now = rt.clock()
     for booking in rt.store.active_bookings():
         status, connector = booking.status, booking.connector_id
+        committed = booking.service_class == ServiceClass.COMMITTED
         if booking.booking_id in departed or (booking.booking_id not in present and booking.request.deadline <= now):
             status = BookingStatus.COMPLETED
         elif booking.booking_id in plugged:
             status, connector = BookingStatus.CHARGING, plugged[booking.booking_id]
         elif booking.booking_id in waiting:
             status = BookingStatus.QUEUED
-        if rt.plan and booking.booking_id not in plugged:
+            if not committed:
+                connector = None
+        if committed and rt.plan and booking.booking_id not in plugged:
             session = next((s for s in rt.plan.sessions if s.booking_id == booking.booking_id), None)
             connector = session.connector_id if session and session.connector_id else connector
-        if rt.live and booking.connector_id and booking.connector_id in faulted_connectors:
+        if committed and rt.live and booking.connector_id and booking.connector_id in faulted_connectors:
             rt.store.add_notification(
                 booking.resident_id,
                 Notification(
@@ -813,7 +816,7 @@ def _sync_booking_status(rt: StationRuntime, events) -> None:
             )
         if (status, connector) != (booking.status, booking.connector_id):
             rt.store.save_booking(booking.model_copy(update={"status": status, "connector_id": connector}))
-            if rt.live:
+            if rt.live and committed:
                 if booking.status != BookingStatus.CHARGING and status == BookingStatus.CHARGING:
                     rt.store.add_notification(
                         booking.resident_id,

@@ -119,7 +119,9 @@ export function mapLiveOverviewToSnapshot(
       socTargetPct: socTarget,
       socEvidence: socNowPct === null ? "unknown" : "estimated",
       powerKw: bay?.powerKw ?? 0,
-      deadlineIso: booking?.request.deadline ?? null,
+      deadlineIso: (booking?.service_class === "best_effort" ? booking.declared_departure_at : booking?.request.deadline) ?? null,
+      bookingSource: booking?.source,
+      bestEffort: booking?.service_class === "best_effort",
       atRisk: atRiskSet.has(session.booking_id),
     };
   });

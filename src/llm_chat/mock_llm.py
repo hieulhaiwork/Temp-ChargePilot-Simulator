@@ -129,7 +129,8 @@ def _extract_draft(state: AgentState) -> dict:
         draft["_soc_now_ts"] = now.isoformat()
 
     explicit_now = re.search(
-        r"(?:pin\s+(?:hiện\s+tại|đang\s+còn|đang|còn)|hiện\s+tại|đang\s+còn|còn)\s*(?:là|khoảng|tầm|ở\s*mức)?\s*(\d{1,3})\s*%",
+        r"(?:pin\s+(?:hiện\s+tại|đang\s+còn|đang|còn)|hiện\s+tại|đang\s+còn|còn|"
+        r"từ(?=\s*\d{1,3}\s*%\s*(?:lên|tới|đến)\b))\s*(?:là|khoảng|tầm|ở\s*mức)?\s*(\d{1,3})\s*%",
         query,
         re.IGNORECASE,
     )
@@ -180,7 +181,17 @@ def _extract_draft(state: AgentState) -> dict:
         draft["arrival_time"] = None
     elif any(
         k in low
-        for k in ("đặt trước", "đặt lịch hẹn", "hẹn đến", "đến bãi lúc", "tối nay", "cắm xe", "về cắm", "sẽ tới", "reservation")
+        for k in (
+            "đặt trước",
+            "đặt lịch hẹn",
+            "hẹn đến",
+            "đến bãi lúc",
+            "tối nay",
+            "cắm xe",
+            "về cắm",
+            "sẽ tới",
+            "reservation",
+        )
     ):
         draft.setdefault("mode", "reservation")
 
@@ -247,7 +258,7 @@ def _missing_fields(draft: dict) -> list[str]:
     if draft.get("soc_target") is None:
         missing.append("% pin mong muốn")
     if not draft.get("mode"):
-        missing.append("hình thức sạc (đang ở bãi hay đặt trước)")
+        missing.append("giờ đến theo lịch (đến ngay hoặc hẹn giờ)")
     elif draft.get("mode") == "reservation" and not draft.get("arrival_time"):
         missing.append("giờ dự kiến cắm sạc")
     if not draft.get("deadline"):
@@ -357,7 +368,7 @@ def try_deterministic_tariff_decision(query: str) -> AgentDecision | None:
         action="final",
         enough_data=True,
         final_answer=answer,
-        suggestions=["Đang ở bãi, sạc AC", "Đang ở bãi, sạc nhanh DC", "Hẹn 22:00, sạc AC"],
+        suggestions=["Đặt lịch đến ngay, sạc AC", "Đặt lịch đến ngay, sạc nhanh DC", "Hẹn 22:00, sạc AC"],
     )
 
 
@@ -393,7 +404,7 @@ async def mock_reason(state: AgentState) -> AgentDecision:
                 "nằm ở hai vị trí đỗ và đầu cắm khác nhau, không thể tự động chuyển đổi giữa phiên. "
                 "Bạn muốn chọn sạc AC tiết kiệm hay sạc nhanh DC nhé?"
             ),
-            suggestions=["Đang ở bãi, sạc AC", "Đang ở bãi, sạc nhanh DC"],
+            suggestions=["Đặt lịch đến ngay, sạc AC", "Đặt lịch đến ngay, sạc nhanh DC"],
         )
 
     # 1. Hàng đợi (US2)
@@ -428,7 +439,7 @@ async def mock_reason(state: AgentState) -> AgentDecision:
             enough_data=True,
             draft_request=draft,
             final_answer="Hiện bạn chưa có lịch sạc nào để đổi. Bạn có muốn đặt lịch mới với giờ lấy xe này không? Nếu có, cho mình biết thêm % pin hiện tại, % mục tiêu, vùng sạc (AC/DC) và thời điểm đến bãi nhé.",
-            suggestions=["Đặt lịch sạc mới", "Đang ở bãi, sạc nhanh DC", "Đang ở bãi, sạc AC"],
+            suggestions=["Đặt lịch sạc mới", "Đặt lịch đến ngay, sạc nhanh DC", "Đặt lịch đến ngay, sạc AC"],
         )
 
     # 3. Tra thông số mẫu xe
@@ -603,9 +614,9 @@ async def mock_reason(state: AgentState) -> AgentDecision:
         # Chỉ gợi ý các trường rời rạc (mode/zone/deadline) còn thiếu; nếu chỉ thiếu soc_now thì để trống để cư dân tự nhập/nói.
         if not draft.get("mode") or not draft.get("zone"):
             quick = (
-                ["Đang ở bãi, sạc nhanh DC", "Đang ở bãi, sạc AC", "Hẹn 22:00, sạc AC"]
+                ["Đặt lịch đến ngay, sạc nhanh DC", "Đặt lịch đến ngay, sạc AC", "Hẹn 22:00, sạc AC"]
                 if prefer_dc
-                else ["Đang ở bãi, sạc AC", "Đang ở bãi, sạc nhanh DC", "Hẹn 22:00, sạc AC"]
+                else ["Đặt lịch đến ngay, sạc AC", "Đặt lịch đến ngay, sạc nhanh DC", "Hẹn 22:00, sạc AC"]
             )
         elif not draft.get("deadline"):
             quick = ["Lấy 07:00 mai", "Lấy 06:30 mai", "Lấy 18:00 nay"]
@@ -613,9 +624,9 @@ async def mock_reason(state: AgentState) -> AgentDecision:
             quick = []
     elif not draft.get("mode"):
         quick = (
-            ["Đang ở bãi, sạc nhanh DC", "Đang ở bãi, sạc AC", "Hẹn 22:00, sạc AC"]
+            ["Đặt lịch đến ngay, sạc nhanh DC", "Đặt lịch đến ngay, sạc AC", "Hẹn 22:00, sạc AC"]
             if prefer_dc
-            else ["Đang ở bãi, sạc AC", "Đang ở bãi, sạc nhanh DC", "Hẹn 22:00, sạc AC"]
+            else ["Đặt lịch đến ngay, sạc AC", "Đặt lịch đến ngay, sạc nhanh DC", "Hẹn 22:00, sạc AC"]
         )
     elif draft.get("soc_target") is None:
         quick = ["Mục tiêu 80%", "Sạc đầy 100%", "Mục tiêu 90%"]

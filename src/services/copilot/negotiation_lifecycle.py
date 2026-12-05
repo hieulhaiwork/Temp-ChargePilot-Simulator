@@ -28,7 +28,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from src.models.api import ErrorCode, Notification, NotificationKind
-from src.models.charging import Booking, BookingStatus
+from src.models.charging import Booking, BookingStatus, ServiceClass
 from src.models.control import Role
 from src.models.copilot import ActorContext
 from src.models.events import EventType, StationEvent, WsMessage, WsMessageType
@@ -630,7 +630,7 @@ class NegotiationCoordinator:
             return 0
         scheduled = 0
         for booking in rt.store.active_bookings():
-            if booking.booking_id in rt.safety_hold_booking_ids:
+            if booking.service_class == ServiceClass.BEST_EFFORT or booking.booking_id in rt.safety_hold_booking_ids:
                 continue
             _, coalesced = self.submit_scan(rt, booking.booking_id, trigger=event)
             if not coalesced:

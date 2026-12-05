@@ -16,6 +16,8 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 
 const mockBooking: components["schemas"]["Booking"] = {
+  source: "legacy",
+  service_class: "committed",
   booking_id: "book-123",
   resident_id: "res-test",
   connector_id: "AC-01-1",

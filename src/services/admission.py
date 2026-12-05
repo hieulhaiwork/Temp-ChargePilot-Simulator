@@ -22,7 +22,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from src.guard.approval import expire_overdue
 from src.models.charging import Booking
+from src.models.decisions import ReasonCode
 from src.models.events import EventType, StationEvent
 from src.models.station import WeeklyTariff
 from src.services import control_loop
@@ -136,6 +138,55 @@ async def evaluate(rt: StationRuntime, candidate: Booking, *, exclude: str | Non
         approvals_for_others=sum(1 for b in pending.values() if b != cid),
         safety_interrupted=safety_interrupted,
     )
+
+
+async def guest_rollout(
+    fork: StationRuntime,
+    events: list[StationEvent],
+    committed: list[Booking],
+    *,
+    guest_id: str | None = None,
+) -> tuple[dict[str, float], bool]:
+    """Measure committed deficits at their own deadlines and the arrival's guarded queue state."""
+    sim = fork.simulator
+    end = max((sim.minute_of(b.request.deadline) for b in committed), default=sim.minute)
+    first = True
+    guest_waits = False
+    while first or sim.minute < end:
+        if first and guest_id is not None:
+            await control_loop.on_event(events[-1], fork, batch=tuple(events[:-1]))
+            diagnostics = getattr(fork.scheduler, "last_diagnostics", {})
+            if ReasonCode.REJECTED_BEFORE_APPLY in diagnostics.get("reason_codes", ()):
+                raise GuestForecastUnavailableError
+        else:
+            await control_loop.on_minute(fork, events)
+        await control_loop.settle_rollout_safety(fork)
+        if fork.has_pending_safety():
+            raise GuestForecastUnavailableError
+        # Match live expiry without applying the proposed command or changing a live approval.
+        for expired in expire_overdue(fork.store.pending_approvals(), sim.now):
+            fork.sinks.save_approval(expired)
+        if first and guest_id is not None:
+            session = sim.queue.sessions.get(guest_id)
+            if session is None or session.state not in ("QUEUED", "CHARGING", "FINISHED"):
+                raise GuestForecastUnavailableError
+            guest_waits = session.state == "QUEUED"
+        first = False
+        if sim.minute >= end:
+            break
+        previous_minute = sim.minute
+        fork.advance_clock(minutes=1)
+        if sim.minute <= previous_minute:
+            raise GuestForecastUnavailableError
+        events = fork.take_events()
+    delivered = {row.booking_id: row.delivered_kwh_by_deadline for row in sim.outcomes()}
+    return {
+        b.booking_id: max(0.0, b.energy.grid_energy_kwh - delivered.get(b.booking_id, 0.0)) for b in committed
+    }, guest_waits
+
+
+class GuestForecastUnavailableError(Exception):
+    """The isolated rollout could not confirm an admissible physical state."""
 
 
 def run_sync(coro):

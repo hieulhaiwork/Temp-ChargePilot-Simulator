@@ -13,13 +13,13 @@ from zoneinfo import ZoneInfo
 
 from src.config import Settings, demo_backend_enabled
 from src.models.api import ErrorCode, InteractiveScenarioStatus
-from src.models.charging import Booking
+from src.models.charging import Booking, BookingSource, ChargeMode
 from src.models.control import Role
 from src.models.events import EventType, StationEvent
-from src.models.identity import UserRecord
+from src.models.identity import SCENARIO_DOMAIN, UserRecord
 from src.models.simulation import Scenario, ScenarioPurpose, ScheduledIncident
 from src.models.station import StationConfig
-from src.services import catalog, charging_service, repository, simulation_service
+from src.services import catalog, charging_service, guest_service, repository, simulation_service
 from src.services.errors import DomainError
 
 if TYPE_CHECKING:
@@ -111,23 +111,36 @@ class InteractiveScenario:
 
     async def _release_request(self, rt: StationRuntime, item: ScenarioInput, booking: Booking) -> None:
         resident_id = self._id("resident", booking.resident_id)
-        repository.insert_background_resident(
-            UserRecord(
-                user_id=resident_id,
-                email=f"background-{resident_id}@scenario.invalid",
-                role=Role.RESIDENT,
-                display_name=f"Xe nền {booking.resident_id.rsplit('-', 1)[-1]}",
-                vehicle_model=booking.request.vehicle_model,
-                consent=booking.consent,
-                created_at=item.at,
-                account_kind="background",
-                origin_run_id=repository.current_run_id(),
-            )
+        identity = UserRecord(
+            user_id=resident_id,
+            email=f"background-{resident_id}@{SCENARIO_DOMAIN}",
+            role=Role.RESIDENT,
+            display_name=f"Xe nền {booking.resident_id.rsplit('-', 1)[-1]}",
+            vehicle_model=booking.request.vehicle_model,
+            consent=booking.consent,
+            created_at=item.at,
+            account_kind="background",
+            origin_run_id=repository.current_run_id(),
         )
+        request = booking.request
+        walk_in = request.mode == ChargeMode.WALK_IN
         try:
-            await charging_service.book(
-                booking.request, resident_id, booking.consent, item.event_id, scheduled_at=item.at
-            )
+            if walk_in:
+                await guest_service.admit(
+                    rt,
+                    identity=identity,
+                    source=BookingSource.SCENARIO_WALK_IN,
+                    receipt_key=item.event_id,
+                    request_hash=charging_service._request_hash(request),
+                    vehicle_model=request.vehicle_model,
+                    zone=request.zone,
+                    soc_now=request.soc_now,
+                    soc_target=request.soc_target,
+                    departure_at=request.deadline,
+                )
+            else:
+                repository.insert_background_resident(identity)
+                await charging_service.book(request, resident_id, booking.consent, item.event_id, scheduled_at=item.at)
         except DomainError as exc:
             if exc.code != ErrorCode.PROPOSAL_EXPIRED:
                 raise
@@ -136,7 +149,7 @@ class InteractiveScenario:
                     event_id=item.event_id,
                     type=EventType.BACKGROUND_REQUEST_REJECTED,
                     occurred_at=item.at,
-                    detail=exc.detail,
+                    detail=f"{'scenario_walk_in' if walk_in else 'scenario_reservation'}: {exc.detail}",
                 )
             )
 

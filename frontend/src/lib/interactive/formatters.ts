@@ -4,6 +4,19 @@ import type {
   DemoWorldSnapshot,
   ThoughtBubble,
 } from "@/lib/interactive/contract";
+import type { components } from "@/lib/api/schema";
+
+const bookingSourceLabels: Record<components["schemas"]["BookingSource"], string> = {
+  resident_app: "Đặt trước (App)",
+  scenario_reservation: "Đặt trước (kịch bản)",
+  kiosk_walk_in: "Khách walk-in (Kiosk)",
+  scenario_walk_in: "Khách walk-in (kịch bản)",
+  legacy: "Lịch sạc cũ",
+};
+
+export function bookingSourceLabel(source?: components["schemas"]["BookingSource"]): string {
+  return bookingSourceLabels[source ?? "legacy"];
+}
 
 export interface StationToast {
   readonly id: string;

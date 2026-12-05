@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from src.guard import dispatcher
 from src.models.api import ConnectorDetail, DecisionLogPage, ErrorCode, StationOverview
-from src.models.charging import Booking, BookingStatus, SchedulePlan
+from src.models.charging import Booking, BookingStatus, SchedulePlan, ServiceClass
 from src.models.control import Command, CommandSource, CommandType, DecisionLogEntry, Role
 from src.models.events import EventType, StationEvent
 from src.models.station import (
@@ -50,6 +50,8 @@ def _at_risk_bookings(rt: StationRuntime, state) -> list[str]:
     now = rt.clock()
     at_risk: list[str] = []
     for booking in rt.store.active_bookings():
+        if booking.service_class == ServiceClass.BEST_EFFORT:
+            continue
         session = next((s for s in rt.plan.sessions if s.booking_id == booking.booking_id), None)
         remaining = booking.energy.grid_energy_kwh - progress.get(booking.booking_id, 0.0)
         if remaining <= AT_RISK_KWH:

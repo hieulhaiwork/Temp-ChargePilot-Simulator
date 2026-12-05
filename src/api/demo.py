@@ -200,6 +200,7 @@ class DemoCapability(BaseModel):
     local_operator_bootstrap: bool = False
     run_id: str | None = None
     run_status: str | None = None
+    guest_kiosk: bool | None = None
 
 
 class DemoClockStatusResponse(BaseModel):
@@ -279,6 +280,8 @@ def _clock_status_response(status: ClockStatus) -> DemoClockStatusResponse:
 
 @router.get("/capability", response_model=DemoCapability, response_model_exclude_none=True)
 def capability(response: Response, request: Request) -> DemoCapability:
+    from src.api.guest import kiosk_available
+
     require_demo_backend()
     response.headers["Cache-Control"] = "no-store"
     authority = getattr(request.app.state, "run_authority", None)
@@ -288,6 +291,7 @@ def capability(response: Response, request: Request) -> DemoCapability:
         local_operator_bootstrap=local_operator_available(),
         run_id=authority.run_id if authority else None,
         run_status=authority.status if authority else None,
+        guest_kiosk=kiosk_available(request),
     )
 
 

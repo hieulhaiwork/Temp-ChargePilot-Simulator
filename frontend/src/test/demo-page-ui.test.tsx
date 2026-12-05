@@ -299,7 +299,8 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
     );
 
     // 1. Canonical "/" renders Interactive Showcase directly (Live-only, NO replay controls, NO static trace fetch)
-    render(<HomePage />);
+    const workspaceClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={workspaceClient}><HomePage /></QueryClientProvider>);
     const assertCameraRow = (panelLabel?: string) => {
       const host = screen.getByTestId("workspace-right-controls");
       const camera = screen.getByRole("group", { name: "Góc nhìn camera" });
@@ -454,8 +455,8 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
       }
       return { error: { detail: "not found" }, response: new Response(null, { status: 404 }) } as never;
     });
-    const submittedPayloads: Array<{ arrival_time?: string | null; deadline: string }> = [];
-    vi.spyOn(api, "POST").mockImplementation(async (path: string, init?: { body?: { arrival_time?: string | null; deadline: string } }) => {
+    const submittedPayloads: Array<{ arrival_time?: string | null; deadline: string; mode: string }> = [];
+    vi.spyOn(api, "POST").mockImplementation(async (path: string, init?: { body?: typeof submittedPayloads[number] }) => {
       if (path === "/api/v1/resident/quotes" && init?.body) {
         submittedPayloads.push(init.body);
         return {
@@ -480,7 +481,7 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
       <QueryClientProvider client={qc}>
         <StationClockContext.Provider
           value={{
-            stationNowIso: "2026-11-23T20:00:00+07:00",
+            stationNowIso: "2026-11-23T20:30:00+07:00",
             timezone: "Asia/Ho_Chi_Minh",
             paused: true,
             timeScale: 60,
@@ -492,9 +493,10 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
       </QueryClientProvider>,
     );
 
-    // Wait for vehicle catalog load, switch to reservation (initial arrival 20:30, deadline 21:00)
+    // The form opens as a reservation at the earliest slot (20:30).
     await screen.findByText(/VinFast VF8/);
-    fireEvent.click(screen.getByRole("button", { name: "Đặt trước" }));
+    expect(screen.queryByRole("button", { name: "Tại bãi" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Đặt trước" })).toBeNull();
 
     // Advance arrival hour from 20:30 -> 22:30 (past 21:00 deadline)
     const arrivalHour = screen.getByRole("spinbutton", { name: "Giờ dự kiến đến bãi — giờ" });
@@ -504,6 +506,7 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
     // Submit quote -> deadline must be strictly after arrival_time (auto-adjusted to 23:00)
     fireEvent.click(screen.getByRole("button", { name: "Xem phương án sạc" }));
     await waitFor(() => expect(submittedPayloads).toHaveLength(1));
+    expect(submittedPayloads[0].mode).toBe("reservation");
     expect(submittedPayloads[0].arrival_time).toBe("2026-11-23T22:30:00+07:00");
     expect(submittedPayloads[0].deadline).toBe("2026-11-23T23:00:00+07:00");
     expect(Date.parse(submittedPayloads[0].deadline)).toBeGreaterThan(Date.parse(submittedPayloads[0].arrival_time!));

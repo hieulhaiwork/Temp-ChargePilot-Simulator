@@ -38,7 +38,9 @@ from src.models.charging import (
     Alternative,
     AlternativeKind,
     Booking,
+    BookingSource,
     BookingStatus,
+    ChargeMode,
     ChargeRequest,
     ConsentScope,
     ProposalCertainty,
@@ -58,9 +60,7 @@ _BOOKING_ID_PREFIX = "CP-"
 _BOOKING_ID_LEN = 6
 
 
-def _notify_resident(
-    rt: StationRuntime, resident_id: str, *, kind: NotificationKind, title: str, body: str
-) -> None:
+def _notify_resident(rt: StationRuntime, resident_id: str, *, kind: NotificationKind, title: str, body: str) -> None:
     if not rt.live:
         return
     repository.add_notification(
@@ -344,7 +344,15 @@ def _own_active(booking_id: str, resident_id: str) -> Booking:
 
 
 def _continuous_request(rt: StationRuntime, request: ChargeRequest, *, booking_id: str | None = None) -> None:
-    """Reject expired input and physical departures before a Continuous write."""
+    """Validate an Interactive reservation and reject stale Continuous mutations."""
+    if (
+        rt.interactive is not None
+        and booking_id is None
+        and request.mode == ChargeMode.RESERVATION
+        and request.arrival_time is not None
+        and request.arrival_time < rt.simulator.now
+    ):
+        raise DomainError(ErrorCode.PROPOSAL_EXPIRED, "Giờ đến theo lịch đã qua. Hãy chọn giờ sớm nhất còn khả dụng.")
     if rt.interaction_mode != "continuous":
         return
     now = rt.simulator.now
@@ -465,7 +473,10 @@ async def book(
         seen_minute = rt.simulator.now
         if scheduled_at is None:
             _continuous_request(rt, request)
-        candidate = _hypothetical(rt, request, resident_id, booking_id).model_copy(update={"consent": chosen})
+        source = BookingSource.SCENARIO_RESERVATION if scheduled_at is not None else BookingSource.RESIDENT_APP
+        candidate = _hypothetical(rt, request, resident_id, booking_id).model_copy(
+            update={"consent": chosen, "source": source, "declared_departure_at": request.deadline}
+        )
         proposal = await _what_if(rt, candidate)
         if not proposal.feasible:
             raise DomainError(
@@ -478,6 +489,8 @@ async def book(
                 if existing is not None:
                     return existing
             if scheduled_at is None:
+                if rt.interactive is not None and request.mode == ChargeMode.RESERVATION:
+                    rt.sync_clock()
                 _continuous_request(rt, request)
                 if rt.interaction_mode == "continuous" and rt.simulator.now != seen_minute:
                     continue
@@ -517,7 +530,9 @@ async def book(
                     ),
                 )
             rt.booking_version += 1
-            event = StationEvent(type=EventType.BOOKING_CREATED, occurred_at=rt.simulator.now, booking_id=booking_id)
+            event = StationEvent(
+                type=EventType.BOOKING_CREATED, occurred_at=rt.simulator.now, booking_id=booking_id, detail=source.value
+            )
             if scheduled_at is not None:
                 event = event.model_copy(update={"event_id": idempotency_key})
             rt.queue_events([*rt.simulator.upsert_vehicle(visit_of(booking, rt.simulator.now)), event])

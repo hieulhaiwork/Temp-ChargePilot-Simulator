@@ -20,7 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from src.api import auth, catalog, copilot, demo, operations, resident, simulation, ws
+from src.api import auth, catalog, copilot, demo, guest, operations, resident, simulation, ws
 from src.api.paths import API_PREFIX
 from src.api.routes import router
 from src.api.run_fence import RUN_HEADER, RunFenceMiddleware
@@ -314,20 +314,25 @@ MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024
 @app.middleware("http")
 async def body_size_limit_middleware(request: Request, call_next) -> Response:
     """Reject oversized request bodies (both Content-Length and chunked) before full buffering."""
+    kiosk = request.url.path.startswith(f"{API_PREFIX}{guest.PREFIX}/")
+    limit = 2048 if kiosk else MAX_REQUEST_BODY_BYTES
     cl = request.headers.get("content-length")
-    if cl is not None and cl.isdigit() and int(cl) > MAX_REQUEST_BODY_BYTES:
-        return Response(status_code=413, content="Request body too large")
+    if cl is not None and cl.isdigit() and int(cl) > limit:
+        return Response(status_code=413, content="Request body too large", headers={"Cache-Control": "no-store"})
 
     chunks: list[bytes] = []
     total = 0
     async for chunk in request.stream():
         total += len(chunk)
-        if total > MAX_REQUEST_BODY_BYTES:
-            return Response(status_code=413, content="Request body too large")
+        if total > limit:
+            return Response(status_code=413, content="Request body too large", headers={"Cache-Control": "no-store"})
         chunks.append(chunk)
 
     request._body = b"".join(chunks)
-    return await call_next(request)
+    response = await call_next(request)
+    if kiosk:
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.middleware("http")
@@ -371,6 +376,8 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
             content={"detail": "Thông tin đăng ký không hợp lệ."},
             headers={"Cache-Control": "no-store"},
         )
+    if request.url.path.startswith(f"{API_PREFIX}{guest.PREFIX}/"):
+        return JSONResponse(status_code=422, content={"detail": "Thông tin Kiosk không hợp lệ."})
     return await request_validation_exception_handler(request, exc)
 
 
@@ -413,6 +420,7 @@ for feature_router in (
     operations.router,
     simulation.router,
     demo.router,
+    guest.router,
     ws.router,
     copilot.router,
 ):

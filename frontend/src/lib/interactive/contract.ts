@@ -60,6 +60,8 @@ export interface DemoVehicleState {
   readonly socEvidence?: "estimated" | "unknown";
   readonly powerKw: number;
   readonly deadlineIso: string | null;
+  readonly bookingSource?: components["schemas"]["BookingSource"];
+  readonly bestEffort?: boolean;
   readonly atRisk?: boolean | null;
   readonly thoughtBubble?: ThoughtBubble | null;
 }

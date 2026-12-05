@@ -56,9 +56,8 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
   const [socNow, setSocNow] = useState(30);
   const [socTarget, setSocTarget] = useState(80);
   const [zone, setZone] = useState<"AC" | "DC">("DC");
-  const [mode, setMode] = useState<"reservation" | "walk_in">("walk_in");
-  const [arrivalSlot, setArrivalSlot] = useState<ClockSlot>(() => slotFromTotal(nowRoundedMinutes(clockRef) + 30));
-  const [deadlineSlot, setDeadlineSlot] = useState<ClockSlot>(() => slotFromTotal(nowRoundedMinutes(clockRef) + 60));
+  const [selectedArrival, setArrivalSlot] = useState<ClockSlot | null>(null);
+  const [selectedDeadline, setDeadlineSlot] = useState<ClockSlot | null>(null);
   const [timeAdjustNotice, setTimeAdjustNotice] = useState<string | null>(null);
   const [proposal, setProposal] = useState<{ request: ChargeRequest; proposal: ScheduleProposal; key: string } | null>(null);
   const [confirmed, setConfirmed] = useState<Booking | null>(null);
@@ -68,12 +67,20 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
     : vehicles.data?.find((car) => car.is_default) ?? (vehicles.data?.length === 1 ? vehicles.data[0] : undefined);
   const model = selectedCar?.vehicle_model ?? "";
   const minTarget = Math.min(100, socNow + 5);
+  const minArrivalTotal = clockRef
+    ? Math.ceil((getStationLocalParts(clockRef).totalMinutesInDay + Number(Date.parse(clockRef) % 60_000 !== 0)) / 5) * 5
+    : nowRoundedMinutes();
+  const maxHorizonTotal = minArrivalTotal + 24 * 60;
+  const arrivalSlot = selectedArrival ?? slotFromTotal(minArrivalTotal);
+  const startTotal = Math.max(minArrivalTotal, slotToTotal(arrivalSlot));
+  const minDeadlineTotal = startTotal + MIN_WINDOW_MINUTES;
+  const deadlineSlot = selectedDeadline ?? slotFromTotal(startTotal + defaultDurationForZone(zone));
   const arrivalTariffAt = clockRef ? slotToIso(arrivalSlot, clockRef) : null;
   const deadlineTariffAt = clockRef ? slotToIso(deadlineSlot, clockRef) : null;
   const arrivalTariff = useQuery({
     queryKey: ["catalog", "tariff-at", arrivalTariffAt],
     queryFn: () => unwrap(api.GET("/api/v1/tariff/at", { params: { query: { at: arrivalTariffAt! } } })),
-    enabled: !!arrivalTariffAt && mode === "reservation",
+    enabled: !!arrivalTariffAt,
     staleTime: 60_000,
   });
   const deadlineTariff = useQuery({
@@ -83,31 +90,23 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
     staleTime: 60_000,
   });
 
-  const nowTotal = nowRoundedMinutes(clockRef);
-  const maxHorizonTotal = nowTotal + 24 * 60;
-  const minArrivalTotal = nowTotal + 5;
-  const startTotal = mode === "reservation" ? Math.max(minArrivalTotal, slotToTotal(arrivalSlot)) : nowTotal;
-  const minDeadlineTotal = startTotal + MIN_WINDOW_MINUTES;
-
-  const arrivalIso = mode === "reservation" ? slotToIso(arrivalSlot, clockRef) : null;
+  const arrivalIso = slotToIso(arrivalSlot, clockRef);
   const deadlineIso = slotToIso(deadlineSlot, clockRef);
 
   // R2: Kiểm tra ràng buộc thời gian theo giờ trạm trước khi cho phép gửi quote.
   const nowMs = clockRef ? Date.parse(clockRef) : Number.NaN;
-  const arrivalMs = arrivalIso ? Date.parse(arrivalIso) : nowMs;
+  const arrivalMs = Date.parse(arrivalIso);
   const deadlineMs = Date.parse(deadlineIso);
 
   let timeValidationError: string | null = null;
-  if (!Number.isFinite(deadlineMs) || (arrivalIso !== null && !Number.isFinite(arrivalMs))) {
+  if (!clockRef || !Number.isFinite(deadlineMs) || !Number.isFinite(arrivalMs)) {
     timeValidationError = "Mốc thời gian không hợp lệ.";
-  } else if (mode === "reservation" && Number.isFinite(nowMs) && arrivalMs < nowMs) {
+  } else if (Number.isFinite(nowMs) && arrivalMs < nowMs) {
     timeValidationError = "Giờ dự kiến đến bãi phải sau thời điểm hiện tại của trạm.";
-  } else if (mode === "reservation" && deadlineMs <= arrivalMs) {
+  } else if (deadlineMs <= arrivalMs) {
     timeValidationError = "Giờ lấy xe (hạn) phải sau giờ dự kiến đến bãi.";
-  } else if (mode === "reservation" && deadlineMs - arrivalMs < MIN_WINDOW_MINUTES * 60_000) {
+  } else if (deadlineMs - arrivalMs < MIN_WINDOW_MINUTES * 60_000) {
     timeValidationError = `Khoảng thời gian sạc tối thiểu là ${MIN_WINDOW_MINUTES} phút tính từ giờ dự kiến đến bãi.`;
-  } else if (mode === "walk_in" && Number.isFinite(nowMs) && deadlineMs - nowMs < MIN_WINDOW_MINUTES * 60_000) {
-    timeValidationError = `Giờ lấy xe (hạn) phải sau thời điểm hiện tại ít nhất ${MIN_WINDOW_MINUTES} phút.`;
   }
 
   const request: ChargeRequest = {
@@ -115,7 +114,7 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
     owned_vehicle_id: selectedCar?.vehicle_id,
     soc_now: socNow,
     soc_target: socTarget,
-    mode,
+    mode: "reservation",
     zone,
     arrival_time: arrivalIso,
     deadline: deadlineIso,
@@ -177,23 +176,6 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
     setDeadlineSlot(next);
   };
 
-  const handleModeChange = (nextMode: "reservation" | "walk_in") => {
-    setMode(nextMode);
-    setTimeAdjustNotice(null);
-    const offset = defaultDurationForZone(zone);
-    if (nextMode === "reservation") {
-      const normalizedArrival = slotToTotal(arrivalSlot) < minArrivalTotal ? slotFromTotal(minArrivalTotal) : arrivalSlot;
-      setArrivalSlot(normalizedArrival);
-      const arrTotal = slotToTotal(normalizedArrival);
-      if (slotToTotal(deadlineSlot) < arrTotal + MIN_WINDOW_MINUTES) {
-        setDeadlineSlot(slotFromTotal(arrTotal + Math.max(MIN_WINDOW_MINUTES, offset)));
-        setTimeAdjustNotice("Đã điều chỉnh giờ lấy xe phù hợp với lịch đặt trước.");
-      }
-    } else if (slotToTotal(deadlineSlot) < nowTotal + MIN_WINDOW_MINUTES) {
-      setDeadlineSlot(slotFromTotal(nowTotal + Math.max(MIN_WINDOW_MINUTES, offset)));
-    }
-  };
-
   const handleZoneChange = (nextZone: "AC" | "DC") => {
     setZone(nextZone);
     if (slotToTotal(deadlineSlot) < minDeadlineTotal) {
@@ -209,7 +191,6 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
       setSocNow(alt.request.soc_now);
       setSocTarget(alt.request.soc_target);
       setZone(alt.request.zone);
-      setMode(alt.request.mode);
       const altArrival = isoToClockSlot(alt.request.arrival_time, clockRef);
       if (altArrival) setArrivalSlot(altArrival);
       const altDeadline = isoToClockSlot(alt.request.deadline, clockRef);
@@ -413,8 +394,7 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
             {vehicles.isError && <ErrorPanel error={vehicles.error} onRetry={() => void vehicles.refetch()} />}
           </label>
 
-          <div className="grid grid-cols-2 gap-2">
-            <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-1">
               <span className="font-semibold text-slate-300">Vùng sạc</span>
               <div className="grid grid-cols-2 gap-1">
                 {(["AC", "DC"] as const).map((z) => (
@@ -432,26 +412,6 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
                   </button>
                 ))}
               </div>
-            </div>
-            <div className="flex flex-col gap-1">
-              <span className="font-semibold text-slate-300">Hình thức</span>
-              <div className="grid grid-cols-2 gap-1">
-                {([["walk_in", "Tại bãi"], ["reservation", "Đặt trước"]] as const).map(([m, label]) => (
-                  <button
-                    key={m}
-                    type="button"
-                    disabled={busy}
-                    aria-pressed={mode === m}
-                    onClick={() => handleModeChange(m)}
-                    className={`rounded-lg py-1.5 font-bold disabled:opacity-50 ${
-                      mode === m ? "bg-emerald-500 text-slate-950" : "bg-white/10 text-slate-200 hover:bg-white/15"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
           </div>
 
           <div className="w-full max-w-full overflow-hidden rounded-xl border border-white/15 bg-white/5 p-2 text-slate-100">
@@ -476,20 +436,24 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
           </div>
 
           <div className="w-full max-w-full overflow-hidden rounded-xl border border-white/15 bg-white/5 p-2.5 text-slate-100">
-            {mode === "reservation" && (
-              <div className="mb-3 border-b border-white/10 pb-3">
-                <AndroidTimePicker
-                  label="Giờ dự kiến đến bãi"
-                  value={arrivalSlot}
-                  minAllowedTotal={minArrivalTotal}
-                  maxAllowedTotal={maxHorizonTotal}
-                  stationNowIso={clockRef}
-                  tariffQuote={arrivalTariff.data}
-                  theme="dark"
-                  onChange={handleArrivalChange}
-                />
-              </div>
-            )}
+            <div className="mb-3 border-b border-white/10 pb-3">
+              <AndroidTimePicker
+                label="Giờ dự kiến đến bãi"
+                value={arrivalSlot}
+                minAllowedTotal={minArrivalTotal}
+                maxAllowedTotal={maxHorizonTotal}
+                stationNowIso={clockRef}
+                tariffQuote={arrivalTariff.data}
+                theme="dark"
+                onChange={handleArrivalChange}
+              />
+              <button type="button" disabled={busy} onClick={() => {
+                handleArrivalChange(slotFromTotal(minArrivalTotal));
+                setArrivalSlot(null);
+              }} className="mt-2 text-xs font-semibold text-emerald-200 underline">
+                Chọn giờ sớm nhất
+              </button>
+            </div>
             <AndroidTimePicker
               label="Giờ cần lấy xe (hạn)"
               value={deadlineSlot}

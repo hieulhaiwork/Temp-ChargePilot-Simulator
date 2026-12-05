@@ -13,14 +13,24 @@ from alembic.config import Config
 from src.config import Settings, get_settings
 from src.main import app, lifespan
 from src.models.api import ErrorCode
-from src.models.charging import ChargeMode, ChargeRequest
+from src.models.charging import BookingSource, ChargeMode, ChargeRequest, ServiceClass
 from src.models.control import CommandSource, Role
 from src.models.copilot import ActorContext
 from src.models.events import EventType, StationEvent
 from src.models.identity import UserRecord
+from src.models.simulation import Incident, IncidentType
 from src.models.station import ConnectorStatus
 from src.models.what_if import ReviseVehicle
-from src.services import auth, catalog, charging_service, control_loop, repository, runtime, station_service
+from src.services import (
+    auth,
+    catalog,
+    charging_service,
+    control_loop,
+    repository,
+    runtime,
+    simulation_service,
+    station_service,
+)
 from src.services.copilot.negotiation_lifecycle import NegotiationCoordinator
 from src.services.copilot.snapshot import capture_atomic_snapshot
 from src.services.copilot.what_if import run_what_if
@@ -187,6 +197,8 @@ async def test_generated_reservations_and_walk_ins_reach_real_station_on_time(
     workload = generate_bookings(run.scenario, rt.config, run.start)
     repeated = generate_bookings(run.scenario, rt.config, run.start)
     assert workload == repeated and len(workload) == 16
+    assert sum(b.request.mode == ChargeMode.RESERVATION for b in workload) == 7
+    assert sum(b.request.mode == ChargeMode.WALK_IN and b.request.zone == "DC" for b in workload) == 6
     reservation = min((b for b in workload if b.request.mode == ChargeMode.RESERVATION), key=lambda b: b.created_at)
     walk_in = min((b for b in workload if b.request.mode == ChargeMode.WALK_IN), key=lambda b: b.created_at)
 
@@ -198,6 +210,8 @@ async def test_generated_reservations_and_walk_ins_reach_real_station_on_time(
     await _reach(rt, minute(reservation.created_at))
     stored = repository.list_bookings()
     assert len(stored) == 1 and stored[0].request == reservation.request
+    assert stored[0].source == BookingSource.SCENARIO_RESERVATION
+    assert stored[0].service_class == ServiceClass.COMMITTED
     assert stored[0].created_at == reservation.created_at
     assert not rt.simulator.state().sessions
     assert repository.get_user(stored[0].resident_id).password_hash is None
@@ -223,12 +237,15 @@ async def test_generated_reservations_and_walk_ins_reach_real_station_on_time(
     await asyncio.gather(control_loop.advance_live(rt), control_loop.advance_live(rt))
     arrivals = [b for b in repository.list_bookings() if b.request == walk_in.request]
     assert len(arrivals) == 1
+    assert arrivals[0].source == BookingSource.SCENARIO_WALK_IN
+    assert arrivals[0].service_class == ServiceClass.BEST_EFFORT
+    assert arrivals[0].declared_departure_at == walk_in.request.deadline
     assert any(s.booking_id == arrivals[0].booking_id for s in rt.simulator.state().sessions)
     events = repository.list_events(limit=300)
     assert sum(e.type == EventType.BOOKING_CREATED and e.booking_id == arrivals[0].booking_id for e in events) == 1
 
 
-async def test_boundaries_hold_physics_through_reads_acquire_and_rejected_demand(
+async def test_boundaries_hold_physics_through_reads_acquire_and_best_effort_demand(
     clean_db, scenario_settings, boundary_scenario, scenario_time
 ):
     rt = await _start(scenario_settings)
@@ -291,10 +308,39 @@ async def test_boundaries_hold_physics_through_reads_acquire_and_rejected_demand
         (EventType.POWER_LIMIT_CHANGED, 5),
         (EventType.CONNECTOR_FAULT, 5),
         (EventType.CONNECTOR_RESTORED, 8),
-        (EventType.BACKGROUND_REQUEST_REJECTED, 47),
     ]
-    assert len(repository.list_bookings()) == 2
+    bookings = repository.list_bookings()
+    assert len(bookings) == 3
+    final_guest = next(b for b in bookings if b.created_at == start + timedelta(minutes=47))
+    assert final_guest.service_class == ServiceClass.BEST_EFFORT
+    assert sum(e.type == EventType.VEHICLE_ARRIVED and e.booking_id == final_guest.booking_id for e in events) == 1
     assert station_service.build_overview(rt).interactive_scenario.status == "horizon_complete"
+
+
+async def test_scenario_walk_in_rejected_once_when_all_compatible_ports_are_faulted(
+    clean_db,
+    scenario_settings,
+    scenario_time,
+):
+    rt = await _start(scenario_settings)
+    run = rt.interactive
+    walk_in = min(
+        (b for b in generate_bookings(run.scenario, rt.config, run.start) if b.request.mode == ChargeMode.WALK_IN),
+        key=lambda b: b.created_at,
+    )
+    for connector in rt.config.connectors:
+        if connector.zone == walk_in.request.zone:
+            await simulation_service.apply_live_incident(
+                rt, Incident(type=IncidentType.CONNECTOR_FAULT, connector_id=connector.connector_id)
+            )
+    arrival_minute = int((walk_in.created_at - run.start).total_seconds() // 60)
+    scenario_time.advance(arrival_minute)
+    await _reach(rt, arrival_minute)
+    await run.settle_due(rt)
+    assert not any(b.request == walk_in.request for b in repository.list_bookings())
+    matches = [e for e in repository.list_events(limit=300) if e.event_id == run._id("request", walk_in.booking_id)]
+    assert len(matches) == 1 and matches[0].type == EventType.BACKGROUND_REQUEST_REJECTED
+    assert matches[0].booking_id is None and "không có cổng hoạt động" in matches[0].detail
 
 
 async def test_failed_incident_keeps_the_boundary_closed(

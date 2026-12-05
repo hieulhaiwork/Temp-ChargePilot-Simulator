@@ -675,13 +675,17 @@ def current_run_id() -> str:
     return db_session.current_scope().run_id
 
 
+def _add_background_resident(session, record: UserRecord) -> None:
+    if record.account_kind != "background" or record.origin_run_id != current_run_id():
+        raise ValueError("Background identity must belong to the current run")
+    session.add(mappers.user_to_row(record))
+
+
 def insert_background_resident(record: UserRecord) -> None:
     """Insert a run-owned identity without updating a seeded account on collision."""
     _ensure()
-    if record.account_kind != "background" or record.origin_run_id != current_run_id():
-        raise ValueError("Background identity must belong to the current run")
     with db_session.run_session_scope() as s:
-        s.add(mappers.user_to_row(record))
+        _add_background_resident(s, record)
 
 
 @contextmanager
@@ -989,7 +993,14 @@ def anonymize_user(user_id: str, at: datetime) -> None:
 # ---- Booking (FR2, FR8) -----------------------------------------------------------------
 
 
-def save_booking(booking: Booking, *, idempotency_key: str | None = None, request_hash: str | None = None) -> None:
+def save_booking(
+    booking: Booking,
+    *,
+    idempotency_key: str | None = None,
+    request_hash: str | None = None,
+    background_resident: UserRecord | None = None,
+    creation_events: tuple[StationEvent, ...] = (),
+) -> None:
     """Ghi (thêm hoặc cập nhật) booking. Có idempotency_key thì ghi khoá CÙNG giao dịch.
 
     Vi phạm "một booking hiệu lực / cư dân" (index duy nhất, Q6) → DomainError BOOKING_CONFLICT.
@@ -997,6 +1008,11 @@ def save_booking(booking: Booking, *, idempotency_key: str | None = None, reques
     _ensure()
     try:
         with db_session.run_session_scope() as s:
+            if background_resident is not None:
+                if background_resident.user_id != booking.resident_id:
+                    raise ValueError("Background identity must own the booking")
+                _add_background_resident(s, background_resident)
+                s.flush()
             if booking.request.owned_vehicle_id is not None and booking.status in ACTIVE_STATUSES:
                 _lock_resident(s, booking.resident_id)
                 car = s.get(OwnedVehicleRow, booking.request.owned_vehicle_id)
@@ -1010,6 +1026,8 @@ def save_booking(booking: Booking, *, idempotency_key: str | None = None, reques
                     raise DomainError(ErrorCode.NOT_FOUND, "Không tìm thấy xe")
             s.merge(mappers.booking_to_row(booking))
             s.flush()
+            for event in creation_events:
+                s.add(mappers.event_to_row(event))
             if idempotency_key:
                 s.add(
                     IdempotencyKeyRow(
@@ -1529,7 +1547,7 @@ def append_event(event: StationEvent) -> None:
     _ensure()
     with db_session.run_session_scope() as s:
         row = mappers.event_to_row(event)
-        if event.type != EventType.HARD_LIMIT_VIOLATED:
+        if event.type not in (EventType.HARD_LIMIT_VIOLATED, EventType.BOOKING_CREATED, EventType.VEHICLE_ARRIVED):
             s.add(row)
             return
         values = {

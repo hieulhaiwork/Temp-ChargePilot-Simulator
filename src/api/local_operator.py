@@ -13,8 +13,10 @@ def local_operator_available() -> bool:
 
 
 def trusted_local_operator(connection: HTTPConnection) -> bool:
-    if not local_operator_available():
-        return False
+    return local_operator_available() and trusted_direct_local_browser(connection)
+
+
+def trusted_direct_local_browser(connection: HTTPConnection) -> bool:
     if (
         connection.client is None
         or connection.client.host not in DEMO_LOOPBACK_HOSTS

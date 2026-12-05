@@ -17,6 +17,8 @@ type Booking = components["schemas"]["Booking"];
 
 function makeBooking(overrides: Partial<Booking> = {}): Booking {
   return {
+    source: "legacy",
+    service_class: "committed",
     booking_id: "CP-TEST01",
     resident_id: "res-1",
     status: "confirmed",

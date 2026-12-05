@@ -621,7 +621,7 @@ function ChatConversation({ role = "resident", embedded = false, theme = "light"
               {l.reply?.request ? (
                 <p className="hint" style={{ marginTop: 4 }}>
                   {vehicleLabel(l.reply.request.vehicle_model)} · Pin {l.reply.request.soc_now}% → {l.reply.request.soc_target}% · {l.reply.request.zone}
-                  {" · "}{l.reply.request.mode === "reservation" ? "Đặt trước" : "Sạc ngay"}
+                  {" · "}{l.reply.request.mode === "reservation" ? "Đặt trước" : "Đặt lịch đến ngay"}
                   {" · Đến "}{l.reply.request.arrival_time ? formatDateTime(l.reply.request.arrival_time) : "ngay"}
                   {" · Lấy xe "}{formatDateTime(l.reply.request.deadline)}
                 </p>
@@ -769,7 +769,7 @@ function ChatConversation({ role = "resident", embedded = false, theme = "light"
                 ? "Đang nghe giọng nói tiếng Việt…"
                 : isTranscribing
                   ? "Đang nhận dạng giọng nói…"
-                  : resident ? "Nhập hoặc nói nhu cầu sạc…" : "Nhập câu hỏi về trạm…"
+                  : resident ? "Nhập hoặc nói nhu cầu đặt lịch…" : "Nhập câu hỏi về trạm…"
             }
             aria-invalid={tooLong || undefined}
             aria-describedby="chat-hint"
@@ -816,7 +816,7 @@ function DraftSlotBar({ draft, vehicleLabel }: { draft: DraftSlots; vehicleLabel
       filled: Boolean(draft.zone),
     },
     {
-      label: draft.mode === "walk_in" ? "Đang ở bãi" : draft.mode === "reservation" ? "Đặt trước" : "Hình thức ?",
+      label: draft.mode === "walk_in" ? "Đặt lịch đến ngay" : draft.mode === "reservation" ? "Đặt trước" : "Hình thức ?",
       filled: Boolean(draft.mode),
     },
     {
@@ -986,13 +986,13 @@ export function MissingSlotsQuickFill({
 
       {needMode ? (
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-          <span className="hint" style={{ minWidth: 74 }}>Hình thức:</span>
+          <span className="hint" style={{ minWidth: 74 }}>Giờ đến theo lịch cư dân</span>
           <button
             type="button"
             className={`btn small ${mode === "walk_in" ? "btn-primary" : "btn-secondary"}`}
             onClick={() => setMode("walk_in")}
           >
-            Đang ở bãi
+            Đặt lịch đến ngay
           </button>
           <button
             type="button"

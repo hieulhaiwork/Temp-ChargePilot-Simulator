@@ -138,6 +138,151 @@ async function checkRetainedAccounts(run) {
     await verifyLoggedIn(role, response, run);
   }
 }
+
+async function exerciseKiosk(run, {queue = false} = {}) {
+  const kioskStage = stage;
+  const product = await context.newPage();
+  product.on("pageerror", () => errors.push("showcase"));
+  await product.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    window.kioskSmokeWebglContexts = 0;
+    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+      const value = getContext.call(this, type, ...args);
+      if (type === "webgl2" && value) window.kioskSmokeWebglContexts++;
+      return value;
+    };
+  });
+  const observation = () => context.request.get(`${api}/api/v1/demo/observation`, {
+    headers: {"X-Expected-Run-ID": run.run_id},
+  }).then(r => r.json());
+  const kiosk = product.getByRole("complementary", {name: "Charging Kiosk"});
+  const open = product.getByRole("button", {name: "Đến trực tiếp", exact: true});
+  const close = kiosk.getByRole("button", {name: "Đóng Charging Kiosk"});
+  const camera = product.getByRole("group", {name: "Góc nhìn camera"});
+  const operatorPanel = product.getByRole("complementary", {name: "Bảng điều khiển Ban quản lý"});
+  const freeze = run.interaction_mode === "freeze";
+  try {
+    await product.goto(website, {waitUntil: "domcontentloaded"});
+    await product.waitForFunction(() => window.kioskSmokeWebglContexts > 0, undefined, {timeout: 45000});
+    await open.waitFor();
+    assert.equal(await kiosk.count(), 0);
+    await open.click();
+    await kiosk.locator('option[value="VINFAST_VF3_P001"]').waitFor({state: "attached", timeout: 45000});
+    stage = `${kioskStage}-desktop-layout`;
+    let box = await kiosk.boundingBox();
+    let cameraBox = await camera.boundingBox();
+    const clockBox = await product.getByTestId("workspace-clock-status").boundingBox();
+    const desktopDrawer = await operatorPanel.boundingBox();
+    assert.ok(box && cameraBox && clockBox && desktopDrawer);
+    assert.ok(box.y >= clockBox.y + clockBox.height && box.y + box.height < cameraBox.y);
+    assert.ok(box.x + box.width < desktopDrawer.x);
+    if (freeze) await product.waitForFunction(() => document.querySelector('[data-testid="workspace-clock-status"]').textContent.includes("1 hold"));
+    assert.equal((await observation()).clock.active_hold_count, freeze ? 1 : 0);
+    await close.click();
+    await open.waitFor();
+    for (let i = 0; i < 20 && (await observation()).clock.active_hold_count; i++) await product.waitForTimeout(150);
+    assert.equal((await observation()).clock.active_hold_count, 0);
+
+    const contexts = await product.evaluate(() => window.kioskSmokeWebglContexts);
+    await camera.getByRole("button", {name: "Toàn cảnh"}).click();
+    await product.mouse.move(590, 435);
+    await product.mouse.down();
+    await product.mouse.move(970, 440, {steps: 20});
+    await product.mouse.up();
+    await product.waitForResponse(r => r.url() === `${api}/api/v1/demo/observation` && r.ok());
+    assert.equal(await product.evaluate(() => window.kioskSmokeWebglContexts), contexts);
+
+    await product.setViewportSize({width: 390, height: 780});
+    stage = `${kioskStage}-mobile-layout`;
+    await open.click();
+    await kiosk.locator('option[value="VINFAST_VF3_P001"]').waitFor({state: "attached"});
+    box = await kiosk.boundingBox();
+    cameraBox = await camera.boundingBox();
+    assert.ok(box && cameraBox && box.width <= 390 && box.y + box.height < cameraBox.y);
+    assert.equal(await operatorPanel.count(), 0);
+
+    async function arrive(index) {
+      if (index) await kiosk.getByRole("button", {name: "Tạo lượt thử mới"}).click();
+      const models = kiosk.getByLabel("Mẫu xe", {exact: true});
+      await models.selectOption("VINFAST_VF3_P001");
+      await kiosk.getByLabel("Vùng sạc", {exact: true}).selectOption("AC");
+      await kiosk.getByRole("checkbox").check();
+      const [reply] = await Promise.all([
+        product.waitForResponse(r => r.url() === `${api}/api/v1/demo/guest/arrivals` && r.request().method() === "POST"),
+        kiosk.getByRole("button", {name: "Đưa xe vào trạm"}).click(),
+      ]);
+      assert.equal(reply.status(), 200);
+      assert.equal((await reply.request().allHeaders()).authorization, undefined);
+      await kiosk.getByRole("button", {name: "Tạo lượt thử mới"}).waitFor();
+      return reply.json();
+    }
+
+    stage = `${kioskStage}-arrival`;
+    const first = await arrive(0);
+    assert.ok(["connected", "charging"].includes(first.status));
+    assert.equal(first.visit.declared_departure_at, null);
+    assert.ok(first.guest_ticket && !first.access_token && !first.visit.booking_id);
+    await kiosk.getByText("Không khai báo giờ rời", {exact: true}).waitFor();
+    if (queue) {
+      stage = `${kioskStage}-queue`;
+      for (let i = 1; i <= 5; i++) {
+        const result = await arrive(i);
+        if (i >= 3) assert.equal(result.status, "queued");
+      }
+      const projected = await observation();
+      assert.equal(projected.queue_counts.AC, 3);
+      assert.ok(projected.bays.some(b => b.zone === "AC" && b.occupied));
+      const full = await arrive(6);
+      assert.equal(full.status, "rejected");
+      assert.match(full.reason, /đã đầy/);
+    }
+    await close.click();
+    await product.setViewportSize({width: 1440, height: 900});
+    await operatorPanel.waitFor();
+
+    if (queue) {
+      for (const [role, label] of [["operator", "Operator"], ["resident", "Cư dân"]]) {
+        stage = `${kioskStage}-${role}`;
+        const user = users.find(user => user.role === role);
+        if (role === "resident") await product.getByRole("button", {name: "1. Cư dân", exact: true}).click();
+        await product.getByLabel(`Email ${label}`, {exact: true}).fill(user.email);
+        const password = product.getByLabel("Mật khẩu", {exact: true});
+        await password.fill(user.password);
+        const [reply] = await Promise.all([
+          product.waitForResponse(r => r.url() === `${api}/api/v1/auth/login` && r.request().method() === "POST"),
+          password.press("Enter"),
+        ]);
+        await verifyLoggedIn(role, reply, run);
+        if (role === "operator") {
+          await product.getByRole("tab", {name: "Phiên & Lịch"}).click();
+          await product.getByText("Best effort – không cam kết", {exact: true}).first().waitFor();
+          await product.getByRole("button", {name: "Đăng xuất Operator"}).click();
+          assert.equal((await observation()).scenario.status, "running");
+        } else {
+          await product.getByRole("tab", {name: "Đặt lịch"}).click();
+          await product.getByRole("button", {name: "Chọn giờ sớm nhất"}).click();
+          assert.equal(await product.getByRole("button", {name: "Tại bãi", exact: true}).count(), 0);
+          for (let i = 0; i < 6; i++) await product.getByRole("button", {name: "Giảm Pin mục tiêu"}).click();
+          const [quote] = await Promise.all([
+            product.waitForResponse(r => r.url() === `${api}/api/v1/resident/quotes` && r.request().method() === "POST"),
+            product.getByRole("button", {name: "Xem phương án sạc"}).click(),
+          ]);
+          assert.equal(quote.request().postDataJSON().mode, "reservation");
+          assert.equal((await quote.json()).feasible, true);
+          const [booking] = await Promise.all([
+            product.waitForResponse(r => r.url() === `${api}/api/v1/resident/bookings` && r.request().method() === "POST"),
+            product.getByRole("button", {name: "Xác nhận đặt lịch"}).click(),
+          ]);
+          assert.equal(booking.status(), 201);
+          assert.equal((await booking.json()).source, "resident_app");
+        }
+      }
+    }
+    return first.guest_ticket;
+  } finally {
+    await product.close();
+  }
+}
 async function stop() {
   await submitAction(page.getByRole("button", {name: "Stop", exact: true}), "stop");
   await waitForPhase("stopped", 20000);
@@ -203,6 +348,11 @@ try {
   assert.equal(await page.getByRole("button", {name: "Reset Password", exact: true}).first().isDisabled(), true);
   await page.locator("#tab-launch").click();
   if (mode === "restart-only") {
+    stage = "guest-kiosk-freeze";
+    const formerGuest = await exerciseKiosk(first, {queue: true});
+    await page.locator("#tab-accounts").click();
+    assert.equal(await page.locator("#accounts tr").count(), 2);
+    await page.locator("#tab-launch").click();
     stage = "reject-checkpoint-switch";
     await page.locator("#restart-database-note").waitFor({state: "visible"});
     for (const id of ["database", "compose-project", "start-compose", "interaction-mode"]) {
@@ -229,7 +379,12 @@ try {
     await page.locator("#speed").selectOption("30");
     await page.getByRole("button", {name: "Restart", exact: true}).click();
     await submitAction(page.getByRole("button", {name: "Xác nhận", exact: true}), "restart");
-    await checkRetainedAccounts(await requireRun(30, "M3a"));
+    const restarted = await requireRun(30, "M3a");
+    await checkRetainedAccounts(restarted);
+    const oldTicket = await context.request.get(`${api}/api/v1/demo/guest/status`, {headers: {
+      Origin: website, "X-Expected-Run-ID": restarted.run_id, "X-Guest-Ticket": formerGuest,
+    }});
+    assert.equal(oldTicket.status(), 404);
     await stop();
     await page.waitForFunction(() => !document.querySelector("#database").disabled);
     stage = "continuous-start";
@@ -249,6 +404,8 @@ try {
     const after = await clock();
     assert.equal(after.active_hold_count, 0);
     assert.ok(Date.parse(after.station_now) > Date.parse(before.station_now));
+    stage = "guest-kiosk-continuous";
+    await exerciseKiosk(continuous);
     await stop();
   } else if (mode === "fresh") {
     stage = "login-both";

@@ -1,6 +1,6 @@
 # HANDOFF — ChargePilot
 
-**G8.3 v2 · HANDOFF_READY** · Lock RELEASED (ChatGPT patch). Human báo panel che nút góc nhìn, camera khách reset định kỳ và hỏi trace admission. Baseline nội dung G8.3 đã áp từ patch trước; chỉ sửa hai lỗi frontend. Human nghiệm thu G8.2 v4 và duyệt UI Operator, quan sát độc lập phiên Operator và đăng ký Resident / cấp Operator tại Launcher. Baseline mirror `29c2cd7`; không deploy, không đổi optimizer hoặc Guard.
+**G8.4 · IN_PROGRESS** · Lock HELD (Codex). Human đã nghiệm thu G8.3 v2 và duyệt G8.4 theo [prompt](../product_finalization/ChargePilot-G8.4-Codex-prompt.md). Baseline mirror theo phê duyệt `81401d2`, Git local `feature/demo-showcase` tại `6bb2d85`. Sai lệch tham chiếu checkpoint `MINOR`: các chức năng G8.3 v2 có trong checkout; tracked diff và index trống, prompt có sẵn chưa theo dõi. Phạm vi: metadata, admission best effort, Kiosk local, Resident/Operator UI và kiểm chứng.
 
 ## 0. Giao thức tiếp nhận
 
@@ -8,7 +8,7 @@ Theo [AGENTS](../../AGENTS.md): đọc checkpoint, chạy `git status --short`, 
 MINOR: lệch tham chiếu nhỏ; RECOVERABLE: checkpoint cũ hoặc ref khác nhưng nội dung xác minh được; BLOCKING: xung đột quyền hoặc nguy cơ ghi đè. Repository thắng checkpoint.
 Ghi approval, phạm vi, khoá chỉnh sửa trước khi sửa; giữ work của agent khác, ghi PASS/FAIL/NOT_RUN và nhả khoá khi bàn giao. Human duyệt gate/ADR/Git/deploy/dữ liệu lịch sử; reviewer độc lập xác minh.
 
-## 1. Checkpoint hiện hành — G8.3 v2
+## 1. Bằng chứng giữ lại — G8.3 v2
 
 - Patch incremental trên đúng nội dung G8.3 (mirror nền `29c2cd7` + patch G8.3). Human báo lỗi hai vùng giao diện: dùng grid hai hàng để các camera preset có vùng riêng dưới panel (login, Operator thu gọn/mở rộng, Resident, đóng panel). Renderer giữ nguyên theo chữ ký topology; snapshot polling không còn tái khởi tạo WebGL/OrbitControls chỉ vì Map mới; khi topology thật đổi vẫn dựng lại.
 - **PASS** frontend lint/typecheck/116 Vitest tests/production build. Regression kiểm polling ẩn danh cập nhật telemetry và giữ renderer/camera, topology thật đổi thì dựng lại, camera row độc lập với panel ở cả Freeze/Continuous. **NOT_RUN** Chromium thật (không có executable khả dụng), Docker/live AI/full backend; không sửa backend, optimizer, Guard, schema hay admission. Chờ Human nghiệm thu trực quan.

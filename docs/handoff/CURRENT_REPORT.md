@@ -1,3 +1,24 @@
+# G8.4 — Charging Kiosk và xe đến trực tiếp
+
+**IN_PROGRESS.** Human đã nghiệm thu G8.3 v2 và phê duyệt G8.4. Baseline mirror theo phê duyệt `81401d2`, checkout làm việc `feature/demo-showcase` tại `6bb2d85`. Khi tiếp nhận, index và diff tracked trống. [Phạm vi đã duyệt](../product_finalization/ChargePilot-G8.4-Codex-prompt.md).
+
+## Thay đổi
+
+| Hạng mục | Kết quả và tệp chính |
+|---|---|
+| A · Nguồn và loại cam kết | `src/models/charging.py` thêm source, service class và giờ rời khai báo vào payload JSON của Booking ở Alembic 0011. Booking cũ đọc thành legacy/committed. `src/services/repository.py` ghi identity nền, booking, receipt và sự kiện tạo/đến trong cùng giao dịch PostgreSQL. Guest dùng danh tính theo run với domain nội bộ `scenario.invalid`. |
+| B · Admission khách | `src/services/guest_service.py` chụp hai fork từ cùng trạng thái. `src/services/admission.py` kiểm soát thiếu điện tại hạn của từng cam kết với policy, Guard và phê duyệt chờ của runtime. Kiểm lại quyền sở hữu, phút, queue, fingerprint, pin catalog và pending approvals trước khi ghi. S9 có 3 ô chờ dùng chung. Scenario reservation đi đường admission cũ, scenario walk-in dùng đường khách tại giờ đến. |
+| C · Hợp đồng Kiosk | `src/api/guest.py` mở `POST /api/v1/demo/guest/arrivals`, `GET /api/v1/demo/guest/status` và `POST/PATCH/DELETE /api/v1/demo/guest/hold` trong Presentation cục bộ đang active. Các yêu cầu dùng `X-Expected-Run-ID`, kết quả có `X-Run-ID` và `Cache-Control: no-store`. Hold và submit dùng `Idempotency-Key` 32 byte ngẫu nhiên, trạng thái dùng `X-Guest-Ticket`. Ticket chỉ đọc phiên khách của chính nó và hết hiệu lực khi run kết thúc hoặc đổi run. |
+| D · Showcase | `InteractiveShowcase.tsx` và `ChargingKiosk.tsx` đặt nút ở HUD trái, cập nhật trạng thái từ API, giữ ticket trong RAM qua đóng/mở, nhả lease khi rời form. Drawer phải dùng chung vùng nội dung ở màn hẹp. `ResidentBookingForm.tsx` luôn gửi reservation và cho chọn giờ sớm nhất. Chat mô tả đến ngay như một lịch của cư dân. `OperatorStationView.tsx` và cảnh 3D có xác thực hiển thị nguồn và best effort. |
+
+Forecast dùng giới hạn 12 giây mỗi lượt tính, tối đa ba lần kiểm nếu trạng thái trạm thay đổi. Freeze dùng một lease Kiosk riêng, TTL 25 giây và gia hạn khi đang nhập. Kiosk giới hạn 12 lượt mới/phút, mỗi thời điểm một rollout HTTP và giữ các biên nhận từ chối trong RAM của run. Thiếu giờ rời dùng mốc kết thúc run làm giới hạn vật lý. Dự báo chỉ xét trạng thái và cam kết đã biết tại lúc tiếp nhận. Sự cố hoặc tải đến sau có thể đổi kết quả.
+
+## Nghiệm thu A1–A10
+
+Đang tổng hợp kết quả cuối từ PostgreSQL 16 fixture, browser smoke với AI mock và build.
+
+---
+
 # G8.3 v2 — Camera và bố cục panel
 
 **HANDOFF_READY; chờ Human nghiệm thu trực quan.** Human báo camera reset định kỳ khi quan sát không đăng nhập và panel che các góc nhìn. Baseline nội dung G8.3 đã áp; patch bổ sung chỉ sửa frontend và handoff.
