@@ -29,6 +29,6 @@
 # ---------------------------------------------------------------------------
 /.github/                   @AI20K-Build-Phase/book-maintainers
 /LICENSE                    @AI20K-Build-Phase/book-maintainers
-/SECURITY.md                @AI20K-Build-Phase/book-maintainers
-/CONTRIBUTING.md            @AI20K-Build-Phase/book-maintainers
-/CODE_OF_CONDUCT.md         @AI20K-Build-Phase/book-maintainers
+/.github/SECURITY.md        @AI20K-Build-Phase/book-maintainers
+/.github/CONTRIBUTING.md    @AI20K-Build-Phase/book-maintainers
+/.github/CODE_OF_CONDUCT.md @AI20K-Build-Phase/book-maintainers

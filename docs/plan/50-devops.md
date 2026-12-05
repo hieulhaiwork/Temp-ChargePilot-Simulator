@@ -234,7 +234,7 @@ Không ghi token, mật khẩu, email hay nội dung `.env` vào log.
 | Sửa `ci.yml` cần ban tổ chức duyệt, làm chậm T1.9 | Gửi diff sớm; trong lúc chờ chạy `make check-all` ở local |
 | Đưa `JWT_SECRET` vào validator trước khi cấu hình Render | Ba thay đổi (validator, `render.yaml`, `docker-smoke`) đi cùng một PR |
 | Migration lỗi làm production đứng | `docker-smoke` chạy migration; Render giữ bản cũ khi health check fail |
-| Lộ key | SECURITY.md: xoay key ngay, xoá commit là chưa đủ |
+| Lộ key | [Chính sách bảo mật](../../.github/SECURITY.md) yêu cầu xoay key ngay, xóa khỏi tệp chưa đủ |
 
 ## 12. Thứ tự làm trong Pha B và Definition of Done
 

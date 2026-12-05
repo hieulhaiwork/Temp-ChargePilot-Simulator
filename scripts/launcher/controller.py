@@ -75,6 +75,7 @@ class Controller:
         self.message = "Chọn cấu hình rồi bấm Start."
         self.database = None
         self.effective = None
+        self._active_db = None
         self.ai_tested = set()
         self.closed = threading.Event()
         self._protect_settings(config.base)
@@ -192,7 +193,16 @@ class Controller:
                 available, message = self.config.ai_status(data.choices.provider)
                 if not available:
                     raise LauncherError(message)
-                self._schedule(self._restart, data)
+                try:
+                    target = self._resolve_db(data.choices)
+                    same_checkpoint = self._db_identity(data.choices, target) == self._active_db
+                except (LauncherError, ValueError):
+                    same_checkpoint = False
+                if not same_checkpoint:
+                    raise LauncherError(
+                        "Restart chỉ dùng checkpoint đang chạy. Muốn đổi database, Stop trước rồi chọn checkpoint mới."
+                    )
+                self._schedule(self._restart, (data, target))
                 return
             if self.phase == "ready":
                 raise LauncherError("Showcase đang chạy. Dùng Stop hoặc Restart.")
@@ -226,6 +236,7 @@ class Controller:
             self.processes.stop_all()
             with self.lock:
                 self.effective = None
+                self._active_db = None
                 self.message = (
                     str(exc)
                     if isinstance(exc, LauncherError)
@@ -269,13 +280,15 @@ class Controller:
                 if stage["status"] == "running" or key in {"backend", "frontend"}:
                     self._stage(key, "stopped")
             self.effective = None
+            self._active_db = None
             self.message = "Đã dừng Showcase. PostgreSQL, tài khoản và lịch sử vẫn được giữ."
         self.processes.cancel.clear()
         return "stopped"
 
-    def _restart(self, request):
+    def _restart(self, job):
+        request, target = job
         self.processes.stop_all()
-        return self._start(request)
+        return self._start(request, target=target)
 
     def _check_tools(self, *, install=False):
         command = [sys.executable, "scripts/dependencies.py"]
@@ -322,30 +335,42 @@ class Controller:
         self.database = database.summary() | {"target": "dedicated"}
         self.message = "Checkpoint riêng đã sẵn sàng. Chọn checkpoint này và nhập tài khoản trước khi Start."
 
-    def _choose_db(self, choices, *, start=False):
-        self._stage("postgres", "running")
+    def _resolve_db(self, choices):
         if choices.database == "dedicated":
             installation = self.installations.current()
             if installation is None:
                 raise LauncherError("Chọn Tạo checkpoint riêng để cấp installation PostgreSQL trước.")
-            url = self.installations.url(installation)
-            if start:
-                ensure_dedicated(self.processes, installation)
-        else:
-            url = self.config.base.database_url
-            try:
-                parsed = local_url(url)
-            except (ValueError, LauncherError):
-                raise LauncherError(
-                    "Đặt DATABASE_URL loopback hợp lệ trong .env hoặc chọn Tạo checkpoint riêng."
-                ) from None
-            if start and choices.start_compose:
-                values = {
-                    key.upper(): self.config.dotenv[key]
-                    for key in ("postgres_user", "postgres_db", "postgres_password")
-                    if key in self.config.dotenv
-                }
-                compose_up(self.processes, choices.compose_project, parsed.port or 5432, values)
+            if choices.compose_project and choices.compose_project != installation["project"]:
+                raise LauncherError("Compose project không khớp checkpoint riêng đã chọn.")
+            return self.installations.url(installation), installation
+        url = self.config.base.database_url
+        try:
+            local_url(url)
+        except (ValueError, LauncherError):
+            raise LauncherError("Đặt DATABASE_URL loopback hợp lệ trong .env hoặc chọn Tạo checkpoint riêng.") from None
+        return url, None
+
+    @staticmethod
+    def _db_identity(choices, target):
+        url, installation = target
+        parsed = local_url(url)
+        compose = (
+            installation["project"] if installation else choices.compose_project if choices.start_compose else None
+        )
+        return choices.database, parsed.host, parsed.port or 5432, parsed.database, parsed.username, compose
+
+    def _choose_db(self, choices, target, *, start=False):
+        self._stage("postgres", "running")
+        url, installation = target
+        if start and installation:
+            ensure_dedicated(self.processes, installation)
+        elif start and choices.start_compose:
+            values = {
+                key.upper(): self.config.dotenv[key]
+                for key in ("postgres_user", "postgres_db", "postgres_password")
+                if key in self.config.dotenv
+            }
+            compose_up(self.processes, choices.compose_project, local_url(url).port or 5432, values)
         self._protect_settings(self.config.settings(choices, url))
         return url
 
@@ -359,7 +384,7 @@ class Controller:
     def _inspect(self, choices):
         self.config.validate(choices)
         self.database = None
-        db = self._read_db(choices, self._choose_db(choices))
+        db = self._read_db(choices, self._choose_db(choices, self._resolve_db(choices)))
         self._stage("postgres", "success", "Kết nối role ứng dụng thành công.")
         self._summarize_db(db)
         self.message = "Đã kiểm tra PostgreSQL."
@@ -399,7 +424,7 @@ class Controller:
             raise LauncherError(
                 "Kiểm tra số tài khoản trên Launcher và nhập đúng các vai trò còn thiếu. Mỗi mật khẩu phải có 12–256 ký tự và khớp xác nhận."
             )
-        available = db.models if db.catalog else [model["id"] for model in self.config.models]
+        available = db.models or [model["id"] for model in self.config.models]
         if request.accounts:
             self._stage("accounts", "running")
         self._validate_accounts(request, db, available)
@@ -415,12 +440,17 @@ class Controller:
             db = self._read_db(choices, url)
             if db.migrate:
                 raise LauncherError("Alembic kết thúc nhưng DB chưa tại head.")
+            if db.in_use or db.used or missing != {role for role, count in db.counts().items() if not count}:
+                raise LauncherError("Checkpoint đã thay đổi trong lúc migrate. Kiểm tra lại DB trước khi Start.")
         self._stage("schema", "success", db.revision)
         if not db.catalog:
             self._stage("catalog", "running")
-            self.processes.run(
-                "Seed catalog", [sys.executable, "scripts/seed_catalog.py"], cwd=ROOT, env=env, timeout=90
-            )
+            command = [sys.executable, "scripts/seed_catalog.py"]
+            if db.models:
+                command += ["--only", "tariff"]
+            elif db.tariff:
+                command += ["--only", "vehicles"]
+            self.processes.run("Seed catalog", command, cwd=ROOT, env=env, timeout=90)
             db = self._read_db(choices, url)
             if not db.catalog:
                 raise LauncherError("Catalog hoặc biểu giá chưa xuất bản đúng, Launch đã dừng trước khi claim run.")
@@ -493,12 +523,13 @@ class Controller:
         self._stage("ai", "success", "Router classify và generate đã nhận phản hồi. ASR có trạng thái riêng.")
         self.message = "Kiểm tra chat AI thành công."
 
-    def _start(self, request: Start):
+    def _start(self, request: Start, *, target=None):
         choices = request.choices
         self.config.validate(choices)
         with self.lock:
             self._reset_stages()
             self.effective = None
+            self._active_db = None
             self.database = None
         for host, port in (("127.0.0.1", 8000), ("127.0.0.1", 3000), ("::1", 3000)):
             free_port(host, port)
@@ -510,7 +541,8 @@ class Controller:
         if choices.provider in self.ai_tested:
             message = "Router classify và generate đã nhận phản hồi khi bấm Kiểm tra AI."
         self._stage("ai", "success", message)
-        url = self._choose_db(choices, start=True)
+        target = target if target is not None else self._resolve_db(choices)
+        url = self._choose_db(choices, target, start=True)
         settings = self.config.settings(choices, url)
         env = backend_env(settings)
         self._prepare_db(
@@ -586,6 +618,7 @@ class Controller:
         with self.lock:
             self.processes.checkpoint()
             self.effective = effective
+            self._active_db = self._db_identity(choices, target)
             self.message = f"Showcase đang chạy. Mở {WEBSITE} để đăng nhập."
         return "ready"
 

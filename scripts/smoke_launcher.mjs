@@ -153,7 +153,7 @@ try {
   await page.locator("#provider").selectOption("mock");
   await page.locator("#policy").selectOption("M3a");
   await page.locator("#speed").selectOption("60");
-  if (mode === "fresh") {
+  if (mode !== "reuse") {
     stage = "create-dedicated";
     await page.getByRole("button", {name: "Tạo checkpoint riêng", exact: true}).click();
     await page.locator("#port").fill(process.env.CP_LAUNCHER_PG_PORT);
@@ -178,7 +178,31 @@ try {
   stage = "start";
   await submitAction(page.getByRole("button", {name: "Start", exact: true}), "start");
   const first = await requireRun(60, "M3a");
-  if (mode === "fresh") {
+  if (mode === "restart-only") {
+    stage = "reject-checkpoint-switch";
+    await page.locator("#restart-database-note").waitFor({state: "visible"});
+    for (const id of ["database", "compose-project", "start-compose"]) {
+      assert.equal(await page.locator(`#${id}`).isDisabled(), true);
+    }
+    await checkRetainedAccounts(first);
+    const meta = await (await context.request.get(`${launcher}/api/bootstrap`)).json();
+    const response = await context.request.post(`${launcher}/api/restart`, {
+      headers: {Origin: launcher, "X-Launcher-CSRF": meta.csrf},
+      data: {choices: {...meta.choices, database: "existing"}, confirm_new_run: true},
+    });
+    assert.equal(response.status(), 409);
+    const unchanged = await status();
+    assert.equal(unchanged.phase, "ready");
+    assert.equal(unchanged.effective.run_id, first.run_id);
+    assert.equal((await context.request.get(`${api}/ready`)).status(), 200);
+    stage = "restart-same-checkpoint";
+    await page.locator("#speed").selectOption("30");
+    await page.getByRole("button", {name: "Restart", exact: true}).click();
+    await submitAction(page.getByRole("button", {name: "Xác nhận", exact: true}), "restart");
+    await checkRetainedAccounts(await requireRun(30, "M3a"));
+    await stop();
+    await page.waitForFunction(() => !document.querySelector("#database").disabled);
+  } else if (mode === "fresh") {
     stage = "login-both";
     await loginBoth(first);
     stage = "stop-start";

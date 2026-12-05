@@ -11,7 +11,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import chdir
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 
@@ -29,12 +31,15 @@ def ephemeral_port():
         return sock.getsockname()[1]
 
 
-def stage_snapshot(root):
+def stage_snapshot(root, *, browser=True):
     ignore = shutil.ignore_patterns(".env*", "__pycache__", ".next", "node_modules", "*.tsbuildinfo", ".pytest_cache")
-    for folder in ("src", "config", "migrations", "scripts", "frontend", "prompts"):
+    folders = ("src", "config", "migrations", "scripts", "prompts") + (("frontend",) if browser else ())
+    for folder in folders:
         shutil.copytree(ROOT / folder, root / folder, ignore=ignore)
     for filename in ("alembic.ini", "requirements.txt", "docker-compose.yml"):
         shutil.copyfile(ROOT / filename, root / filename)
+    if not browser:
+        return
     shutil.copytree(
         ROOT / "frontend/node_modules", root / "frontend/node_modules", symlinks=True, copy_function=os.link
     )
@@ -106,15 +111,60 @@ def wait_ports():
     raise RuntimeError("Owned backend or frontend port is still in use")
 
 
+def checkpoint_0010_smoke(output):
+    from scripts.launcher import config, controller, database, smoke_checkpoint
+
+    results = {}
+    (ROOT / ".local").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="g81-0010-", dir=ROOT / ".local") as folder:
+        root = Path(folder)
+        stage_snapshot(root, browser=False)
+        state = root / ".local/launcher"
+        state.mkdir(parents=True, mode=0o700)
+        with (
+            chdir(root),
+            patch.dict(os.environ, config.host_env(), clear=True),
+            patch.object(config, "ROOT", root),
+            patch.object(database, "ROOT", root),
+            patch.object(controller, "ROOT", root),
+        ):
+            (root / ".env").write_text("LLM_PROVIDER=mock\nASR_PROVIDER=mock\n")
+            control = controller.Controller(config.Configuration(), state, auto_open=False)
+            installation = control.installations.create(ephemeral_port())
+            try:
+                database.ensure_dedicated(control.processes, installation)
+                smoke_checkpoint.fixtures(control, installation, results)
+            except Exception as exc:
+                # Fixture assertion or database errors must not print connection details.
+                results["error"] = type(exc).__name__
+                raise RuntimeError("0010 fixture did not pass. See sanitized evidence.") from None
+            finally:
+                control.close()
+                try:
+                    stop_fixture(root, config.host_env() | {"POSTGRES_PORT": str(installation["port"])}, installation)
+                    results["owned_compose_teardown"] = "PASS"
+                finally:
+                    (output / "checkpoint-0010.json").write_text(json.dumps(results, indent=2) + "\n")
+                    (output / "checkpoint-0010.log").write_text("\n".join(control.processes.recent_logs()) + "\n")
+    print(f"G8.1 PostgreSQL 0010 smoke PASS. Evidence {output}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--playwright-dir", type=Path, required=True)
+    parser.add_argument("--playwright-dir", type=Path)
+    parser.add_argument(
+        "--checkpoint-0010", action="store_true", help="Run only the disposable PostgreSQL 0010 regression"
+    )
     parser.add_argument("--chromium", type=Path)
+    parser.add_argument("--restart-only", action="store_true", help="Run the focused Chromium checkpoint Restart smoke")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     output = args.out.resolve()
     output.mkdir(mode=0o700)
-    if not (args.playwright_dir / "node_modules/playwright/index.mjs").is_file():
+    if args.checkpoint_0010:
+        checkpoint_0010_smoke(output)
+        return
+    if not args.playwright_dir or not (args.playwright_dir / "node_modules/playwright/index.mjs").is_file():
         parser.error("Missing isolated Playwright toolkit")
     (ROOT / ".local").mkdir(exist_ok=True)
     env = {
@@ -149,7 +199,7 @@ def main():
         state = root / ".local/launcher"
         installation = None
         try:
-            for mode in ("fresh", "reuse"):
+            for mode in ("restart-only",) if args.restart_only else ("fresh", "reuse"):
                 child = owners.spawn(
                     "Launcher fixture",
                     [sys.executable, "scripts/demo_launcher.py", "--no-browser", "--port", str(port)],
@@ -189,10 +239,11 @@ def main():
                         fixture_dotenv
                         + f"DATABASE_URL={value}\nCOMPOSE_PROJECT_NAME={selected}\nPOSTGRES_DB=postgres\n"
                     )
-                elif container != first_container:
+                elif mode == "reuse" and container != first_container:
                     raise RuntimeError("Existing PostgreSQL container was replaced")
-            results["postgres_reused"] = True
-            results["browser_close_preserved_run_and_launcher_exit_released_ports"] = True
+            if not args.restart_only:
+                results["postgres_reused"] = True
+                results["browser_close_preserved_run_and_launcher_exit_released_ports"] = True
         finally:
             if installation is None and (state / "dedicated.json").exists():
                 selected = json.loads((state / "dedicated.json").read_text())["project"]

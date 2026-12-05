@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 from alembic.script import ScriptDirectory
 from psycopg import sql
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect, literal_column, select, text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from scripts.launcher.config import ROOT, LauncherError, atomic_json, host_env, local_url, target_summary
@@ -55,6 +55,7 @@ class Checkpoint:
     catalog: bool = False
     models: list[str] = field(default_factory=list)
     accounts: list[dict] = field(default_factory=list)
+    tariff: bool = False
 
     def counts(self):
         return {role: sum(row["role"] == role for row in self.accounts) for role in ("resident", "operator")}
@@ -103,9 +104,8 @@ def inspect_checkpoint(value, timezone):
                 )
             versions = set(connection.execute(text("SELECT version_num FROM alembic_version")).scalars())
             heads = set(ScriptDirectory(str(ROOT / "migrations")).get_heads())
-            if versions != heads:
-                if versions == {"0010"} and not in_use and unused_0010(connection):
-                    return Checkpoint(revision="0010", migrate=True)
+            migrate = versions == {"0010"} and not in_use and unused_0010(connection)
+            if versions != heads and not migrate:
                 raise LauncherError("Revision PostgreSQL không phù hợp. Launcher chỉ nâng 0010 chưa dùng hoặc DB rỗng.")
             used = bool(connection.scalar(text("SELECT EXISTS (SELECT 1 FROM runs)")))
             models = [entry.vehicle_model for entry in repository._published_vehicles(connection)]
@@ -118,7 +118,9 @@ def inspect_checkpoint(value, timezone):
             if tariffs:
                 repository._read_tariff_version(connection, tariffs[0]).pin(day, postgres=True)
             accounts = [dict(row) for row in connection.execute(CREDENTIAL_ACCOUNTS).mappings()]
-            return Checkpoint(next(iter(heads)), False, used, in_use, bool(models and tariffs), models, accounts)
+            return Checkpoint(
+                next(iter(versions)), migrate, used, in_use, bool(models and tariffs), models, accounts, bool(tariffs)
+            )
     except OperationalError:
         raise LauncherError(
             "Chưa kết nối được PostgreSQL bằng role ứng dụng. Kiểm tra host/cổng, dịch vụ và DATABASE_URL."
@@ -132,11 +134,19 @@ def inspect_checkpoint(value, timezone):
 
 
 def unused_0010(connection):
-    catalog_tables = {"vehicle_models", "vehicle_model_revisions", "tariff_versions", "tariff_periods"}
-    return all(
-        connection.execute(table.select().limit(1)).first() is None
-        for table in Base.metadata.sorted_tables
-        if table.name not in catalog_tables
+    # Match the Alembic 0010 guard. Project a constant because head metadata includes newer columns.
+    retained = {
+        "vehicle_models",
+        "vehicle_model_revisions",
+        "tariff_versions",
+        "tariff_periods",
+        "users",
+        "owned_vehicles",
+    }
+    return not any(
+        connection.scalar(select(select(literal_column("1")).select_from(table).exists()))
+        for name, table in Base.metadata.tables.items()
+        if name not in retained
     )
 
 

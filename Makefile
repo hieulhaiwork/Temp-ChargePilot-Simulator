@@ -81,10 +81,15 @@ typecheck:
 	mypy src/
 
 # Static + DB-free smoke tooling/config; no product DB. Run from a clean test snapshot.
+CHECK_FAST_TOOLING := scripts/verify_g75b.py scripts/tests eval/run_benchmark.py scripts/check_docs.py \
+	scripts/demo_launcher.py scripts/launcher scripts/smoke_launcher.py scripts/seed_catalog.py
 check-fast: lint format-check docs-check-product openapi-check
-	$(PYTHON) -m unittest discover -s scripts/tests -p 'test_*.py'
-	$(PYTHON) -m ruff check scripts/verify_g75b.py scripts/tests eval/run_benchmark.py scripts/check_docs.py
-	$(PYTHON) -m ruff format --check scripts/verify_g75b.py scripts/tests eval/run_benchmark.py scripts/check_docs.py
+	$(PYTHON) -m pytest scripts/tests -q --tb=short
+	$(PYTHON) -m ruff check $(CHECK_FAST_TOOLING)
+	$(PYTHON) -m ruff format --check $(CHECK_FAST_TOOLING)
+	node --check scripts/launcher/launcher.js
+	node --check scripts/smoke_launcher.mjs
+	bash -n scripts/demo_launcher.sh
 
 # Bộ check bắt buộc sau mỗi thay đổi code (không sửa file): lint + format + test + docs.
 check: lint format-check test docs-check

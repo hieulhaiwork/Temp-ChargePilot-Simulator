@@ -221,6 +221,56 @@ def test_used_checkpoint_reuses_existing_accounts_or_refuses_missing_roles(contr
         control._prepare_db(config.Start(choices=choices), "fixture-url", {})
 
 
+def test_0010_existence_checks_only_operational_tables():
+    queries = []
+    connection = SimpleNamespace(scalar=lambda statement: queries.append(str(statement)) or False)
+    assert database.unused_0010(connection)
+    assert any("FROM runs" in query for query in queries)
+    assert all("SELECT EXISTS (SELECT 1" in query and "runs.started_at" not in query for query in queries)
+    assert all("FROM users" not in query and "FROM owned_vehicles" not in query for query in queries)
+    assert not database.unused_0010(SimpleNamespace(scalar=lambda query: "FROM runs" in str(query)))
+
+
+@pytest.mark.parametrize("missing", [None, "operator"])
+def test_0010_upgrade_provisions_only_missing_roles(control, monkeypatch, missing):
+    rows = [{"role": role, "email": f"{role}@fixture.invalid"} for role in ("resident", "operator")]
+    request = config.Start(
+        choices=control.config.defaults(), accounts=[config.Account.model_validate(account(missing))] if missing else []
+    )
+    existing = [row for row in rows if row["role"] != missing]
+    snapshots = iter(
+        [
+            database.Checkpoint("0010", migrate=True, catalog=True, accounts=existing),
+            database.Checkpoint("0011", catalog=True, accounts=existing),
+            database.Checkpoint("0011", catalog=True, accounts=rows),
+        ]
+    )
+    calls = []
+    monkeypatch.setattr(control, "_read_db", lambda *_: next(snapshots))
+    monkeypatch.setattr(control.processes, "run", lambda label, _args, **kwargs: calls.append((label, kwargs["env"])))
+    control._prepare_db(request, "fixture-url", {})
+    assert [label for label, _ in calls] == ["Alembic upgrade head"] + (["Seed tài khoản"] if missing else [])
+    if missing:
+        assert [row["role"] for row in json.loads(calls[1][1]["SEED_USERS_JSON"])] == [missing]
+
+
+@pytest.mark.parametrize("existing, to_seed", [("vehicles", "tariff"), ("tariff", "vehicles")])
+def test_checkpoint_seeds_only_missing_catalog_component(control, monkeypatch, existing, to_seed):
+    rows = [{"role": role, "email": f"{role}@fixture.invalid"} for role in ("resident", "operator")]
+    before = database.Checkpoint(
+        "0011",
+        models=["VINFAST_VF3_P001"] if existing == "vehicles" else [],
+        accounts=rows,
+        tariff=existing == "tariff",
+    )
+    snapshots = iter([before, database.Checkpoint("0011", catalog=True, accounts=rows)])
+    calls = []
+    monkeypatch.setattr(control, "_read_db", lambda *_: next(snapshots))
+    monkeypatch.setattr(control.processes, "run", lambda label, args, **_: calls.append((label, args[2:])))
+    control._prepare_db(config.Start(choices=control.config.defaults()), "fixture-url", {})
+    assert calls == [("Seed catalog", ["--only", to_seed])]
+
+
 def test_wrong_schema_or_privileged_role_is_rejected():
     target = config.local_url("postgresql://app@127.0.0.1/demo")
     for result in (
@@ -275,6 +325,70 @@ def wait_for(control, phase):
             return
         time.sleep(0.05)
     pytest.fail(f"Launcher phase did not reach {phase}")
+
+
+@pytest.mark.parametrize("changed", ["database", "url", "project", "compose_flag", "installation"])
+def test_restart_rejects_changed_checkpoint_before_stopping(control, monkeypatch, changed):
+    choices = control.config.defaults().model_copy(update={"start_compose": True})
+    if changed == "installation":
+        choices = choices.model_copy(update={"database": "dedicated", "start_compose": False, "compose_project": ""})
+        data = {
+            "project": "owned-project",
+            "app": "app",
+            "app_password": "fixture",
+            "port": 55433,
+            "database": "original",
+        }
+        monkeypatch.setattr(control.installations, "current", lambda: data.copy())
+    control._active_db = control._db_identity(choices, control._resolve_db(choices))
+    control.phase = "ready"
+    control.effective = {"run_id": "current"}
+    calls = []
+    monkeypatch.setattr(control.processes, "stop_all", lambda: calls.append("stop"))
+    if changed == "database":
+        choices = choices.model_copy(update={"database": "dedicated", "start_compose": False})
+    elif changed == "url":
+        control.config.base.database_url = control.config.base.database_url.replace(":55433/", ":55434/")
+    elif changed == "project":
+        choices = choices.model_copy(update={"compose_project": "other-project"})
+    elif changed == "compose_flag":
+        choices = choices.model_copy(update={"start_compose": False})
+    else:
+        data["database"] = "replacement"
+    with pytest.raises(config.LauncherError, match="Stop trước"):
+        control.launch("restart", config.Start(choices=choices, confirm_new_run=True))
+    assert control.worker is None and not calls
+    assert control.snapshot()["phase"] == "ready"
+    assert control.snapshot()["effective"] == {"run_id": "current"}
+
+
+def test_restart_uses_resolved_checkpoint_and_stop_allows_switch(control, monkeypatch):
+    choices = control.config.defaults()
+    original = control._resolve_db(choices)
+    control._active_db = control._db_identity(choices, original)
+    control.phase = "ready"
+    control.effective = {"run_id": "current"}
+    calls = []
+    monkeypatch.setattr(control.processes, "stop_all", lambda: calls.append("stop"))
+
+    def start(request, *, target=None):
+        calls.append((request.choices.scale, target or control._resolve_db(request.choices)))
+        control.effective = {"run_id": "new"}
+        return "ready"
+
+    monkeypatch.setattr(control, "_start", start)
+    updated = choices.model_copy(update={"scale": 30})
+    control.launch("restart", config.Start(choices=updated, confirm_new_run=True))
+    wait_for(control, "ready")
+    assert calls == ["stop", (30, original)]
+    assert control.snapshot()["effective"] == {"run_id": "new"}
+    control.launch("stop")
+    wait_for(control, "stopped")
+    assert control._active_db is None
+    control.config.base.database_url = control.config.base.database_url.replace(":55433/", ":55434/")
+    control.launch("start", config.Start(choices=choices))
+    wait_for(control, "ready")
+    assert calls[-1] == (choices.scale, control._resolve_db(choices)) and calls[-1][1] != original
 
 
 def test_double_start_cancel_and_idempotent_stop(control, monkeypatch, tmp_path):

@@ -115,8 +115,10 @@ function render() {
   $("inspect").disabled ||= publicMode;
   $("save").disabled = busy || publicMode;
   $("policy").disabled = busy || Boolean(metadata.profiles[$("profile").value].policy);
-  $("compose-project").disabled = busy || $("database").value === "dedicated";
-  for (const id of ["mode", "profile", "scenario", "speed", "scale", "provider", "negotiation", "database", "start-compose"]) $(id).disabled = busy;
+  $("compose-project").disabled = busy || ready || $("database").value === "dedicated";
+  for (const id of ["database", "start-compose"]) $(id).disabled = busy || ready;
+  for (const id of ["mode", "profile", "scenario", "speed", "scale", "provider", "negotiation"]) $(id).disabled = busy;
+  $("restart-database-note").hidden = !ready;
   $("mode-note").textContent = publicMode
     ? "Public Live chưa hỗ trợ ở bản này. Chọn Presentation để Start."
     : "Presentation dùng một Shared Run hữu hạn. Hold khi tương tác đang bật theo yêu cầu của luồng ghi. Mỗi Start mở run mới.";
