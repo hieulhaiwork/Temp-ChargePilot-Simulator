@@ -2868,6 +2868,135 @@
         "title": "DemoKeyEventResponse",
         "type": "object"
       },
+      "DemoObservation": {
+        "properties": {
+          "bays": {
+            "items": {
+              "$ref": "#/components/schemas/DemoObservationBay"
+            },
+            "title": "Bays",
+            "type": "array"
+          },
+          "clock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DemoClockStatusResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "completed": {
+            "default": false,
+            "title": "Completed",
+            "type": "boolean"
+          },
+          "grid_input_kw": {
+            "title": "Grid Input Kw",
+            "type": "number"
+          },
+          "grid_input_limit_kw": {
+            "title": "Grid Input Limit Kw",
+            "type": "number"
+          },
+          "queue_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Queue Counts",
+            "type": "object"
+          },
+          "scenario": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InteractiveScenarioStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "station_id": {
+            "title": "Station Id",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "station_id",
+          "timezone",
+          "timestamp",
+          "scenario",
+          "bays",
+          "queue_counts",
+          "grid_input_kw",
+          "grid_input_limit_kw",
+          "clock"
+        ],
+        "title": "DemoObservation",
+        "type": "object"
+      },
+      "DemoObservationBay": {
+        "properties": {
+          "cabinet_id": {
+            "title": "Cabinet Id",
+            "type": "string"
+          },
+          "connector_id": {
+            "title": "Connector Id",
+            "type": "string"
+          },
+          "max_power_kw": {
+            "title": "Max Power Kw",
+            "type": "number"
+          },
+          "occupied": {
+            "title": "Occupied",
+            "type": "boolean"
+          },
+          "scene_bay_id": {
+            "title": "Scene Bay Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "busy",
+              "idle",
+              "fault"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "zone": {
+            "enum": [
+              "AC",
+              "DC"
+            ],
+            "title": "Zone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connector_id",
+          "cabinet_id",
+          "scene_bay_id",
+          "zone",
+          "max_power_kw",
+          "status",
+          "occupied"
+        ],
+        "title": "DemoObservationBay",
+        "type": "object"
+      },
       "DemoTariffInfo": {
         "properties": {
           "purpose": {
@@ -6145,6 +6274,45 @@
           "detail"
         ],
         "title": "ResidentProposalActionResult",
+        "type": "object"
+      },
+      "ResidentRegistrationRequest": {
+        "additionalProperties": false,
+        "description": "Isolated Showcase only. Role is fixed by the server; demo identities are reserved.",
+        "properties": {
+          "confirm_password": {
+            "maxLength": 256,
+            "minLength": 6,
+            "title": "Confirm Password",
+            "type": "string"
+          },
+          "display_name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "email": {
+            "maxLength": 254,
+            "minLength": 3,
+            "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
+            "title": "Email",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 256,
+            "minLength": 6,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "display_name",
+          "password",
+          "confirm_password"
+        ],
+        "title": "ResidentRegistrationRequest",
         "type": "object"
       },
       "ResidentSessionView": {
@@ -10183,6 +10351,108 @@
         ]
       }
     },
+    "/api/v1/auth/register": {
+      "post": {
+        "description": "Self-registration for Resident on active isolated Showcase only; Operator is never self-service.",
+        "operationId": "register_api_v1_auth_register_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResidentRegistrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Register",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/v1/chat": {
       "post": {
         "description": "Chat với Agent (S2). `status = needs_confirmation` nghĩa là đang chờ cư dân xác nhận ở S3.",
@@ -12331,6 +12601,88 @@
           }
         ],
         "summary": "Final Station",
+        "tags": [
+          "demo"
+        ]
+      }
+    },
+    "/api/v1/demo/observation": {
+      "get": {
+        "description": "Anonymous, read-only, run-fenced 3D projection; no Operator token or private session data.",
+        "operationId": "observation_api_v1_demo_observation_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoObservation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Observation",
         "tags": [
           "demo"
         ]

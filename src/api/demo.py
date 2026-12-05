@@ -13,11 +13,11 @@ from pydantic.alias_generators import to_camel
 from src.api.deps import CurrentUser, OperatorUser
 from src.api.local_operator import local_operator_available, trusted_local_operator
 from src.config import demo_backend_enabled, get_settings
-from src.models.api import ErrorResponse, TokenResponse
+from src.models.api import ErrorResponse, InteractiveScenarioStatus, TokenResponse
 from src.models.run import DemoFinalStation
 from src.models.simulation import ScheduledIncident
-from src.models.station import ResidentSiteMap
-from src.services import auth, catalog
+from src.models.station import ConnectorStatus, ResidentSiteMap, StationConfig, StationState
+from src.services import auth, catalog, station_service
 from src.services.battle_service import BattleRequest, BattleValidationError, run_battle
 from src.services.demo_trace_service import trace_revision
 from src.services.runtime import get_runtime, primary_interaction_mode, primary_station_profile_id
@@ -214,6 +214,29 @@ class DemoClockStatusResponse(BaseModel):
     heartbeat_interval_seconds: float
 
 
+class DemoObservationBay(BaseModel):
+    connector_id: str
+    cabinet_id: str
+    scene_bay_id: str
+    zone: Literal["AC", "DC"]
+    max_power_kw: float
+    status: Literal["busy", "idle", "fault"]
+    occupied: bool
+
+
+class DemoObservation(BaseModel):
+    station_id: str
+    timezone: str
+    timestamp: datetime
+    scenario: InteractiveScenarioStatus | None
+    bays: list[DemoObservationBay]
+    queue_counts: dict[str, int]
+    grid_input_kw: float
+    grid_input_limit_kw: float
+    clock: DemoClockStatusResponse | None
+    completed: bool = False
+
+
 class DemoClockHoldRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -265,6 +288,80 @@ def capability(response: Response, request: Request) -> DemoCapability:
         local_operator_bootstrap=local_operator_available(),
         run_id=authority.run_id if authority else None,
         run_status=authority.status if authority else None,
+    )
+
+
+def _observation(
+    config: StationConfig,
+    state: StationState,
+    site: ResidentSiteMap,
+    scenario: InteractiveScenarioStatus | None,
+    clock: DemoClockStatusResponse | None,
+    *,
+    completed: bool = False,
+) -> DemoObservation:
+    specs = {spec.connector_id: spec for spec in config.connectors}
+    bays = []
+    for connector in state.connectors:
+        spec = specs[connector.connector_id]
+        if spec.bay_id is None or spec.cabinet_id is None:
+            raise HTTPException(503, "Trạm chưa có ánh xạ 3D.")
+        occupied = connector.booking_id is not None
+        status = (
+            "fault"
+            if connector.status == ConnectorStatus.FAULT
+            else ("busy" if occupied or connector.status != ConnectorStatus.IDLE else "idle")
+        )
+        bays.append(
+            DemoObservationBay(
+                connector_id=spec.connector_id,
+                cabinet_id=spec.cabinet_id,
+                scene_bay_id=spec.bay_id,
+                zone=spec.zone,
+                max_power_kw=spec.max_power_kw,
+                status=status,
+                occupied=occupied,
+            )
+        )
+    return DemoObservation(
+        station_id=config.station_id,
+        timezone=config.timezone,
+        timestamp=state.timestamp,
+        scenario=scenario,
+        bays=bays,
+        queue_counts={zone.value: queue.length for zone, queue in site.queues.items()},
+        grid_input_kw=round(state.total_power_kw / config.power_conversion_efficiency, 3),
+        grid_input_limit_kw=state.available_power_kw,
+        clock=clock,
+        completed=completed,
+    )
+
+
+@router.get("/observation", response_model=DemoObservation)
+def observation(request: Request, response: Response) -> DemoObservation:
+    """Anonymous, read-only, run-fenced 3D projection; no Operator token or private session data."""
+    require_demo_backend()
+    authority = getattr(request.app.state, "run_authority", None)
+    if authority is None:
+        raise HTTPException(409, "Run chưa sẵn sàng.")
+    response.headers["Cache-Control"] = "no-store"
+    if authority.status == "completed":
+        final, site = authority.final_snapshot, authority.final_site_map
+        if final is None or site is None:
+            raise HTTPException(409, "Chưa có snapshot hoàn tất.")
+        return _observation(
+            final.config, final.station.state, site, final.station.interactive_scenario, None, completed=True
+        )
+    rt = get_runtime()
+    rt.sync_clock()
+    state = rt.simulator.state()
+    scenario = rt.interactive.status(state.timestamp, rt.scheduler.policy_id) if rt.interactive else None
+    return _observation(
+        rt.config,
+        state,
+        station_service.site_map_for(rt, None, state=state),
+        scenario,
+        _clock_status_response(rt.clock_status()),
     )
 
 

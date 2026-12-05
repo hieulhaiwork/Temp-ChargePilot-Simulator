@@ -111,6 +111,9 @@ export function enrichFrameWithFacts(
 }
 
 export function describeStationSituation(snap: DemoWorldSnapshot): string {
+  if (snap.publicView) {
+    return `${snap.bays.filter(b => b.occupiedBookingId).length}/${snap.bays.length} cổng có xe · ${snap.queueBookingIds.length} xe chờ · ${snap.bays.filter(b => b.status === "fault").length} cổng lỗi`;
+  }
   const charging = snap.bays.filter((b) => b.status === "charging").length;
   const throttled = snap.bays.filter((b) => b.status === "throttled").length;
   const paused = snap.bays.filter((b) => b.status === "paused").length;

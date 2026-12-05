@@ -187,7 +187,7 @@ async def _on_event_locked(event: StationEvent, rt: StationRuntime, batch: tuple
                 EventType.POWER_LIMIT_CHANGED,
             }
         )
-    _sync_booking_status(rt, ())
+    _sync_booking_status(rt, (*side_events, event))
     _record_load(rt)
     rt.recorder.replan_durations_s.append(time.perf_counter() - started)
     await rt.sinks.notify(_ws(WsMessageType.SCHEDULE_CHANGED, plan, rt), None)
@@ -783,6 +783,7 @@ def _sync_booking_status(rt: StationRuntime, events) -> None:
     plugged = {c.booking_id: c.connector_id for c in state.connectors if c.booking_id}
     waiting = set(state.queue)
     departed = {e.booking_id for e in events if e.type == EventType.VEHICLE_DEPARTED and e.booking_id}
+    faulted_connectors = {e.connector_id for e in events if e.type == EventType.CONNECTOR_FAULT and e.connector_id}
     present = {s.booking_id for s in state.sessions}
     now = rt.clock()
     for booking in rt.store.active_bookings():
@@ -796,8 +797,48 @@ def _sync_booking_status(rt: StationRuntime, events) -> None:
         if rt.plan and booking.booking_id not in plugged:
             session = next((s for s in rt.plan.sessions if s.booking_id == booking.booking_id), None)
             connector = session.connector_id if session and session.connector_id else connector
+        if rt.live and booking.connector_id and booking.connector_id in faulted_connectors:
+            rt.store.add_notification(
+                booking.resident_id,
+                Notification(
+                    notification_id=f"ntf-{uuid4().hex[:12]}",
+                    kind=NotificationKind.EMERGENCY_CURTAILMENT,
+                    title="Sự cố cổng sạc",
+                    body=(
+                        f"Cổng {booking.connector_id} gặp sự cố kỹ thuật — "
+                        f"hệ thống đang tự động điều phối lại lịch sạc cho mã {booking.booking_id}."
+                    ),
+                    created_at=now,
+                ),
+            )
         if (status, connector) != (booking.status, booking.connector_id):
             rt.store.save_booking(booking.model_copy(update={"status": status, "connector_id": connector}))
+            if rt.live:
+                if booking.status != BookingStatus.CHARGING and status == BookingStatus.CHARGING:
+                    rt.store.add_notification(
+                        booking.resident_id,
+                        Notification(
+                            notification_id=f"ntf-{uuid4().hex[:12]}",
+                            kind=NotificationKind.INFO,
+                            title="Xe đã bắt đầu sạc",
+                            body=(
+                                f"Xe của bạn đang sạc tại cổng {connector or 'trạm'} "
+                                f"(mã {booking.booking_id}), mục tiêu {booking.request.soc_target}%."
+                            ),
+                            created_at=now,
+                        ),
+                    )
+                elif booking.status != BookingStatus.COMPLETED and status == BookingStatus.COMPLETED:
+                    rt.store.add_notification(
+                        booking.resident_id,
+                        Notification(
+                            notification_id=f"ntf-{uuid4().hex[:12]}",
+                            kind=NotificationKind.INFO,
+                            title="Phiên sạc đã hoàn tất",
+                            body=f"Xe của bạn đã hoàn tất phiên sạc {booking.booking_id}. Bạn có thể kiểm tra ở mục Lịch sạc.",
+                            created_at=now,
+                        ),
+                    )
 
 
 def _record_load(rt: StationRuntime) -> None:

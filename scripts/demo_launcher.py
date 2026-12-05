@@ -24,6 +24,7 @@ def serve(controller, port):
     from scripts.launcher.config import (
         ASRProbe,
         Choices,
+        CreateOperator,
         DemoCredentialRequest,
         LauncherError,
         Start,
@@ -57,6 +58,7 @@ def serve(controller, port):
         "check-dependencies": Empty,
         "discover-projects": Empty,
         "credential": DemoCredentialRequest,
+        "create-operator": CreateOperator,
         "test-asr": ASRProbe,
         "test-ai": Choices,
     }
@@ -150,6 +152,9 @@ def serve(controller, port):
             try:
                 if action == "credential":
                     self.reply(200, controller.credential(body))
+                    return
+                if action == "create-operator":
+                    self.reply(200, controller.create_operator(body))
                     return
                 if action == "refresh-accounts":
                     self.reply(200, controller.refresh_accounts(body))

@@ -148,6 +148,21 @@ class DemoCredentialRequest(StrictModel):
         return self
 
 
+class CreateOperator(StrictModel):
+    choices: Choices
+    email: str = Field(max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+    name: str = Field(min_length=1, max_length=80)
+    confirm: bool
+
+    @model_validator(mode="after")
+    def validate_operator(self):
+        if not self.confirm or self.email.lower().rsplit("@", 1)[1] != "example.demo.invalid" or not self.name.strip():
+            raise ValueError("Chỉ tạo Operator demo và cần xác nhận")
+        if "\x00" in self.name or "\x00" in self.email:
+            raise ValueError("Invalid account")
+        return self
+
+
 class ASRProbe(StrictModel):
     choices: Choices
     audio_base64: str = Field(min_length=4, max_length=350000)

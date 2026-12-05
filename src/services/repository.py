@@ -62,7 +62,7 @@ from src.db.tables import (
 )
 from src.models.api import ErrorCode, Notification, OwnedVehicle
 from src.models.charging import Booking, BookingStatus, SchedulePlan
-from src.models.control import Approval, ApprovalStatus, DecisionLogEntry
+from src.models.control import Approval, ApprovalStatus, DecisionLogEntry, Role
 from src.models.decision_trace import DecisionTraceSummary
 from src.models.events import EventType, StationEvent
 from src.models.identity import UserRecord, demo_account_kind
@@ -707,12 +707,9 @@ def unused_account_provisioning(url: str):
         engine.dispose()
 
 
-def reset_demo_password(url: str, role: str, email: str, password_hash: str) -> None:
-    """Local launcher only. Preserve identity and all history; serialize with runtime ownership."""
-    if not demo_account_kind(email, role) or not re.fullmatch(
-        r"scrypt[$]16384[$]8[$]1[$][A-Za-z0-9_-]{22}[$][A-Za-z0-9_-]{43}", password_hash
-    ):
-        raise ValueError("Not a demo credential")
+@contextmanager
+def _demo_account_admin(url: str):
+    """Dedicated local checkpoint transaction; serialized with the primary runtime."""
     parsed = db_session.checkpoint_url(url)
     engine = db_session.make_engine(url, dedicated=True)
     try:
@@ -734,20 +731,64 @@ def reset_demo_password(url: str, role: str, email: str, password_hash: str) -> 
             ):
                 raise ValueError("Checkpoint already owned")
             _require_migrated(conn)
-            result = conn.execute(
-                update(UserRow)
-                .where(
-                    UserRow.email == email.lower(),
-                    UserRow.role == role,
-                    UserRow.account_kind == "account",
-                    UserRow.deleted_at.is_(None),
-                )
-                .values(password_hash=password_hash)
-            )
-            if result.rowcount != 1:
-                raise ValueError("Demo account not found")
+            yield conn
     finally:
         engine.dispose()
+
+
+def _valid_demo_hash(password_hash: str) -> bool:
+    return bool(re.fullmatch(r"scrypt[$]16384[$]8[$]1[$][A-Za-z0-9_-]{22}[$][A-Za-z0-9_-]{43}", password_hash))
+
+
+def reset_demo_password(url: str, role: str, email: str, password_hash: str) -> None:
+    """Local launcher only. Preserve identity and all history; serialize with runtime ownership."""
+    if not demo_account_kind(email, role) or not _valid_demo_hash(password_hash):
+        raise ValueError("Not a demo credential")
+    with _demo_account_admin(url) as conn:
+        result = conn.execute(
+            update(UserRow)
+            .where(
+                UserRow.email == email.lower(),
+                UserRow.role == role,
+                UserRow.account_kind == "account",
+                UserRow.deleted_at.is_(None),
+            )
+            .values(password_hash=password_hash)
+        )
+        if result.rowcount != 1:
+            raise ValueError("Demo account not found")
+
+
+def create_demo_operator(url: str, email: str, display_name: str, password_hash: str) -> None:
+    """Local Launcher provisioning only, including an already-used stopped checkpoint."""
+    if demo_account_kind(email, "operator") != "demo" or not _valid_demo_hash(password_hash):
+        raise ValueError("Not a demo operator credential")
+    record = UserRecord(
+        user_id=uuid4().hex,
+        email=email.lower(),
+        display_name=display_name,
+        role=Role.OPERATOR,
+        password_hash=password_hash,
+        created_at=datetime.now(UTC),
+    )
+    with _demo_account_admin(url) as conn:
+        result = conn.execute(
+            pg_insert(UserRow.__table__)
+            .values(
+                user_id=record.user_id,
+                email=record.email,
+                role=record.role.value,
+                display_name=record.display_name,
+                password_hash=record.password_hash,
+                consent=record.consent.model_dump(mode="json"),
+                created_at=record.created_at,
+                account_kind="account",
+            )
+            .on_conflict_do_nothing(index_elements=[UserRow.email])
+            .returning(UserRow.user_id)
+        )
+        if result.scalar_one_or_none() is None:
+            raise ValueError("Account already exists")
 
 
 def create_seed_account(record: UserRecord, *, require_catalog: bool = False) -> bool:

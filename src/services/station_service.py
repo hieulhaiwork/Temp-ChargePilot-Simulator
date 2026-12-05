@@ -25,6 +25,7 @@ from src.models.station import (
     PublicBay,
     PublicBayStatus,
     ResidentSiteMap,
+    StationState,
     ZoneQueue,
     ZoneUsage,
 )
@@ -127,9 +128,9 @@ def decision_page(limit: int, *, blocked_only: bool = False, before: int | None 
     return build_decision_page(rows, limit)
 
 
-def site_map_for(rt: StationRuntime, resident_id: str | None) -> ResidentSiteMap:
+def site_map_for(rt: StationRuntime, resident_id: str | None, *, state: StationState | None = None) -> ResidentSiteMap:
     """Dựng sơ đồ công khai. resident_id None = bản dùng chung gửi mọi cư dân (không có mine / vị trí riêng)."""
-    state = rt.simulator.state()
+    state = state if state is not None else rt.simulator.state()
     my_booking = repository.active_booking(resident_id) if resident_id else None
     my_bid = my_booking.booking_id if my_booking else None
     conn_map = {c.connector_id: c for c in state.connectors}

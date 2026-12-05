@@ -143,7 +143,7 @@ describe("G2 Demo clock freeze & station time helpers", () => {
       />,
     );
 
-    // R1: Default "Trạm & Lịch" is read-only monitoring and MUST NOT acquire a clock hold.
+    // R1: Default "Tổng quan" is read-only monitoring and MUST NOT acquire a clock hold.
     expect(screen.getByText(/Quan sát trạm LIVE/i)).toBeTruthy();
     expect(
       fetchMock.mock.calls.some(([req, init]) => {
@@ -243,15 +243,15 @@ describe("G2 Demo clock freeze & station time helpers", () => {
     };
     const { rerender, unmount } = render(<OperatorControlPanel {...opProps} />);
 
-    // Default "Trạm & Lịch" -> 0 holds
+    // Default "Tổng quan" -> 0 holds
     expect(holdCalls).toHaveLength(0);
 
-    // Copilot -> acquires hold; back to "Trạm & Lịch" -> releases hold
+    // Copilot -> acquires hold; back to "Tổng quan" -> releases hold
     fireEvent.click(screen.getByRole("tab", { name: /AI Copilot/ }));
     await waitFor(() => expect(screen.getByTestId("mock-chat-operator")).toBeTruthy());
     expect(holdCalls).toEqual([{ method: "POST", auth: "Bearer op-jwt-r1" }]);
 
-    fireEvent.click(screen.getByRole("tab", { name: /Trạm & Lịch/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Tổng quan/ }));
     await waitFor(() => expect(holdCalls).toHaveLength(2));
     expect(holdCalls[1]).toEqual({ method: "DELETE", auth: "Bearer op-jwt-r1" });
 
@@ -922,7 +922,7 @@ describe("G2 Demo clock freeze & station time helpers", () => {
     );
     fireEvent.click(screen.getByRole("tab", { name: /Duyệt HITL/ }));
     await screen.findByText(/Không có đề xuất HITL nào đang chờ/i);
-    fireEvent.click(screen.getByRole("tab", { name: /Trạm & Lịch/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Tổng quan/ }));
     await act(async () => {});
     expect(clock).not.toHaveBeenCalled();
   });

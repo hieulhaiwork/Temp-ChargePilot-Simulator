@@ -58,7 +58,10 @@ class RunFenceMiddleware:
         if Headers(scope=scope).get(EXPECTED_RUN_HEADER) != authority.run_id:
             await refuse(ErrorCode.STALE_RUN, "Run đã thay đổi. Hãy tải lại trạng thái hiện hành.")
             return
-        final = path in ("/api/v1/demo/final-station", "/api/v1/demo/final-site-map") and scope["method"] == "GET"
+        final = scope["method"] == "GET" and (
+            path in ("/api/v1/demo/final-station", "/api/v1/demo/final-site-map")
+            or (path == "/api/v1/demo/observation" and authority.status == "completed")
+        )
         if not final and authority.status != "active":
             await refuse(ErrorCode.RUN_NOT_READY, "Run không còn nhận thao tác.")
             return

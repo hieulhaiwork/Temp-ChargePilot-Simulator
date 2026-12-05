@@ -1,6 +1,6 @@
 # HANDOFF — ChargePilot
 
-**G8.2 v4 · HANDOFF_READY** · Lock RELEASED (ChatGPT patch). Human duyệt tab Demo Accounts, tự tạo demo trên New Database và reset mật khẩu demo có owner guard. Baseline v3 reverse-check PASS trên mirror `833ac6b`; giữ toàn bộ dữ liệu và runtime. Chờ Human áp patch và nghiệm thu độc lập.
+**G8.3 · HANDOFF_READY** · Lock RELEASED (ChatGPT patch). Human nghiệm thu G8.2 v4 và duyệt UI Operator, quan sát độc lập phiên Operator và đăng ký Resident / cấp Operator tại Launcher. Baseline mirror `29c2cd7`; không deploy, không đổi optimizer hoặc Guard.
 
 ## 0. Giao thức tiếp nhận
 
@@ -8,7 +8,13 @@ Theo [AGENTS](../../AGENTS.md): đọc checkpoint, chạy `git status --short`, 
 MINOR: lệch tham chiếu nhỏ; RECOVERABLE: checkpoint cũ hoặc ref khác nhưng nội dung xác minh được; BLOCKING: xung đột quyền hoặc nguy cơ ghi đè. Repository thắng checkpoint.
 Ghi approval, phạm vi, khoá chỉnh sửa trước khi sửa; giữ work của agent khác, ghi PASS/FAIL/NOT_RUN và nhả khoá khi bàn giao. Human duyệt gate/ADR/Git/deploy/dữ liệu lịch sử; reviewer độc lập xác minh.
 
-## 1. Checkpoint hiện hành — G8.2 v4
+## 1. Checkpoint hiện hành — G8.3
+
+- Operator dashboard: Tổng quan / Phiên & Lịch / Cảnh báo & Duyệt HITL / AI Copilot, bảng mở rộng, đầu nối AC/DC, KPI có đơn vị, lịch slot thật, danh sách phiên/hàng đợi, lọc tick, quyết định thực và badge HITL; Battle vẫn biệt lập.
+- Runtime do Launcher Start, đăng xuất không Stop. Quan sát 3D chỉ đọc không cần Operator JWT, projection không có booking ID/SOC/danh tính; chi tiết Operator vẫn dùng JWT và WS đã xác minh. Resident tự đăng ký trên Showcase đang active, role cố định, không chiếm domain demo/legacy/persona. Tạo thêm Operator demo qua Launcher admin local sau Check DB và Stop, giữ advisory owner guard; mật khẩu sinh ngẫu nhiên.
+- **PASS** HTTP Launcher + PostgreSQL 16 thật, 28 backend tests, 73 tooling tests, frontend 115 tests, lint/typecheck/build, OpenAPI, diff check. **NOT_RUN** Chromium thật do thiếu binary, Docker, live AI, full backend suite. Chưa nghiệm thu độc lập; không public deploy, không bật backend ra ngoài loopback, không đổi schema 0011/Guard, không stage/commit/push. [Báo cáo](CURRENT_REPORT.md).
+
+### G8.2 v4 — Bằng chứng giữ lại
 
 - Human duyệt tách Launch Config / Demo Accounts, chỉ nhận `@example.demo.invalid` và đúng 2 legacy identity khớp role, tạo 2 demo trên New Database; Existing DB check chỉ đọc, có khởi tạo tường minh vai trò thiếu trên DB chưa dùng.
 - Reset demo/legacy chỉ tại DB local đúng schema, Stop và ownership lock 701019; tạo hash scrypt mới, không sửa identity/role/xe/booking/lịch sử. JWT demo cũ mất hiệu lực do hash binding; token tài khoản khác giữ nguyên. Không endpoint public, không đổi migration hay run mode.

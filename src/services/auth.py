@@ -27,7 +27,14 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 import jwt
 
 from src.config import get_settings
-from src.models.api import ErrorCode, ProfileUpdateRequest, ResidentProfile, TokenResponse, UserProfile
+from src.models.api import (
+    ErrorCode,
+    ProfileUpdateRequest,
+    ResidentProfile,
+    ResidentRegistrationRequest,
+    TokenResponse,
+    UserProfile,
+)
 from src.models.control import Role
 from src.models.identity import MAX_ACCOUNT_PASSWORD_LENGTH, MIN_ACCOUNT_PASSWORD_LENGTH, UserRecord, demo_account_kind
 from src.services import catalog, repository
@@ -152,6 +159,26 @@ def authenticate(email: str, password: str) -> TokenResponse:
         raise DomainError(ErrorCode.UNAUTHENTICATED, _BAD_CREDENTIALS)
     if not verify_password(password, user.password_hash):
         raise DomainError(ErrorCode.UNAUTHENTICATED, _BAD_CREDENTIALS)
+    return TokenResponse(
+        access_token=_issue_token(user), role=user.role, user_id=user.user_id, display_name=user.display_name
+    )
+
+
+def register_resident(body: ResidentRegistrationRequest) -> TokenResponse:
+    """Create-only; no role escalation, no demo identity takeover, no live booking mutation."""
+    user = UserRecord(
+        user_id=uuid4().hex,
+        email=body.email,
+        display_name=body.display_name,
+        role=Role.RESIDENT,
+        password_hash=hash_password(body.password),
+        created_at=datetime.now(UTC),
+    )
+    try:
+        if not repository.create_seed_account(user):
+            raise ValueError("Account already exists")
+    except ValueError:
+        raise DomainError(ErrorCode.BOOKING_CONFLICT, "Không thể tạo tài khoản với email này.") from None
     return TokenResponse(
         access_token=_issue_token(user), role=user.role, user_id=user.user_id, display_name=user.display_name
     )

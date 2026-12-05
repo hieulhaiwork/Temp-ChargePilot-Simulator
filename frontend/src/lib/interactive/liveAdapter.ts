@@ -150,6 +150,9 @@ export function mapLiveOverviewToSnapshot(
   const snapshot: DemoWorldSnapshot = {
     sourceKind: "live",
     sourceLabel: label,
+    atRiskBookingIds: overview.at_risk_booking_ids ?? [],
+    alerts: overview.alerts ?? [],
+    energyCostTodayVnd: overview.energy_cost_today_vnd,
     profileId: interactiveScenario?.station_profile_id ?? opts.profileId ?? config.station_id,
     stationId: config.station_id,
     scenarioId: interactiveScenario?.scenario_id ?? "live_station",

@@ -14,6 +14,8 @@ from uuid import uuid4
 
 from fastapi import FastAPI, Request, Response
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -357,6 +359,19 @@ def _error(
     return JSONResponse(
         status_code=status_code, content=body.model_dump(mode="json", exclude_none=True), headers=headers
     )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    # Pydantic model-level validation includes the entire input by default;
+    # registration must never echo newly entered passwords in error responses.
+    if request.url.path == "/api/v1/auth/register":
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Thông tin đăng ký không hợp lệ."},
+            headers={"Cache-Control": "no-store"},
+        )
+    return await request_validation_exception_handler(request, exc)
 
 
 @app.exception_handler(NotImplementedError)

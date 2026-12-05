@@ -453,34 +453,43 @@ export function ResidentNotificationsView({
           </p>
         ) : (
           <ul className="flex flex-col gap-1.5">
-            {notifications.data!.map((item) => (
-              <li
-                key={item.notification_id}
-                className={`rounded-lg border p-2.5 text-[11px] ${
-                  item.read ? "border-white/10 bg-white/[0.03] text-slate-300" : "border-sky-400/35 bg-sky-500/10 text-white"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <b>{item.title}</b>
-                  <span className="text-[10px] text-slate-400">
-                    {formatTime(item.created_at)} {formatDate(item.created_at)}
-                  </span>
-                </div>
-                <p className="mt-1 text-slate-300">{item.body}</p>
-                {!item.read && (
-                  <button
-                    type="button"
-                    disabled={!liveReady || markRead.isPending}
-                    onClick={() => {
-                      if (liveReady && canWrite(false) && !markRead.isPending) markRead.mutate(item.notification_id);
-                    }}
-                    className="mt-1 text-[10.5px] font-semibold text-sky-300 hover:underline disabled:opacity-45"
-                  >
-                    Đánh dấu đã đọc
-                  </button>
-                )}
-              </li>
-            ))}
+            {notifications.data!.map((item) => {
+              const isAlert = item.kind === "emergency_curtailment";
+              return (
+                <li
+                  key={item.notification_id}
+                  className={`rounded-lg border p-2.5 text-[11px] ${
+                    item.read
+                      ? "border-white/10 bg-white/[0.03] text-slate-300"
+                      : isAlert
+                        ? "border-rose-400/40 bg-rose-500/15 text-rose-50"
+                        : "border-emerald-400/35 bg-emerald-500/10 text-white"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <b>{item.title}</b>
+                    <span className="text-[10px] text-slate-400">
+                      {formatTime(item.created_at)} {formatDate(item.created_at)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-slate-300">{item.body}</p>
+                  {!item.read && (
+                    <button
+                      type="button"
+                      disabled={!liveReady || markRead.isPending}
+                      onClick={() => {
+                        if (liveReady && canWrite(false) && !markRead.isPending) markRead.mutate(item.notification_id);
+                      }}
+                      className={`mt-1 text-[10.5px] font-semibold hover:underline disabled:opacity-45 ${
+                        isAlert ? "text-rose-200" : "text-emerald-300"
+                      }`}
+                    >
+                      Đánh dấu đã đọc
+                    </button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

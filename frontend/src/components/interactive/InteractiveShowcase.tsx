@@ -27,6 +27,7 @@ import {
 } from "@/lib/interactive/formatters";
 import { LiveStationAdapter } from "@/lib/interactive/liveAdapter";
 import { clearDemoRoleIfCurrent, isDemoRoleSessionCurrent, useDemoRoleSession } from "@/lib/interactive/sessionStore";
+import { usePublicObservation } from "@/lib/interactive/usePublicObservation";
 import { useLiveClockStatus } from "@/lib/interactive/useLiveClockStatus";
 import { getDemoInteractionMode, getDemoRunId, useDemoRunEpoch, verifyDemoBackend } from "@/lib/interactive/connection";
 import type { SocketStatus } from "@/lib/ws/client";
@@ -130,7 +131,12 @@ function RunWorkspace() {
       ? liveState
       : null;
 
-  const displayLiveSnapshot = currentLive?.snapshot ?? null;
+  const observer = usePublicObservation();
+  // The browser never borrows a privileged identity to observe the station. Resident view
+  // always uses the privacy-safe projection, even if this browser has an Operator session.
+  const detailed = role === "operator" && operatorSession !== null && currentLive?.snapshot !== null && currentLive?.snapshot !== undefined;
+  const displayLiveSnapshot = detailed ? currentLive!.snapshot : observer.frame?.snapshot ?? null;
+
   const verification = currentLive?.verification ?? null;
   const liveActionReady = verification !== null;
   const isLiveVerified = useCallback(() =>
@@ -149,22 +155,15 @@ function RunWorkspace() {
     battleModalOwner.attemptId === liveAttemptId &&
     liveActionReady;
 
-  const liveNeedsAuth =
-    operatorGeneration === undefined ||
-    currentLive?.socketStatus === "unauthorized" ||
-    currentLive?.socketStatus === "forbidden";
-  const liveDisconnected = currentLive?.socketStatus === "closed" || currentLive?.socketStatus === "not_implemented" || currentLive?.socketStatus === "stale_run";
-  const isStaleDisplay = displayLiveSnapshot !== null && !liveActionReady && currentLive?.socketStatus !== "completed";
-
-  const liveStatusLabel = currentLive?.socketStatus === "completed" ? "LIVE · Run đã kết thúc (chỉ xem)" : liveActionReady
-    ? "LIVE · Đã xác minh"
-    : liveNeedsAuth
-      ? "LIVE · Cần đăng nhập Operator"
-      : liveDisconnected
-        ? "LIVE · Mất kết nối"
-        : currentLive?.socketStatus === "reconnecting"
-          ? "LIVE · Đang kết nối lại WS"
-          : "LIVE · Đang xác thực…";
+  const displayReady = detailed ? liveActionReady : observer.ready;
+  const completed = detailed ? currentLive?.socketStatus === "completed" : observer.frame?.completed;
+  const liveDisconnected = detailed
+    ? ["closed", "not_implemented", "stale_run", "unauthorized", "forbidden"].includes(currentLive?.socketStatus ?? "")
+    : Boolean(observer.error);
+  const isStaleDisplay = displayLiveSnapshot !== null && !displayReady && !completed;
+  const liveStatusLabel = completed ? "Run kết thúc · Chỉ xem" : displayReady
+    ? (detailed ? "Mô phỏng · Đã xác minh" : "Mô phỏng · Quan sát")
+    : liveDisconnected ? "Mất kết nối · Đang thử lại" : "Đang xác minh mô phỏng";
 
   // Kết nối duy nhất tới Primary Live Runtime khi Operator đã xác thực.
   useEffect(() => {
@@ -278,10 +277,8 @@ function RunWorkspace() {
     activeVerification.current = null;
     setLiveError(null);
     setBattleModalOwner(null);
-    if (liveNeedsAuth) {
-      clearDemoRoleIfCurrent("operator", operatorGeneration);
-      setRole("operator");
-      setDrawerOpen(true);
+    if (!operatorSession || role === "resident") {
+      observer.refresh();
       return;
     }
     setLiveAttemptId((id) => id + 1);
@@ -299,6 +296,14 @@ function RunWorkspace() {
   const inspectedDetail = useMemo(() => {
     if (!pickedTarget || !displayLiveSnapshot) return null;
     const snap = displayLiveSnapshot;
+    if (snap.publicView) {
+      if (pickedTarget.kind === "vehicle") {
+        const v = snap.vehicles.find(x => x.bookingId === pickedTarget.id);
+        return v ? { title: "Xe minh họa", subtitle: "Quan sát chỉ đọc", details: [v.connectorId ?? "Đang chờ", "Thông tin phiên sạc riêng tư không hiển thị."] } : null;
+      }
+      const bays = snap.bays.filter(b => b.cabinetId === pickedTarget.id);
+      return bays.length ? { title: `Trụ sạc ${pickedTarget.id}`, subtitle: "Quan sát chỉ đọc", details: bays.map(b => `${b.connectorId}: ${b.status === "fault" ? "Lỗi" : b.occupiedBookingId ? "Có xe" : b.status === "idle" ? "Trống" : "Đang bận"}`) } : null;
+    }
     if (pickedTarget.kind === "vehicle") {
       const v = snap.vehicles.find((x) => x.bookingId === pickedTarget.id);
       if (!v) return null;
@@ -310,7 +315,7 @@ function RunWorkspace() {
           v.socNowPct === null
             ? "Pin: chưa có dữ liệu"
             : `Pin: ${v.socEvidence === "estimated" ? "ước tính " : ""}${v.socNowPct.toFixed(1)}% → ${v.socTargetPct}%`,
-          `Công suất: ${v.powerKw} kW`,
+          `Công suất: ${v.powerKw.toFixed(1)} kW`,
           `Cổng: ${v.connectorId ?? "Đang xếp hàng"}`,
         ],
       };
@@ -321,20 +326,20 @@ function RunWorkspace() {
       title: `Trụ sạc ${pickedTarget.id}`,
       subtitle: `${snap.policyId} · Profile ${snap.profileId}`,
       details: bays.map(
-        (b) => `${b.connectorId}: ${b.status} (${b.powerKw}/${b.maxPowerKw} kW) · Xe: ${b.occupiedBookingId ?? "Trống"}`,
+        (b) => `${b.connectorId}: ${({idle:"Trống",charging:"Đang sạc",throttled:"Giảm tải",paused:"Tạm dừng",finished:"Sạc xong",fault:"Sự cố"})[b.status]} (${b.powerKw.toFixed(1)}/${b.maxPowerKw} kW) · Xe: ${b.occupiedBookingId ?? "Trống"}`,
       ),
     };
   }, [pickedTarget, displayLiveSnapshot]);
 
-  const activeLayout = displayLiveSnapshot && currentLive ? currentLive.layout : EMPTY_LAYOUT;
+  const activeLayout = detailed && currentLive ? currentLive.layout : observer.frame?.layout ?? EMPTY_LAYOUT;
   const effectiveNight =
     nightOverride !== null
       ? nightOverride
       : displayLiveSnapshot
         ? isStationNightHour(displayLiveSnapshot.stationNowIso, displayLiveSnapshot.timezone)
         : false;
-  const interactiveScenario = liveActionReady ? displayLiveSnapshot?.interactiveScenario : undefined;
-  const clockStatus = liveClock.status;
+  const interactiveScenario = displayLiveSnapshot?.interactiveScenario;
+  const clockStatus = detailed ? liveClock.status : observer.clock;
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#0d1318] text-[#eef3f5] select-none">
@@ -367,31 +372,23 @@ function RunWorkspace() {
                 <span>ChargePilot</span>
                 <span
                   className={`rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
-                    liveActionReady
-                      ? "bg-emerald-500/25 text-emerald-200"
-                      : liveNeedsAuth
-                        ? "bg-amber-500/25 text-amber-200"
-                        : "bg-rose-500/25 text-rose-200"
+                    displayReady ? "bg-emerald-500/25 text-emerald-200" : "bg-amber-500/25 text-amber-200"
                   }`}
                 >
                   {liveStatusLabel}
                 </span>
                 {displayLiveSnapshot && (
                   <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10.5px] text-slate-200">
-                    {displayLiveSnapshot.profileId}
-                    {displayLiveSnapshot.stationId && displayLiveSnapshot.stationId !== displayLiveSnapshot.profileId
-                      ? ` (${displayLiveSnapshot.stationId})`
-                      : ""}{" "}
-                    · {displayLiveSnapshot.bays.length} cổng
+                    {displayLiveSnapshot.stationId ?? displayLiveSnapshot.profileId} · {displayLiveSnapshot.bays.length} cổng
                   </span>
                 )}
               </div>
               <p className="text-[11px] text-slate-300">
                 {interactiveScenario
-                  ? `${interactiveScenario.name} (${interactiveScenario.scenario_id}) · Bắt đầu ${formatStationDateTime(interactiveScenario.started_at, displayLiveSnapshot?.timezone)} · ${interactiveScenario.elapsed_minutes}/${interactiveScenario.duration_minutes} phút`
-                  : liveActionReady && displayLiveSnapshot
+                  ? `${interactiveScenario.name.replace(/ · S\d+$/, "")} · Bắt đầu ${formatStationDateTime(interactiveScenario.started_at, displayLiveSnapshot?.timezone)} · ${Math.floor(interactiveScenario.duration_minutes / 60)}h · ${interactiveScenario.elapsed_minutes}/${interactiveScenario.duration_minutes} phút`
+                  : displayReady && displayLiveSnapshot
                     ? `Trạm LIVE (${role === "resident" ? "Góc nhìn Cư dân" : "Góc nhìn Ban quản lý"}) · ${describeStationSituation(displayLiveSnapshot)}`
-                    : "Primary Live Runtime là nguồn dữ liệu duy nhất · Chưa xác minh WebSocket Live"}
+                    : "Trạm mô phỏng · Chờ dữ liệu đã xác minh"}
               </p>
             </div>
           </div>
@@ -439,14 +436,14 @@ function RunWorkspace() {
               </button>
             )}
 
-            {(liveNeedsAuth ? role !== "operator" || !drawerOpen : liveDisconnected) && (
+            {liveDisconnected && (
               <button
                 type="button"
                 disabled={interactionBusy}
                 onClick={handleLiveRecovery}
                 className="rounded-lg bg-amber-400 px-2.5 py-1.5 font-semibold text-slate-950 disabled:opacity-50"
               >
-                {liveNeedsAuth ? "Đăng nhập Operator" : "Thử kết nối lại Live"}
+                Thử kết nối lại
               </button>
             )}
 
@@ -532,12 +529,12 @@ function RunWorkspace() {
             <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-emerald-400/30 bg-[#10171dd9] px-3 py-1.5 text-xs backdrop-blur-md">
               <span className="font-bold text-emerald-300">{displayLiveSnapshot.policyId}</span>
               <span className="text-slate-200">
-                Lưới: <b>{displayLiveSnapshot.gridInputKw.toFixed(1)}</b> / {displayLiveSnapshot.gridInputLimitKw} kW
+                Lưới: <b>{displayLiveSnapshot.gridInputKw.toFixed(1)}</b> / {displayLiveSnapshot.gridInputLimitKw.toFixed(1)} kW
               </span>
               <span className="text-slate-300">· {describeStationSituation(displayLiveSnapshot)}</span>
               {isStaleDisplay && (
                 <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[10.5px] font-bold text-amber-200">
-                  Dữ liệu cũ (chưa xác minh lại WS)
+                  Dữ liệu cũ · Chưa xác minh lại
                 </span>
               )}
             </div>
@@ -551,7 +548,7 @@ function RunWorkspace() {
           </div>
         </div>
 
-        {liveError && (
+        {role === "operator" && operatorSession && liveError && (
           <div
             role="alert"
             className="pointer-events-auto max-w-xl rounded-xl border border-rose-400/40 bg-rose-950/85 px-3 py-2 text-xs text-rose-100 backdrop-blur-md"
@@ -567,16 +564,14 @@ function RunWorkspace() {
           <div className="pointer-events-auto max-w-md rounded-2xl border border-white/20 bg-[#0f171ef0] p-5 text-center text-xs shadow-2xl backdrop-blur-md">
             <h2 className="text-base font-bold text-white">Chưa kết nối tới Primary Live Runtime</h2>
             <p className="mt-2 text-slate-300">
-              {liveNeedsAuth
-                ? "Đăng nhập tài khoản Ban quản lý (Operator) để xác minh kết nối WebSocket Live và hiển thị trạng thái trạm sạc 3D."
-                : "Đang chờ xác minh snapshot WebSocket từ máy chủ Live. Không sử dụng dữ liệu mẫu hoặc Replay fallback."}
+              Đang chờ dữ liệu quan sát từ máy chủ mô phỏng. Không sử dụng dữ liệu mẫu.
             </p>
             <button
               type="button"
               onClick={handleLiveRecovery}
               className="mt-4 rounded-lg bg-emerald-500 px-4 py-2 font-bold text-slate-950 hover:bg-emerald-400"
             >
-              {liveNeedsAuth ? "Mở đăng nhập Operator" : "Thử kết nối lại Live"}
+              Thử kết nối lại
             </button>
           </div>
         </div>
@@ -587,17 +582,17 @@ function RunWorkspace() {
         <div className="pointer-events-none fixed top-[84px] right-3 z-30">
           {role === "resident" ? (
             <ResidentPhonePanel
-              liveReady={liveActionReady}
+              liveReady={observer.ready}
               interactionMode={getDemoInteractionMode()}
-              isLiveVerified={isLiveVerified}
-              snapshot={displayLiveSnapshot}
-              clockStatus={clockStatus}
+              isLiveVerified={observer.isVerified}
+              snapshot={observer.frame?.snapshot ?? null}
+              clockStatus={observer.clock}
               onClose={() => {
                 if (!interactionBusy) setDrawerOpen(false);
               }}
               onSwitchToOperator={() => handleSwitchRole("operator")}
-              onClockStatusChange={liveClock.apply}
-              onClockRefresh={liveClock.refresh}
+              onClockStatusChange={observer.apply}
+              onClockRefresh={observer.refresh}
               onInteractionBusyChange={setInteractionBusy}
             />
           ) : (
@@ -605,8 +600,12 @@ function RunWorkspace() {
               liveReady={liveActionReady}
               interactionMode={getDemoInteractionMode()}
               isLiveVerified={isLiveVerified}
-              snapshot={displayLiveSnapshot}
-              clockStatus={clockStatus}
+              snapshot={currentLive?.snapshot ?? null}
+              clockStatus={liveClock.status}
+              selectedCabinet={pickedTarget?.kind === "charger" ? pickedTarget.id : null}
+              selectedBooking={pickedTarget?.kind === "vehicle" ? pickedTarget.id : null}
+              onSelectCabinet={(id) => setPickedTarget({side: "left", kind: "charger", id})}
+              onSelectBooking={(id) => setPickedTarget({side: "left", kind: "vehicle", id})}
               battleOpen={showBattleModal}
               canOpenBattle={canOpenBattle}
               onOpenBattle={handleOpenBattle}
@@ -623,7 +622,7 @@ function RunWorkspace() {
       )}
 
       {/* Live event toasts */}
-      {toasts.length > 0 && (
+      {role === "operator" && operatorSession !== null && toasts.length > 0 && (
         <div className="pointer-events-none fixed bottom-16 left-3 z-20 flex w-80 flex-col gap-1.5">
           {toasts.map((t) => (
             <div

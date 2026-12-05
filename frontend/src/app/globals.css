@@ -295,3 +295,69 @@ button:disabled { cursor: not-allowed; }
 @media (max-width: 720px) {
   .rs-topbar .live { max-width: 46vw; overflow: hidden; text-overflow: ellipsis; display: inline-block; }
 }
+
+/* Dark Glass surface cho bảng điện thoại Cư dân (đồng nhất với bảng Operator, tương phản WCAG AA+) */
+.showcase-dark-surface {
+  --bg: transparent;
+  --paper: rgba(255, 255, 255, 0.04);
+  --wash: rgba(255, 255, 255, 0.08);
+  --deep: #10b981;
+  --night: #0f171e;
+  --ink: #f1f5f9;
+  --sub: #cbd5e1;
+  --line: rgba(255, 255, 255, 0.14);
+  --line-input: rgba(255, 255, 255, 0.2);
+  --green: #34d399;
+  --mint: rgba(16, 185, 129, 0.18);
+  --amber: #fbbf24;
+  --goldink: #fde68a;
+  --amberwash: rgba(245, 158, 11, 0.16);
+  --red: #fda4af;
+  --redwash: rgba(244, 63, 94, 0.18);
+  --tealwash: rgba(56, 189, 248, 0.16);
+  --teal: #7dd3fc;
+  color: var(--ink);
+}
+.showcase-dark-surface .panel {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 14px;
+}
+.showcase-dark-surface .section-name h2 { color: #ffffff; font-size: 16px; }
+.showcase-dark-surface .section-head p,
+.showcase-dark-surface .hint,
+.showcase-dark-surface .subcopy { color: #cbd5e1; }
+.showcase-dark-surface .btn-primary { background: #10b981; color: #022c22; font-weight: 700; }
+.showcase-dark-surface .btn-primary:hover:not(:disabled) { background: #34d399; }
+.showcase-dark-surface .btn-secondary {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #f1f5f9;
+}
+.showcase-dark-surface .btn-secondary:hover:not(:disabled) { background: rgba(255, 255, 255, 0.16); }
+.showcase-dark-surface .chat-line { background: rgba(255, 255, 255, 0.08); color: #f1f5f9; border: 1px solid rgba(255, 255, 255, 0.1); }
+.showcase-dark-surface .chat-line.me { background: rgba(16, 185, 129, 0.22); color: #ecfdf5; border-color: rgba(52, 211, 153, 0.35); }
+.showcase-dark-surface .chat-form input {
+  background: rgba(0, 0, 0, 0.35);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+.showcase-dark-surface .chat-form input::placeholder { color: #94a3b8; }
+.showcase-dark-surface .notice { background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.14); color: #f1f5f9; }
+.showcase-dark-surface .notice-good { background: rgba(16, 185, 129, 0.15); border-color: rgba(52, 211, 153, 0.35); color: #a7f3d0; }
+.showcase-dark-surface .notice-gold { background: rgba(245, 158, 11, 0.15); border-color: rgba(251, 191, 36, 0.35); color: #fde68a; }
+.showcase-dark-surface .notice-bad { background: rgba(244, 63, 94, 0.16); border-color: rgba(251, 113, 133, 0.35); color: #fecdd3; }
+.showcase-dark-surface .tag-good { background: rgba(16, 185, 129, 0.18); color: #a7f3d0; }
+.showcase-dark-surface .tag-gold { background: rgba(245, 158, 11, 0.18); color: #fde68a; }
+.showcase-dark-surface .tag-neutral { background: rgba(255, 255, 255, 0.1); color: #e2e8f0; }
+.showcase-dark-surface .tag-bad { background: rgba(244, 63, 94, 0.18); color: #fecdd3; }
+
+/* Thanh cuộn tối mảnh hòa vào nền điện thoại (không dùng scrollbar-width để Chrome Windows giữ ::-webkit-scrollbar) */
+.showcase-scroll { color-scheme: dark; }
+.showcase-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
+.showcase-scroll::-webkit-scrollbar-track { background: transparent; }
+.showcase-scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+.showcase-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.28); border-radius: 999px; }
+.showcase-scroll::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.48); }

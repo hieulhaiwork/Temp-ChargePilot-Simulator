@@ -112,45 +112,76 @@ def _extract_draft(state: AgentState) -> dict:
     elif not draft.get("vehicle_model"):
         draft["vehicle_model"] = ctx.get("vehicle_model")
 
-    # 2. soc_now & soc_target (kèm kiểm tra thay đổi bất thường trong thời gian ngắn)
+    # 2. soc_now & soc_target (ưu tiên khớp đúng ngữ cảnh ngay cạnh số % để không bị từ "cần lấy xe" làm nhầm)
     now = _now_local(state)
     prev_soc_now = draft.get("soc_now")
     prev_soc_ts_raw = draft.get("_soc_now_ts")
-    pcts = [float(m.group(1)) for m in _PCT_RE.finditer(query) if 0 <= int(m.group(1)) <= 100]
-    if len(pcts) >= 2:
-        draft["soc_now"], draft["soc_target"] = pcts[0], pcts[1]
+
+    def _set_soc_now(val: float) -> None:
+        if prev_soc_now is not None and abs(prev_soc_now - val) >= 20 and prev_soc_ts_raw:
+            try:
+                elapsed_min = abs((now - datetime.fromisoformat(prev_soc_ts_raw)).total_seconds()) / 60
+                if elapsed_min <= 10:
+                    draft["_soc_conflict"] = (prev_soc_now, val)
+            except ValueError:
+                pass
+        draft["soc_now"] = val
         draft["_soc_now_ts"] = now.isoformat()
-    elif len(pcts) == 1:
-        val = pcts[0]
-        if any(k in low for k in ("cần", "lên", "tới", "đầy", "mục tiêu", "target")):
-            draft["soc_target"] = val
-        elif any(k in low for k in ("còn", "hiện", "đang", "now", "h xe", "giờ xe")):
-            if prev_soc_now is not None and abs(prev_soc_now - val) >= 20 and prev_soc_ts_raw:
-                try:
-                    elapsed_min = abs((now - datetime.fromisoformat(prev_soc_ts_raw)).total_seconds()) / 60
-                    if elapsed_min <= 10:
-                        draft["_soc_conflict"] = (prev_soc_now, val)
-                except ValueError:
-                    pass
-            draft["soc_now"] = val
-            draft["_soc_now_ts"] = now.isoformat()
-        elif "soc_now" not in draft:
-            draft["soc_now"] = val
-            draft["_soc_now_ts"] = now.isoformat()
-        else:
-            draft["soc_target"] = val
+
+    explicit_now = re.search(
+        r"(?:pin\s+(?:hiện\s+tại|đang\s+còn|đang|còn)|hiện\s+tại|đang\s+còn|còn)\s*(?:là|khoảng|tầm|ở\s*mức)?\s*(\d{1,3})\s*%",
+        query,
+        re.IGNORECASE,
+    )
+    explicit_target = re.search(
+        r"(?:(?:sạc\s+)?lên|mục\s+tiêu|mong\s+muốn|đạt|cần\s+(?:sạc\s+)?(?:lên|đạt)?|tới)\s*(?:mức)?\s*(\d{1,3})\s*%",
+        query,
+        re.IGNORECASE,
+    )
+    matched_explicit = False
+    if explicit_now:
+        val_now = float(explicit_now.group(1))
+        if 0 <= val_now <= 100:
+            _set_soc_now(val_now)
+            matched_explicit = True
+    if explicit_target:
+        val_target = float(explicit_target.group(1))
+        if 0 <= val_target <= 100:
+            draft["soc_target"] = val_target
+            matched_explicit = True
+
+    if not matched_explicit:
+        pcts = [float(m.group(1)) for m in _PCT_RE.finditer(query) if 0 <= int(m.group(1)) <= 100]
+        if len(pcts) >= 2:
+            _set_soc_now(pcts[0])
+            draft["soc_target"] = pcts[1]
+        elif len(pcts) == 1:
+            val = pcts[0]
+            if any(k in low for k in ("còn", "hiện", "đang", "now", "h xe", "giờ xe")) and not any(
+                k in low for k in ("lên", "tới", "đầy", "mục tiêu", "target")
+            ):
+                _set_soc_now(val)
+            elif any(k in low for k in ("cần", "lên", "tới", "đầy", "mục tiêu", "target")):
+                draft["soc_target"] = val
+            elif "soc_now" not in draft:
+                _set_soc_now(val)
+            else:
+                draft["soc_target"] = val
 
     # 2b. zone ("AC" vs "DC" — Hybrid ADR-010)
     if any(k in low for k in ("sạc nhanh", "trụ dc", "cổng dc", " dc")):
         draft["zone"] = "DC"
-    elif any(k in low for k in ("sạc chậm", "trụ ac", "cổng ac", " ac", "qua đêm")):
+    elif any(k in low for k in ("sạc chậm", "sạc tiết kiệm", "trụ ac", "cổng ac", " ac", "qua đêm")):
         draft["zone"] = "AC"
 
     # 3. mode ("walk_in" vs "reservation")
     if any(k in low for k in ("đang ở bãi", "vừa về", "vừa tới", "vừa đỗ", "vừa cắm", "đến ngay", "ở bãi", "walk_in")):
         draft["mode"] = "walk_in"
         draft["arrival_time"] = None
-    elif any(k in low for k in ("đặt trước", "tối nay", "cắm xe", "về cắm", "sẽ tới", "reservation")):
+    elif any(
+        k in low
+        for k in ("đặt trước", "đặt lịch hẹn", "hẹn đến", "đến bãi lúc", "tối nay", "cắm xe", "về cắm", "sẽ tới", "reservation")
+    ):
         draft.setdefault("mode", "reservation")
 
     # 4. arrival_time & deadline
@@ -192,7 +223,17 @@ def _extract_draft(state: AgentState) -> dict:
             draft["_deadline_past"] = True
         else:
             next_day = (has_tomorrow and not has_today) or ("sáng" in low and not has_today and now.hour >= 12)
-            draft["deadline"] = _resolve_time(now, h, m, force_next_day=next_day)
+            resolved = _resolve_time(now, h, m, force_next_day=next_day)
+            is_arrival_only = (
+                draft.get("mode") == "reservation"
+                and any(k in low for k in ("đến lúc", "đến bãi", "hẹn đến", "tới lúc", "ghé lúc"))
+                and "lấy xe" not in low
+                and "trước" not in low
+            )
+            if is_arrival_only:
+                draft["arrival_time"] = resolved
+            else:
+                draft["deadline"] = resolved
 
     return draft
 

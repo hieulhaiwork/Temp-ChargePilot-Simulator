@@ -975,7 +975,7 @@ export class StationScene3D {
     if (this.disposed) return;
     const bayByConnector = indexSnapshot(snap, this.layout);
     const prevMinute = this.lastSnapshot?.minuteIndex ?? null;
-    const isSmoothStep = prevMinute !== null && snap.minuteIndex > prevMinute && snap.minuteIndex - prevMinute <= 8;
+    const isSmoothStep = this.lastSnapshot?.publicView === snap.publicView && prevMinute !== null && snap.minuteIndex > prevMinute && snap.minuteIndex - prevMinute <= 8;
     this.lastSnapshot = snap;
 
     // Nếu người dùng tua nhảy xa (scrub) thì dọn sạch các xe đang chạy ra cổng EXIT
@@ -1081,29 +1081,21 @@ export class StationScene3D {
       this.updateVehicleGuidePath(vis);
 
       // Bug fix #3: Gộp thông tin cổng + xe thành 1 nhãn duy nhất gọn gàng (không chồng nhãn trụ & nhãn xe)
-      const prefix = v.connectorId ? `[${v.connectorId}] ` : "";
-      const fallbackBadge =
-        v.physicalState === "plugged_finished"
-          ? "✅ Đầy · Chưa rút"
-          : v.physicalState === "plugged_throttled"
-            ? `⚡ ${v.powerKw} kW (Giảm tải)`
-            : v.physicalState === "plugged_paused"
-              ? "⏸ 0 kW (Giữ cổng)"
-              : v.physicalState === "plugged_charging"
-                ? `⚡ ${v.powerKw} kW`
-                : v.atRisk
-                  ? "⚠️ Chờ · Nguy cơ trễ"
-                  : "⏳ Đang chờ";
-      const badge = v.thoughtBubble ? `${v.thoughtBubble.icon} ${v.thoughtBubble.label}` : fallbackBadge;
+      const model = v.vehicleModelLabel?.split(" · ")[0] ?? VEHICLE_SPECS[v.vehicleModel]?.name ?? "Xe";
       const soc = v.socNowPct === null ? "" : ` · ${v.socEvidence === "estimated" ? "≈" : ""}${Math.round(v.socNowPct)}%`;
-      vis.tagEl.textContent = `${prefix}${v.displayName}${soc} · ${badge}`;
-      vis.tagEl.style.borderColor = v.atRisk
+      const status = v.physicalState === "plugged_finished" ? "Đã đầy"
+        : v.physicalState === "plugged_throttled" ? "Giảm tải"
+        : v.physicalState === "plugged_paused" ? "Tạm dừng"
+        : v.physicalState === "plugged_charging" ? "Đang sạc" : "Chờ";
+      vis.tagEl.textContent = snap.publicView
+        ? (v.connectorId ? `${v.connectorId} · Có xe` : "Xe chờ")
+        : `${v.connectorId ?? "Chờ"} · ${model}${soc}${v.connectorId ? ` · ${v.powerKw.toFixed(1)} kW` : ""} · ${status}`;
+      vis.tagEl.style.borderColor = snap.publicView ? "rgba(255,255,255,0.25)" : v.atRisk
         ? "#ef4444"
-        : v.physicalState === "plugged_finished"
-          ? "#2dd4bf"
-          : v.physicalState === "plugged_throttled" || v.physicalState === "plugged_paused"
-            ? "#f59e0b"
-            : "rgba(255,255,255,0.22)";
+        : v.physicalState === "plugged_finished" ? "#60a5fa"
+        : v.physicalState === "plugged_throttled" ? "#f97316"
+        : v.physicalState === "plugged_paused" ? "#facc15"
+        : v.physicalState === "plugged_charging" ? "#34d399" : "rgba(255,255,255,0.22)";
       vis.tagObj.visible = this.labelsVisible;
 
       if (vis.plumbobMesh && vis.plumbobMat) {
@@ -1129,7 +1121,7 @@ export class StationScene3D {
           vis.anim = this.buildExitPath(vis.root.position);
           vis.targetPos.copy(vis.anim.points[vis.anim.points.length - 1]);
           vis.targetHeading = HEAD.S;
-          vis.tagEl.textContent = `${vis.state.displayName} · Rời bãi`;
+          vis.tagEl.textContent = snap.publicView ? "Xe rời bãi" : `${vis.state.displayName} · Rời bãi`;
           vis.tagEl.style.borderColor = "rgba(255,255,255,0.22)";
           vis.tagObj.visible = this.labelsVisible;
           this.departingVehicles.push(vis);
@@ -1146,7 +1138,7 @@ export class StationScene3D {
       const powerKw = bayState?.powerKw ?? 0;
       con.status = status;
       con.powerKw = powerKw;
-      con.ledMat.emissive.setHex(LED_COLORS[status]);
+      con.ledMat.emissive.setHex(snap.publicView && status === "paused" ? 0x94a3b8 : LED_COLORS[status]);
       con.ledMat.emissiveIntensity = this.isNight ? 3.5 : 2.1;
 
       const occupantId = bayState?.occupiedBookingId ?? null;
@@ -1316,6 +1308,10 @@ export class StationScene3D {
       const vis = this.vehicles.get(id);
       if (!vis) return null;
       const v = vis.state;
+      if (this.lastSnapshot?.publicView) return {
+        kind: "vehicle", id: v.bookingId, title: "Xe minh họa", subtitle: "Quan sát chỉ đọc",
+        details: [v.connectorId ?? "Đang chờ"],
+      };
       return {
         kind: "vehicle",
         id: v.bookingId,
@@ -1339,7 +1335,9 @@ export class StationScene3D {
       title: `Trụ sạc ${id}`,
       subtitle: this.lastSnapshot?.policyId ?? "",
       details: chargerBays.map(
-        (b) => `${b.connectorId}: ${STATUS_VI[b.status]} (${b.powerKw}/${b.maxPowerKw} kW) · Xe: ${b.occupiedBookingId ?? "Trống"}`,
+        (b) => this.lastSnapshot?.publicView
+          ? `${b.connectorId}: ${b.status === "fault" ? "Lỗi" : b.occupiedBookingId ? "Có xe" : b.status === "idle" ? "Trống" : "Đang bận"}`
+          : `${b.connectorId}: ${STATUS_VI[b.status]} (${b.powerKw.toFixed(1)}/${b.maxPowerKw} kW) · Xe: ${b.occupiedBookingId ?? "Trống"}`,
       ),
     };
   }

@@ -23,9 +23,17 @@ import secrets
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from src.models.api import BookingChangeRequest, ErrorCode, QueueStatus, ResidentSessionView
+from src.models.api import (
+    BookingChangeRequest,
+    ErrorCode,
+    Notification,
+    NotificationKind,
+    QueueStatus,
+    ResidentSessionView,
+)
 from src.models.charging import (
     Alternative,
     AlternativeKind,
@@ -48,6 +56,23 @@ QUOTE_ID = "quote-what-if"
 _BOOKING_ID_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 _BOOKING_ID_PREFIX = "CP-"
 _BOOKING_ID_LEN = 6
+
+
+def _notify_resident(
+    rt: StationRuntime, resident_id: str, *, kind: NotificationKind, title: str, body: str
+) -> None:
+    if not rt.live:
+        return
+    repository.add_notification(
+        resident_id,
+        Notification(
+            notification_id=f"ntf-{uuid4().hex[:12]}",
+            kind=kind,
+            title=title,
+            body=body,
+            created_at=rt.clock(),
+        ),
+    )
 
 
 def _new_booking_id() -> str:
@@ -478,6 +503,19 @@ async def book(
                 }
             )
             repository.save_booking(booking, idempotency_key=idempotency_key, request_hash=request_hash)
+            if scheduled_at is None:
+                slot_note = f"Cổng {booking.connector_id}" if booking.connector_id else "Đang xếp hàng chờ cổng"
+                _notify_resident(
+                    rt,
+                    resident_id,
+                    kind=NotificationKind.INFO,
+                    title="Đặt lịch sạc thành công",
+                    body=(
+                        f"Mã {booking.booking_id} · {slot_note} · "
+                        f"{booking.request.soc_now}% → {booking.request.soc_target}% "
+                        f"(hạn {booking.request.deadline.strftime('%H:%M')})."
+                    ),
+                )
             rt.booking_version += 1
             event = StationEvent(type=EventType.BOOKING_CREATED, occurred_at=rt.simulator.now, booking_id=booking_id)
             if scheduled_at is not None:
@@ -511,6 +549,13 @@ async def cancel(booking_id: str, resident_id: str) -> Booking:
         _continuous_request(rt, booking.request, booking_id=booking_id)
         cancelled = booking.model_copy(update={"status": BookingStatus.CANCELLED})
         repository.save_booking(cancelled)
+        _notify_resident(
+            rt,
+            resident_id,
+            kind=NotificationKind.INFO,
+            title="Đã huỷ lịch sạc",
+            body=f"Lịch sạc {booking.booking_id} đã được huỷ theo yêu cầu của bạn.",
+        )
         rt.booking_version += 1
         rt.sync_clock()
         event = StationEvent(type=EventType.BOOKING_CANCELLED, occurred_at=rt.simulator.now, booking_id=booking_id)

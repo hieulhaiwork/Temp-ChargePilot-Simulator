@@ -14,6 +14,14 @@ import { useMutation } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { ChatAdvisory } from "@/components/copilot/ChatAdvisory";
+import {
+  AndroidTimePicker,
+  VerticalBatteryPair,
+  nowRoundedMinutes,
+  slotFromTotal,
+  slotToTotal,
+  type ClockSlot,
+} from "@/components/resident/BookingControls";
 import { ErrorPanel } from "@/components/system/ErrorPanel";
 import { NotImplementedPanel } from "@/components/system/NotImplementedPanel";
 import { Notice, SectionHead } from "@/components/ui/blocks";
@@ -28,7 +36,7 @@ import { useVehicleLabel } from "@/lib/vehicles";
 import { API_URL } from "@/lib/env";
 import { formatDate, formatKwh, formatTime, formatVnd } from "@/lib/format";
 import { useTrackInteraction } from "@/lib/interactive/interactionBusy";
-import { getStationLocalParts, useStationClock } from "@/lib/stationClock";
+import { useStationClock } from "@/lib/stationClock";
 
 type ChatResponse = components["schemas"]["ChatResponse"];
 type DraftSlots = {
@@ -86,6 +94,8 @@ interface ChatPanelProps {
   role?: Role;
   /** Nhúng trong Interactive Showcase: không dẫn sang route cũ đã retire để giữ nguyên interaction freeze. */
   embedded?: boolean;
+  /** Giao diện Dark Glass đồng bộ bảng điện thoại Cư dân (ghim thanh nhập ở đáy). */
+  theme?: "light" | "dark";
   onBookingConfirmed?: (booking: components["schemas"]["Booking"]) => void;
   onOpenBook?: () => void;
   onOpenPlan?: () => void;
@@ -96,7 +106,8 @@ export function ChatPanel(props: ChatPanelProps = {}) {
   return <ChatConversation key={session?.generation ?? "anonymous"} {...props} />;
 }
 
-function ChatConversation({ role = "resident", embedded = false, onBookingConfirmed, onOpenBook, onOpenPlan }: ChatPanelProps) {
+function ChatConversation({ role = "resident", embedded = false, theme = "light", onBookingConfirmed, onOpenBook, onOpenPlan }: ChatPanelProps) {
+  const isDark = theme === "dark";
   const { getSession, clearSessionIfCurrent, fetcher } = useSessionScope();
   const canWrite = useCanWrite();
   const vehicleLabel = useVehicleLabel();
@@ -563,7 +574,10 @@ function ChatConversation({ role = "resident", embedded = false, onBookingConfir
       !draft.deadline);
 
   return (
-    <section className="panel" aria-labelledby="chat-h">
+    <section
+      className={isDark ? "showcase-dark-surface flex h-full min-h-0 flex-col bg-transparent px-3.5 pt-3 pb-2.5 text-slate-100" : "panel"}
+      aria-labelledby="chat-h"
+    >
       <SectionHead
         title={<span id="chat-h">Trợ lý sạc</span>}
         icon="chat"
@@ -588,8 +602,14 @@ function ChatConversation({ role = "resident", embedded = false, onBookingConfir
           ) : null
         }
       />
-      <div aria-live="polite" className="stack" style={{ gap: 10, maxHeight: 360, overflowY: "auto" }}>
-        {lines.length === 0 && resident ? <p className="subcopy">Nhập yêu cầu hoặc bấm nút micro để nói.</p> : null}
+      <div
+        aria-live="polite"
+        className={isDark ? "showcase-scroll flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pb-2 pr-1" : "stack"}
+        style={isDark ? undefined : { gap: 10, maxHeight: 360, overflowY: "auto" }}
+      >
+        {lines.length === 0 && resident ? (
+          <p className={isDark ? "text-xs text-slate-300" : "subcopy"}>Nhập yêu cầu hoặc bấm nút micro để nói.</p>
+        ) : null}
         {lines.map((l) =>
           l.who === "bot" && !l.text && !l.reply ? null : (
             <div key={l.id} className={`chat-line ${l.who}`}>
@@ -645,100 +665,141 @@ function ChatConversation({ role = "resident", embedded = false, onBookingConfir
             {resume.isPending ? "Đang xử lý xác nhận…" : streamStatus}
           </p>
         ) : null}
-      </div>
 
-      {draft ? <DraftSlotBar draft={draft} vehicleLabel={vehicleLabel} /> : null}
+        {draft ? <DraftSlotBar draft={draft} vehicleLabel={vehicleLabel} /> : null}
 
-      {hasMissingDraftSlots && draft ? (
-        <MissingSlotsQuickFill
-          key={lastBot?.id ?? "quick-fill"}
-          draft={draft}
-          sliderSoc={sliderSoc}
-          onSliderSocChange={setSliderSoc}
-          embedded={embedded}
-          onSubmit={(msg) => submit(msg)}
-        />
-      ) : null}
+        {hasMissingDraftSlots && draft ? (
+          <MissingSlotsQuickFill
+            key={lastBot?.id ?? "quick-fill"}
+            draft={draft}
+            sliderSoc={sliderSoc}
+            onSliderSocChange={setSliderSoc}
+            embedded={embedded}
+            theme={theme}
+            onSubmit={(msg) => submit(msg)}
+          />
+        ) : null}
 
-      {resume.error instanceof ApiError && resume.error.status === 409 ? (
-        <div style={{ marginTop: 12 }}>
-          <Notice title="Chưa đặt được lịch qua Trợ lý" tone="gold" icon="alert">
-            <span>
-              {resume.error.detail} Gửi lại yêu cầu sạc để lấy thẻ mới.
-              <br />
-              {onOpenBook ? (
-                <button type="button" onClick={onOpenBook} className="btn btn-primary small" style={{ display: "inline-flex", marginTop: 8 }}>
+        {resume.error instanceof ApiError && resume.error.status === 409 ? (
+          <div style={{ marginTop: 4 }}>
+            <Notice title="Chưa đặt được lịch qua Trợ lý" tone="gold" icon="alert">
+              <span>
+                {resume.error.detail} Gửi lại yêu cầu sạc để lấy thẻ mới.
+                <br />
+                {onOpenBook ? (
+                  <button type="button" onClick={onOpenBook} className="btn btn-primary small" style={{ display: "inline-flex", marginTop: 8 }}>
+                    Đặt lịch bằng biểu mẫu
+                    <Icon name="arrow" />
+                  </button>
+                ) : null}
+              </span>
+            </Notice>
+          </div>
+        ) : null}
+        {error && !(resume.error instanceof ApiError && resume.error.status === 409) ? (
+          <div style={{ marginTop: 4 }}>
+            {error instanceof ApiError && error.isNotImplemented ? (
+              <NotImplementedPanel endpoint="POST /api/v1/chat" taskId={error.taskId} detail={error.detail} />
+            ) : (
+              <ErrorPanel error={error} />
+            )}
+            {resident && onOpenBook && (llmDown || (error instanceof ApiError && error.status === 409)) ? (
+              <p style={{ marginTop: 8 }}>
+                <button type="button" onClick={onOpenBook} className="textbtn">
                   Đặt lịch bằng biểu mẫu
                   <Icon name="arrow" />
                 </button>
-              ) : null}
-            </span>
-          </Notice>
-        </div>
-      ) : null}
-      {error && !(resume.error instanceof ApiError && resume.error.status === 409) ? (
-        <div style={{ marginTop: 12 }}>
-          {error instanceof ApiError && error.isNotImplemented ? (
-            <NotImplementedPanel endpoint="POST /api/v1/chat" taskId={error.taskId} detail={error.detail} />
-          ) : (
-            <ErrorPanel error={error} />
-          )}
-          {resident && onOpenBook && (llmDown || (error instanceof ApiError && error.status === 409)) ? (
-            <p style={{ marginTop: 8 }}>
-              <button type="button" onClick={onOpenBook} className="textbtn">
-                Đặt lịch bằng biểu mẫu
-                <Icon name="arrow" />
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      <div className={isDark ? "mt-auto flex shrink-0 flex-col gap-2 border-t border-white/10 pt-2" : undefined}>
+        {quickReplies.length > 0 ? (
+          <div className={isDark ? "flex flex-wrap gap-1.5" : "actions"} style={isDark ? undefined : { marginTop: 12 }}>
+            {quickReplies.map((s) => (
+              <button
+                key={s}
+                type="button"
+                className={
+                  isDark
+                    ? "rounded-xl border border-white/15 bg-white/5 px-2.5 py-1.5 text-left text-[11.5px] font-medium text-slate-100 hover:bg-white/15"
+                    : "btn btn-secondary small"
+                }
+                onClick={() => submit(s)}
+              >
+                {s}
               </button>
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-      {quickReplies.length > 0 ? (
-        <div className="actions" style={{ marginTop: 12 }}>
-          {quickReplies.map((s) => (
-            <button key={s} type="button" className="btn btn-secondary small" onClick={() => submit(s)}>
-              {s}
+            ))}
+          </div>
+        ) : null}
+        <form onSubmit={onSubmit} className={isDark ? "flex items-center gap-2" : "chat-form"}>
+          <label htmlFor="chat-input" className="sr-only">
+            Tin nhắn cho Trợ lý sạc
+          </label>
+          {resident ? (
+            <button
+              type="button"
+              className={
+                isDark
+                  ? `inline-flex h-10 min-w-10 items-center justify-center gap-1 rounded-xl border px-2.5 text-xs font-semibold disabled:opacity-45 ${
+                      isRecording
+                        ? "border-emerald-400 bg-emerald-500 text-slate-950"
+                        : "border-white/15 bg-white/10 text-slate-100 hover:bg-white/20"
+                    }`
+                  : `btn ${isRecording ? "btn-primary" : "btn-secondary"}`
+              }
+              onClick={toggleVoiceRecording}
+              disabled={isTranscribing || send.isPending || isStreaming}
+              aria-label={isRecording ? "Dừng ghi âm" : "Nói bằng giọng tiếng Việt"}
+              title={isRecording ? "Bấm để dừng ghi âm" : "Nhập bằng giọng nói (Bắc/Trung/Nam)"}
+            >
+              <Icon name={isRecording ? "stop" : "mic"} />
+              {isRecording ? `${recordSeconds}s` : null}
             </button>
-          ))}
-        </div>
-      ) : null}
-      <form onSubmit={onSubmit} className="chat-form">
-        <label htmlFor="chat-input" className="sr-only">
-          Tin nhắn cho Trợ lý sạc
-        </label>
-        {resident ? <button
-          type="button"
-          className={`btn ${isRecording ? "btn-primary" : "btn-secondary"}`}
-          onClick={toggleVoiceRecording}
-          disabled={isTranscribing || send.isPending || isStreaming}
-          aria-label={isRecording ? "Dừng ghi âm" : "Nói bằng giọng tiếng Việt"}
-          title={isRecording ? "Bấm để dừng ghi âm" : "Nhập bằng giọng nói (Bắc/Trung/Nam)"}
-        >
-          <Icon name={isRecording ? "stop" : "mic"} />
-          {isRecording ? `${recordSeconds}s` : null}
-        </button> : null}
-        <input
-          ref={inputRef}
-          id="chat-input"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder={
-            isRecording
-              ? "Đang nghe giọng nói tiếng Việt…"
-              : isTranscribing
-                ? "Đang nhận dạng giọng nói…"
-                : resident ? "Nhập hoặc nói nhu cầu sạc…" : "Nhập câu hỏi về trạm…"
-          }
-          aria-invalid={tooLong || undefined}
-          aria-describedby="chat-hint"
-        />
-        <button type="submit" className="btn btn-primary" disabled={!text.trim() || tooLong || send.isPending} aria-label="Gửi">
-          <Icon name="arrow" />
-        </button>
-      </form>
-      <span id="chat-hint" className="hint" style={{ color: tooLong ? "var(--red)" : undefined }}>
-        {tooLong ? "Tin nhắn tối đa 5.000 ký tự." : voiceNotice ?? ""}
-      </span>
+          ) : null}
+          <input
+            ref={inputRef}
+            id="chat-input"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={
+              isRecording
+                ? "Đang nghe giọng nói tiếng Việt…"
+                : isTranscribing
+                  ? "Đang nhận dạng giọng nói…"
+                  : resident ? "Nhập hoặc nói nhu cầu sạc…" : "Nhập câu hỏi về trạm…"
+            }
+            aria-invalid={tooLong || undefined}
+            aria-describedby="chat-hint"
+            className={
+              isDark
+                ? "h-10 min-w-0 flex-1 rounded-xl border border-white/15 bg-black/35 px-3 text-xs text-white placeholder:text-slate-400 focus:border-emerald-400 focus:outline-none"
+                : undefined
+            }
+          />
+          <button
+            type="submit"
+            className={
+              isDark
+                ? "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500 font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+                : "btn btn-primary"
+            }
+            disabled={!text.trim() || tooLong || send.isPending}
+            aria-label="Gửi"
+          >
+            <Icon name="arrow" />
+          </button>
+        </form>
+        {tooLong || voiceNotice ? (
+          <span id="chat-hint" className={isDark ? "text-[11px] text-slate-400" : "hint"} style={{ color: tooLong ? "var(--red)" : undefined }}>
+            {tooLong ? "Tin nhắn tối đa 5.000 ký tự." : voiceNotice}
+          </span>
+        ) : (
+          <span id="chat-hint" className="sr-only" />
+        )}
+      </div>
     </section>
   );
 }
@@ -787,73 +848,24 @@ function DraftSlotBar({ draft, vehicleLabel }: { draft: DraftSlots; vehicleLabel
   );
 }
 
-function addMinutesHHMM(
-  addMin: number,
-  stationNowIso?: string | null,
-): { hhmm: string; dayLabel: "hôm nay" | "ngày mai" } {
-  if (stationNowIso) {
-    const base = getStationLocalParts(stationNowIso);
-    const target = getStationLocalParts(stationNowIso, 0, addMin);
-    const hh = String(target.hour).padStart(2, "0");
-    const mm = String(target.minute).padStart(2, "0");
-    return { hhmm: `${hh}:${mm}`, dayLabel: target.ymd !== base.ymd ? "ngày mai" : "hôm nay" };
-  }
-  const now = new Date();
-  const target = new Date(now.getTime() + addMin * 60_000);
-  const hh = String(target.getHours()).padStart(2, "0");
-  const mm = String(target.getMinutes()).padStart(2, "0");
-  const isTomorrow = target.getDate() !== now.getDate();
-  return { hhmm: `${hh}:${mm}`, dayLabel: isTomorrow ? "ngày mai" : "hôm nay" };
-}
-
-function shiftSelectedTime(
-  currentHHMM: string,
-  currentDay: "hôm nay" | "ngày mai",
-  deltaMin: number,
-  stationNowIso?: string | null,
-): { hhmm: string; dayLabel: "hôm nay" | "ngày mai" } {
-  const nowTotal = stationNowIso
-    ? getStationLocalParts(stationNowIso).totalMinutesInDay
-    : (() => {
-        const now = new Date();
-        return now.getHours() * 60 + now.getMinutes();
-      })();
-  const [hStr, mStr] = currentHHMM.split(":");
-  const curH = Number.parseInt(hStr ?? "0", 10) || 0;
-  const curM = Number.parseInt(mStr ?? "0", 10) || 0;
-  const curTotal = (currentDay === "ngày mai" ? 1440 : 0) + curH * 60 + curM;
-  const minTotal = nowTotal + 10;
-  const nextTotal = Math.max(minTotal, Math.min(2879, curTotal + deltaMin));
-  const nextDay: "hôm nay" | "ngày mai" = nextTotal >= 1440 ? "ngày mai" : "hôm nay";
-  const inDay = nextTotal % 1440;
-  const hh = String(Math.floor(inDay / 60)).padStart(2, "0");
-  const mm = String(inDay % 60).padStart(2, "0");
-  return { hhmm: `${hh}:${mm}`, dayLabel: nextDay };
-}
-
-/** Giờ HH:MM đã qua so với giờ trạm hiện tại ⇒ hiểu là ngày mai (người dùng đặt lịch tương lai). */
-function dayForHHMM(hhmm: string, stationNowIso?: string | null): "hôm nay" | "ngày mai" {
-  const [hStr, mStr] = hhmm.split(":");
-  const total = (Number.parseInt(hStr ?? "0", 10) || 0) * 60 + (Number.parseInt(mStr ?? "0", 10) || 0);
-  const nowTotal = stationNowIso
-    ? getStationLocalParts(stationNowIso).totalMinutesInDay
-    : (() => {
-        const now = new Date();
-        return now.getHours() * 60 + now.getMinutes();
-      })();
-  return total < nowTotal ? "ngày mai" : "hôm nay";
+function formatSlotPhrase(slot: ClockSlot): string {
+  const hh = String(slot.hour).padStart(2, "0");
+  const mm = String(slot.minute).padStart(2, "0");
+  return `${hh}:${mm} ${slot.dayOffset === 1 ? "ngày mai" : "hôm nay"}`;
 }
 
 export function MissingSlotsQuickFill({
   draft,
   sliderSoc,
   onSliderSocChange,
+  theme = "light",
   onSubmit,
 }: {
   draft: DraftSlots;
   sliderSoc: number;
   onSliderSocChange: (v: number) => void;
   embedded?: boolean;
+  theme?: "light" | "dark";
   onSubmit: (message: string) => void;
 }) {
   const needSocNow = draft.soc_now === undefined;
@@ -864,20 +876,23 @@ export function MissingSlotsQuickFill({
   const needDeadline = !draft.deadline;
 
   const stationClock = useStationClock();
+  const clockRef = stationClock?.stationNowIso ?? null;
+  const nowTotal = nowRoundedMinutes(clockRef);
+  const maxHorizonTotal = nowTotal + 24 * 60;
+
   const [pickedSocNow, setPickedSocNow] = useState(false);
-  const [socTarget, setSocTarget] = useState<number>(80);
+  const [socTarget, setSocTarget] = useState<number>(() => draft.soc_target ?? Math.max(80, Math.min(100, sliderSoc + 20)));
   const [zone, setZone] = useState<"AC" | "DC" | null>(null);
   const [mode, setMode] = useState<"walk_in" | "reservation" | null>(null);
-  const [initialArrival] = useState(() => addMinutesHHMM(30, stationClock?.stationNowIso));
-  const [arrivalHHMM, setArrivalHHMM] = useState(initialArrival.hhmm);
-  // Ngày của giờ đến luôn đi cùng giờ (qua nửa đêm ⇒ "ngày mai"), tính theo giờ TRẠM chứ không mặc định "hôm nay".
-  const [arrivalDay, setArrivalDay] = useState<"hôm nay" | "ngày mai">(initialArrival.dayLabel);
-  const onArrivalChange = (hhmm: string) => {
-    setArrivalHHMM(hhmm);
-    setArrivalDay(dayForHHMM(hhmm, stationClock?.stationNowIso));
-  };
-  const [deadlineHHMM, setDeadlineHHMM] = useState("07:00");
-  const [deadlineDay, setDeadlineDay] = useState<"hôm nay" | "ngày mai">("ngày mai");
+  const [arrivalSlot, setArrivalSlot] = useState<ClockSlot>(() => slotFromTotal(nowTotal + 30));
+  const [deadlineSlot, setDeadlineSlot] = useState<ClockSlot>(() => slotFromTotal(nowTotal + 60));
+
+  const effectiveSocNow = draft.soc_now ?? sliderSoc;
+  const effectiveSocTarget = draft.soc_target ?? socTarget;
+  const minTarget = Math.min(100, effectiveSocNow + 5);
+  const minArrivalTotal = nowTotal + 5;
+  const startTotal = mode === "reservation" || needArrival ? Math.max(minArrivalTotal, slotToTotal(arrivalSlot)) : nowTotal;
+  const minDeadlineTotal = startTotal + 15;
 
   function handleSend() {
     const parts: string[] = [];
@@ -888,13 +903,13 @@ export function MissingSlotsQuickFill({
       if (mode === "walk_in") {
         parts.push("đang ở bãi");
       } else {
-        parts.push(`đặt lịch hẹn đến lúc ${arrivalHHMM} ${arrivalDay}`);
+        parts.push(`đặt lịch hẹn đến lúc ${formatSlotPhrase(arrivalSlot)}`);
       }
     } else if (needArrival) {
-      parts.push(`đến bãi lúc ${arrivalHHMM} ${arrivalDay}`);
+      parts.push(`đến bãi lúc ${formatSlotPhrase(arrivalSlot)}`);
     }
-    if (needDeadline && deadlineHHMM) {
-      parts.push(`cần lấy xe lúc ${deadlineHHMM} ${deadlineDay}`);
+    if (needDeadline) {
+      parts.push(`cần lấy xe lúc ${formatSlotPhrase(deadlineSlot)}`);
     }
     if (parts.length > 0) {
       onSubmit(parts.join(", "));
@@ -909,63 +924,49 @@ export function MissingSlotsQuickFill({
     needArrival ||
     needDeadline;
 
+  const isDark = theme === "dark";
+
   return (
     <div
       style={{
-        marginTop: 10,
-        padding: "10px 12px",
-        borderRadius: 10,
-        border: "1px solid var(--line)",
-        background: "var(--surface-2, rgba(0,0,0,0.03))",
-        display: "grid",
-        gap: 8,
+        marginTop: 6,
+        padding: "10px 10px",
+        borderRadius: 12,
+        border: isDark ? "1px solid rgba(255, 255, 255, 0.14)" : "1px solid var(--line)",
+        background: isDark ? "rgba(255, 255, 255, 0.05)" : "var(--surface-2, rgba(0,0,0,0.03))",
+        display: "flex",
+        flexDirection: "column",
+        gap: 10,
       }}
     >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-        <span className="hint" style={{ fontWeight: 600 }}>
-          Điền nhanh phần còn thiếu (gửi 1 lần để tiết kiệm lượt)
-        </span>
-      </div>
+      <span className="hint" style={{ fontWeight: 600 }}>
+        Điền nhanh phần còn thiếu (gửi 1 lần để tiết kiệm lượt)
+      </span>
 
-      {needSocNow ? (
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <span className="hint" style={{ minWidth: 96 }}>Pin hiện tại:</span>
-          <input
-            type="range"
-            min={1}
-            max={95}
-            step={1}
-            value={sliderSoc}
-            aria-label="Phần trăm pin hiện tại"
-            onChange={(e) => {
-              onSliderSocChange(Number(e.target.value));
-              setPickedSocNow(true);
-            }}
-            style={{ flex: 1 }}
-          />
-          <strong style={{ minWidth: 38, textAlign: "right" }}>{sliderSoc}%</strong>
-        </div>
-      ) : null}
-
-      {needSocTarget ? (
-        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-          <span className="hint" style={{ minWidth: 96 }}>Pin mục tiêu:</span>
-          {[80, 90, 100].map((v) => (
-            <button
-              key={v}
-              type="button"
-              className={`btn small ${socTarget === v ? "btn-primary" : "btn-secondary"}`}
-              onClick={() => setSocTarget(v)}
-            >
-              {v}%
-            </button>
-          ))}
-        </div>
+      {needSocNow || needSocTarget ? (
+        <VerticalBatteryPair
+          socNow={effectiveSocNow}
+          socTarget={effectiveSocTarget}
+          minTarget={minTarget}
+          theme={theme}
+          onSocNowChange={(v) => {
+            if (!needSocNow) return;
+            onSliderSocChange(v);
+            setPickedSocNow(true);
+            if (needSocTarget && socTarget < Math.min(100, v + 5)) {
+              setSocTarget(Math.min(100, v + 5));
+            }
+          }}
+          onSocTargetChange={(v) => {
+            if (!needSocTarget) return;
+            setSocTarget(Math.max(minTarget, v));
+          }}
+        />
       ) : null}
 
       {needZone ? (
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-          <span className="hint" style={{ minWidth: 96 }}>Loại trụ:</span>
+          <span className="hint" style={{ minWidth: 74 }}>Loại trụ:</span>
           <button
             type="button"
             className={`btn small ${zone === "AC" ? "btn-primary" : "btn-secondary"}`}
@@ -985,7 +986,7 @@ export function MissingSlotsQuickFill({
 
       {needMode ? (
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-          <span className="hint" style={{ minWidth: 96 }}>Hình thức:</span>
+          <span className="hint" style={{ minWidth: 74 }}>Hình thức:</span>
           <button
             type="button"
             className={`btn small ${mode === "walk_in" ? "btn-primary" : "btn-secondary"}`}
@@ -1000,60 +1001,55 @@ export function MissingSlotsQuickFill({
           >
             Đặt lịch hẹn
           </button>
-          {mode === "reservation" ? (
-            <input
-              type="time"
-              aria-label="Giờ dự kiến đến bãi"
-              value={arrivalHHMM}
-              onChange={(e) => onArrivalChange(e.target.value)}
-              style={{ width: 105 }}
-            />
-          ) : null}
         </div>
-      ) : needArrival ? (
-        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          <span className="hint" style={{ minWidth: 96 }}>Giờ đến bãi:</span>
-          <input
-            type="time"
-            aria-label="Giờ dự kiến đến bãi"
-            value={arrivalHHMM}
-            onChange={(e) => onArrivalChange(e.target.value)}
-            style={{ width: 105 }}
+      ) : null}
+
+      {(needMode && mode === "reservation") || needArrival ? (
+        <div
+          style={{
+            padding: "8px 10px",
+            borderRadius: 10,
+            background: isDark ? "rgba(0, 0, 0, 0.22)" : "rgba(0, 0, 0, 0.03)",
+            border: isDark ? "1px solid rgba(255, 255, 255, 0.08)" : "1px solid var(--line)",
+          }}
+        >
+          <AndroidTimePicker
+            label="Giờ dự kiến đến bãi"
+            value={arrivalSlot}
+            minAllowedTotal={minArrivalTotal}
+            maxAllowedTotal={maxHorizonTotal}
+            stationNowIso={clockRef}
+            showTariff={false}
+            theme={theme}
+            onChange={(next) => {
+              setArrivalSlot(next);
+              if (slotToTotal(deadlineSlot) < slotToTotal(next) + 15) {
+                setDeadlineSlot(slotFromTotal(slotToTotal(next) + 30));
+              }
+            }}
           />
         </div>
       ) : null}
 
       {needDeadline ? (
-        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-          <span className="hint" style={{ minWidth: 96 }}>Giờ lấy xe:</span>
-          {([-60, -30, 30, 60] as const).map((delta) => (
-            <button
-              key={delta}
-              type="button"
-              className="btn btn-secondary small"
-              onClick={() => {
-                const next = shiftSelectedTime(deadlineHHMM, deadlineDay, delta, stationClock?.stationNowIso);
-                setDeadlineHHMM(next.hhmm);
-                setDeadlineDay(next.dayLabel);
-              }}
-            >
-              {delta === -60 ? "-1 giờ" : delta === -30 ? "-30 phút" : delta === 30 ? "+30 phút" : "+1 giờ"}
-            </button>
-          ))}
-          <input
-            type="time"
-            aria-label="Giờ cần lấy xe"
-            value={deadlineHHMM}
-            onChange={(e) => setDeadlineHHMM(e.target.value)}
-            style={{ width: 105 }}
+        <div
+          style={{
+            padding: "8px 10px",
+            borderRadius: 10,
+            background: isDark ? "rgba(0, 0, 0, 0.22)" : "rgba(0, 0, 0, 0.03)",
+            border: isDark ? "1px solid rgba(255, 255, 255, 0.08)" : "1px solid var(--line)",
+          }}
+        >
+          <AndroidTimePicker
+            label="Giờ cần lấy xe"
+            value={deadlineSlot}
+            minAllowedTotal={minDeadlineTotal}
+            maxAllowedTotal={maxHorizonTotal}
+            stationNowIso={clockRef}
+            showTariff={false}
+            theme={theme}
+            onChange={setDeadlineSlot}
           />
-          <button
-            type="button"
-            className="btn btn-secondary small"
-            onClick={() => setDeadlineDay((d) => (d === "hôm nay" ? "ngày mai" : "hôm nay"))}
-          >
-            {deadlineDay === "hôm nay" ? "Hôm nay" : "Ngày mai"}
-          </button>
         </div>
       ) : null}
 

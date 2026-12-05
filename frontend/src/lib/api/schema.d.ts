@@ -41,6 +41,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Register
+         * @description Self-registration for Resident on active isolated Showcase only; Operator is never self-service.
+         */
+        post: operations["register_api_v1_auth_register_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat": {
         parameters: {
             query?: never;
@@ -360,6 +380,26 @@ export interface paths {
         };
         /** Final Station */
         get: operations["final_station_api_v1_demo_final_station_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/demo/observation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Observation
+         * @description Anonymous, read-only, run-fenced 3D projection; no Operator token or private session data.
+         */
+        get: operations["observation_api_v1_demo_observation_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2442,6 +2482,58 @@ export interface components {
             /** Minuteindex */
             minuteIndex: number;
         };
+        /** DemoObservation */
+        DemoObservation: {
+            /** Bays */
+            bays: components["schemas"]["DemoObservationBay"][];
+            clock: components["schemas"]["DemoClockStatusResponse"] | null;
+            /**
+             * Completed
+             * @default false
+             */
+            completed: boolean;
+            /** Grid Input Kw */
+            grid_input_kw: number;
+            /** Grid Input Limit Kw */
+            grid_input_limit_kw: number;
+            /** Queue Counts */
+            queue_counts: {
+                [key: string]: number;
+            };
+            scenario: components["schemas"]["InteractiveScenarioStatus"] | null;
+            /** Station Id */
+            station_id: string;
+            /**
+             * Timestamp
+             * Format: date-time
+             */
+            timestamp: string;
+            /** Timezone */
+            timezone: string;
+        };
+        /** DemoObservationBay */
+        DemoObservationBay: {
+            /** Cabinet Id */
+            cabinet_id: string;
+            /** Connector Id */
+            connector_id: string;
+            /** Max Power Kw */
+            max_power_kw: number;
+            /** Occupied */
+            occupied: boolean;
+            /** Scene Bay Id */
+            scene_bay_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "busy" | "idle" | "fault";
+            /**
+             * Zone
+             * @enum {string}
+             */
+            zone: "AC" | "DC";
+        };
         /** DemoTariffInfo */
         DemoTariffInfo: {
             /**
@@ -3715,6 +3807,20 @@ export interface components {
              * @default false
              */
             superseded_by_later_revision: boolean;
+        };
+        /**
+         * ResidentRegistrationRequest
+         * @description Isolated Showcase only. Role is fixed by the server; demo identities are reserved.
+         */
+        ResidentRegistrationRequest: {
+            /** Confirm Password */
+            confirm_password: string;
+            /** Display Name */
+            display_name: string;
+            /** Email */
+            email: string;
+            /** Password */
+            password: string;
         };
         /**
          * ResidentSessionView
@@ -5441,6 +5547,93 @@ export interface operations {
             };
         };
     };
+    register_api_v1_auth_register_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResidentRegistrationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     chat_api_v1_chat_post: {
         parameters: {
             query?: never;
@@ -7094,6 +7287,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DemoFinalStation"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    observation_api_v1_demo_observation_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemoObservation"];
                 };
             };
             /** @description Unauthorized */

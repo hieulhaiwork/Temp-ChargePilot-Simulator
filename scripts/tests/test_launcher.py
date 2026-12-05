@@ -878,3 +878,50 @@ def test_demo_jwt_revoked_on_hash_change_only_for_demo(monkeypatch):
         else:
             assert auth.decode_token(token).user_id == user.user_id
         assert auth.decode_token(auth._issue_token(user)).user_id == user.user_id
+
+
+def test_g83_create_operator_requires_verified_stopped_checkpoint(control, monkeypatch):
+    choices = control.config.defaults()
+    request = config.CreateOperator(
+        choices=choices, email="additional@example.demo.invalid", name="Additional Operator", confirm=True
+    )
+    with pytest.raises(config.LauncherError, match="Kiểm tra DB"):
+        control.create_operator(request)
+    monkeypatch.setattr(controller, "inspect_checkpoint", lambda *_: database.Checkpoint("0011", used=True))
+    control._read_db(choices, control.config.base.database_url)
+    control.phase = "ready"
+    with pytest.raises(config.LauncherError, match="Stop Showcase"):
+        control.create_operator(request)
+    control.phase = "stopped"
+    created = []
+    from scripts.launcher import demo_credentials
+
+    monkeypatch.setattr(demo_credentials, "verify_demo_password", lambda *_: None)
+    monkeypatch.setattr(controller.repository, "create_demo_operator", lambda *args: created.append(args))
+    assert control.create_operator(request) == {"created": True, "stored": True}
+    assert created[0][:3] == (control.config.base.database_url, request.email, request.name)
+    assert created[0][3].startswith("scrypt$")
+    assert created[0][3] not in json.dumps(control.snapshot())
+    assert control.credentials.path.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"email": "real@example.com"},
+        {"email": "operator@example.invalid"},
+        {"confirm": False},
+        {"name": "  "},
+    ],
+)
+def test_g83_create_operator_requires_demo_domain_and_confirmation(control, invalid):
+    with pytest.raises(ValidationError):
+        config.CreateOperator.model_validate(
+            {
+                "choices": control.config.defaults(),
+                "email": "additional@example.demo.invalid",
+                "name": "Additional Operator",
+                "confirm": True,
+                **invalid,
+            }
+        )

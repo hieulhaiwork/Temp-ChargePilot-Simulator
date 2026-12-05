@@ -13,6 +13,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 from src.models.charging import Booking, ConsentScope, SessionPlan
 from src.models.control import DecisionLogEntry, Role
+from src.models.identity import DEMO_DOMAIN, MAX_ACCOUNT_PASSWORD_LENGTH, MIN_ACCOUNT_PASSWORD_LENGTH
 from src.models.station import ConnectorState, SessionProgress, StationState, ZoneUsage
 
 
@@ -61,6 +62,29 @@ class LoginRequest(BaseModel):
 
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=256)
+
+
+class ResidentRegistrationRequest(BaseModel):
+    """Isolated Showcase only. Role is fixed by the server; demo identities are reserved."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+    email: str = Field(min_length=3, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+    display_name: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=MIN_ACCOUNT_PASSWORD_LENGTH, max_length=MAX_ACCOUNT_PASSWORD_LENGTH)
+    confirm_password: str = Field(min_length=MIN_ACCOUNT_PASSWORD_LENGTH, max_length=MAX_ACCOUNT_PASSWORD_LENGTH)
+
+    @model_validator(mode="after")
+    def validate_registration(self):
+        self.email = self.email.lower()
+        self.display_name = self.display_name.strip()
+        if (
+            not self.display_name
+            or self.password != self.confirm_password
+            or any("\x00" in value for value in (self.email, self.display_name, self.password))
+            or self.email.rsplit("@", 1)[1] in {DEMO_DOMAIN, "example.invalid", "persona.invalid"}
+        ):
+            raise ValueError("Thông tin đăng ký không hợp lệ hoặc email dành riêng cho demo.")
+        return self
 
 
 class TokenResponse(BaseModel):

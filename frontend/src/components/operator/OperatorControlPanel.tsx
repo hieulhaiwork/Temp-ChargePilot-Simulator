@@ -2,6 +2,9 @@
 
 import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
+import { useQuery } from "@tanstack/react-query";
+import { useApiClient } from "@/lib/api/apiScope";
+import { unwrap } from "@/lib/api/client";
 
 import { CopilotPanel } from "@/components/copilot/CopilotPanel";
 import { RoleLoginForm } from "@/components/interactive/RoleLoginForm";
@@ -15,13 +18,17 @@ import { InteractionBusyProvider } from "@/lib/interactive/interactionBusy";
 import { clearDemoRoleIfCurrent, useDemoRoleSession } from "@/lib/interactive/sessionStore";
 import { StationClockContext, type StationClockSnapshot } from "@/lib/stationClock";
 
-type OperatorTab = "station" | "approvals" | "copilot";
+type OperatorTab = "overview" | "schedule" | "approvals" | "copilot";
 
 export interface OperatorControlPanelProps {
   liveReady: boolean;
   interactionMode?: "freeze" | "continuous";
   isLiveVerified?: () => boolean;
   snapshot: DemoWorldSnapshot | null;
+  selectedCabinet?: string | null;
+  selectedBooking?: string | null;
+  onSelectCabinet?: (id: string) => void;
+  onSelectBooking?: (id: string) => void;
   clockStatus?: DemoClockStatus | null;
   battleOpen?: boolean;
   canOpenBattle: boolean;
@@ -43,18 +50,17 @@ function ScopedOperatorPanel({
   interactionMode = "freeze",
   isLiveVerified,
   snapshot,
+  selectedCabinet, selectedBooking, onSelectCabinet, onSelectBooking,
   clockStatus,
   battleOpen = false,
-  canOpenBattle,
-  onOpenBattle,
-  onClose,
-  onSwitchToResident,
+  onClose, onSwitchToResident,
   onClockStatusChange,
   onClockRefresh,
   onInteractionBusyChange,
 }: OperatorControlPanelProps) {
   const operatorSession = useDemoRoleSession("operator");
-  const [tab, setTab] = useState<OperatorTab>("station");
+  const [tab, setTab] = useState<OperatorTab>("overview");
+  const [expanded, setExpanded] = useState(false);
   const [approvalsSubTab, setApprovalsSubTab] = useState<OperatorApprovalsSubTab>("pending");
   const [decisionNeedsFreeze, setDecisionNeedsFreeze] = useState(false);
   const [interactionBusy, setInteractionBusy] = useState(false);
@@ -120,24 +126,27 @@ function ScopedOperatorPanel({
   const keepCopilotMounted = copilotReady || interactionBusy;
 
   return (
+    <RoleSessionProvider role="operator" canWrite={canWrite}>
     <aside
       aria-label="Bảng điều khiển Ban quản lý"
-      className="pointer-events-auto flex h-[calc(100vh-148px)] w-[430px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-sky-400/35 bg-[#0f171ef5] text-xs text-[#eef3f5] shadow-2xl backdrop-blur-md"
+      className={`pointer-events-auto flex h-[calc(100vh-120px)] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-slate-600 bg-[#101923f8] text-xs text-slate-100 shadow-2xl backdrop-blur-md ${operatorSession ? expanded ? "w-[1020px]" : "w-[620px]" : "w-[420px]"}`}
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2 border-b border-white/10 px-4 py-3">
         <div>
           <div className="flex flex-wrap items-center gap-2 text-[10px] font-bold tracking-wider uppercase">
-            <span className="text-sky-300">🛠️ Ban quản lý · Trạm LIVE</span>
+            <span className="text-sky-300">CHARGEPILOT / OPERATOR</span>
             {operatorSession && (
               <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9.5px] text-emerald-200">
                 {operatorSession.displayName}
               </span>
             )}
           </div>
-          <h2 className="mt-0.5 text-sm font-bold text-white">Điều khiển & Giám sát trạm</h2>
+          <h2 className="mt-0.5 text-sm font-bold text-white">Trung tâm vận hành trạm</h2>
         </div>
         <div className="flex items-center gap-1.5">
+          {operatorSession && <button type="button" disabled={exitBlocked} aria-pressed={expanded} onClick={() => setExpanded(v => !v)}
+            className="rounded-lg bg-white/10 px-2.5 py-1 font-semibold hover:bg-white/20">{expanded ? "Thu gọn" : "Mở rộng"}</button>}
           {operatorSession && (
             <button
               type="button"
@@ -200,12 +209,13 @@ function ScopedOperatorPanel({
 
       {/* Tabs */}
       {operatorSession && (
-        <div role="tablist" aria-label="Chức năng ban quản lý" className="grid grid-cols-3 gap-1 border-b border-white/10 bg-black/25 p-1.5 text-[11px]">
+        <div role="tablist" aria-label="Chức năng ban quản lý" className="grid grid-cols-2 gap-1 border-b border-white/10 bg-black/25 p-2 text-xs sm:grid-cols-4">
           {(
             [
-              ["station", "📊 Trạm & Lịch"],
-              ["approvals", "🛡️ Duyệt HITL"],
-              ["copilot", "🤖 AI Copilot"],
+              ["overview", "Tổng quan"],
+              ["schedule", "Phiên & Lịch"],
+              ["approvals", "Cảnh báo & Duyệt HITL"],
+              ["copilot", "AI Copilot"],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -223,7 +233,7 @@ function ScopedOperatorPanel({
                 tab === id ? "bg-sky-500 text-slate-950" : "bg-white/5 text-slate-200 hover:bg-white/15"
               }`}
             >
-              {label}
+              {label}{id === "approvals" && <PendingApprovalCount liveReady={liveReady} poll={tab !== "approvals"} />}
             </button>
           ))}
         </div>
@@ -236,8 +246,12 @@ function ScopedOperatorPanel({
         ) : (
           <InteractionBusyProvider onBusyChange={setInteractionBusy}>
             <StationClockContext.Provider value={stationClock}>
-              <RoleSessionProvider role="operator" canWrite={canWrite}>
-                {tab === "station" && <OperatorStationView snapshot={snapshot} liveReady={liveReady} />}
+                {(tab === "overview" || tab === "schedule") && <OperatorStationView
+                  snapshot={snapshot} liveReady={liveReady} view={tab} selectedCabinet={selectedCabinet} selectedBooking={selectedBooking}
+                  onSelectCabinet={onSelectCabinet} onSelectBooking={onSelectBooking}
+                  onOpenAlerts={() => { if (!exitBlocked) setTab("approvals"); }}
+                  onOpenCopilot={() => { if (!exitBlocked) setTab("copilot"); }}
+                />}
                 {tab === "approvals" && (
                   <OperatorApprovalsView
                     liveReady={liveReady}
@@ -287,31 +301,28 @@ function ScopedOperatorPanel({
                     )}
                   </>
                 )}
-              </RoleSessionProvider>
             </StationClockContext.Provider>
           </InteractionBusyProvider>
         )}
       </div>
-
-      {/* Footer */}
-      <div className="flex items-center justify-between gap-2 border-t border-white/10 bg-black/30 px-3 py-2 text-[10.5px] text-slate-300">
-        <button
-          type="button"
-          disabled={!canOpenBattle}
-          onClick={onOpenBattle}
-          className="rounded bg-amber-500/25 px-2 py-1 font-semibold text-amber-100 hover:bg-amber-500/40 disabled:opacity-45"
-        >
-          ⚔️ Mở Battle Mode
-        </button>
-        <button
-          type="button"
-          disabled={exitBlocked}
-          onClick={onSwitchToResident}
-          className="font-semibold text-emerald-300 hover:underline disabled:opacity-45"
-        >
-          ← Sang giao diện Cư dân
-        </button>
-      </div>
+      {operatorSession && <div className="flex justify-end border-t border-white/10 p-2">
+        <button type="button" disabled={exitBlocked} onClick={onSwitchToResident} className="rounded px-2 py-1 text-emerald-200 hover:bg-white/10 disabled:opacity-45">← Sang giao diện Cư dân</button>
+      </div>}
     </aside>
+    </RoleSessionProvider>
   );
+}
+
+
+function PendingApprovalCount({liveReady, poll}: {liveReady: boolean; poll: boolean}) {
+  const api = useApiClient();
+  const query = useQuery({
+    queryKey: ["operator", "approvals"],
+    queryFn: () => unwrap(api.GET("/api/v1/operator/approvals")),
+    enabled: liveReady && poll,
+    refetchInterval: liveReady && poll ? 4000 : false,
+  });
+  if (!liveReady || query.isError || !Array.isArray(query.data)) return null;
+  const count = query.data.filter(a => a.status === "pending").length;
+  return <span aria-label={`${count} yêu cầu đang chờ`} className={`ml-1 inline-block rounded-full px-1.5 text-[10px] ${count ? "bg-amber-400 text-slate-950" : "bg-white/15 text-slate-200"}`}>{count}</span>;
 }

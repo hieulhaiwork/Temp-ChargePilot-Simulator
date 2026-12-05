@@ -239,6 +239,43 @@ class Controller:
                 return {"removed": True}
             return {"password": self.credentials.reveal(*args)}
 
+    def create_operator(self, request):
+        """Explicit admin action in local, CSRF-protected Launcher, never public backend."""
+        with self.lock:
+            if self.phase in {"working", "stopping", "ready"}:
+                raise LauncherError("Stop Showcase trước khi tạo Operator.")
+            self.config.validate(request.choices)
+            target = self._resolve_db(request.choices)
+            url = target[0]
+            if self._database_url != url or not self.database or self.database["target"] != request.choices.database:
+                raise LauncherError("Kiểm tra DB đã chọn trước khi tạo Operator.")
+            if not request.confirm or demo_account_kind(request.email, "operator") != "demo":
+                raise LauncherError("Chỉ tạo tài khoản Operator demo và cần xác nhận.")
+            db = self._read_db(request.choices, url)
+            if db.in_use or db.migrate:
+                raise LauncherError("Cần DB đã migrate và không có runtime sở hữu.")
+            password = secrets.token_urlsafe(12)
+            self.processes.redact.protect([password])
+            try:
+                repository.create_demo_operator(url, request.email, request.name.strip(), auth.hash_password(password))
+            except (ValueError, SQLAlchemyError):
+                raise LauncherError("Không tạo được Operator; kiểm tra email trùng và runtime owner.") from None
+            # DB committed. Do not lose a generated credential if local storage or refresh fails.
+            try:
+                self.credentials.store(url, "operator", request.email.lower(), password)
+            except (LauncherError, OSError):
+                self._read_db_after_account_create(request.choices, url)
+                return {"created": True, "stored": False, "password": password}
+            self._read_db_after_account_create(request.choices, url)
+            return {"created": True, "stored": True}
+
+    def _read_db_after_account_create(self, choices, url):
+        try:
+            self._read_db(choices, url)
+        except LauncherError:
+            self.database = None
+            self._database_url = None
+
     def refresh_accounts(self, choices):
         """Read-only refresh of the verified, currently selected checkpoint, even during a run."""
         with self.lock:

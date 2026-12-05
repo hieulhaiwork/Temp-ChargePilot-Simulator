@@ -20,6 +20,17 @@ const { redirectMock } = vi.hoisted(() => ({
   }),
 }));
 
+// G5's legacy fixtures intentionally omit run IDs. G8.3's run-fenced
+// observation is covered separately; supply its verified clock in this UI regression.
+vi.mock("@/lib/interactive/usePublicObservation", () => ({
+  usePublicObservation: () => ({
+    frame: null, ready: true, error: null,
+    clock: {station_now: "2026-11-23T20:00:00+07:00", time_scale: 60, state: "paused", paused: true,
+      pause_reason: "safety_hold", active_hold_count: 0, safety_hold: true, hold_ttl_seconds: 120, heartbeat_interval_seconds: 30},
+    isVerified: () => true, apply: () => {}, refresh: () => {},
+  }),
+}));
+
 vi.mock("next/navigation", () => ({
   redirect: redirectMock,
 }));
@@ -306,7 +317,7 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
       sockets[0].onmessage?.({ data: JSON.stringify({ type: "station_snapshot", payload: s9Station }) });
     });
     await waitFor(() => expect(btnBattle().disabled).toBe(false));
-    expect(screen.getByText(/Ngày điển hình · S9 \(typical_day\).*480\/1440 phút/)).toBeTruthy();
+    expect(screen.getByText(/Ngày điển hình · Bắt đầu .*24h/)).toBeTruthy();
 
     // R11/R12: Viewing approval cards leaves the backend safety pause and hold ownership alone.
     await waitFor(() => expect(screen.getByTestId("live-freeze-banner").textContent).toMatch(/Đã tạm dừng.*0 hold/));
@@ -314,7 +325,7 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
     fireEvent.click(screen.getByRole("tab", { name: /Duyệt HITL/ }));
     expect(await screen.findByText("Duyệt giới hạn AC-01-1")).toBeTruthy();
     expect(clockHoldEvents).toHaveLength(0);
-    fireEvent.click(screen.getByRole("tab", { name: /Trạm & Lịch/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Tổng quan/ }));
     expect(clockHoldEvents).toHaveLength(0);
     fireEvent.click(screen.getByRole("tab", { name: /Duyệt HITL/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Mở quyết định" }));
@@ -326,7 +337,7 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
 
     // A pending decision retains its lease on attempts to close the panel, leave HITL, or switch role.
     fireEvent.click(screen.getByRole("button", { name: "Đóng bảng ban quản lý" }));
-    fireEvent.click(screen.getByRole("tab", { name: /Trạm & Lịch/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Tổng quan/ }));
     fireEvent.click(screen.getByRole("button", { name: /1\. Cư dân/ }));
     expect(screen.getByRole("tab", { name: /Duyệt HITL/ }).getAttribute("aria-selected")).toBe("true");
     expect(clockHoldEvents).toHaveLength(freeze ? 1 : 0);
@@ -377,7 +388,7 @@ describe("G5 Unified Interactive Showcase (Canonical / & Live-only consolidation
     expect(fetchedUrls.some((u) => u.includes("/demo/traces/"))).toBe(false);
 
     // Re-login Operator -> reconnects Live WS -> Battle stays closed until explicitly clicked
-    fireEvent.click(screen.getByRole("button", { name: "Đăng nhập Operator" }));
+    if (!screen.queryByRole("button", { name: "Vào vận hành cục bộ" })) fireEvent.click(screen.getByRole("button", { name: /Bảng Ban quản lý/ }));
     const submitLogin = await screen.findByRole<HTMLButtonElement>("button", { name: "Vào vận hành cục bộ" });
     expect(screen.getByLabelText("Email Operator")).toBeTruthy();
     await waitFor(() => expect(submitLogin.disabled).toBe(false));

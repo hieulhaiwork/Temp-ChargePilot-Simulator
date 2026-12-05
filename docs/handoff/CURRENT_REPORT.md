@@ -1,3 +1,25 @@
+# G8.3 — Operator dashboard, quan sát và danh tính
+
+**HANDOFF_READY; self-test, chờ Human nghiệm thu.** Baseline mirror `29c2cd7` (G8.2 v4 đã được Human nghiệm thu). Patch incremental, không commit/push hoặc migration mới.
+
+## Phạm vi
+
+- Trung tâm vận hành: bốn tab, chiều ngang mở rộng, KPI tải lưới/cổng/queue/SLA/chi phí backend, đầu nối theo AC/DC, trạng thái Việt hóa, snapshot timestamp và đánh dấu stale. Phiên và lịch dùng dữ liệu thật, không tự dựng ETA/gantt khi thiếu slot. Sự kiện bỏ tick, có lọc sự cố; quyết định dùng decision log thật; chọn xe/trụ từ bảng hoặc cảnh 3D. Battle riêng, giữ Freeze/Continuous và mutation guard.
+- Không tạo tài khoản hoặc token Operator nền. Launcher khởi động runtime; `GET /api/v1/demo/observation` chỉ trả topology, occupancy, queue tổng theo zone, tải tổng, clock/scenario, no-store, run-fenced, demo/loopback. Với khách và Resident, xe chỉ là minh họa; không tiết lộ booking ID, SOC, model/danh tính người khác. Operator login mới xem chi tiết. Logout không tắt station.
+- `POST /api/v1/auth/register` chỉ mở trong Showcase đang active, role server cố định Resident, password 6–256/xác nhận, create-only, loại email demo/legacy/persona, 5 lần/phút/IP, không echo password trong lỗi validation. Không xác minh email; không dùng cho production.
+- Thêm Operator demo ở tab Demo Accounts của Launcher, chỉ domain `@example.demo.invalid`, xác nhận, Check DB đúng schema và Stop; ownership guard trong transaction, không overwrite. Mật khẩu ngẫu nhiên, quy trình hiện/copy G8.2; không endpoint backend public tạo Operator. Account giữ qua restart.
+
+## Kiểm chứng
+
+- **PASS:** `make check-fast`, 73 tooling tests; OpenAPI/schema TS đồng bộ.
+- **PASS:** PostgreSQL 16, 28 tests (`test_run_fence.py`, `test_demo_capability.py`, `test_demo_clock.py`, `test_owned_vehicles.py`, `test_openapi_snapshot.py`).
+- **PASS:** HTTP thật launcher/backend với role ứng dụng và DB fixture mới: auto seed, thêm Operator, chặn trùng/khác domain/external owner/đang chạy, quan sát không JWT trước login, stale run từ chối, đăng ký Resident, role injection và domain dành riêng từ chối, Resident 403 với Operator API; tạo Operator sau Stop trên DB đã có run. Teardown fixture PASS.
+- **PASS:** frontend lint/typecheck, 115 tests (gồm 2 test observer), production build; tests G5 Freeze/Continuous và G7 vẫn giữ.
+- **NOT_RUN:** Chromium render/E2E thực (binary trình duyệt thiếu), Docker, live AI, full backend regression, độc lập review. Human cần nghiệm thu trực quan 3D/UI và freeze/continuous trên laptop.
+- Public deployment còn ngoài phạm vi: repo vẫn loopback và Public Live khóa. Trước public cần môi trường demo cô lập, xác minh email/chống spam và giới hạn tài nguyên, auth/session management, biệt lập quyền người xem/operator, review privacy/Guard; không expose admin Launcher hoặc cấp JWT quản trị tự động. Không dùng email/mật khẩu thật trên demo.
+
+---
+
 # G8.2 v4 — Demo Accounts
 
 **HANDOFF_READY; self-test, chưa nghiệm thu độc lập.** Human duyệt tự tạo tài khoản demo thực, lọc demo/legacy và cấp lại mật khẩu qua Launcher, tab riêng. Patch incremental trên G8.2 v3, mirror `833ac6b`, không stage/commit/push, không migration mới.

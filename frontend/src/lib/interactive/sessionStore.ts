@@ -165,6 +165,14 @@ export async function loginRoleCredentials(
   return loginRole(expectedRole, "/api/v1/auth/login", { email, password }, signal);
 }
 
+export async function registerResident(
+  email: string, displayName: string, password: string, confirmPassword: string, signal?: AbortSignal,
+): Promise<DemoScopedSession> {
+  return loginRole("resident", "/api/v1/auth/register", {
+    email, display_name: displayName, password, confirm_password: confirmPassword,
+  }, signal);
+}
+
 export async function loginLocalOperator(signal?: AbortSignal): Promise<DemoScopedSession> {
   return loginRole("operator", "/api/v1/demo/operator/session", {}, signal);
 }

@@ -74,7 +74,7 @@ Launcher ưu tiên `DEMO_LAUNCHER_PYTHON` (executable backend venv chỉ định
 - **Reset Password** chỉ dành cho tài khoản demo/legacy tại DB local đã migrate, cần xác nhận, Stop Showcase và không có runtime khác sở hữu DB. Tạo mật khẩu ngẫu nhiên mới, cập nhật hash trong giao dịch có advisory lock; giữ nguyên identity, role, xe, booking và lịch sử. JWT demo được ràng buộc với hash hiện tại nên mật khẩu/token cũ hết hiệu lực; token demo phát hành trước bản v4 cũng cần đăng nhập lại, không đổi token tài khoản thật. Nếu reset DB thành công nhưng không lưu được cục bộ, Launcher cung cấp mật khẩu mới trong hộp thoại riêng để copy. Không có endpoint reset trên website/public API.
 - **Stop** và Ctrl+C chỉ dừng tiến trình Showcase do Launcher mở; PostgreSQL và volume được giữ. **Restart** hỏi xác nhận trước khi mở UUID run mới cùng DB/mode. Tài khoản, xe và lịch sử giữ nguyên trên cùng DB; booking và phiên sạc hoạt động thuộc run cũ. Cấu hình Start thành công được lưu cục bộ để dùng lại.
 
-- **Quy tắc khi tạo tài khoản:** 6–256 ký tự, xác nhận trùng khớp, không ép chữ hoa/chữ số/ký tự đặc biệt. Backend kiểm tra lại độc lập. Không áp ngược lên tài khoản đã có. Sign up chưa được triển khai; khi bổ sung phải tái sử dụng policy backend và thiết kế chống brute force, xác minh danh tính, không cho tự đăng ký Operator. Rà soát bảo mật trước khi public.
+- **Quy tắc khi tạo tài khoản:** 6–256 ký tự, xác nhận trùng khớp, không ép chữ hoa/chữ số/ký tự đặc biệt. Backend kiểm tra lại độc lập. Không áp ngược lên tài khoản đã có. Resident có thể tự đăng ký từ web trong Showcase biệt lập đang hoạt động, không nhập role, không chiếm email demo/legacy/persona, giới hạn 5 lần/phút/IP. Chưa xác minh email; chỉ dùng dữ liệu thử nghiệm. Operator không được tự đăng ký trên web; tab Demo Accounts của Launcher có nút tạo thêm Operator demo (email @example.demo.invalid) sau Kiểm tra DB và Stop. Mật khẩu sinh ngẫu nhiên và giữ theo cơ chế Demo Accounts. Rà soát bảo mật, giới hạn tài nguyên, xác minh email và quản trị phiên trước khi public.
 
 ### CLI dự phòng
 
@@ -205,11 +205,11 @@ Hướng dẫn chi tiết cách chọn hoặc thêm cấu hình trạm/kịch b�
 
 ## 6. Kịch bản trải nghiệm nhanh (Demo Walkthrough)
 
-1. **Mở `/` và chọn vai trò:** Dùng `RoleLoginForm` đăng nhập bằng email/mật khẩu ở Resident và Operator, hoặc nút vận hành cục bộ cho Operator khi đã bật flag. Các phiên role giữ token riêng trong RAM.
+1. **Mở `/` và chọn vai trò:** Runtime khởi động bằng Launcher, không phụ thuộc tài khoản đăng nhập. Khách quan sát mô phỏng chỉ đọc (xe minh họa, số lượng hàng chờ và tải tổng, không có booking/SOC/danh tính). Resident đăng ký hoặc đăng nhập; Operator đăng nhập bằng tài khoản được admin cấp. Các phiên role giữ token riêng trong RAM. Logout không Stop runtime; không có token Operator ẩn trong trình duyệt.
 2. **Quan sát Live 3D:** Xem trạng thái 9 cổng sạc (`AC-01..03`, `DC-01..03`), công suất tải lưới, hàng chờ và đồng hồ mô phỏng chạy trực tiếp.
-3. **Thao tác Cư dân:** Mở tab Đặt lịch trên Resident Panel (đồng hồ tự giữ lease `clock hold` khi tương tác), lấy báo giá (`POST /api/v1/resident/quotes`), xác nhận đặt lịch, theo dõi tiến độ sạc hoặc thử đổi/huỷ lịch.
-4. **Thao tác Vận hành & AI Copilot:** Chuyển sang Operator Panel để xem lịch phân bổ, duyệt yêu cầu HITL, xem lệnh bị Guard chặn / nhật ký quyết định, hoặc hỏi AI-4 WHY / WHAT-IF / HOW-TO.
-5. **So sánh chính sách với Battle Mode:** Nhấn **Battle Mode** trong Operator Panel, chọn kịch bản (`hybrid_evening` hoặc `hybrid_power_drop`) và 2 policy khác nhau (ví dụ `B0` vs `M3a`) để chạy 2 mô phỏng độc lập và đối chiếu KPI mà không ảnh hưởng trạng thái Live.
+3. **Thao tác Cư dân:** Mở tab Đặt lịch trên Resident Panel (đồng hồ giữ lease `clock hold` khi tương tác trong Freeze; không giữ trong Continuous), lấy báo giá (`POST /api/v1/resident/quotes`), xác nhận đặt lịch, theo dõi tiến độ sạc hoặc thử đổi/huỷ lịch.
+4. **Thao tác Vận hành & AI Copilot:** Chuyển sang Operator Panel (Tổng quan, Phiên & Lịch, Cảnh báo & Duyệt HITL, AI Copilot). Xem KPI, đầu nối AC/DC, timeline slot kế hoạch thật, nhật ký sự kiện nghiệp vụ và quyết định, duyệt HITL hoặc hỏi AI-4 WHY / WHAT-IF / HOW-TO. Có thể mở rộng bảng hoặc bấm trụ/xe để xem chi tiết.
+5. **So sánh chính sách với Battle Mode:** Nhấn **Battle Mode** trên thanh vai trò Operator, chọn kịch bản (`hybrid_evening` hoặc `hybrid_power_drop`) và 2 policy khác nhau (ví dụ `B0` vs `M3a`) để chạy 2 mô phỏng độc lập và đối chiếu KPI mà không ảnh hưởng trạng thái Live.
 
 ---
 

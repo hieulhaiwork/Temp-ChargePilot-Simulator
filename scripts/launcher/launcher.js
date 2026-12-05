@@ -137,6 +137,7 @@ function renderDemoAccounts(db, busy, ready, canProvision) {
   $("refresh-accounts").disabled = busy || !db;
   $("initialize-demo").hidden = !canProvision || ready;
   $("initialize-demo").disabled = busy || ready;
+  $("create-operator").disabled = busy || ready || !db || db.in_use || db.revision !== "0011";
   $("demo-note").textContent = !db ? "Kiểm tra hoặc tạo Database trong Launch Config trước."
     : canProvision ? "DB chưa có run và thiếu vai trò. Khởi tạo tự động các vai trò còn thiếu (không sửa tài khoản hiện có)."
     : ready ? "Showcase đang chạy. Có thể sao chép mật khẩu; Stop trước khi Reset Password."
@@ -413,6 +414,41 @@ async function main() {
   $("scale").value = selected.scale;
   $("website").href = metadata.website;
   showDatabaseTarget();
+  $("create-operator").addEventListener("click", () => {
+    const dialog = $("operator-dialog");
+    $("operator-email").value = "";
+    $("operator-name").value = "";
+    $("operator-error").textContent = "";
+    dialog.returnValue = "";
+    dialog.showModal();
+  });
+  $("operator-dialog").addEventListener("close", async () => {
+    if ($("operator-dialog").returnValue !== "accept") return;
+    const email = $("operator-email").value.trim().toLowerCase();
+    const name = $("operator-name").value.trim();
+    if (!/^[^\s@]+@example\.demo\.invalid$/.test(email) || !name) {
+      $("operator-error").textContent = "Dùng email @example.demo.invalid và tên hiển thị hợp lệ.";
+      $("operator-dialog").showModal();
+      return;
+    }
+    if (posting || credentialBusy) return;
+    posting = true;
+    render();
+    try {
+      const result = await read("/api/create-operator", {
+        method: "POST", headers: {"Content-Type": "application/json", "X-Launcher-CSRF": metadata.csrf},
+        body: JSON.stringify({choices: choices(), email, name, confirm: true})
+      });
+      if (!result.stored) showRecoveryPassword(result.password);
+      await refresh();
+      accountMessage(result.stored ? "Đã tạo Operator demo. Bấm Hiện hoặc Copy password." : "Đã tạo Operator, chưa lưu được mật khẩu. Copy trong hộp thoại.");
+    } catch (error) {
+      accountMessage(error.message);
+    } finally {
+      posting = false;
+      render();
+    }
+  });
   $("tab-launch").addEventListener("click", () => selectTab(false));
   $("tab-accounts").addEventListener("click", () => selectTab(true));
   $("account-search").addEventListener("input", render);

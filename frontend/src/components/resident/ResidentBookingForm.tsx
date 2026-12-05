@@ -5,7 +5,7 @@ import { useState, type FormEvent } from "react";
 
 import {
   AndroidTimePicker,
-  BatteryBarSlider,
+  VerticalBatteryPair,
   nowRoundedMinutes,
   slotFromTotal,
   slotToIso,
@@ -84,6 +84,7 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
   });
 
   const nowTotal = nowRoundedMinutes(clockRef);
+  const maxHorizonTotal = nowTotal + 24 * 60;
   const minArrivalTotal = nowTotal + 5;
   const startTotal = mode === "reservation" ? Math.max(minArrivalTotal, slotToTotal(arrivalSlot)) : nowTotal;
   const minDeadlineTotal = startTotal + MIN_WINDOW_MINUTES;
@@ -391,15 +392,15 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
           </div>
         </div>
       ) : (
-        <form onSubmit={handleSubmitQuote} className="flex flex-col gap-3">
-          <label className="flex flex-col gap-1">
+        <form onSubmit={handleSubmitQuote} className="flex min-w-0 flex-col gap-3">
+          <label className="flex min-w-0 flex-col gap-1">
             <span className="font-semibold text-slate-300">Mẫu xe</span>
             <select
               aria-label="Mẫu xe"
               disabled={busy}
               value={selectedCar?.vehicle_id ?? ""}
               onChange={(e) => setVehicle(e.target.value)}
-              className="rounded-lg border border-white/15 bg-[#16212b] px-2.5 py-2 text-xs text-white disabled:opacity-50"
+              className="w-full max-w-full min-w-0 truncate rounded-lg border border-white/15 bg-[#16212b] px-2.5 py-2 text-xs text-white disabled:opacity-50"
             >
               <option value="">Chọn xe của bạn</option>
               {vehicles.data?.map((v) => (
@@ -443,7 +444,7 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
                     aria-pressed={mode === m}
                     onClick={() => handleModeChange(m)}
                     className={`rounded-lg py-1.5 font-bold disabled:opacity-50 ${
-                      mode === m ? "bg-sky-400 text-slate-950" : "bg-white/10 text-slate-200"
+                      mode === m ? "bg-emerald-500 text-slate-950" : "bg-white/10 text-slate-200 hover:bg-white/15"
                     }`}
                   >
                     {label}
@@ -453,45 +454,38 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
             </div>
           </div>
 
-          <div className="rounded-xl border border-white/10 bg-white/95 p-2.5 text-slate-900">
-            <BatteryBarSlider
-              label="Pin hiện tại"
-              value={socNow}
-              minAllowed={0}
-              maxAllowed={95}
-              fillColor="#0ea5e9"
-              onChange={(v) => {
+          <div className="w-full max-w-full overflow-hidden rounded-xl border border-white/15 bg-white/5 p-2 text-slate-100">
+            <VerticalBatteryPair
+              socNow={socNow}
+              socTarget={socTarget}
+              minTarget={minTarget}
+              estimatedBatteryKwh={estimate.data?.battery_energy_kwh ?? null}
+              theme="dark"
+              onSocNowChange={(v) => {
                 setSocNow(v);
                 if (socTarget < Math.min(100, v + 5)) setSocTarget(Math.min(100, v + 5));
               }}
+              onSocTargetChange={(v) => setSocTarget(Math.max(minTarget, v))}
             />
-            <div className="mt-2">
-              <BatteryBarSlider
-                label="Pin mục tiêu"
-                value={socTarget}
-                minAllowed={minTarget}
-                maxAllowed={100}
-                baseFillPercent={socNow}
-                fillColor="#10b981"
-                onChange={(v) => setSocTarget(Math.max(minTarget, v))}
-              />
-            </div>
             {estimate.data && (
-              <p className="mt-2 text-[11px] font-medium text-emerald-900">
-                Cần nạp: <b>{formatKwh(estimate.data.battery_energy_kwh)}</b> vào pin (lưới:{" "}
-                <b>{formatKwh(estimate.data.grid_energy_kwh)}</b>)
+              <p className="mt-2 px-1 text-center text-[11px] font-medium text-emerald-200">
+                Cần nạp: <b className="text-white">{formatKwh(estimate.data.battery_energy_kwh)}</b> vào pin (lưới:{" "}
+                <b className="text-white">{formatKwh(estimate.data.grid_energy_kwh)}</b>)
               </p>
             )}
           </div>
 
-          <div className="rounded-xl border border-white/10 bg-white/95 p-2.5 text-slate-900">
+          <div className="w-full max-w-full overflow-hidden rounded-xl border border-white/15 bg-white/5 p-2.5 text-slate-100">
             {mode === "reservation" && (
-              <div className="mb-3">
+              <div className="mb-3 border-b border-white/10 pb-3">
                 <AndroidTimePicker
                   label="Giờ dự kiến đến bãi"
                   value={arrivalSlot}
                   minAllowedTotal={minArrivalTotal}
+                  maxAllowedTotal={maxHorizonTotal}
+                  stationNowIso={clockRef}
                   tariffQuote={arrivalTariff.data}
+                  theme="dark"
                   onChange={handleArrivalChange}
                 />
               </div>
@@ -500,7 +494,10 @@ export function ResidentBookingForm({ onBooked }: { onBooked?: (booking: Booking
               label="Giờ cần lấy xe (hạn)"
               value={deadlineSlot}
               minAllowedTotal={minDeadlineTotal}
+              maxAllowedTotal={maxHorizonTotal}
+              stationNowIso={clockRef}
               tariffQuote={deadlineTariff.data}
+              theme="dark"
               onChange={handleDeadlineChange}
             />
           </div>

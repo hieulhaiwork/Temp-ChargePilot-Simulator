@@ -96,6 +96,7 @@
         <p class="note" id="demo-note">Kiểm tra DB trong Launch Config trước.</p>
         <div class="row">
           <button type="button" id="initialize-demo" class="primary" hidden>Khởi tạo Demo Accounts</button>
+          <button type="button" id="create-operator" disabled>+ Tạo Operator demo</button>
         </div>
         <div class="account-filters">
           <label>Tìm tài khoản<input type="search" id="account-search" placeholder="Tìm email"></label>
@@ -119,6 +120,16 @@
       <label id="port-field" hidden>Cổng PostgreSQL mới<input id="port" type="number" min="1024" max="65535" step="1" value="55434"></label>
       <label id="secret-field" hidden>Mật khẩu hiện tại<input id="known-password" type="password" autocomplete="off"></label>
       <div class="row dialog-actions"><button value="cancel">Hủy</button><button class="primary" value="accept" id="confirm-action">Xác nhận</button></div>
+    </form>
+  </dialog>
+  <dialog id="operator-dialog">
+    <form method="dialog" autocomplete="off">
+      <h2>Tạo Operator demo</h2>
+      <p class="note">Chỉ dành cho quản trị viên Launcher. Email @example.demo.invalid; mật khẩu tự sinh và lưu cục bộ. Không thay đổi tài khoản đã có.</p>
+      <label>Email<input id="operator-email" type="email" required maxlength="254" placeholder="operator2@example.demo.invalid"></label>
+      <label>Tên hiển thị<input id="operator-name" required maxlength="80" placeholder="Demo Operator 2"></label>
+      <p id="operator-error" role="alert" class="note"></p>
+      <div class="row"><button value="cancel" formnovalidate>Hủy</button><button class="primary" value="accept">Tạo Operator</button></div>
     </form>
   </dialog>
   <dialog id="recovery-dialog">

@@ -577,3 +577,68 @@ def test_horizon_final_snapshot_is_read_only(shared_checkpoint, monkeypatch):
             )
     finally:
         engine.dispose()
+
+
+def test_g83_observation_and_resident_self_registration(shared_checkpoint):
+    """Anonymous read-only projection, explicit run fence, no privilege escalation."""
+    with TestClient(app) as client:
+        headers = {"X-Expected-Run-ID": "fence-a"}
+        observation = PREFIX + "/demo/observation"
+        path = PREFIX + "/auth/register"
+        assert client.get(observation).status_code == 409
+        assert client.get(observation, headers={"X-Expected-Run-ID": "wrong"}).status_code == 409
+        reply = client.get(observation, headers=headers)
+        assert reply.status_code == 200, reply.text
+        assert reply.headers["X-Run-ID"] == "fence-a"
+        assert reply.headers["Cache-Control"] == "no-store"
+        body = reply.json()
+        assert len(body["bays"]) == 9
+        assert set(body) == {
+            "station_id",
+            "timezone",
+            "timestamp",
+            "scenario",
+            "bays",
+            "queue_counts",
+            "grid_input_kw",
+            "grid_input_limit_kw",
+            "clock",
+            "completed",
+        }
+        for bay in body["bays"]:
+            assert set(bay) == {
+                "connector_id",
+                "cabinet_id",
+                "scene_bay_id",
+                "zone",
+                "max_power_kw",
+                "status",
+                "occupied",
+            }
+        assert client.get(PREFIX + "/operator/station", headers=headers).status_code == 401
+        data = {
+            "email": "new-resident@example.com",
+            "display_name": "G8.3 Resident",
+            "password": "test123",
+            "confirm_password": "test123",
+        }
+        for invalid in (
+            {**data, "role": "operator"},
+            {**data, "email": "operator@example.demo.invalid"},
+            {**data, "confirm_password": "wrong-password"},
+            {**data, "password": "short", "confirm_password": "short"},
+        ):
+            failure = client.post(path, headers=headers, json=invalid)
+            assert failure.status_code == 422
+            assert invalid["password"] not in failure.text
+        created = client.post(path, headers=headers, json=data)
+        assert created.status_code == 201, created.text
+        assert created.headers["Cache-Control"] == "no-store"
+        assert created.json()["role"] == "resident"
+        duplicate = client.post(path, headers=headers, json=data)
+        assert duplicate.status_code == 409
+        res = {**headers, "Authorization": f"Bearer {created.json()['access_token']}"}
+        assert client.get(PREFIX + "/operator/station", headers=res).status_code == 403
+        assert client.get(PREFIX + "/resident/profile", headers=res).status_code == 200
+        assert client.get(PREFIX + "/demo/clock", headers=res).status_code == 200
+        assert client.get(observation, headers=headers).status_code == 200

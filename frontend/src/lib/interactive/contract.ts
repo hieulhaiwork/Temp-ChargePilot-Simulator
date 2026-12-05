@@ -79,6 +79,10 @@ export interface DemoEventRecord {
 export interface DemoWorldSnapshot {
   readonly sourceKind: DataSourceKind;
   readonly sourceLabel: string;
+  readonly publicView?: boolean;
+  readonly atRiskBookingIds?: readonly string[];
+  readonly alerts?: readonly string[];
+  readonly energyCostTodayVnd?: number | null;
   readonly profileId: string;
   readonly stationId?: string;
   readonly scenarioId: string;

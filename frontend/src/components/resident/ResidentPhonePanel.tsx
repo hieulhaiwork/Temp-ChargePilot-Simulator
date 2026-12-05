@@ -239,7 +239,7 @@ function ScopedResidentPhone({
       )}
 
       {/* Body */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className={`showcase-scroll min-h-0 flex-1 ${tab === "chat" && residentSession ? "flex flex-col overflow-hidden" : "overflow-y-auto"}`}>
         {!residentSession ? (
           <RoleLoginForm role="resident" />
         ) : (
@@ -260,16 +260,15 @@ function ScopedResidentPhone({
                       </div>
                     )}
                     {keepGatedTabMounted && (
-                      <div hidden={!gatedTabReady} inert={!gatedTabReady}>
+                      <div hidden={!gatedTabReady} inert={!gatedTabReady} className={tab === "chat" ? "flex h-full min-h-0 flex-1 flex-col" : "min-h-full"}>
                         {tab === "chat" && (
-                          <div className="bg-white/95 text-slate-900">
-                            <ChatPanel
-                              role="resident"
-                              embedded
-                              onOpenBook={() => handleSelectTab("book")}
-                              onOpenPlan={() => handleSelectTab("plan")}
-                            />
-                          </div>
+                          <ChatPanel
+                            role="resident"
+                            embedded
+                            theme="dark"
+                            onOpenBook={() => handleSelectTab("book")}
+                            onOpenPlan={() => handleSelectTab("plan")}
+                          />
                         )}
                         {tab === "book" && (
                           <ResidentBookingForm
